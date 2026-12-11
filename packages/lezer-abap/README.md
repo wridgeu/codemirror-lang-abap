@@ -73,7 +73,7 @@ The root is `Program`.
   `InstanceSelector` (`->`), `StaticSelector` (`=>`), `InterfaceSelector` (`~`), `Dereference`
   (`->*`), `AssociationSelector` (`\` in CDS paths: `zi_a\_b`, `BY \_child`).
 - Words: `Keyword`, `OperatorWord` (`EQ`, `AND`, ... after an operand), `TypeName` (built-in types;
-  one-letter and DDIC types only in type position), `BuiltinFunction` (only before `(`),
+  one-letter and DDIC types, and the generic `data` and `object`, only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
   Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).
 - A word is an `Identifier`, never a keyword, after a selector or `!`, before `=`, after a

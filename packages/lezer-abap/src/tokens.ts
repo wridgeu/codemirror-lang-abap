@@ -237,12 +237,19 @@ function closesOperand(c: number) {
   return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
 }
 
+/** Whether an operand ends at `offset`: closesOperand, or a dereference `->*` (`ref->*-comp`). */
+function operandEndsAt(input: InputStream, offset: number) {
+  const c = input.peek(offset);
+  if (c === STAR) return input.peek(offset - 1) === GT && input.peek(offset - 2) === MINUS;
+  return closesOperand(c);
+}
+
 /** Whether the token at the input position directly follows a component selector. */
 function afterSelector(input: InputStream) {
   const c = input.peek(-1);
   if (c === TILDE || c === BACKSLASH) return true;
   if (c === GT) return input.peek(-2) === MINUS || input.peek(-2) === EQUALS;
-  return c === MINUS && closesOperand(input.peek(-2));
+  return c === MINUS && operandEndsAt(input, -2);
 }
 
 /** Whether a component selector starts at `offset` (directly after a name). */
@@ -756,9 +763,17 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (kind === OPERATOR_WORD) return operatorWordTerm(input, end);
   if (entry.section && sectionStart(input, stack, end)) return terms.SectionKeyword;
   if (kind === BLOCK) return blockWordTerm(input, stack, entry, end);
-  if (kind !== KEYWORD) return terms.Identifier;
+  return kind === KEYWORD ? keywordTerm(input, stack, entry, end) : terms.Identifier;
+}
+
+/** A keyword's token: a keyword, a name, or a generic type in type position (`TYPE data`). */
+function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (GENERIC_TYPES.has(entry.word) && typePosition(input, end)) return terms.TypeName;
   return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
+
+// Keywords that are also the generic types `TYPE data`, `TYPE REF TO object`.
+const GENERIC_TYPES = new Set(['data', 'object']);
 
 /** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
 function operatorWordTerm(input: InputStream, end: number) {
@@ -774,10 +789,12 @@ function blockWordTerm(input: InputStream, stack: Stack, entry: Entry, end: numb
   return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
 
-// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`.
-const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference']);
-// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`.
-const SQL_CALL_KEYWORDS = new Set(['cast', 'over']);
+// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`,
+// `RAISING RESUMABLE(cx)`.
+const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference', 'resumable']);
+// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
+// `FROM HIERARCHY( SOURCE ... )`.
+const SQL_CALL_KEYWORDS = new Set(['cast', 'over', 'hierarchy']);
 
 /**
  * Whether a keyword written directly before `(` is a name, as ABAP reads it: keywords stand
@@ -832,7 +849,7 @@ function readWord(input: InputStream, stack: Stack) {
 
 /** `-`, `->`, `->*`, `=>` and `~` directly after an operand select a component. */
 function readSelector(input: InputStream, ch: number) {
-  const afterOperand = closesOperand(input.peek(-1));
+  const afterOperand = operandEndsAt(input, -1);
   if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (input.peek(1) === GT && afterOperand && selectorAt(input, 0)) {
