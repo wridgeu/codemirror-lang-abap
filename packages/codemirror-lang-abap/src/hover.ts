@@ -1,7 +1,7 @@
 import type { EditorState, Extension } from '@codemirror/state';
 import { EditorView, hoverTooltip } from '@codemirror/view';
 
-import { declarationOf, nameAt } from './names.ts';
+import { declarationOf, nameAt } from './scope.ts';
 
 /** The declaration shown for the name at `pos`: the name's range and its declaration line. */
 export function declarationHover(

@@ -219,10 +219,11 @@ import { abap, abapOccurrences } from 'codemirror-lang-abap';
 const extensions = [abap(), abapOccurrences()];
 ```
 
-A procedure declares a name with `name TYPE` / `name LIKE` (DATA, TYPES, FIELD-SYMBOLS,
-parameters), an inline declaration (`DATA(name)`, `FIELD-SYMBOL(<name>)`) or as a FORM
-parameter with a type. Method parameters are declared in the class definition, so they count as
-global names. Components (`ls_row-name`, `lo_obj->name`) match by name like any other word.
+Names are declared as completion reads them: by DATA, TYPES, FIELD-SYMBOLS, CONSTANTS and the
+other declaring statements (chains and untyped `DATA x.` included), inline declarations
+(`DATA(name)`, `FIELD-SYMBOL(<name>)`) and FORM parameters. Method parameters and class
+attributes are declared in the class definition, so they count as global names. Components
+(`ls_row-name`, `lo_obj->name`) match by name like any other word.
 
 ### Declaration on hover
 

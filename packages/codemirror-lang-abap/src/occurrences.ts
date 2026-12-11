@@ -8,7 +8,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 
-import { nameAt, occurrences } from './names.ts';
+import { nameAt, occurrences } from './scope.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
 

@@ -1,8 +1,10 @@
 // What a document declares, read from the syntax tree: the names of a scope (the global one, a
-// procedure body, a class or interface definition) with their completion types, what their
-// declarations say of their types, and the classes, their members and method parameters.
+// procedure body, a class or interface definition) with their completion types and declaring
+// nodes, what their declarations say of their types, and the classes, their members and method
+// parameters. Completion, occurrence highlighting and hover all read names through it.
 import type { Completion } from '@codemirror/autocomplete';
-import type { Text } from '@codemirror/state';
+import { syntaxTree } from '@codemirror/language';
+import type { EditorState, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 
 /** What a declaration says of a name's type, as far as the document tells. Names lower-cased. */
@@ -39,6 +41,8 @@ export interface ClassInfo {
 export interface Scope {
   /** Declared names with their completion types. */
   names: Map<string, string>;
+  /** The first declaring node of each name, by lower-cased name (a procedure's own name aside). */
+  declared: Map<string, SyntaxNode>;
   /** Typings of data: variables, parameters, attributes, field symbols. */
   data: Map<string, Typing>;
   /** Typings of TYPES. */
@@ -255,7 +259,10 @@ function enter(cursor: TreeCursor, local: boolean, doc: Text, visit: Visit): boo
     outline(cursor, doc, visit);
     return false;
   }
-  if (name === 'VariableDefinition' || name === 'FieldSymbol') visit(cursor.node, 'variable', '');
+  // `DATA(x)`, `FIELD-SYMBOL(<x>)`: other field symbols are uses (`ASSIGN a TO <x>`).
+  if (name === 'VariableDefinition') visit(cursor.node, 'variable', '');
+  else if (name === 'FieldSymbol' && cursor.node.parent?.name === 'InlineDeclaration')
+    visit(cursor.node, 'variable', '');
   return true;
 }
 
@@ -386,6 +393,7 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
 class Recorder {
   readonly scope: Scope = {
     names: new Map(),
+    declared: new Map(),
     data: new Map(),
     types: new Map(),
     classes: new Map(),
@@ -414,11 +422,20 @@ class Recorder {
     const owner = definitionOf(node);
     const inside = !owner || owner.from === this.root?.from;
     // A class or interface seen from outside: only its method names are global names.
-    if ((inside || METHODS.has(keyword)) && !this.scope.names.has(label)) {
-      this.scope.names.set(label, type);
+    if (inside || METHODS.has(keyword)) {
+      if (!this.scope.names.has(label)) this.scope.names.set(label, type);
+      const key = label.toLowerCase();
+      if (!this.scope.declared.has(key) && !this.ownName(node)) this.scope.declared.set(key, node);
     }
     if (inside) this.record(node, label, type, keyword);
   };
+
+  /** Whether `node` names the procedure that is this scope (`FORM f`): no local name. */
+  private ownName(node: SyntaxNode): boolean {
+    const head = node.parent;
+    if (!this.root || !PROCEDURES.has(this.root.name) || head?.name !== 'BlockHeader') return false;
+    return head.parent?.from === this.root.from && HEADERS.has(node.prevSibling?.name ?? '');
+  }
 
   /** Records the typing of a name of this scope, and what it declares of a class. */
   private record(node: SyntaxNode, label: string, type: string, keyword: string): void {
@@ -679,4 +696,87 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   return components
     ? [...components.values()].map((c) => ({ label: c.label ?? '', type: 'property' }))
     : null;
+}
+
+// Occurrences and declarations of a name, for occurrence highlighting and hover: a name a
+// procedure declares is local to it; any other is global and hidden in procedures that declare
+// their own. Class attributes count as global names.
+
+// Tokens that are names; keywords, literals and comments never are.
+const NAME_TOKENS = new Set(['Identifier', 'VariableDefinition', 'FieldSymbol']);
+
+/** The name token at `pos` (before or after it), if any. */
+export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
+  const tree = syntaxTree(state);
+  for (const side of [-1, 1] as const) {
+    const node = tree.resolveInner(pos, side);
+    if (NAME_TOKENS.has(node.name)) return node;
+  }
+  return null;
+}
+
+/** The procedure around `pos`, if any. */
+function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
+    if (PROCEDURES.has(node.name) && node.from < pos && pos <= node.to) return node;
+  }
+  return null;
+}
+
+/** The declaration of `key` local to the procedure around `pos`, if it declares one. */
+function localDeclaration(state: EditorState, pos: number, key: string): SyntaxNode | undefined {
+  const tree = syntaxTree(state);
+  const proc = procedureAt(tree, pos);
+  return proc ? scopeOf(tree, proc, state.doc).declared.get(key) : undefined;
+}
+
+/** The name nodes in `scope` named `key` (lower case) that `keep` accepts, in document order. */
+function find(
+  state: EditorState,
+  scope: SyntaxNode,
+  key: string,
+  keep: (n: SyntaxNode) => boolean,
+) {
+  const found: SyntaxNode[] = [];
+  scope.cursor().iterate((ref) => {
+    if (NAME_TOKENS.has(ref.name) && lowerText(ref.node, state.doc) === key && keep(ref.node)) {
+      found.push(ref.node);
+    }
+  });
+  return found;
+}
+
+/** Every occurrence of the name `node` refers to, in its scope (including `node`). */
+export function occurrences(state: EditorState, node: SyntaxNode): SyntaxNode[] {
+  const key = lowerText(node, state.doc);
+  const proc = procedureAt(syntaxTree(state), node.to);
+  if (proc && localDeclaration(state, node.to, key)) return find(state, proc, key, () => true);
+  // A global name: not in procedures that declare their own (memoized per procedure).
+  const hidden = new Map<number, boolean>();
+  return find(state, syntaxTree(state).topNode, key, (n) => {
+    const around = procedureAt(syntaxTree(state), n.to);
+    if (!around) return true;
+    let own = hidden.get(around.from);
+    if (own === undefined) hidden.set(around.from, (own = !!localDeclaration(state, n.to, key)));
+    return !own;
+  });
+}
+
+/**
+ * The declaration of the name `node` refers to, if the document has it: in the procedure around,
+ * then the global scope, then the class around (inherited too), then any class definition.
+ */
+export function declarationOf(state: EditorState, node: SyntaxNode): SyntaxNode | null {
+  const key = lowerText(node, state.doc);
+  const local = localDeclaration(state, node.to, key);
+  if (local) return local;
+  const place = placeAt(syntaxTree(state), node.to, state.doc);
+  const global = place.global.declared.get(key);
+  if (global) return global;
+  const owner = lineage(place, place.owner?.label.toLowerCase());
+  for (const info of [...owner, ...place.global.classes.values()]) {
+    const found = classScope(place, info).declared.get(key);
+    if (found) return found;
+  }
+  return null;
 }

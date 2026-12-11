@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state';
 
 import { declarationHover } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
-import { declarationOf, nameAt, occurrences } from '../src/names.ts';
+import { declarationOf, nameAt, occurrences } from '../src/scope.ts';
 
 const doc = [
   'REPORT zdemo.', // 0
@@ -95,6 +95,36 @@ describe('declarationOf', () => {
     assert.equal(declared(at(17, 'run')), 'METHODS run IMPORTING iv_n TYPE i.');
     assert.equal(declared(at(21, 'show')), 'FORM show USING p TYPE i.');
     assert.equal(declared(at(16, 'lcl')), 'CLASS lcl DEFINITION.');
+  });
+
+  it('finds chained methods, untyped data, attributes and global field symbols', () => {
+    const text = [
+      'CLASS c DEFINITION.', // 0
+      '  PUBLIC SECTION.', // 1
+      '    METHODS: a, b.', // 2
+      '    DATA mv TYPE i.', // 3
+      'ENDCLASS.', // 4
+      'FIELD-SYMBOLS <gs> TYPE any.', // 5
+      'DATA x.', // 6
+      'CLASS c IMPLEMENTATION.', // 7
+      '  METHOD a.', // 8
+      '    me->b( ). mv = x.', // 9
+      '    ASSIGN mv TO <gs>.', // 10
+      '  ENDMETHOD.', // 11
+      'ENDCLASS.', // 12
+    ].join('\n');
+    const st = EditorState.create({ doc: text, extensions: abap() });
+    ensureSyntaxTree(st, text.length, 5000);
+    const decl = (line: number, word: string) => {
+      const pos = st.doc.line(line + 1).from + (text.split('\n')[line] ?? '').indexOf(word);
+      const node = nameAt(st, pos);
+      const found = node && declarationOf(st, node);
+      return found && st.doc.lineAt(found.from).text.trim();
+    };
+    assert.equal(decl(9, 'b('), 'METHODS: a, b.');
+    assert.equal(decl(9, 'mv'), 'DATA mv TYPE i.');
+    assert.equal(decl(9, 'x.'), 'DATA x.');
+    assert.equal(decl(10, '<gs>'), 'FIELD-SYMBOLS <gs> TYPE any.');
   });
 
   it('finds nothing for names the document does not declare', () => {
