@@ -3,6 +3,7 @@ import {
   continuedIndent,
   foldNodeProp,
   indentNodeProp,
+  indentService,
   LanguageSupport,
   LRLanguage,
   type TreeIndentContext,
@@ -65,14 +66,17 @@ const BRANCH = String.raw`else(?:if)?|catch|cleanup`;
 const SECTION = String.raw`(?:public|protected|private)\s+section`;
 // Report events: the lezer-abap word list plus AT SELECTION-SCREEN / LINE-SELECTION / ... / PFnn.
 const EVENT = String.raw`${EVENTS.join('|')}|at\s+(?:selection-screen|line-selection|user-command|pf\d\d?)`;
-const blockEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH})\\b`, 'iu');
-const branchEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH}|when)\\b`, 'iu');
-const sectionEnd = new RegExp(`^\\s*(?:${SECTION}|endclass)\\b`, 'iu');
-const eventEnd = new RegExp(`^\\s*(?:${EVENT}|form|class|module)\\b`, 'iu');
+// A keyword ends at a blank, a period or the line end: `cleanup( )`, `endif-x` and `when_x` are names.
+const WORD_END = String.raw`(?=[\s.]|$)`;
+const blockEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH})${WORD_END}`, 'iu');
+const branchEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH}|when)${WORD_END}`, 'iu');
+const sectionEnd = new RegExp(`^\\s*(?:${SECTION}|endclass)${WORD_END}`, 'iu');
+const eventEnd = new RegExp(`^\\s*(?:${EVENT}|form|class|module)${WORD_END}`, 'iu');
 // Lines to reindent as they are typed: a closer, branch, section or event keyword alone on its line
-// (anchored at the end, so typing on after the keyword does not reindent again), or `)` / `]`.
+// once the blank or period after it is typed (so a name such as `endif_flag` is never reindented),
+// or `)` / `]`. Anchored at the end, so typing on after the keyword does not reindent again.
 const reindentOnInput = new RegExp(
-  `^\\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT})\\.?|[)\\]])$`,
+  `^\\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT}|form|class|module)[\\s.]|[)\\]])$`,
   'iu',
 );
 /** An indentation function, as indentNodeProp takes it. */
@@ -81,8 +85,8 @@ type IndentRule = (cx: TreeIndentContext) => number | null;
 const indentBy = (end: RegExp): IndentRule => continuedIndent({ except: end });
 // As the SAP pretty printer: CATCH / CLEANUP one level in, the protected body two.
 function tryIndent(cx: TreeIndentContext): number {
-  if (/^\s*endtry\b/iu.test(cx.textAfter)) return cx.baseIndent;
-  if (/^\s*(?:catch|cleanup)\b/iu.test(cx.textAfter)) return cx.baseIndent + cx.unit;
+  if (/^\s*endtry(?=[\s.]|$)/iu.test(cx.textAfter)) return cx.baseIndent;
+  if (/^\s*(?:catch|cleanup)(?=[\s.]|$)/iu.test(cx.textAfter)) return cx.baseIndent + cx.unit;
   return cx.baseIndent + 2 * cx.unit;
 }
 
@@ -175,7 +179,16 @@ const language = LRLanguage.define({
 /** The ABAP language: syntax tree, highlighting, folding, indentation and keyword-pair matching. */
 export const abapLanguage: LRLanguage = language;
 
+// A `*` in column 1 starts a comment, and only there: such a line keeps no indentation. Any other
+// line falls through (undefined) to the syntax tree's indentation.
+const starComments = indentService.of((cx, pos) =>
+  cx.textAfterPos(pos).startsWith('*') ? 0 : undefined,
+);
+
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
 export function abap(): LanguageSupport {
-  return new LanguageSupport(abapLanguage, abapLanguage.data.of({ autocomplete: abapCompletion }));
+  return new LanguageSupport(abapLanguage, [
+    abapLanguage.data.of({ autocomplete: abapCompletion }),
+    starComments,
+  ]);
 }

@@ -156,38 +156,50 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(state.languageDataAt('wordChars', 0), ['/%$']);
   });
 
-  it('reindents a line only while it holds just a closer, branch, section or event word', () => {
+  it('reindents a line once a closer, branch, section or event word alone on it is complete', () => {
     const [pattern] = stateOf('x = 1.').languageDataAt<RegExp>('indentOnInput', 0);
     assert.ok(pattern);
     for (const line of [
-      '  ENDIF',
+      '  ENDIF.',
       '  endif.',
-      'ELSE',
-      '  WHEN',
-      'CATCH',
-      '  public section',
-      'END OF',
-      'START-OF-SELECTION',
-      'AT SELECTION-SCREEN',
-      'AT PF5',
-      'AT PF12',
-      'END-OF-DEFINITION',
-      'end-of-definition.',
+      'ELSE.',
+      '  WHEN ',
+      'CATCH ',
+      '  public section.',
+      'END OF ',
+      'START-OF-SELECTION.',
+      'AT SELECTION-SCREEN ',
+      'AT PF5.',
+      'AT PF12.',
+      'END-OF-DEFINITION.',
+      '  FORM ',
+      'class ',
       '  )',
       ']',
     ]) {
       assert.ok(pattern.test(line), line);
     }
     for (const line of [
+      '  ENDIF',
       '  ENDIF. x = 1',
       '  WHEN 1',
       'endif_flag',
       '  elsewhere',
       'endloop_x.',
+      '  cleanup(',
+      '  endif-',
+      'class-',
       '  x = 1.',
     ]) {
       assert.ok(!pattern.test(line), line);
     }
+  });
+
+  it('indents names that start like a closer or branch as body lines', () => {
+    const doc = 'TRY.\n    cleanup( lo ).\n    else( ).\n    endif-x = 1.\n  CATCH cx.\nENDTRY.';
+    const state = stateOf(doc);
+    const indents = [2, 3, 4, 5].map((n) => getIndentation(state, state.doc.line(n).from));
+    assert.deepEqual(indents, [4, 4, 4, 2]);
   });
 
   it('keeps the parser copy equal to the configured parser', () => {
@@ -257,6 +269,17 @@ describe('codemirror-lang-abap', () => {
         doc,
       );
     }
+  });
+
+  it('keeps `*` comment lines in column 1', () => {
+    const doc =
+      'METHOD m.\n  IF a = 1.\n* note\n    x = 1\n* in a statement\n      + 2.\n    " other\n  ENDIF.\nENDMETHOD.';
+    const state = stateOf(doc);
+    const indents = [3, 5, 7].map((n) => getIndentation(state, state.doc.line(n).from));
+    assert.deepEqual(indents, [0, 0, 4]);
+    // Enter in front of a `*` comment leaves it a comment.
+    const pos = doc.indexOf('* note');
+    assert.equal(getIndentation(new IndentContext(state, { simulateBreak: pos }), pos), 0);
   });
 
   it('does not fold blocks on one line', () => {
