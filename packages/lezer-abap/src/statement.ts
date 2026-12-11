@@ -15,7 +15,6 @@ import {
   RBRACE,
   RPAREN,
   SLASH,
-  SPACE,
   STAR,
   STATEMENT_LIMIT,
   TILDE,
@@ -423,60 +422,58 @@ function count(tally: Tally, item: string): void {
   tally.prev = item;
 }
 
+/** Takes no item: for scans that only count brackets. */
+const ignore: ItemSink = () => {};
+
 /**
  * Where an incremental parse may reuse nodes again after a change that ends at `from` (absolute
- * offsets in `text`, up to `to`): after the last period of the first line, from the next line
- * start on, that holds one. A token after it looks behind at most to the start of the line of
+ * offsets in `text`, up to `to`): after the last period of the first line after the change's that
+ * holds one outside brackets. A token after it looks behind at most to the start of the line of
  * the last period before it (the statement scan above stops there; the other look behinds end at
- * the previous code character), so it reads only text the change left alone.
+ * the previous code character), so it reads only text the change left alone. Brackets count from
+ * the start of the statement the change is in: a period inside one is a syntax error, and a node
+ * reused there would end where error recovery decides otherwise (the parse reduces a reused node
+ * before reading the token after it).
  */
 export function reuseStart(text: Chars, from: number, to: number): number {
   // Skip the line the change ends in, even when it ends at the line start: the change may have
   // turned a `*` comment line into code, which the old tokens behind it did not look past.
-  let line = lineEnd(text, from, to) + 1;
-  while (line < to) {
-    const end = lineEnd(text, line, to);
-    const period = text.peek(line) === STAR ? null : lastPeriod(text, line, end);
-    if (period !== null) return period + 1;
-    line = end + 1;
-  }
-  return to;
-}
-
-/** End of the last code character (not a blank, comment or literal end past `to`) from `from`. */
-function codeEnd(text: Chars, from: number, to: number): number {
-  if (text.peek(from) === STAR) return from;
-  let end = from;
-  let i = from;
-  while (i < to) {
+  const next = lineEnd(text, from, to) + 1;
+  let found = -1;
+  let depth = 0;
+  for (let i = reuseEnd(text, from); i < to;) {
     const c = text.peek(i);
-    if (c === DQUOTE) break;
+    if (c === NEWLINE && found >= 0) return found + 1;
     const skipped = skipOpaque(text, c, i, to);
-    if (skipped > i) end = i = skipped;
-    else {
-      if (c > SPACE) end = i + 1;
-      i++;
+    if (skipped > i) {
+      i = skipped;
+      continue;
     }
+    if (c === PERIOD && depth === 0 && i >= next) found = i;
+    depth = bracketDepth(c, depth, ignore);
+    i++;
   }
-  return end;
+  return found >= 0 ? found + 1 : to;
 }
 
 /**
- * Where an incremental parse must stop reusing nodes before a change that starts at `to`: at the
- * end of the code before the word there. How a statement ends depends on the token after it (an
- * implicit period before a block keyword), and comment or blank lines can put that token further
- * away than the 25 characters Lezer keeps clear before a change.
+ * Where an incremental parse must stop reusing nodes before a change that starts at `to`: after
+ * the last period before it, so the statement the change is in parses anew. Its tokens look ahead
+ * across the change (a block word reads the words after it, SELECT its whole statement), and
+ * Lezer records that on the nodes before them only when no comment lies between: a node reduced
+ * at a token behind a comment keeps the look-ahead the parse had before that token (Stack.storeNode
+ * moves the look-ahead record behind the node with the comment). Reused nodes lose theirs too
+ * (Stack.useNode does not raise the parse's look-ahead to theirs).
  */
 export function reuseEnd(text: Chars, to: number): number {
-  let limit = to;
-  // `END-OF-SELECTION`: a word goes on across `-`.
-  for (let c = text.peek(limit - 1); isWord(c) || c === MINUS; c = text.peek(limit - 1)) limit--;
+  let end = to;
   for (;;) {
-    let line = limit;
+    let line = end;
     while (line > 0 && text.peek(line - 1) !== NEWLINE) line--;
-    const end = codeEnd(text, line, limit);
-    if (end > line || line === 0) return end;
-    limit = line - 1;
+    const period = text.peek(line) === STAR ? null : lastPeriod(text, line, end);
+    if (period !== null) return period + 1;
+    if (line === 0) return 0;
+    end = line - 1;
   }
 }
 

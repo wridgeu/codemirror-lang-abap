@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { TreeFragment, type Tree } from '@lezer/common';
+import { type Input, TreeFragment, type Tree } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
 import { shape } from './shape.ts';
@@ -120,6 +120,19 @@ function randomEdit(doc: string, random: (n: number) => number): Edit {
   return match ? { from: match.index, to: match.index + match[0].length, insert: '' } : edit;
 }
 
+/** Reads `text` a line at a time, as CodeMirror's document input does. */
+function lineInput(text: string): Input {
+  return {
+    length: text.length,
+    lineChunks: true,
+    chunk(from) {
+      const end = text.indexOf('\n', from);
+      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
+    },
+    read: (from, to) => text.slice(from, to),
+  };
+}
+
 /** The number of edits in `steps` chained edits of `doc` whose incremental reparse differs. */
 function mismatches(p: typeof parser, doc: string, seed: number, steps: number) {
   let state = seed;
@@ -131,7 +144,10 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
     const { from, to, insert } = randomEdit(text, random);
     text = text.slice(0, from) + insert + text.slice(to);
     const change = { fromA: from, toA: to, fromB: from, toB: from + insert.length };
-    tree = p.parse(text, TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]));
+    tree = p.parse(
+      lineInput(text),
+      TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]),
+    );
     const fresh = p.parse(text);
     // Go on from the incremental tree, whose reused nodes the next edit's fragments hold.
     if (shape(tree) !== shape(fresh)) {
@@ -143,14 +159,16 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
 }
 
 // Small buffers make repeat and statement nodes reusable trees (CodeMirror's buffer is 1024 too,
-// but statements in long runs still end up as trees), which exposes more reuse decisions.
+// but statements in long runs, and nodes built around reused ones, still end up as trees), which
+// exposes more reuse decisions.
 const PARSERS = [parser, parser.configure({ bufferLength: 128 })];
+const TINY = parser.configure({ bufferLength: 8 });
 
 it('reparses chained random edits into the same trees as fresh parses', () => {
   let bad = 0;
-  for (const p of PARSERS) {
+  for (const p of [...PARSERS, TINY]) {
     for (const doc of DOCS)
-      for (let seed = 1; seed <= 6; seed++) bad += mismatches(p, doc, seed, 40);
+      for (let seed = 1; seed <= 4; seed++) bad += mismatches(p, doc, seed, 40);
   }
   assert.equal(bad, 0);
 });
@@ -220,6 +238,20 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   // Turning flow logic into ABAP far above a MODULE in a LOOP.
   const flow = `PROCESS BEFORE OUTPUT.\n  LOOP AT itab.\n${lines}    MODULE y.\n${lines}  ENDLOOP.\n`;
   assertEditMatches(small, flow, { from: 6, to: 7, insert: 'X' });
+  // A typo in DEFINITION behind a comment: CLASS ends the open structure only as a class header,
+  // and Lezer records that look-ahead behind the comment, not on the structure.
+  const header = `TYPES: BEGIN OF s,\n${'  a TYPE i,\n'.repeat(300)}.\n" ${'c'.repeat(40)}\nCLASS zcl_a_rather_long_class_name DEFINITION.\nENDCLASS.\n`;
+  const t = header.indexOf('DEFINITION') + 6;
+  assertEditMatches(small, header, { from: t, to: t + 1, insert: '' });
+  // An unclosed bracket typed before statements: their periods are errors inside it, and a node
+  // reused before one ends where recovery reads the period otherwise.
+  const open = `METHOD m.\n  x = 1.\n  DATA a TYPE string.\n  DATA b TYPE string.\n  y = 'abc'.\nENDMETHOD.\n`;
+  const typed = open.indexOf('x = 1');
+  assertEditMatches(TINY, open, {
+    from: typed,
+    to: typed,
+    insert: 'f( g(\n',
+  });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {
