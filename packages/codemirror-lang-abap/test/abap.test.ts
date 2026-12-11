@@ -541,6 +541,7 @@ describe('codemirror-lang-abap', () => {
       'abap',
       'abapCompletion',
       'abapLanguage',
+      'abapOutline',
       'abapSnippets',
       'prettyPrint',
     ]);

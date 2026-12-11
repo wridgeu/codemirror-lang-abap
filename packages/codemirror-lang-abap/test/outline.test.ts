@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+
+import { EditorState } from '@codemirror/state';
+
+import { abap, abapOutline, type AbapOutlineEntry } from '../src/index.ts';
+
+const doc = [
+  'REPORT zdemo.',
+  'INTERFACE lif. METHODS run. ENDINTERFACE.',
+  'CLASS lcl DEFINITION.',
+  '  PUBLIC SECTION.',
+  '    INTERFACES lif.',
+  'ENDCLASS.',
+  'CLASS lcl IMPLEMENTATION.',
+  '  METHOD lif~run.',
+  '    IF 1 = 1. ENDIF.',
+  '  ENDMETHOD.',
+  '  method helper.',
+  '  ENDMETHOD.',
+  'ENDCLASS.',
+  'FORM do_it USING p.',
+  'ENDFORM.',
+  'FUNCTION z_func.',
+  'ENDFUNCTION.',
+  'MODULE status_0100 OUTPUT.',
+  'ENDMODULE.',
+  'AT SELECTION-SCREEN  OUTPUT.',
+  '  WRITE 1.',
+  'START-OF-SELECTION.',
+  '  PERFORM do_it USING 1.',
+].join('\n');
+
+/** An entry as `kind name "first words of the block"` with its children indented. */
+function show(entries: AbapOutlineEntry[], depth = 0): string[] {
+  return entries.flatMap((e) => [
+    `${'  '.repeat(depth)}${e.kind} ${e.name} "${doc.slice(e.from, e.to).split('\n').at(-1)}"`,
+    ...show(e.children, depth + 1),
+  ]);
+}
+
+it('lists classes with their methods, procedures and events with their ranges', () => {
+  const state = EditorState.create({ doc, extensions: abap() });
+  assert.deepEqual(show(abapOutline(state)), [
+    'interface lif "INTERFACE lif. METHODS run. ENDINTERFACE."',
+    'class lcl "ENDCLASS."',
+    'class lcl "ENDCLASS."',
+    '  method lif~run "  ENDMETHOD."',
+    '  method helper "  ENDMETHOD."',
+    'form do_it "ENDFORM."',
+    'function z_func "ENDFUNCTION."',
+    'module status_0100 "ENDMODULE."',
+    'event AT SELECTION-SCREEN OUTPUT "  WRITE 1."',
+    'event START-OF-SELECTION "  PERFORM do_it USING 1."',
+  ]);
+});
+
+it('starts each entry at its keyword', () => {
+  const state = EditorState.create({ doc, extensions: abap() });
+  for (const entry of abapOutline(state).flatMap((e) => [e].concat(e.children))) {
+    assert.match(
+      doc.slice(entry.from),
+      /^(?:CLASS|INTERFACE|METHOD|method|FORM|FUNCTION|MODULE|AT|START)/u,
+    );
+  }
+});
+
+it('outlines an empty document as nothing', () => {
+  assert.deepEqual(abapOutline(EditorState.create({ doc: '', extensions: abap() })), []);
+});

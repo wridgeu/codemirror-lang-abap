@@ -41,13 +41,14 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 ## API
 
-| Export                  | Type                    | What it is                                                   |
-| ----------------------- | ----------------------- | ------------------------------------------------------------ |
-| `abap()`                | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
-| `abapLanguage`          | `LRLanguage`            | The language without completion.                             |
-| `abapCompletion`        | `CompletionSource`      | The completion source `abap()` registers.                    |
-| `abapSnippets`          | `readonly Completion[]` | The block snippets `abapCompletion` offers.                  |
-| `prettyPrint(options?)` | `StateCommand`          | Formats the document as SAP's pretty printer; see below.     |
+| Export                  | Type                    | What it is                                                         |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `abap()`                | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor.       |
+| `abapLanguage`          | `LRLanguage`            | The language without completion.                                   |
+| `abapCompletion`        | `CompletionSource`      | The completion source `abap()` registers.                          |
+| `abapSnippets`          | `readonly Completion[]` | The block snippets `abapCompletion` offers.                        |
+| `prettyPrint(options?)` | `StateCommand`          | Formats the document as SAP's pretty printer; see below.           |
+| `abapOutline(state)`    | `AbapOutlineEntry[]`    | The document's classes, methods, procedures and events; see below. |
 
 To use your own completion source, register it next to the language:
 
@@ -143,6 +144,28 @@ const extensions = [abap(), keymap.of([{ key: 'Shift-F1', run: prettyPrint() }])
 A word counts as a keyword where the parser reads it as one (see `lezer-abap`'s token rules), so a
 name the parser takes for a keyword changes case too; ABAP ignores the case of both. It does not
 break or join lines.
+
+### Outline
+
+`abapOutline(state)` lists the document's classes (definition and implementation, each with its
+methods as `children`), interfaces, forms, function modules, dialog modules and report events, in
+document order, for an outline panel or breadcrumbs. Each entry has `kind` (`class`,
+`interface`, `method`, `form`, `function`, `module` or `event`), `name` as written (`lcl_app`,
+`zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`.
+
+```js
+import { abapOutline } from 'codemirror-lang-abap';
+
+const here = view.state.selection.main.head;
+const path = [];
+for (let level = abapOutline(view.state); level.length;) {
+  const entry = level.find((e) => e.from <= here && here <= e.to);
+  if (!entry) break;
+  path.push(entry.name);
+  level = entry.children;
+}
+// path: ['lcl_app', 'run']
+```
 
 ## Features
 
