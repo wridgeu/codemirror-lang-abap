@@ -7,6 +7,7 @@ import {
   foldable,
   getIndentation,
   IndentContext,
+  indentRange,
   matchBrackets,
 } from '@codemirror/language';
 import { EditorState, type Transaction } from '@codemirror/state';
@@ -56,6 +57,19 @@ function applied(option: Completion): EditorState {
 function labelsAt(doc: string, pos = doc.length): Set<string> {
   const result = abapCompletion(new CompletionContext(stateOf(doc), pos, true));
   return new Set(result?.options.map((o) => o.label));
+}
+
+/** The document after reindenting every line, as indentSelection does. */
+function reindent(doc: string): string {
+  const state = stateOf(doc);
+  return state.update({ changes: indentRange(state, 0, doc.length) }).state.doc.toString();
+}
+
+/** Indentation of the line Enter opens at the `|` in `doc`. */
+function enterIndent(doc: string): number | null {
+  const pos = doc.indexOf('|');
+  const state = stateOf(doc.replace('|', ''));
+  return getIndentation(new IndentContext(state, { simulateBreak: pos }), pos);
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -513,8 +527,43 @@ describe('codemirror-lang-abap', () => {
     const state = stateOf('DATA: a TYPE i,\n      b TYPE i.\nx = a +\n  b.');
     assert.deepEqual(
       [2, 4].map((n) => getIndentation(state, state.doc.line(n).from)),
-      [2, 2],
+      [6, 2],
     );
+  });
+
+  it('keeps the pretty printer layout of continuation lines when reindenting', () => {
+    const docs = [
+      'METHODS run\n  IMPORTING\n    iv TYPE i\n  RETURNING\n    VALUE(rv) TYPE i.',
+      'TYPES: BEGIN OF ty,\n         a TYPE i,\n       END OF ty.',
+      'CONSTANTS:\n  BEGIN OF c_x,\n    a TYPE i VALUE 1,\n  END OF c_x.',
+      'DATA: a TYPE i,\n      b TYPE i.',
+      'IF a = 1\nOR b = 2.\n  x = 1.\nENDIF.',
+      'METHOD m.\n  TYPES BEGIN OF ty.\n  TYPES a TYPE i.\n  TYPES END OF ty.\nENDMETHOD.',
+      'TYPES:\n  BEGIN OF ty.\n    INCLUDE TYPE ty_base.\nTYPES: b TYPE i,\n  END OF ty.',
+      'x = |a{\n  b }c|.\ny = f(\n      a = 1\n    )->g( ).',
+    ];
+    for (const doc of docs) assert.equal(reindent(doc), doc);
+    // A continuation line moves with its statement's first line.
+    assert.equal(
+      reindent('METHOD m.\nMETHODS run\n  IMPORTING\n    iv TYPE i.\nENDMETHOD.'),
+      'METHOD m.\n  METHODS run\n    IMPORTING\n      iv TYPE i.\nENDMETHOD.',
+    );
+  });
+
+  it('indents a new continuation line in the pretty printer layout', () => {
+    const cases: [string, number][] = [
+      ['DATA: a TYPE i,|', 6],
+      ['TYPES: BEGIN OF ty,|', 9],
+      ['TYPES: BEGIN OF ty,\n         a TYPE i,|', 9],
+      ['METHODS run|', 2],
+      ['METHODS run\n  IMPORTING|', 4],
+      ['METHODS run\n  IMPORTING\n    iv TYPE i|', 4],
+      ['x = a| + b.', 2],
+      ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
+      ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
+      ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.|\nENDCLASS.', 4],
+    ];
+    for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });
 
   it('indents TRY bodies by the keyword at the line start only', () => {

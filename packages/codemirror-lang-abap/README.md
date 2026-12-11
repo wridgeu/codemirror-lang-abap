@@ -70,6 +70,10 @@ const extensions = [
 - Indentation in the SAP pretty printer layout (TRY bodies two levels in, CATCH and CLEANUP one),
   with open brackets aligned. A line after a branch (WHEN, ELSE, CATCH), class section or report event stays in
   its body.
+- Continuation lines as the pretty printer lays them out: reindenting keeps a continuation line's
+  offset to its statement's first line and moves it with that line. A new continuation line goes
+  under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
+  RAISING and the other parameter keywords, and otherwise under the line above it.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.

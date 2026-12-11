@@ -1,6 +1,7 @@
 import {
   bracketMatchingHandle,
   continuedIndent,
+  delimitedIndent,
   foldNodeProp,
   indentNodeProp,
   indentService,
@@ -121,7 +122,88 @@ function openChildIndent(cx: TreeIndentContext): number | null {
 const continuingChild =
   (rule: IndentRule): IndentRule =>
   (cx) =>
-    openChildIndent(cx) ?? rule(cx);
+    unfinishedIndent(cx) ?? openChildIndent(cx) ?? rule(cx);
+
+/**
+ * Indentation of a new line after a statement still missing its period: a continuation line.
+ * (The statement node ends at its last token, so the line is not inside it.)
+ */
+function unfinishedIndent(cx: TreeIndentContext): number | null {
+  let child = cx.node.childBefore(cx.pos);
+  // The statement may be the last one of a branch, section or event before the line.
+  while (child && openEnded(child.name)) child = child.lastChild;
+  if (child?.name !== 'Statement' || child.lastChild?.name === '.') return null;
+  return /\S/u.test(cx.textAfter) ? null : continuationIndent(cx, child);
+}
+
+/** Columns of the leading whitespace of a line's text. */
+const leading = (cx: TreeIndentContext, text: string): number =>
+  cx.countColumn(text, text.search(/\S|$/u));
+
+/** The statement or block header a line goes on, when it started on an earlier line. */
+function continuedStatement(cx: TreeIndentContext): SyntaxNode | null {
+  for (let node: SyntaxNode | null = cx.node.resolveInner(cx.pos, -1); node; node = node.parent) {
+    if (node.name === 'Statement' || node.name === 'BlockHeader') {
+      return node.from < cx.pos ? node : null;
+    }
+  }
+  return null;
+}
+
+/** Whether the last token before the line, comments aside, is a period. */
+function afterPeriod(cx: TreeIndentContext): boolean {
+  let before = cx.node.resolveInner(cx.pos, -1).childBefore(cx.pos);
+  while (before?.name === 'LineComment') before = before.prevSibling;
+  return before?.name === '.';
+}
+
+/**
+ * `rule`, unless the line continues a statement and is not left of the statement's first line: as
+ * with the SAP pretty printer, such a line keeps its offset to the first line and moves with it.
+ */
+const keepingOffset =
+  (rule: IndentRule): IndentRule =>
+  (cx) => {
+    const statement = continuedStatement(cx);
+    if (!statement) return rule(cx);
+    // `TYPES BEGIN OF s.` ... `TYPES END OF s.` parses as one statement: each part starts at its
+    // first line's indentation, but an INCLUDE TYPE is a component of the structure.
+    if (afterPeriod(cx)) {
+      return /^\s*include\s/iu.test(cx.textAfter) ? rule(cx) : cx.lineIndent(statement.from);
+    }
+    // A new line (Enter, or a blank line) has no offset to keep.
+    const typed = cx.pos !== cx.state.doc.lineAt(cx.pos).from || !/\S/u.test(cx.textAfter);
+    const offset = leading(cx, cx.textAfter) - leading(cx, cx.lineAt(statement.from).text);
+    return typed || offset < 0 ? rule(cx) : cx.lineIndent(statement.from) + offset;
+  };
+
+// A parameter keyword alone on its line: the parameters below it go one level deeper.
+const parameterKeyword =
+  /^\s*(?:importing|exporting|changing|returning|receiving|raising|exceptions|tables|using)\s*$/iu;
+
+/**
+ * Indentation of a new continuation line: after the first line, the first item after a chain
+ * colon (`DATA: a TYPE i,`) or one level in; after a later line, that line's indentation, one
+ * level deeper below a parameter keyword (IMPORTING, RAISING, ...).
+ */
+function continuationIndent(cx: TreeIndentContext, statement = cx.node): number {
+  const previous = cx.lineAt(cx.pos - 1, -1);
+  if (previous.from > statement.from) {
+    const deeper = parameterKeyword.test(previous.text) ? cx.unit : 0;
+    return cx.lineIndent(previous.from, -1) + deeper;
+  }
+  const colon = statement.getChild(':');
+  const item = colon?.nextSibling;
+  if (item && item.from < cx.pos && cx.state.doc.lineAt(item.from).from === previous.from) {
+    return cx.column(item.from, -1);
+  }
+  return cx.baseIndentFor(statement) + cx.unit;
+}
+
+// `BEGIN OF` structures: components one level in from BEGIN, END OF under BEGIN.
+function structIndent(cx: TreeIndentContext): number {
+  return cx.column(cx.node.from) + (blockEnd.test(cx.textAfter) ? 0 : cx.unit);
+}
 
 /** Fold range function of a node type: blocks to their closer, open-ended nodes to their end. */
 function foldFor(type: NodeType): typeof foldBlock | undefined {
@@ -132,14 +214,24 @@ function foldFor(type: NodeType): typeof foldBlock | undefined {
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
 
+// Nodes whose lines continue a statement.
+const groupIndent = new Map<string, IndentRule>([
+  ['Statement', continuationIndent],
+  ['BlockHeader', continuationIndent],
+  ['StructBlock', structIndent],
+  ['ParenGroup', delimitedIndent({ closing: ')' })],
+  ['BracketGroup', delimitedIndent({ closing: ']' })],
+  ['Interpolation', delimitedIndent({ closing: '}' })],
+]);
+
 /** Indentation function of a node type. */
 function indentFor(type: NodeType): IndentRule | undefined {
   const name = type.name;
+  const group = groupIndent.get(name);
+  if (group) return keepingOffset(group);
   if (type.isTop) return continuingChild(() => 0);
   if (name === 'TryBlock') return continuingChild(tryIndent);
-  if (name.endsWith('Block')) return continuingChild(indentBy(blockEnd));
-  // ParenGroup / BracketGroup get CodeMirror's delimited indentation from their bracket props.
-  return name === 'Statement' ? continuedIndent() : undefined;
+  return name.endsWith('Block') ? continuingChild(indentBy(blockEnd)) : undefined;
 }
 
 // LRParser.configure copies the parser with Object.assign onto a new object, which V8 keeps in
