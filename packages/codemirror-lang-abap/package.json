@@ -1,7 +1,6 @@
 {
   "name": "codemirror-lang-abap",
   "version": "0.1.0",
-  "private": true,
   "description": "ABAP language support for the CodeMirror code editor",
   "keywords": [
     "abap",
@@ -13,43 +12,43 @@
     "url": "https://github.com/wridgeu/codemirror-lang-abap/issues"
   },
   "license": "MIT",
-  "author": "EWM Workbench contributors",
+  "author": "wridgeu",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wridgeu/codemirror-lang-abap.git",
     "directory": "packages/codemirror-lang-abap"
   },
   "files": [
+    "dist",
     "src",
     "CHANGELOG.md"
   ],
   "type": "module",
   "sideEffects": false,
-  "main": "./src/index.js",
-  "module": "./src/index.js",
-  "types": "./src/index.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "import": "./src/index.js",
-      "default": "./src/index.js"
-    }
+      "abap-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "test": "node --test test/"
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "test": "node --conditions=abap-source --test \"test/*.test.ts\""
   },
   "dependencies": {
-    "@codemirror/language": "^6.4.0",
-    "@lezer/common": "^1.0.0",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@lezer/common": "^1.5.7",
+    "@lezer/lr": "^1.4.13",
     "lezer-abap": "^0.1.0"
-  },
-  "devDependencies": {
-    "@codemirror/state": "^6.7.6"
-  },
-  "engines": {
-    "node": ">=20"
   }
 }

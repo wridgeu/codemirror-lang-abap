@@ -1,0 +1,12 @@
+{
+  // Emits dist/ (ES modules, declarations and source maps) for publishing.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true
+  },
+  "include": ["src"]
+}
