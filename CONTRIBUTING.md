@@ -80,8 +80,25 @@ Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. I
 is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
 code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
 
-## Changelog
+## Releases
 
-Each package has a `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-format. Add a line under the unreleased version of each package your change affects, written for
-users of the package.
+[release-please](https://github.com/googleapis/release-please) reads the Conventional Commits on
+`main` and keeps one release pull request open for both packages. It bumps the versions and writes
+each package's `CHANGELOG.md`: `feat` raises the minor version, `fix` and `perf` the patch version
+(while the packages are below 1.0). Other commit types do not start a release. Merging the release
+pull request tags each released package (`lezer-abap-v0.1.0`), creates the GitHub releases and
+publishes to npm with provenance, `lezer-abap` first.
+
+Do not edit `CHANGELOG.md` or the package versions by hand; write a good commit message instead.
+
+One-time setup for maintainers:
+
+- GitHub, Settings > Actions > General: enable "Allow GitHub Actions to create and approve pull
+  requests".
+- npmjs.com, each package's Settings > Trusted publishing: add GitHub Actions with repository
+  `wridgeu/codemirror-lang-abap` and workflow `release-please.yml`. npm only allows this once a
+  package exists, so the first publish needs an `NPM_TOKEN` repository secret (a granular token
+  that can publish both packages). Remove the secret once trusted publishing is set up.
+- Release pull requests are opened with the workflow's token, which does not trigger the CI
+  workflow. If a branch rule requires CI checks, close and reopen the release pull request or push
+  an empty commit to it before merging.

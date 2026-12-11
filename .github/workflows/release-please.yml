@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # release-please labels its pull requests through the issues API.
+      issues: write
+      pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      lezer-abap: ${{ steps.release.outputs['packages/lezer-abap--release_created'] }}
+      codemirror-lang-abap: ${{ steps.release.outputs['packages/codemirror-lang-abap--release_created'] }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm trusted publishing (OIDC) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run verify
+      # Trusted publishing needs no token. NPM_TOKEN is only for a package that is not on npm yet,
+      # since a trusted publisher can only be added to an existing package.
+      # lezer-abap first: codemirror-lang-abap depends on it.
+      - if: needs.release-please.outputs.lezer-abap == 'true'
+        run: npm publish --workspace lezer-abap --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - if: needs.release-please.outputs.codemirror-lang-abap == 'true'
+        run: npm publish --workspace codemirror-lang-abap --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
