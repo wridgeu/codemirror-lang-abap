@@ -42,9 +42,11 @@ function expand(option: Completion): string {
 }
 
 /** The state after applying a completion to an empty document, with a stand-in editor view. */
-function applied(option: Completion): EditorState {
+function applied(option: Completion, multiple = false): EditorState {
   const view = {
-    state: stateOf(''),
+    state: multiple
+      ? EditorState.create({ extensions: EditorState.allowMultipleSelections.of(true) })
+      : stateOf(''),
     dispatch(tr: Transaction) {
       this.state = tr.state;
     },
@@ -69,6 +71,18 @@ function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
   const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
   const result = source?.(new CompletionContext(state, doc.length, true));
   return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));
+}
+
+/**
+ * The top-level nodes snippet code parses into (an expression as the right side of an
+ * assignment), asserting it parses without errors.
+ */
+function parsedTops(code: string): string {
+  const tree = parser.parse(code.includes('#(') ? `x = ${code}.` : code);
+  assert.ok(!tree.toString().includes('\u26a0'), code);
+  const tops = [];
+  for (let node = tree.topNode.firstChild; node; node = node.nextSibling) tops.push(node.name);
+  return tops.join(' ');
 }
 
 /** Labels of the options completion offers at `pos` of `doc` (explicitly), as a set. */
@@ -393,7 +407,7 @@ describe('codemirror-lang-abap', () => {
     );
   });
 
-  it('offers each block snippet as code that parses into its block', () => {
+  it('offers each snippet as code that parses into its block, statement or expression', () => {
     const expected: [string, string, string][] = [
       ['IF', 'block', 'IfBlock'],
       ['IF', '/ ELSE block', 'IfBlock'],
@@ -407,6 +421,17 @@ describe('codemirror-lang-abap', () => {
       ['CLASS', 'definition', 'ClassBlock'],
       ['CLASS', 'implementation', 'ClassBlock'],
       ['SELECT', 'INTO TABLE @DATA( )', 'Statement'],
+      ['READ', 'TABLE ... INTO DATA( )', 'Statement'],
+      ['CLASS', 'definition and implementation', 'ClassBlock ClassBlock'],
+      ['METHODS', 'IMPORTING ... RETURNING', 'Statement'],
+      ['FORM', 'subroutine', 'FormBlock'],
+      ['CALL', 'FUNCTION ... EXPORTING', 'Statement'],
+      ['DATA', 'declaration', 'Statement'],
+      ['DATA', '( ) inline declaration', 'Statement'],
+      ['TYPES', 'BEGIN OF ... END OF', 'Statement'],
+      ['VALUE', '#( ) constructor', 'Statement'],
+      ['COND', '#( ) constructor', 'Statement'],
+      ['SWITCH', '#( ) constructor', 'Statement'],
     ];
     assert.deepEqual(
       abapSnippets.map((o) => [o.label, o.detail, o.type]),
@@ -414,13 +439,43 @@ describe('codemirror-lang-abap', () => {
     );
     for (const [i, option] of abapSnippets.entries()) {
       const code = expand(option);
-      const tree = parser.parse(code);
-      assert.equal(tree.topNode.firstChild?.name, expected[i]?.[2], code);
-      assert.ok(!tree.toString().includes('\u26a0'), code);
-      assert.ok(code.startsWith(`${option.label} `) || code.startsWith(`${option.label}.`), code);
+      // Constructor expressions go on the right of an assignment.
+      assert.equal(parsedTops(code), expected[i]?.[2], code);
+      assert.ok(code.startsWith(option.label), code);
       if (expected[i]?.[1] === '/ ELSE block') assert.match(code, /\nELSE\./u);
       if (option.label === 'TRY') assert.match(code, /\n {2}CATCH /u);
     }
+    // In lower case they parse the same.
+    const lower = complete('l', true)?.options.filter((o) => o.apply) ?? [];
+    assert.equal(lower.length, abapSnippets.length);
+    for (const [i, option] of lower.entries()) {
+      assert.equal(parsedTops(expand(option)), expected[i]?.[2], option.label);
+    }
+    // The pretty printer layout: parameters and components one and two units in.
+    const methods = expand(abapSnippets.find((o) => o.label === 'METHODS') as Completion);
+    assert.equal(
+      methods,
+      'METHODS name\n  IMPORTING\n    input TYPE input_type\n  RETURNING\n    VALUE(result) TYPE result_type.',
+    );
+    const types = expand(abapSnippets.find((o) => o.label === 'TYPES') as Completion);
+    assert.equal(
+      types,
+      'TYPES: BEGIN OF name,\n         component TYPE type,\n       END OF name.',
+    );
+  });
+
+  it('moves through snippet fields in typing order, a repeated name edited once', () => {
+    const pair = abapSnippets.find((o) => o.detail === 'definition and implementation');
+    assert.ok(pair);
+    const state = applied(pair, true);
+    const doc = state.doc.toString();
+    // The first field selected is the class name; editing it changes both of its places.
+    const range = state.selection.ranges;
+    assert.deepEqual(
+      range.map((r) => doc.slice(r.from, r.to)),
+      ['name', 'name'],
+    );
+    assert.ok(range[0] && range[1] && range[0].from < range[1].from);
   });
 
   it('offers every keyword once, block words written as in code', () => {

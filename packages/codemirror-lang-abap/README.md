@@ -111,7 +111,12 @@ Completion offers:
 - at the start of a statement the keywords that start one first (`LOOP`, `DATA`, `CLASS-DATA`);
   inside common statements their additions first (`INTO`, `ASSIGNING`, `WHERE` in a LOOP, `TYPE`
   in DATA, `IMPORTING` in METHODS);
-- snippets for IF, CASE, LOOP, DO, WHILE, TRY, METHOD, CLASS and SELECT;
+- snippets in the SAP pretty printer layout: the blocks (IF, CASE, LOOP, DO, WHILE, TRY, METHOD,
+  CLASS definition, implementation or both, FORM), METHODS with IMPORTING and RETURNING, DATA
+  (also inline), TYPES BEGIN OF ... END OF, SELECT and READ TABLE into an inline declaration, a
+  CALL FUNCTION skeleton and the constructors VALUE, COND and SWITCH. Tab moves through the
+  fields in typing order; a name that repeats (the class name of a definition and implementation)
+  is typed once;
 - names the document declares, typed by their declaration: classes and interfaces, methods
   (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
   `CONSTANTS` (`constant`), and as variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`,

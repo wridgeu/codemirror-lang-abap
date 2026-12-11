@@ -61,6 +61,40 @@ const SNIPPETS: readonly (readonly [string, string, string])[] = [
     'SELECT',
     'INTO TABLE @DATA( )',
   ],
+  [
+    'READ TABLE ${table} WITH KEY ${component} = ${value} INTO DATA(${line}).',
+    'READ',
+    'TABLE ... INTO DATA( )',
+  ],
+  [
+    'CLASS ${name} DEFINITION FINAL CREATE PUBLIC.\n\tPUBLIC SECTION.\n\t\tMETHODS ${method}.\n' +
+      '\tPROTECTED SECTION.\n\tPRIVATE SECTION.\nENDCLASS.\n\nCLASS ${name} IMPLEMENTATION.\n' +
+      '\tMETHOD ${method}.\n\t\t${}\n\tENDMETHOD.\nENDCLASS.',
+    'CLASS',
+    'definition and implementation',
+  ],
+  [
+    'METHODS ${name}\n\tIMPORTING\n\t\t${input} TYPE ${input_type}\n\tRETURNING\n' +
+      '\t\tVALUE(${result}) TYPE ${result_type}.',
+    'METHODS',
+    'IMPORTING ... RETURNING',
+  ],
+  ['FORM ${name} USING ${parameter} TYPE ${type}.\n\t${}\nENDFORM.', 'FORM', 'subroutine'],
+  [
+    "CALL FUNCTION '${name}'\n\tEXPORTING\n\t\t${parameter} = ${value}\n\tEXCEPTIONS\n\t\tOTHERS = 1.",
+    'CALL',
+    'FUNCTION ... EXPORTING',
+  ],
+  ['DATA ${name} TYPE ${type}.', 'DATA', 'declaration'],
+  ['DATA(${name}) = ${value}.', 'DATA', '( ) inline declaration'],
+  [
+    'TYPES: BEGIN OF ${name},\n         ${component} TYPE ${type},\n       END OF ${name}.',
+    'TYPES',
+    'BEGIN OF ... END OF',
+  ],
+  ['VALUE #( ${} )', 'VALUE', '#( ) constructor'],
+  ['COND #( WHEN ${condition} THEN ${value} ELSE ${other} )', 'COND', '#( ) constructor'],
+  ['SWITCH #( ${operand} WHEN ${case} THEN ${value} ELSE ${other} )', 'SWITCH', '#( ) constructor'],
 ];
 
 /** The block snippets with their keywords in upper or lower case. */
