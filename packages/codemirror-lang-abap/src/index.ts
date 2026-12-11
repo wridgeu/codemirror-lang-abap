@@ -1,14 +1,26 @@
 import {
   bracketMatchingHandle,
   continuedIndent,
+  delimitedIndent,
   foldNodeProp,
+  getIndentation,
+  IndentContext,
   indentNodeProp,
   indentService,
+  indentString,
   LanguageSupport,
   LRLanguage,
+  syntaxTree,
   type TreeIndentContext,
 } from '@codemirror/language';
-import type { EditorState } from '@codemirror/state';
+import {
+  EditorSelection,
+  type EditorState,
+  type Line,
+  Prec,
+  type SelectionRange,
+} from '@codemirror/state';
+import { type Command, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode } from '@lezer/common';
 import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
@@ -121,7 +133,88 @@ function openChildIndent(cx: TreeIndentContext): number | null {
 const continuingChild =
   (rule: IndentRule): IndentRule =>
   (cx) =>
-    openChildIndent(cx) ?? rule(cx);
+    unfinishedIndent(cx) ?? openChildIndent(cx) ?? rule(cx);
+
+/**
+ * Indentation of a new line after a statement still missing its period: a continuation line.
+ * (The statement node ends at its last token, so the line is not inside it.)
+ */
+function unfinishedIndent(cx: TreeIndentContext): number | null {
+  let child = cx.node.childBefore(cx.pos);
+  // The statement may be the last one of a branch, section or event before the line.
+  while (child && openEnded(child.name)) child = child.lastChild;
+  if (child?.name !== 'Statement' || child.lastChild?.name === '.') return null;
+  return /\S/u.test(cx.textAfter) ? null : continuationIndent(cx, child);
+}
+
+/** Columns of the leading whitespace of a line's text. */
+const leading = (cx: TreeIndentContext, text: string): number =>
+  cx.countColumn(text, text.search(/\S|$/u));
+
+/** The statement or block header a line goes on, when it started on an earlier line. */
+function continuedStatement(cx: TreeIndentContext): SyntaxNode | null {
+  for (let node: SyntaxNode | null = cx.node.resolveInner(cx.pos, -1); node; node = node.parent) {
+    if (node.name === 'Statement' || node.name === 'BlockHeader') {
+      return node.from < cx.pos ? node : null;
+    }
+  }
+  return null;
+}
+
+/** Whether the last token before the line, comments aside, is a period. */
+function afterPeriod(cx: TreeIndentContext): boolean {
+  let before = cx.node.resolveInner(cx.pos, -1).childBefore(cx.pos);
+  while (before?.name === 'LineComment') before = before.prevSibling;
+  return before?.name === '.';
+}
+
+/**
+ * `rule`, unless the line continues a statement and is not left of the statement's first line: as
+ * with the SAP pretty printer, such a line keeps its offset to the first line and moves with it.
+ */
+const keepingOffset =
+  (rule: IndentRule): IndentRule =>
+  (cx) => {
+    const statement = continuedStatement(cx);
+    if (!statement) return rule(cx);
+    // `TYPES BEGIN OF s.` ... `TYPES END OF s.` parses as one statement: each part starts at its
+    // first line's indentation, but an INCLUDE TYPE is a component of the structure.
+    if (afterPeriod(cx)) {
+      return /^\s*include\s/iu.test(cx.textAfter) ? rule(cx) : cx.lineIndent(statement.from);
+    }
+    // A new line (Enter, or a blank line) has no offset to keep.
+    const typed = cx.pos !== cx.state.doc.lineAt(cx.pos).from || !/\S/u.test(cx.textAfter);
+    const offset = leading(cx, cx.textAfter) - leading(cx, cx.lineAt(statement.from).text);
+    return typed || offset < 0 ? rule(cx) : cx.lineIndent(statement.from) + offset;
+  };
+
+// A parameter keyword alone on its line: the parameters below it go one level deeper.
+const parameterKeyword =
+  /^\s*(?:importing|exporting|changing|returning|receiving|raising|exceptions|tables|using)\s*$/iu;
+
+/**
+ * Indentation of a new continuation line: after the first line, the first item after a chain
+ * colon (`DATA: a TYPE i,`) or one level in; after a later line, that line's indentation, one
+ * level deeper below a parameter keyword (IMPORTING, RAISING, ...).
+ */
+function continuationIndent(cx: TreeIndentContext, statement = cx.node): number {
+  const previous = cx.lineAt(cx.pos - 1, -1);
+  if (previous.from > statement.from) {
+    const deeper = parameterKeyword.test(previous.text) ? cx.unit : 0;
+    return cx.lineIndent(previous.from, -1) + deeper;
+  }
+  const colon = statement.getChild(':');
+  const item = colon?.nextSibling;
+  if (item && item.from < cx.pos && cx.state.doc.lineAt(item.from).from === previous.from) {
+    return cx.column(item.from, -1);
+  }
+  return cx.baseIndentFor(statement) + cx.unit;
+}
+
+// `BEGIN OF` structures: components one level in from BEGIN, END OF under BEGIN.
+function structIndent(cx: TreeIndentContext): number {
+  return cx.column(cx.node.from) + (blockEnd.test(cx.textAfter) ? 0 : cx.unit);
+}
 
 /** Fold range function of a node type: blocks to their closer, open-ended nodes to their end. */
 function foldFor(type: NodeType): typeof foldBlock | undefined {
@@ -132,14 +225,70 @@ function foldFor(type: NodeType): typeof foldBlock | undefined {
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
 
+// A macro body is a run of tokens, not statements: its blocks nest by the first word of each line,
+// as the pretty printer lays them out (CASE and TRY bodies two levels in).
+// shortcut: one block keyword per line counts; `IF a. b = 1. ENDIF.` on one line nests wrongly.
+const macroDepth = new Map<string, number>([
+  ['if', 1],
+  ['loop', 1],
+  ['do', 1],
+  ['while', 1],
+  ['case', 2],
+  ['try', 2],
+  ['endif', -1],
+  ['endloop', -1],
+  ['enddo', -1],
+  ['endwhile', -1],
+  ['endcase', -2],
+  ['endtry', -2],
+  ['else', 0],
+  ['elseif', 0],
+  ['when', 0],
+  ['catch', 0],
+  ['cleanup', 0],
+]);
+
+/** The nesting a macro body line's first word opens (> 0), closes (< 0) or branches (0). */
+function macroWord(text: string): number | undefined {
+  const word = /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1];
+  return word === undefined ? undefined : macroDepth.get(word.toLowerCase());
+}
+
+// DEFINE: the body one level in, nested by the blocks its lines open; END-OF-DEFINITION under DEFINE.
+function macroIndent(cx: TreeIndentContext): number {
+  const base = cx.baseIndent;
+  if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) return base;
+  let depth = 0;
+  for (let pos = cx.state.doc.lineAt(cx.node.from).to + 1; pos < cx.pos;) {
+    const line = cx.state.doc.lineAt(pos);
+    depth = Math.max(0, depth + (macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0));
+    pos = line.to + 1;
+  }
+  const own = macroWord(cx.textAfter);
+  // A closer sits at its opener's level, a branch one level out.
+  const back = own === 0 ? 1 : Math.max(0, -(own ?? 0));
+  return base + cx.unit * (1 + Math.max(0, depth - back));
+}
+
+// Nodes whose lines continue a statement.
+const groupIndent = new Map<string, IndentRule>([
+  ['Statement', continuationIndent],
+  ['BlockHeader', continuationIndent],
+  ['StructBlock', structIndent],
+  ['ParenGroup', delimitedIndent({ closing: ')' })],
+  ['BracketGroup', delimitedIndent({ closing: ']' })],
+  ['Interpolation', delimitedIndent({ closing: '}' })],
+]);
+
 /** Indentation function of a node type. */
 function indentFor(type: NodeType): IndentRule | undefined {
   const name = type.name;
+  const group = groupIndent.get(name);
+  if (group) return keepingOffset(group);
   if (type.isTop) return continuingChild(() => 0);
   if (name === 'TryBlock') return continuingChild(tryIndent);
-  if (name.endsWith('Block')) return continuingChild(indentBy(blockEnd));
-  // ParenGroup / BracketGroup get CodeMirror's delimited indentation from their bracket props.
-  return name === 'Statement' ? continuedIndent() : undefined;
+  if (name === 'DefineBlock') return macroIndent;
+  return name.endsWith('Block') ? continuingChild(indentBy(blockEnd)) : undefined;
 }
 
 // LRParser.configure copies the parser with Object.assign onto a new object, which V8 keeps in
@@ -193,10 +342,138 @@ const starComments = indentService.of((cx, pos) =>
   cx.textAfterPos(pos).startsWith('*') ? 0 : undefined,
 );
 
+// The closer of each opening keyword: END + the keyword (IF: ENDIF, TEST-SEAM: END-TEST-SEAM),
+// but for the two that do not follow the pattern.
+const closerOf = new Map(
+  parser.nodeSet.types.flatMap((t) => {
+    const close = [`END${t.name}`, `END_${t.name}`].find((name) => CLOSERS.has(name));
+    return close ? [[t.name, close] as const] : [];
+  }),
+);
+closerOf.set('DEFINE', 'END_OF_DEFINITION');
+closerOf.set('CATCH_SYSTEM_EXCEPTIONS', 'ENDCATCH');
+
+/**
+ * Whether a closer of the given name follows the block as an error node of the parse: a closer
+ * that a broken statement between kept from closing it (and that errors sit beside the block or
+ * one of its ancestors).
+ */
+function strayCloser(block: SyntaxNode, name: string): boolean {
+  for (let node: SyntaxNode | null = block; node; node = node.parent) {
+    for (let next = node.nextSibling; next; next = next.nextSibling) {
+      if (next.type.isError && next.getChild(name)) return true;
+    }
+  }
+  return false;
+}
+
+/** The opening statement, ended by its period, that ends at `pos`, or null. */
+function headerAt(state: EditorState, pos: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node;) {
+    if (node.name === 'BlockHeader')
+      return node.to === pos && node.lastChild?.name === '.' ? node : null;
+    node = node.parent;
+  }
+  return null;
+}
+
+/** The block whose opening statement ends at `pos`, when nothing closes it: its header and closer. */
+function unclosedBlock(
+  state: EditorState,
+  pos: number,
+): { header: SyntaxNode; close: string } | null {
+  const header = headerAt(state, pos);
+  const close = header?.firstChild && closerOf.get(header.firstChild.name);
+  if (!header?.parent || !close || closer(header.parent)) return null;
+  return strayCloser(header.parent, close) ? null : { header, close };
+}
+
+/** The change Enter makes at the end of an unclosed block's opening statement, or null. */
+function closeBlock(state: EditorState, range: SelectionRange) {
+  const line = state.doc.lineAt(range.head);
+  const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
+  if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
+  const block = abapLanguage.isActiveAt(state, pos) ? unclosedBlock(state, pos) : null;
+  if (!block) return null;
+  const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
+  const word = block.close.replaceAll('_', '-');
+  const head = state.doc.lineAt(block.header.from).text;
+  const outer = head.slice(0, head.length - head.trimStart().length);
+  const cx = new IndentContext(state, { simulateBreak: pos, simulateDoubleBreak: true });
+  const inner = indentString(state, getIndentation(cx, pos) ?? 0);
+  // The closer in the opener's case: `if` gets `endif`, `IF` and `If` get `ENDIF`.
+  const close = `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
+  return {
+    range: EditorSelection.cursor(pos + 1 + inner.length),
+    changes: { from: pos, to: line.to, insert: `\n${inner}\n${close}` },
+  };
+}
+
+/**
+ * Enter at the end of a block's opening statement that nothing closes yet (`IF a.`): opens an
+ * indented line and adds the closing statement (`ENDIF.`) below it. Otherwise it does nothing,
+ * and the next Enter binding runs.
+ */
+const insertNewlineCloseBlock: Command = (view) => {
+  const { state } = view;
+  let all = true;
+  const spec = state.changeByRange((range) => {
+    const change = closeBlock(state, range);
+    all &&= change !== null;
+    return change ?? { range };
+  });
+  if (!all) return false;
+  view.dispatch(state.update(spec, { scrollIntoView: true, userEvent: 'input' }));
+  return true;
+};
+
+/** The lines the selection covers, blank ones aside. */
+function selectedLines(state: EditorState): Line[] {
+  const lines = new Map<number, Line>();
+  for (const range of state.selection.ranges) {
+    // A selection ending at a line start leaves that line out.
+    const end =
+      range.empty || state.doc.lineAt(range.to).from !== range.to ? range.to : range.to - 1;
+    for (let pos = range.from; pos <= end;) {
+      const line = state.doc.lineAt(pos);
+      if (/\S/u.test(line.text)) lines.set(line.from, line);
+      pos = line.to + 1;
+    }
+  }
+  return [...lines.values()];
+}
+
+/**
+ * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
+ * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment.
+ */
+const toggleStarComment: Command = (view) => {
+  const { state } = view;
+  const lines = selectedLines(state);
+  if (!lines[0] || !abapLanguage.isActiveAt(state, lines[0].from, 1)) return false;
+  const starred = lines.every((line) => line.text.startsWith('*'));
+  if (!starred && lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
+  const changes = lines.map((line) =>
+    starred ? { from: line.from, to: line.from + 1 } : { from: line.from, insert: '*' },
+  );
+  const userEvent = starred ? 'delete.uncomment' : 'input.comment';
+  view.dispatch(state.update({ changes, userEvent, scrollIntoView: true }));
+  return true;
+};
+
+/** Options of abap(). */
+export interface AbapConfig {
+  /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
+  closeBlocks?: boolean;
+}
+
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
-export function abap(): LanguageSupport {
+export function abap(config: AbapConfig = {}): LanguageSupport {
+  const keys = [{ key: 'Mod-/', run: toggleStarComment }];
+  if (config.closeBlocks !== false) keys.push({ key: 'Enter', run: insertNewlineCloseBlock });
   return new LanguageSupport(abapLanguage, [
     abapLanguage.data.of({ autocomplete: abapCompletion }),
     starComments,
+    Prec.high(keymap.of(keys)),
   ]);
 }

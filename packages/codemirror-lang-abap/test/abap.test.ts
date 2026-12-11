@@ -7,17 +7,18 @@ import {
   foldable,
   getIndentation,
   IndentContext,
+  indentRange,
   matchBrackets,
 } from '@codemirror/language';
 import { EditorState, type Transaction } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
+import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
 
 import { abap, abapCompletion, abapLanguage, abapSnippets } from '../src/index.ts';
 
-function stateOf(doc: string): EditorState {
-  const state = EditorState.create({ doc, extensions: abap() });
+function stateOf(doc: string, config?: Parameters<typeof abap>[0]): EditorState {
+  const state = EditorState.create({ doc, extensions: abap(config) });
   ensureSyntaxTree(state, doc.length, 5000);
   // ensureSyntaxTree finishes the parse; an update moves the finished tree into the state.
   return state.update({}).state;
@@ -56,6 +57,41 @@ function applied(option: Completion): EditorState {
 function labelsAt(doc: string, pos = doc.length): Set<string> {
   const result = abapCompletion(new CompletionContext(stateOf(doc), pos, true));
   return new Set(result?.options.map((o) => o.label));
+}
+
+/** The document after reindenting every line, as indentSelection does. */
+function reindent(doc: string): string {
+  const state = stateOf(doc);
+  return state.update({ changes: indentRange(state, 0, doc.length) }).state.doc.toString();
+}
+
+/** Indentation of the line Enter opens at the `|` in `doc`. */
+function enterIndent(doc: string): number | null {
+  const pos = doc.indexOf('|');
+  const state = stateOf(doc.replace('|', ''));
+  return getIndentation(new IndentContext(state, { simulateBreak: pos }), pos);
+}
+
+/**
+ * Runs the key binding of `abap(config)` for `key` with the cursor at the `|` in `doc` (or the
+ * selection between two `|`): the document after it with `|` at the cursor, or null when the
+ * binding leaves the key to the next one.
+ */
+function press(key: string, doc: string, config?: Parameters<typeof abap>[0]): string | null {
+  const [anchor = 0, head = anchor] = [...doc.matchAll(/\|/gu)].map((m, i) => m.index - i);
+  const view = {
+    state: stateOf(doc.replaceAll('|', ''), config).update({ selection: { anchor, head } }).state,
+    dispatch(tr: Transaction) {
+      this.state = tr.state;
+    },
+  };
+  const binding = view.state
+    .facet(keymap)
+    .flat()
+    .find((b) => b.key === key);
+  if (!binding?.run?.(view as unknown as EditorView)) return null;
+  const cursor = view.state.selection.main.head;
+  return `${view.state.sliceDoc(0, cursor)}|${view.state.sliceDoc(cursor)}`;
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -513,8 +549,118 @@ describe('codemirror-lang-abap', () => {
     const state = stateOf('DATA: a TYPE i,\n      b TYPE i.\nx = a +\n  b.');
     assert.deepEqual(
       [2, 4].map((n) => getIndentation(state, state.doc.line(n).from)),
-      [2, 2],
+      [6, 2],
     );
+  });
+
+  it('keeps the pretty printer layout of continuation lines when reindenting', () => {
+    const docs = [
+      'METHODS run\n  IMPORTING\n    iv TYPE i\n  RETURNING\n    VALUE(rv) TYPE i.',
+      'TYPES: BEGIN OF ty,\n         a TYPE i,\n       END OF ty.',
+      'CONSTANTS:\n  BEGIN OF c_x,\n    a TYPE i VALUE 1,\n  END OF c_x.',
+      'DATA: a TYPE i,\n      b TYPE i.',
+      'IF a = 1\nOR b = 2.\n  x = 1.\nENDIF.',
+      'METHOD m.\n  TYPES BEGIN OF ty.\n  TYPES a TYPE i.\n  TYPES END OF ty.\nENDMETHOD.',
+      'TYPES:\n  BEGIN OF ty.\n    INCLUDE TYPE ty_base.\nTYPES: b TYPE i,\n  END OF ty.',
+      'x = |a{\n  b }c|.\ny = f(\n      a = 1\n    )->g( ).',
+    ];
+    for (const doc of docs) assert.equal(reindent(doc), doc);
+    // A continuation line moves with its statement's first line.
+    assert.equal(
+      reindent('METHOD m.\nMETHODS run\n  IMPORTING\n    iv TYPE i.\nENDMETHOD.'),
+      'METHOD m.\n  METHODS run\n    IMPORTING\n      iv TYPE i.\nENDMETHOD.',
+    );
+  });
+
+  it('indents a new continuation line in the pretty printer layout', () => {
+    const cases: [string, number][] = [
+      ['DATA: a TYPE i,|', 6],
+      ['TYPES: BEGIN OF ty,|', 9],
+      ['TYPES: BEGIN OF ty,\n         a TYPE i,|', 9],
+      ['METHODS run|', 2],
+      ['METHODS run\n  IMPORTING|', 4],
+      ['METHODS run\n  IMPORTING\n    iv TYPE i|', 4],
+      ['x = a| + b.', 2],
+      ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
+      ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
+      ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.|\nENDCLASS.', 4],
+    ];
+    for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
+  });
+
+  it('nests the blocks of a macro body by the first word of each line', () => {
+    const doc = [
+      'METHOD m.',
+      '  DEFINE m.',
+      '    IF &1 = 1.',
+      '      &2 = 1.',
+      '    ELSE.',
+      '      CASE &1.',
+      '        WHEN 1.',
+      '          TRY.',
+      '              x = 1.',
+      '            CATCH cx_root.',
+      '          ENDTRY.',
+      '      ENDCASE.',
+      '    ENDIF.',
+      '  END-OF-DEFINITION.',
+      'ENDMETHOD.',
+    ].join('\n');
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+  });
+
+  it('adds the closer of a block left open on Enter after its opening statement', () => {
+    const cases: [string, string][] = [
+      ['IF x.|', 'IF x.\n  |\nENDIF.'],
+      ['if x.|  ', 'if x.\n  |\nendif.'],
+      [
+        'METHOD m.\n  LOOP AT t INTO x.|\nENDMETHOD.',
+        'METHOD m.\n  LOOP AT t INTO x.\n    |\n  ENDLOOP.\nENDMETHOD.',
+      ],
+      ['TRY.|', 'TRY.\n    |\nENDTRY.'],
+      ['CLASS c DEFINITION.|', 'CLASS c DEFINITION.\n  |\nENDCLASS.'],
+      ['DEFINE m.|', 'DEFINE m.\n  |\nEND-OF-DEFINITION.'],
+      ['TEST-SEAM s.|', 'TEST-SEAM s.\n  |\nEND-TEST-SEAM.'],
+      ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
+    ];
+    for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
+  });
+
+  it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
+    const docs = [
+      'IF x.|\nENDIF.',
+      'IF a.\n  IF b.|\n  x = 1.\nENDIF.',
+      'METHOD m.\n  IF a.|\n  x = 1.\nENDMETHOD.\nENDIF.',
+      'IF a.\n  WHILE b.|\nENDIF.\nENDWHILE.',
+      'IF x|',
+      'IF x.| y = 1.',
+      '|IF x.',
+      'IF |x.|',
+      'IF a.\nELSE.|',
+      'SELECT SINGLE a FROM t INTO @x.|',
+      'CLASS c DEFINITION DEFERRED.|',
+      'DATA: BEGIN OF s,|',
+      '" IF x.|',
+    ];
+    for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
+    assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
+  });
+
+  it('toggles `*` comments in column 1 as ADT does', () => {
+    const cases: [string, string | null][] = [
+      ['* old|\nx = 1.', ' old|\nx = 1.'],
+      ['|  x = 1.', '|*  x = 1.'],
+      ['|*  x = 1.', '|  x = 1.'],
+      ['|IF a.\n  x = 1.\n\nENDIF.\n|', '*IF a.\n*  x = 1.\n\n*ENDIF.\n|'],
+      ['|*IF a.\n*  x = 1.\n|y = 1.', 'IF a.\n  x = 1.\n|y = 1.'],
+      ['|* a\nx = 1.|', '** a\n*x = 1.|'],
+      ['|" a\nx = 1.|', '*" a\n*x = 1.|'],
+      // `"` comments and empty lines are left to the default toggleComment.
+      ['  " x = 1.|', null],
+      ['|', null],
+    ];
+    for (const [doc, expected] of cases) assert.equal(press('Mod-/', doc), expected, doc);
   });
 
   it('indents TRY bodies by the keyword at the line start only', () => {

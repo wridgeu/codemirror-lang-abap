@@ -43,10 +43,16 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 | Export           | Type                    | What it is                                                   |
 | ---------------- | ----------------------- | ------------------------------------------------------------ |
-| `abap()`         | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
+| `abap(config?)`  | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
 | `abapLanguage`   | `LRLanguage`            | The language without completion.                             |
 | `abapCompletion` | `CompletionSource`      | The completion source `abap()` registers.                    |
 | `abapSnippets`   | `readonly Completion[]` | The block snippets `abapCompletion` offers.                  |
+
+`abap()` takes an optional `AbapConfig`:
+
+| Option        | Default | What it does                                                                                         |
+| ------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `closeBlocks` | `true`  | Enter at the end of a block's opening statement that nothing closes yet adds its closer (see below). |
 
 To use your own completion source, register it next to the language:
 
@@ -70,10 +76,24 @@ const extensions = [
 - Indentation in the SAP pretty printer layout (TRY bodies two levels in, CATCH and CLEANUP one),
   with open brackets aligned. A line after a branch (WHEN, ELSE, CATCH), class section or report event stays in
   its body.
+- Continuation lines as the pretty printer lays them out: reindenting keeps a continuation line's
+  offset to its statement's first line and moves it with that line. A new continuation line goes
+  under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
+  RAISING and the other parameter keywords, and otherwise under the line above it.
+- Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
+  nested by the first word of each line.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
+- Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
+  the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
+  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed and no stray
+  closer of its kind follows; otherwise Enter works as usual. Turn it off with
+  `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
-- `"` as the line comment token. Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
+- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
+  again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
+  `toggleComment`, as `"` is the line comment token.
+- Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
 Completion offers:
