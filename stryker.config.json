@@ -8,15 +8,22 @@
     "packages/codemirror-lang-abap/src/index.ts",
     "packages/codemirror-lang-abap/src/complete.ts"
   ],
-  "testRunner": "command",
-  "commandRunner": {
-    "command": "node --conditions=abap-source --test packages/lezer-abap/test/*.test.ts packages/codemirror-lang-abap/test/*.test.ts"
-  },
+  "testRunner": "tap",
   "reporters": ["clear-text", "progress", "html"],
   "htmlReporter": {
     "fileName": "reports/mutation/index.html"
   },
   "ignoreStatic": true,
   "timeoutMS": 10000,
-  "tempDirName": ".stryker-tmp"
+  "tempDirName": ".stryker-tmp",
+  "tap": {
+    "testFiles": ["packages/*/test/*.test.ts"],
+    "nodeArgs": [
+      "--conditions=abap-source",
+      "--test-reporter=tap",
+      "-r",
+      "{{hookFile}}",
+      "{{testFile}}"
+    ]
+  }
 }
