@@ -6,7 +6,8 @@
     "packages/lezer-abap/src/statement.ts",
     "packages/lezer-abap/src/chars.ts",
     "packages/codemirror-lang-abap/src/index.ts",
-    "packages/codemirror-lang-abap/src/complete.ts"
+    "packages/codemirror-lang-abap/src/complete.ts",
+    "packages/codemirror-lang-abap/src/scope.ts"
   ],
   "testRunner": "tap",
   "reporters": ["clear-text", "progress", "html"],

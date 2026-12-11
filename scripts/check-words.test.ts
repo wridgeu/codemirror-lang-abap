@@ -12,6 +12,8 @@ import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
 import * as words from 'lezer-abap/words';
 
+import { STATEMENT_FIRST_WORDS } from '../packages/codemirror-lang-abap/src/statements.ts';
+
 const require = createRequire(import.meta.url);
 
 // abaplint words we deliberately do not list: its own spellings and internal names.
@@ -116,6 +118,15 @@ it('keeps context keywords to words abaplint has and no other list has', () => {
 it('keeps the allowlists free of words our lists now cover or abaplint dropped', () => {
   const stale = [...allowed].filter((word) => ours.has(word) || !theirs.has(word)).toSorted();
   assert.deepEqual(stale, []);
+});
+
+it('knows the first word of every statement abaplint parses, for completion ranking', () => {
+  const listed = new Set(STATEMENT_FIRST_WORDS);
+  const firsts = abaplint.ArtifactsABAP.getStatements().flatMap((s) => s.getMatcher().first());
+  const missing = [...new Set(firsts.map((w) => w.toUpperCase()))]
+    .filter((word) => /^[A-Z][\w-]*$/u.test(word) && !listed.has(word))
+    .toSorted();
+  assert.deepEqual(missing, [], 'new statement: add its first word to STATEMENT_FIRST_WORDS');
 });
 
 it('knows every ABAP version abaplint parses', () => {

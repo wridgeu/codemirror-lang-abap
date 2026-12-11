@@ -21,6 +21,9 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
+import { classScope, lineage, membersAfter, type Place, placeAt, type Scope } from './scope.ts';
+import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
+
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
 // Stryker disable Regex: the other node names are capitalized words or punctuation.
 const BLOCK_WORDS = parser.nodeSet.types
@@ -32,81 +35,162 @@ const BLOCK_WORDS = parser.nodeSet.types
 const options = (words: readonly string[], type: string): Completion[] =>
   words.map((label) => ({ label, type }));
 
-/** Snippets for the common blocks, in the SAP pretty printer layout. */
-export const abapSnippets: readonly Completion[] = [
-  snippet('IF ${condition}.\n\t${}\nENDIF.', { label: 'IF', detail: 'block', type: 'keyword' }),
-  snippet('IF ${condition}.\n\t${}\nELSE.\n\t\nENDIF.', {
-    label: 'IF',
-    detail: '/ ELSE block',
-    type: 'keyword',
-  }),
-  snippet('CASE ${1:value}.\n\tWHEN ${2}.\n\t\t${3}\n\tWHEN OTHERS.\nENDCASE.', {
-    label: 'CASE',
-    detail: 'block',
-    type: 'keyword',
-  }),
-  snippet('LOOP AT ${table} INTO DATA(${line}).\n\t${}\nENDLOOP.', {
-    label: 'LOOP',
-    detail: 'AT ... INTO DATA( )',
-    type: 'keyword',
-  }),
-  snippet('LOOP AT ${table} ASSIGNING FIELD-SYMBOL(<${line}>).\n\t${}\nENDLOOP.', {
-    label: 'LOOP',
-    detail: 'AT ... ASSIGNING FIELD-SYMBOL( )',
-    type: 'keyword',
-  }),
-  snippet('DO ${count} TIMES.\n\t${}\nENDDO.', { label: 'DO', detail: 'block', type: 'keyword' }),
-  snippet('WHILE ${condition}.\n\t${}\nENDWHILE.', {
-    label: 'WHILE',
-    detail: 'block',
-    type: 'keyword',
-  }),
-  snippet('TRY.\n\t\t${}\n\tCATCH ${cx_root} INTO DATA(${error}).\nENDTRY.', {
-    label: 'TRY',
-    detail: 'block',
-    type: 'keyword',
-  }),
-  snippet('METHOD ${name}.\n\t${}\nENDMETHOD.', {
-    label: 'METHOD',
-    detail: 'implementation',
-    type: 'keyword',
-  }),
-  snippet('CLASS ${name} DEFINITION.\n\tPUBLIC SECTION.\n\t\t${}\nENDCLASS.', {
-    label: 'CLASS',
-    detail: 'definition',
-    type: 'keyword',
-  }),
-  snippet('CLASS ${name} IMPLEMENTATION.\n\t${}\nENDCLASS.', {
-    label: 'CLASS',
-    detail: 'implementation',
-    type: 'keyword',
-  }),
-  snippet('SELECT ${fields} FROM ${table}\n\tWHERE ${condition}\n\tINTO TABLE @DATA(${result}).', {
-    label: 'SELECT',
-    detail: 'INTO TABLE @DATA( )',
-    type: 'keyword',
-  }),
+/** The case completion writes keywords in: `auto` follows what is typed (upper when nothing is). */
+export type KeywordCase = 'upper' | 'lower' | 'auto';
+
+// Block snippets as template, label and detail, in the SAP pretty printer layout. Placeholders are
+// lower case, so a whole template can be lower-cased.
+const SNIPPETS: readonly (readonly [string, string, string])[] = [
+  ['IF ${condition}.\n\t${}\nENDIF.', 'IF', 'block'],
+  ['IF ${condition}.\n\t${}\nELSE.\n\t\nENDIF.', 'IF', '/ ELSE block'],
+  ['CASE ${1:value}.\n\tWHEN ${2}.\n\t\t${3}\n\tWHEN OTHERS.\nENDCASE.', 'CASE', 'block'],
+  ['LOOP AT ${table} INTO DATA(${line}).\n\t${}\nENDLOOP.', 'LOOP', 'AT ... INTO DATA( )'],
+  [
+    'LOOP AT ${table} ASSIGNING FIELD-SYMBOL(<${line}>).\n\t${}\nENDLOOP.',
+    'LOOP',
+    'AT ... ASSIGNING FIELD-SYMBOL( )',
+  ],
+  ['DO ${count} TIMES.\n\t${}\nENDDO.', 'DO', 'block'],
+  ['WHILE ${condition}.\n\t${}\nENDWHILE.', 'WHILE', 'block'],
+  ['TRY.\n\t\t${}\n\tCATCH ${cx_root} INTO DATA(${error}).\nENDTRY.', 'TRY', 'block'],
+  ['METHOD ${name}.\n\t${}\nENDMETHOD.', 'METHOD', 'implementation'],
+  ['CLASS ${name} DEFINITION.\n\tPUBLIC SECTION.\n\t\t${}\nENDCLASS.', 'CLASS', 'definition'],
+  ['CLASS ${name} IMPLEMENTATION.\n\t${}\nENDCLASS.', 'CLASS', 'implementation'],
+  [
+    'SELECT ${fields} FROM ${table}\n\tWHERE ${condition}\n\tINTO TABLE @DATA(${result}).',
+    'SELECT',
+    'INTO TABLE @DATA( )',
+  ],
+  [
+    'READ TABLE ${table} WITH KEY ${component} = ${value} INTO DATA(${line}).',
+    'READ',
+    'TABLE ... INTO DATA( )',
+  ],
+  [
+    'CLASS ${name} DEFINITION FINAL CREATE PUBLIC.\n\tPUBLIC SECTION.\n\t\tMETHODS ${method}.\n' +
+      '\tPROTECTED SECTION.\n\tPRIVATE SECTION.\nENDCLASS.\n\nCLASS ${name} IMPLEMENTATION.\n' +
+      '\tMETHOD ${method}.\n\t\t${}\n\tENDMETHOD.\nENDCLASS.',
+    'CLASS',
+    'definition and implementation',
+  ],
+  [
+    'METHODS ${name}\n\tIMPORTING\n\t\t${input} TYPE ${input_type}\n\tRETURNING\n' +
+      '\t\tVALUE(${result}) TYPE ${result_type}.',
+    'METHODS',
+    'IMPORTING ... RETURNING',
+  ],
+  ['FORM ${name} USING ${parameter} TYPE ${type}.\n\t${}\nENDFORM.', 'FORM', 'subroutine'],
+  [
+    "CALL FUNCTION '${name}'\n\tEXPORTING\n\t\t${parameter} = ${value}\n\tEXCEPTIONS\n\t\tOTHERS = 1.",
+    'CALL',
+    'FUNCTION ... EXPORTING',
+  ],
+  ['DATA ${name} TYPE ${type}.', 'DATA', 'declaration'],
+  ['DATA(${name}) = ${value}.', 'DATA', '( ) inline declaration'],
+  [
+    'TYPES: BEGIN OF ${name},\n         ${component} TYPE ${type},\n       END OF ${name}.',
+    'TYPES',
+    'BEGIN OF ... END OF',
+  ],
+  ['VALUE #( ${} )', 'VALUE', '#( ) constructor'],
+  ['COND #( WHEN ${condition} THEN ${value} ELSE ${other} )', 'COND', '#( ) constructor'],
+  ['SWITCH #( ${operand} WHEN ${case} THEN ${value} ELSE ${other} )', 'SWITCH', '#( ) constructor'],
 ];
 
-// Keywords are offered in upper case, the other words as ABAP style writes them: lower case.
-const WORD_OPTIONS = [
-  ...options(
-    [
-      ...new Set([
-        ...[...KEYWORDS, ...CONTEXT_KEYWORDS, ...OPERATOR_WORDS, ...EVENTS].map((word) =>
-          word.toUpperCase(),
-        ),
-        ...BLOCK_WORDS,
-      ]),
-    ],
-    'keyword',
-  ),
+/** The block snippets with their keywords in upper or lower case. */
+const snippetsIn = (lower: boolean): Completion[] =>
+  SNIPPETS.map((parts) => {
+    const [template = '', label = '', detail = ''] = parts.map((t) =>
+      lower ? t.toLowerCase() : t,
+    );
+    return snippet(template, { label, detail, type: 'keyword' });
+  });
+
+/** Snippets for the common blocks, in the SAP pretty printer layout. */
+export const abapSnippets: readonly Completion[] = snippetsIn(false);
+
+// Keyword spellings, as code writes them in upper case.
+const KEYWORD_WORDS = [
+  ...new Set([
+    ...[...KEYWORDS, ...CONTEXT_KEYWORDS, ...OPERATOR_WORDS, ...EVENTS].map((word) =>
+      word.toUpperCase(),
+    ),
+    ...BLOCK_WORDS,
+  ]),
+];
+// The other words as ABAP style writes them: lower case.
+const OTHER_OPTIONS = [
   ...options([...TYPES, ...TYPE_POSITION_TYPES], 'type'),
   ...options(FUNCTIONS, 'function'),
   ...options(CONSTANTS, 'constant'),
   ...options([...SELF, ...SYSTEM_VARIABLES], 'variable'),
-  ...abapSnippets,
 ];
+// Word options with keywords in upper and in lower case.
+const UPPER_OPTIONS = [...options(KEYWORD_WORDS, 'keyword'), ...OTHER_OPTIONS, ...abapSnippets];
+const LOWER_OPTIONS = [
+  ...options(
+    KEYWORD_WORDS.map((word) => word.toLowerCase()),
+    'keyword',
+  ),
+  ...OTHER_OPTIONS,
+  ...snippetsIn(true),
+];
+
+// Keywords that start a statement: those whose first word (up to a dash) starts one.
+const FIRST_WORDS = new Set(STATEMENT_FIRST_WORDS);
+const STATEMENT_STARTS = new Set(
+  KEYWORD_WORDS.filter(
+    (word) => FIRST_WORDS.has(word) || FIRST_WORDS.has(word.split('-')[0] ?? ''),
+  ),
+);
+// Word options with the keywords that fit boosted, by keyword case and statement word.
+const rankedByStatement = new Map<string, Completion[]>();
+
+/** The boost of a keyword that fits where the cursor is: see rankedWords. */
+function fit(keyword: string, statementWord: string | null): number {
+  if (statementWord !== null) return ADDITIONS.get(statementWord)?.has(keyword) ? 2 : 0;
+  if (COMMON_STATEMENTS.has(keyword)) return 3;
+  return STATEMENT_STARTS.has(keyword) ? 2 : 0;
+}
+
+/**
+ * The word options, the keywords that fit ranked first: at a statement's start (no statement word)
+ * the statement keywords, the common ones before the rare ones; the statement's additions inside
+ * one.
+ */
+function rankedWords(lower: boolean, statementWord: string | null): Completion[] {
+  const words = lower ? LOWER_OPTIONS : UPPER_OPTIONS;
+  if (statementWord !== null && !ADDITIONS.has(statementWord)) return words;
+  const key = `${lower}:${statementWord}`;
+  let ranked = rankedByStatement.get(key);
+  if (!ranked) {
+    ranked = words.map((option) => {
+      const boost = option.type === 'keyword' ? fit(option.label.toUpperCase(), statementWord) : 0;
+      return boost ? Object.assign({}, option, { boost }) : option;
+    });
+    rankedByStatement.set(key, ranked);
+  }
+  return ranked;
+}
+
+/**
+ * The first word of the statement the word at `from` continues, lower-cased ('' if not a keyword:
+ * an assignment), or null when the word starts a statement.
+ */
+function statementWordAt(tree: Tree, from: number, doc: Text): string | null {
+  for (let node: SyntaxNode | null = tree.resolveInner(from, -1); node; node = node.parent) {
+    if (node.name === '.') return null;
+    if (node.name !== 'Statement' && node.name !== 'BlockHeader') continue;
+    const first = node.firstChild;
+    if (!first || first.from >= from) return null;
+    return first.name === 'Identifier' ? '' : doc.sliceString(first.from, first.to).toLowerCase();
+  }
+  return null;
+}
+
+/** Whether keywords go in lower case: always, never, or (auto) when the name typed is lower case. */
+const lowerCase = (keywordCase: KeywordCase, typed: string): boolean =>
+  keywordCase === 'lower' || (keywordCase === 'auto' && typed !== typed.toUpperCase());
 
 // Inside these nodes no word is completed (literal text, comments, pragmas).
 const NO_COMPLETION = new Set([
@@ -116,78 +200,133 @@ const NO_COMPLETION = new Set([
   'TemplateEscape',
   'Pragma',
 ]);
-// Names follow `<` (field symbols), and may hold `-` (keywords), `/` (namespaces), `%` and `$`.
-const WORD_BEFORE = /<?[\w%$/-]*/u; // matchBefore anchors it at the cursor
-// Names declared in these bodies are local: they are offered only inside the same body.
-const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
+// The name of an inline declaration being typed: `DATA(na`, `@DATA(na`, `FIELD-SYMBOL(<na`.
+const NEW_NAME = /(?<![\w-])(?:data|final|field-symbol)\(<?[\w%$/]*/iu;
+// Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `name`.
+const PATH = /(?:<?[\w%$/]+>?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
+// A selector or `>` right before a path: it follows a call or table expression (`get( )->`).
+const AFTER_SELECTOR = /[->~]$/u;
+// Keywords with a dash up to each dash (`CLASS-`, `END-OF-`): `class-me` is a keyword being typed.
+const DASH_PREFIXES = new Set(
+  [...KEYWORDS, ...CONTEXT_KEYWORDS, ...EVENTS, ...BLOCK_WORDS].flatMap((keyword) => {
+    const parts = keyword.toUpperCase().split('-');
+    return parts.slice(1).map((_, i) => `${parts.slice(0, i + 1).join('-')}-`);
+  }),
+);
 
-// Declared names per syntax tree, by the start of their procedure body (-1: global names).
-const namesByTree = new WeakMap<Tree, Map<number, Completion[]>>();
-
-/** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
-function typed(node: SyntaxNode, doc: Text): boolean {
-  const next = node.nextSibling;
-  if (next?.name !== 'Keyword') return false;
-  const word = doc.sliceString(next.from, next.to).toLowerCase();
-  return word === 'type' || word === 'like';
+/** What the cursor is in: the names and selectors before the name being typed, and that name. */
+export interface AbapCompletionPath {
+  /** Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. Empty for a plain name. */
+  path: readonly string[];
+  /** The name typed so far (empty right after a selector). */
+  name: string;
 }
 
 /**
- * Names declared under `scope`: `name TYPE ...` / `name LIKE ...` (DATA, TYPES, parameters,
- * components), inline declarations and field symbols. The global scope leaves procedure bodies
- * out; a body is scanned only when completing inside it. Computed once per syntax tree.
+ * The selector chain before the cursor, as `completionPath` of `@codemirror/lang-javascript` gives
+ * it, for completion sources that know more members than the document declares (a backend's
+ * classes or dictionary): `lo_obj->attr-co` gives `{ path: ['lo_obj', '->', 'attr', '-'], name:
+ * 'co' }`, `zcl_x=>` `{ path: ['zcl_x', '=>'], name: '' }`, a plain name an empty path. A dash
+ * that continues a keyword (`CLASS-DA`) is part of the name. Null when a selector follows something
+ * other than a name (`get( )->`, `tab[ 1 ]-`).
  */
-function declaredNames(tree: Tree, scope: SyntaxNode | null, doc: Text): Completion[] {
-  let cache = namesByTree.get(tree);
-  if (!cache) namesByTree.set(tree, (cache = new Map()));
-  const key = scope?.from ?? -1;
-  const cached = cache.get(key);
-  // Stryker disable next-line ConditionalExpression: a cache, computing again gives the same.
-  if (cached) return cached;
-  const found = new Set<string>();
-  (scope ?? tree.topNode).cursor().iterate((node) => {
-    const name = node.name;
-    if (!scope && PROCEDURES.has(name)) return false;
-    const declared =
-      name === 'VariableDefinition' ||
-      name === 'FieldSymbol' ||
-      (name === 'Identifier' && typed(node.node, doc));
-    if (declared) found.add(doc.sliceString(node.from, node.to));
-    return true;
-  });
-  const names = [...found].map((label) => ({ label, type: 'variable', boost: 1 }));
-  // Stryker disable next-line all: a cache, see above.
-  cache.set(key, names);
-  return names;
+export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
+  const match = context.matchBefore(PATH);
+  if (!match) return null;
+  if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from)))
+    return null;
+  const parts = match.text.split(/(->|=>|~|-)/u);
+  const name = parts.pop() ?? '';
+  const head = match.text.slice(0, match.text.length - name.length);
+  if (!parts.length || DASH_PREFIXES.has(head.toUpperCase())) return { path: [], name: match.text };
+  return { path: parts, name };
 }
 
-/** The procedure body around `pos` (from `MethodBlock` to `ModuleBlock`), if any. */
-function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
-  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
-    if (PROCEDURES.has(node.name) && node.from < pos && pos <= node.to) return node;
+// Name options per scope, made once.
+const optionsByScope = new WeakMap<Scope, Completion[]>();
+
+/** Completion options of a scope's declared names. */
+function nameOptions(scope: Scope): Completion[] {
+  let list = optionsByScope.get(scope);
+  if (!list) {
+    list = [...scope.names].map(([label, type]) => ({ label, type, boost: 1 }));
+    optionsByScope.set(scope, list);
   }
-  return null;
+  return list;
+}
+
+/** The parameters of the method around the place (`METHOD zif~m` reads those of `zif`'s `m`). */
+function parametersAt(place: Place): Completion[] {
+  const [owner, method] = place.method?.includes('~')
+    ? place.method.split('~')
+    : [place.owner?.label.toLowerCase(), place.method];
+  for (const info of lineage(place, owner)) {
+    const found = method === undefined ? undefined : classScope(place, info).parameters.get(method);
+    if (found) return found;
+  }
+  return [];
 }
 
 /**
- * Completion source for ABAP: keywords, built-in types, functions and constants, block snippets
- * and the names declared in the document (those of other procedures left out). Nothing inside
- * comments, literals or pragmas.
+ * The names declared where the cursor is, nearest first: the procedure's own, the method's
+ * parameters, the members of the class and the classes it inherits from, then the global names.
+ * A nearer name hides a farther one of the same name.
  */
-export function abapCompletion(context: CompletionContext): CompletionResult | null {
-  const tree = syntaxTree(context.state);
-  if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
-  const word = context.matchBefore(WORD_BEFORE);
-  if (!word || (word.from === word.to && !context.explicit)) return null;
-  const doc = context.state.doc;
-  const procedure = procedureAt(tree, context.pos);
-  const global = declaredNames(tree, null, doc);
-  const local = procedure ? declaredNames(tree, procedure, doc) : [];
-  // The word being typed is no declared name of its own.
-  // A local name shadows a global one of the same name: offer it once.
-  const shadowed = new Set(local.map((option) => option.label));
-  const names = [...local, ...global.filter((option) => !shadowed.has(option.label))].filter(
-    (option) => option.label !== word.text,
-  );
-  return { from: word.from, options: [...names, ...WORD_OPTIONS], validFor: /^<?[\w%$/-]*$/u };
+function namesAt(place: Place): Completion[] {
+  const lists = [place.local ? nameOptions(place.local) : [], parametersAt(place)];
+  for (const info of lineage(place, place.owner?.label.toLowerCase())) {
+    lists.push(classScope(place, info).members.map((member) => member.option));
+  }
+  lists.push(nameOptions(place.global));
+  const seen = new Set<string>();
+  return lists.flat().filter((option) => !seen.has(option.label) && seen.add(option.label));
 }
+
+/**
+ * A completion source for ABAP, writing keywords in `keywordCase`: keywords, built-in types,
+ * functions and constants, block snippets and the names declared where the cursor is; after
+ * `->`, `=>`, `~` or `-` the members of a class or the components of a structure the document
+ * declares, and nothing else. Nothing inside comments, literals or pragmas, or while a new name
+ * is typed (`DATA(na`).
+ */
+export function abapCompletionSource(keywordCase: KeywordCase): AbapCompletionSource {
+  let source = SOURCES.get(keywordCase);
+  if (!source) SOURCES.set(keywordCase, (source = completionSource(keywordCase)));
+  return source;
+}
+
+/** A synchronous completion source. */
+export type AbapCompletionSource = (context: CompletionContext) => CompletionResult | null;
+
+// One source per keyword case, so abap() registers the same function each time.
+const SOURCES = new Map<KeywordCase, AbapCompletionSource>();
+
+/** The completion source of abapCompletionSource. */
+function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
+  return (context) => {
+    const tree = syntaxTree(context.state);
+    if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
+    // A new name: nothing to complete it from.
+    if (context.matchBefore(NEW_NAME)) return null;
+    const path = abapCompletionPath(context);
+    if (!path) return null;
+    const from = context.pos - path.name.length;
+    const place = placeAt(tree, context.pos, context.state.doc);
+    if (path.path.length) {
+      const members = membersAfter(place, path.path);
+      return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;
+    }
+    if (!path.name && !context.explicit) return null;
+    // The word being typed is no declared name of its own.
+    const names = namesAt(place).filter((option) => option.label !== path.name);
+    const statementWord = statementWordAt(tree, from, context.state.doc);
+    const words = rankedWords(lowerCase(keywordCase, path.name), statementWord);
+    return { from, options: [...names, ...words], validFor: /^<?[\w%$/-]*$/u };
+  };
+}
+
+/**
+ * The completion source `abap()` registers: keywords in the case typed (upper case until a lower
+ * case letter is typed), see abapCompletionSource.
+ */
+export const abapCompletion: AbapCompletionSource = abapCompletionSource('auto');

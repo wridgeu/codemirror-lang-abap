@@ -26,9 +26,26 @@ import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
 
-import { abapCompletion } from './complete.ts';
+import { abapCompletionSource, type KeywordCase } from './complete.ts';
 
-export { abapCompletion, abapSnippets } from './complete.ts';
+export {
+  abapCompletion,
+  abapCompletionPath,
+  type AbapCompletionPath,
+  abapSnippets,
+  type KeywordCase,
+} from './complete.ts';
+
+/** Options of abap(). */
+export interface AbapConfig {
+  /**
+   * The case of the keywords completion offers: `auto` (the default) writes them as the word typed
+   * so far (`if` gives lower case, `IF` or nothing typed upper case); `upper` and `lower` always.
+   */
+  keywordCase?: KeywordCase;
+  /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
+  closeBlocks?: boolean;
+}
 
 // Closing keywords are the grammar's END... terms (ENDIF, END_OF_DEFINITION, END of END OF): the
 // node names are derived from the parser, not listed again.
@@ -461,18 +478,13 @@ const toggleStarComment: Command = (view) => {
   return true;
 };
 
-/** Options of abap(). */
-export interface AbapConfig {
-  /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
-  closeBlocks?: boolean;
-}
-
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
 export function abap(config: AbapConfig = {}): LanguageSupport {
   const keys = [{ key: 'Mod-/', run: toggleStarComment }];
   if (config.closeBlocks !== false) keys.push({ key: 'Enter', run: insertNewlineCloseBlock });
+  const source = abapCompletionSource(config.keywordCase ?? 'auto');
   return new LanguageSupport(abapLanguage, [
-    abapLanguage.data.of({ autocomplete: abapCompletion }),
+    abapLanguage.data.of({ autocomplete: source }),
     starComments,
     Prec.high(keymap.of(keys)),
   ]);
