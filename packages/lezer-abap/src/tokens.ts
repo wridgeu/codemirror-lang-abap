@@ -606,11 +606,37 @@ const BRANCH_NEEDS: ReadonlyMap<number, number> = new Map([
   [terms.CATCH, IN_TRY],
   [terms.CLEANUP, IN_TRY],
 ]);
+const CLASS_PARTS: ReadonlySet<number> = new Set([
+  terms.CLASS,
+  terms.INTERFACE,
+  terms.SectionKeyword,
+]);
+const CONTROL_OPENERS: ReadonlySet<number> = new Set([
+  terms.IF,
+  terms.CASE,
+  terms.LOOP,
+  terms.DO,
+  terms.WHILE,
+  terms.TRY,
+  terms.SELECT,
+  terms.WITH,
+  terms.CATCH_SYSTEM_EXCEPTIONS,
+  terms.PROVIDE,
+  terms.ON,
+  terms.CHAIN,
+  terms.TEST_SEAM,
+  terms.TEST_INJECTION,
+]);
 
-/** Whether the block term is out of place in `context` and its word a plain one: a branch outside its block. */
+/**
+ * Whether the block term is out of place in `context` and its word a plain one: a branch outside
+ * its block, or a control block directly in a class or interface (it would end the class).
+ */
 function misplaced(context: BlockContext | null, term: number) {
+  const mask = context?.mask ?? 0;
   const needs = BRANCH_NEEDS.get(term);
-  return needs !== undefined && ((context?.mask ?? 0) & needs) === 0;
+  if (needs !== undefined) return (mask & needs) === 0;
+  return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context?.opener ?? -1);
 }
 
 /** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */

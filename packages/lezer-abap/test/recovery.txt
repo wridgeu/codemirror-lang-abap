@@ -203,3 +203,16 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,"."),ENDMETHOD,"."))
+
+# IF in a class definition
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    IF a = 1.
+    ENDIF.
+    METHODS m.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),⚠(ENDIF),Statement("."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))
