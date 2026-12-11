@@ -569,7 +569,42 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (entry.cond) return CONDITIONS[entry.cond](input, stack, entry.term, end);
   // `method = 'GET'.` assigns to a variable named like a block word.
-  return assignmentFollows(input, end) ? -1 : entry.term;
+  if (assignmentFollows(input, end)) return -1;
+  return entry.term === terms.METHOD && byDatabase(input, end) ? terms.AmdpMethod : entry.term;
+}
+
+/** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */
+function byDatabase(input: InputStream, end: number) {
+  const items = statementItems(input, end, end + HEADER_LIMIT);
+  for (let i = 0; i < items.length; i++) {
+    if (items[i] === 'by' && items[i + 1] === 'database') return true;
+  }
+  return false;
+}
+
+// Words that end an AMDP method's SQLScript body when they start a line.
+const SQL_SCRIPT_END = ['endmethod', 'method', 'endclass', 'class'];
+
+/**
+ * The SQLScript body of an AMDP method as one token, up to the line that starts with ENDMETHOD (or,
+ * when that is missing, the next METHOD or class). False when the body is empty.
+ */
+function readSqlScript(input: InputStream) {
+  let line = 0;
+  for (;;) {
+    let i = line;
+    while (isLineSpace(input.peek(i))) i++;
+    if (input.peek(i) === -1 || SQL_SCRIPT_END.some((word) => wordAt(input, i, word))) break;
+    i = lineEnd(input, i, Number.MAX_SAFE_INTEGER);
+    if (input.peek(i) === -1) {
+      line = i;
+      break;
+    }
+    line = i + 1;
+  }
+  if (line === 0) return false;
+  input.acceptToken(terms.SqlScript, line);
+  return true;
 }
 
 /** Whether the parser can use a block term the word stands for, tested before any look ahead. */
@@ -832,6 +867,10 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
     const ch = input.next;
     // Spaces (about 40% of all calls) are the grammar's own token.
     if (ch <= SPACE) return;
+    const block = stack.context as BlockContext | null;
+    if (block?.opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
+      if (readSqlScript(input)) return;
+    }
     if (isStart(ch) || (ch === SLASH && namespaceLength(input, 0))) readWord(input, stack);
     else readSymbol(input, ch);
   },
@@ -855,6 +894,7 @@ const NODE_OF: ReadonlyMap<number, number> = new Map([
   [terms.INTERFACE, terms.InterfaceBlock],
   [terms.SectionKeyword, terms.SectionBlock],
   [terms.METHOD, terms.MethodBlock],
+  [terms.AmdpMethod, terms.MethodBlock],
   [terms.FORM, terms.FormBlock],
   [terms.FUNCTION, terms.FunctionBlock],
   [terms.MODULE, terms.ModuleBlock],

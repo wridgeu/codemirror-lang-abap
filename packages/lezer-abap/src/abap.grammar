@@ -51,7 +51,11 @@ InterfaceBlock { BlockHeader<INTERFACE> Statement* ENDINTERFACE "." }
 // PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
 SectionBlock { BlockHeader<SectionKeyword> Statement* }
 
-MethodBlock { BlockHeader<METHOD> body ENDMETHOD "." }
+// AMDP: a METHOD header with BY DATABASE PROCEDURE / FUNCTION / ... (AmdpMethod, named METHOD) has
+// an SQLScript body, one opaque SqlScript token up to ENDMETHOD.
+MethodBlock {
+  BlockHeader<METHOD> body ENDMETHOD "." | BlockHeader<AmdpMethod> SqlScript? ENDMETHOD "."
+}
 FormBlock { BlockHeader<FORM> body ENDFORM "." }
 FunctionBlock { BlockHeader<FUNCTION> body ENDFUNCTION "." }
 ModuleBlock { BlockHeader<MODULE> body ENDMODULE "." }
@@ -151,7 +155,7 @@ Interpolation { InterpolationStart groupToken* InterpolationEnd }
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak
+  implicitPeriod, structBreak, AmdpMethod[@name=METHOD], SqlScript
 }
 
 @external propSource abapHighlighting from "./highlight.ts"

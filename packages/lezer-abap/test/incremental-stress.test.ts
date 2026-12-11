@@ -41,6 +41,8 @@ const DOCS = [
   `IF z = 1.\n  x = COND #(\n${'    WHEN a = 1 THEN 1\n    ELSE 2\n'.repeat(60)}  ).\n  y = VALUE #(\n${'    ( a = 1 b = 2 )\n'.repeat(40)}  ).\nENDIF.\n`,
   `IF z = 1.\n  TYPES: BEGIN OF ty,\n${`    a TYPE i,\n* ${'c'.repeat(40)}\n    b TYPE string,\n`.repeat(40)}  END OF ty.\n  LOOP AT lt INTO ls.\n    AT FIRST.\n      x = 1.\n    ENDAT.\n  ENDLOOP.\nENDIF.\n`,
   `METHOD m.\n  UPDATE ztab SET a = CASE\n${'    WHEN x = 1 THEN 2\n    ELSE 3\n'.repeat(30)}  END WHERE k = 1.\n  TRY.\n    IF a = 1.\n      CASE b.\n        WHEN 1.\n          DELETE FROM t WHERE c = CASE d\n${'            WHEN 1 THEN 2\n'.repeat(30)}          END.\n      ENDCASE.\n    ELSE.\n      x = 1.\n    ENDIF.\n  CATCH cx_root.\n  ENDTRY.\nENDMETHOD.\n`,
+  // AMDP methods (SQLScript bodies) between ABAP methods.
+  `CLASS c IMPLEMENTATION.\n${'  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\n    IF 1 = 1 THEN\n      et = SELECT * FROM "/BIC/AZ";\n    END IF;\n  ENDMETHOD.\n  METHOD b.\n    IF x = 1.\n    ENDIF.\n  ENDMETHOD.\n'.repeat(12)}ENDCLASS.\n`,
 ];
 const INSERTS = [
   '.',
@@ -64,6 +66,8 @@ const INSERTS = [
   '(',
   ')',
   '|',
+  ' BY DATABASE FUNCTION',
+  '\n  ENDMETHOD.\n',
 ];
 // Deleted whole: periods, quotes, template bars, comment lines, SQL and CASE words, line breaks.
 const TARGETS = [
@@ -78,6 +82,8 @@ const TARGETS = [
   /\bCASE\b/giu,
   /\bWHEN\b/giu,
   /\bELSE\b/giu,
+  /\bDATABASE\b/giu,
+  /\bENDMETHOD\b/giu,
   /\n/gu,
 ];
 

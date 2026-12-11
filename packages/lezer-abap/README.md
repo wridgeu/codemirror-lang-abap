@@ -61,6 +61,8 @@ The root is `Program`.
   `AT USER-COMMAND`, `AT PFnn` and the other report events. No closer; it ends at the next event or
   block.
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
+- AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`
+  token up to `ENDMETHOD`.
 - `StructBlock` (`BEGIN OF ... END OF`), `ParenGroup`, `BracketGroup`.
 - `StringTemplate` with `Interpolation` and `TemplateEscape`. Literal text ends at the line end, as
   in ABAP, so an unclosed template stops there; embedded expressions may span lines.
