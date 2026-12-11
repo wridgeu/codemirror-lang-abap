@@ -58,7 +58,7 @@ The root is `Program`.
   ENDMETHOD ends at the next METHOD. Class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION`
   and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
 - `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
-  `AT USER-COMMAND`, `AT PFnn` and the other report events. No closer; it ends at the next event or
+  `AT USER-COMMAND`, `AT PFnn`, `GET node [LATE]` and the other report events. No closer; it ends at the next event or
   block.
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
 - AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`

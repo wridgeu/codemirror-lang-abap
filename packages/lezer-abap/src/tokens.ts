@@ -58,7 +58,17 @@ import {
 // `-` for `_` (END_OF_DEFINITION). CATCH SYSTEM-EXCEPTIONS is CATCH plus a look ahead.
 // `cond` names the look ahead that decides whether the word opens its block (CONDITIONS).
 /** Names of the look aheads in CONDITIONS. */
-type Cond = 'class' | 'interface' | 'at' | 'catch' | 'select' | 'with' | 'on' | 'exec' | 'of';
+type Cond =
+  | 'class'
+  | 'interface'
+  | 'at'
+  | 'catch'
+  | 'select'
+  | 'with'
+  | 'on'
+  | 'exec'
+  | 'of'
+  | 'get';
 
 const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
   class: 'class',
@@ -167,6 +177,8 @@ for (const [name, term] of Object.entries(terms)) {
   const word = name.toLowerCase().replaceAll('_', '-');
   define([word], { kind: BLOCK, term, cond: BLOCK_CONDS[word] ?? '' });
 }
+// GET node [LATE | FIELDS ...]: a report event; other GET statements (GET TIME) are keywords.
+Object.assign(entryFor('get'), { kind: BLOCK, term: terms.EventKeyword, cond: 'get' });
 for (const word of FUNCTIONS) entryFor(word).func = true;
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
@@ -784,6 +796,8 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     nextWord(input, end).word === 'change' ? term : -1,
   exec: (input: InputStream, _stack: Stack, term: number, end: number) =>
     nextWord(input, end).word === 'sql' ? term : -1,
+  get: (input: InputStream, stack: Stack, term: number, end: number) =>
+    stack.canShift(term) && isGetEvent(statementItems(input, end)) ? term : -1,
   select: (input: InputStream, _stack: Stack, term: number, end: number) =>
     isSelectLoop(statementItems(input, end)) ? term : -1,
   with: (input: InputStream, _stack: Stack, term: number, end: number) =>
@@ -792,6 +806,19 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
       ? term
       : -1,
 };
+
+/** Whether the items after GET make the report event `GET node [LATE | FIELDS ...]`. */
+function isGetEvent(items: string[]) {
+  const node = items[0];
+  if (
+    !node ||
+    !/^[a-z_/][\w/]*$/u.test(node) ||
+    table.get(hashOf(node))?.some((e) => e.word === node)
+  ) {
+    return false;
+  }
+  return items.length === 1 || (items[1] === 'late' && items.length === 2) || items[1] === 'fields';
+}
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {

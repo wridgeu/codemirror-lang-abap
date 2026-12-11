@@ -356,3 +356,20 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# GET node is a report event, GET TIME a statement
+
+REPORT zr.
+NODES spfli.
+START-OF-SELECTION.
+  GET TIME.
+  GET TIME STAMP FIELD lv.
+GET spfli.
+  WRITE spfli-carrid.
+GET spfli LATE.
+  WRITE 'late'.
+GET sflight FIELDS carrid connid.
+
+==>
+
+Program(Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,Identifier,".")))
