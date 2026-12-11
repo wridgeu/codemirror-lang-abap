@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM only](https://img.shields.io/badge/module-ESM%20only-F7DF1E)](#install)
+[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#install)
 
 </div>
 
@@ -21,7 +21,7 @@ structured like `@codemirror/lang-javascript`. Part of the
 npm install codemirror-lang-abap
 ```
 
-ES modules only, with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
+ES modules and CommonJS (`require`), each with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
 
 ## Usage
 

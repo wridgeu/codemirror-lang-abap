@@ -29,18 +29,31 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/cjs/index.d.ts",
   "exports": {
     ".": {
       "abap-source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
     "./words": {
       "abap-source": "./src/words.ts",
-      "types": "./dist/words.d.ts",
-      "default": "./dist/words.js"
+      "import": {
+        "types": "./dist/words.d.ts",
+        "default": "./dist/words.js"
+      },
+      "require": {
+        "types": "./dist/cjs/words.d.ts",
+        "default": "./dist/cjs/words.js"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -50,7 +63,7 @@
   },
   "scripts": {
     "generate": "lezer-generator --typeScript src/abap.grammar -o src/parser.ts",
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run generate && tsc -p tsconfig.build.json",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run generate && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node ../../scripts/build-cjs.ts",
     "prepare": "npm run generate",
     "prepack": "npm run build",
     "test": "node --conditions=abap-source --test \"test/*.test.ts\""

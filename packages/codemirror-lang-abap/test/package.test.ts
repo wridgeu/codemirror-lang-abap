@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+const packages = ['lezer-abap', 'codemirror-lang-abap'];
+const root = new URL('../../', import.meta.url);
+
+interface Entry {
+  import: { types: string; default: string };
+  require: { types: string; default: string };
+}
+
+/** The package's subpath exports with their entries, package.json left out. */
+function entries(name: string): [string, Entry][] {
+  const json = JSON.parse(readFileSync(new URL(`${name}/package.json`, root), 'utf8'));
+  return Object.entries<Entry>(json.exports).filter(([path]) => path !== './package.json');
+}
+
+describe('packaging', () => {
+  for (const name of packages) {
+    it(`${name} exports every entry as ES module and CommonJS, with types`, () => {
+      for (const [path, entry] of entries(name)) {
+        assert.match(entry.import.default, /^\.\/dist\/[\w/]+\.js$/u, path);
+        assert.equal(entry.import.types, entry.import.default.replace(/\.js$/u, '.d.ts'), path);
+        assert.equal(entry.require.default, entry.import.default.replace('/dist/', '/dist/cjs/'));
+        assert.equal(entry.require.types, entry.import.types.replace('/dist/', '/dist/cjs/'));
+      }
+    });
+
+    // The build (npm run build, part of verify) writes dist/; without it there is nothing to load.
+    const built = existsSync(new URL(`${name}/dist/cjs/package.json`, root));
+    it(`${name} loads every entry with require`, { skip: !built && 'not built' }, () => {
+      for (const [path] of entries(name)) {
+        const id = path === '.' ? name : `${name}${path.slice(1)}`;
+        // A plain Node without the abap-source condition, as a CommonJS consumer would load it.
+        const keys = execFileSync(
+          process.execPath,
+          ['-e', `console.log(Object.keys(require(${JSON.stringify(id)})).length)`],
+          { cwd: new URL(name, root), encoding: 'utf8' },
+        );
+        assert.ok(Number(keys) > 0, id);
+      }
+    });
+  }
+});
