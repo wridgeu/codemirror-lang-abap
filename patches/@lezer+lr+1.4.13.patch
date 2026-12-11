@@ -1,0 +1,104 @@
+diff --git a/node_modules/@lezer/lr/dist/index.cjs b/node_modules/@lezer/lr/dist/index.cjs
+index 269d2e3..e96bdcb 100644
+--- a/node_modules/@lezer/lr/dist/index.cjs
++++ b/node_modules/@lezer/lr/dist/index.cjs
+@@ -213,17 +213,27 @@ class Stack {
+                         break;
+                     }
+                 }
+-                if (mustMove)
+-                    while (index > 0 && this.buffer[index - 2] > end) {
+-                        // Move this record forward
+-                        this.buffer[index] = this.buffer[index - 4];
+-                        this.buffer[index + 1] = this.buffer[index - 3];
+-                        this.buffer[index + 2] = this.buffer[index - 2];
+-                        this.buffer[index + 3] = this.buffer[index - 1];
+-                        index -= 4;
++                if (mustMove) {
++                    // Move the records after the node forward, but keep look-ahead records
++                    // before it (inside its size): they hold the look-ahead in force before
++                    // the latest one, which the node must get.
++                    let low = index;
++                    while (low > 0 && this.buffer[low - 2] > end)
++                        low -= 4;
++                    let lookAheads = [], moved = [];
++                    for (let i = low; i < index; i += 4)
++                        (this.buffer[i + 3] == -4 ? lookAheads : moved).push(this.buffer[i], this.buffer[i + 1], this.buffer[i + 2], this.buffer[i + 3]);
++                    for (let i = 0; i < moved.length; i += 4)
+                         if (size > 4)
+                             size -= 4;
+-                    }
++                    let at = low;
++                    for (let value of lookAheads)
++                        this.buffer[at++] = value;
++                    index = at;
++                    at += 4;
++                    for (let value of moved)
++                        this.buffer[at++] = value;
++                }
+             }
+             this.buffer[index] = term;
+             this.buffer[index + 1] = start;
+@@ -281,6 +291,10 @@ class Stack {
+         let end = this.reducePos = this.pos = start + value.length;
+         this.pushState(next, start);
+         this.buffer.push(index, start, end, -1 /* size == -1 means this is a reused value */);
++        // What follows the reused node depends on its look-ahead too.
++        let reusedLookAhead = value.prop(common.NodeProp.lookAhead);
++        if (reusedLookAhead)
++            this.setLookAhead(end + reusedLookAhead);
+         if (this.curContext)
+             this.updateContext(this.curContext.tracker.reuse(this.curContext.context, value, this, this.p.stream, this.pos - value.length));
+     }
+diff --git a/node_modules/@lezer/lr/dist/index.js b/node_modules/@lezer/lr/dist/index.js
+index 2160f4a..8fb2f92 100644
+--- a/node_modules/@lezer/lr/dist/index.js
++++ b/node_modules/@lezer/lr/dist/index.js
+@@ -211,17 +211,27 @@ class Stack {
+                         break;
+                     }
+                 }
+-                if (mustMove)
+-                    while (index > 0 && this.buffer[index - 2] > end) {
+-                        // Move this record forward
+-                        this.buffer[index] = this.buffer[index - 4];
+-                        this.buffer[index + 1] = this.buffer[index - 3];
+-                        this.buffer[index + 2] = this.buffer[index - 2];
+-                        this.buffer[index + 3] = this.buffer[index - 1];
+-                        index -= 4;
++                if (mustMove) {
++                    // Move the records after the node forward, but keep look-ahead records
++                    // before it (inside its size): they hold the look-ahead in force before
++                    // the latest one, which the node must get.
++                    let low = index;
++                    while (low > 0 && this.buffer[low - 2] > end)
++                        low -= 4;
++                    let lookAheads = [], moved = [];
++                    for (let i = low; i < index; i += 4)
++                        (this.buffer[i + 3] == -4 ? lookAheads : moved).push(this.buffer[i], this.buffer[i + 1], this.buffer[i + 2], this.buffer[i + 3]);
++                    for (let i = 0; i < moved.length; i += 4)
+                         if (size > 4)
+                             size -= 4;
+-                    }
++                    let at = low;
++                    for (let value of lookAheads)
++                        this.buffer[at++] = value;
++                    index = at;
++                    at += 4;
++                    for (let value of moved)
++                        this.buffer[at++] = value;
++                }
+             }
+             this.buffer[index] = term;
+             this.buffer[index + 1] = start;
+@@ -279,6 +289,10 @@ class Stack {
+         let end = this.reducePos = this.pos = start + value.length;
+         this.pushState(next, start);
+         this.buffer.push(index, start, end, -1 /* size == -1 means this is a reused value */);
++        // What follows the reused node depends on its look-ahead too.
++        let reusedLookAhead = value.prop(NodeProp.lookAhead);
++        if (reusedLookAhead)
++            this.setLookAhead(end + reusedLookAhead);
+         if (this.curContext)
+             this.updateContext(this.curContext.tracker.reuse(this.curContext.context, value, this, this.p.stream, this.pos - value.length));
+     }

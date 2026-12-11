@@ -10,6 +10,7 @@
   "type": "module",
   "scripts": {
     "prepare": "node scripts/install-hooks.ts",
+    "postinstall": "patch-package --error-on-fail",
     "generate": "npm run generate --workspace lezer-abap",
     "build": "npm run build --workspaces",
     "lint": "oxlint",
@@ -43,6 +44,7 @@
     "fast-check": "^4.11.0",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
+    "patch-package": "^8.0.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "overrides": {
