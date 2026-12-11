@@ -106,6 +106,25 @@ const extensions = [
 `@abaplint/core` is large; load it with a dynamic `import()` if the editor should
 start without it.
 
+### Native SQL and AMDP bodies
+
+`codemirror-lang-abap/sql` exports `abapWithSql(sql)`: `abap()` with the native SQL between
+`EXEC SQL.` and `ENDEXEC` and the SQLScript body of AMDP methods (`METHOD m BY DATABASE
+PROCEDURE ...`) parsed by an SQL language you pass in, so they get SQL highlighting, comment
+tokens and completion. ABAP comment lines inside EXEC SQL stay ABAP comments.
+`@codemirror/lang-sql` is not a dependency of this package.
+
+```js
+import { PLSQL, sql } from '@codemirror/lang-sql';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
+
+const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
+```
+
+It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
+`Language`. The language it returns is a configured copy of `abapLanguage`, so it parses about a
+third slower than `abapLanguage` itself (see [Limitations](#limitations)).
+
 ## Features
 
 - Highlighting: the tags `lezer-abap` assigns; see its

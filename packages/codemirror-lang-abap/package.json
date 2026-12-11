@@ -66,6 +66,17 @@
         "default": "./dist/cjs/lint.js"
       }
     },
+    "./sql": {
+      "abap-source": "./src/sql.ts",
+      "import": {
+        "types": "./dist/sql.d.ts",
+        "default": "./dist/sql.js"
+      },
+      "require": {
+        "types": "./dist/cjs/sql.d.ts",
+        "default": "./dist/cjs/sql.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { PLSQL, sql } from '@codemirror/lang-sql';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { EditorState } from '@codemirror/state';
+import { classHighlighter, highlightTree } from '@lezer/highlight';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
+
+import { abapCompletion } from '../src/index.ts';
+
+function stateOf(doc: string, support = abapWithSql(sql({ dialect: PLSQL }))): EditorState {
+  const state = EditorState.create({ doc, extensions: support });
+  ensureSyntaxTree(state, doc.length, 5000);
+  return state.update({}).state;
+}
+
+/** The highlight classes of each word of `doc`, as `word:classes`, from `from` on. */
+function words(state: EditorState, from: number, to: number): string[] {
+  const out: string[] = [];
+  const doc = state.doc.toString();
+  highlightTree(syntaxTree(state), classHighlighter, (f, t, cls) => {
+    if (f >= from && t <= to) out.push(`${doc.slice(f, t)}:${cls}`);
+  });
+  return out;
+}
+
+const exec = 'EXEC SQL.\n  " note\n  SELECT name INTO :lv FROM users\nENDEXEC.\nIF a = 1. ENDIF.';
+const amdp = [
+  'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+  '  lt = select id from "T" where x = 1;',
+  'ENDMETHOD.',
+].join('\n');
+
+describe('abapWithSql', () => {
+  it('parses EXEC SQL bodies as SQL, without the ABAP comments', () => {
+    const state = stateOf(exec);
+    const body = words(state, exec.indexOf('" note'), exec.indexOf('ENDEXEC'));
+    // `:` is SQL punctuation here, an ABAP chain colon outside.
+    assert.deepEqual(body, [
+      '" note:tok-comment',
+      'SELECT:tok-keyword',
+      'INTO:tok-keyword',
+      '::tok-punctuation',
+      'FROM:tok-keyword',
+    ]);
+    const sqlComments = { line: '--', block: { open: '/*', close: '*/' } };
+    assert.deepEqual(state.languageDataAt('commentTokens', exec.indexOf('INTO')), [sqlComments]);
+    assert.deepEqual(state.languageDataAt('commentTokens', exec.indexOf('note')), [{ line: '"' }]);
+    // The ABAP around it stays ABAP.
+    assert.equal(syntaxTree(state).resolveInner(exec.indexOf('ENDIF') + 1).name, 'ENDIF');
+  });
+
+  it('parses AMDP bodies as SQL', () => {
+    const state = stateOf(amdp);
+    const quoted = amdp.indexOf('"T"');
+    assert.deepEqual(words(state, quoted, quoted + 3), ['"T":tok-string']);
+    const node = syntaxTree(state).resolveInner(amdp.indexOf('select') + 1, 1);
+    assert.equal(node.type.name, 'Keyword');
+    assert.notEqual(state.languageDataAt('commentTokens', amdp.indexOf('select'))[0], '"');
+    assert.deepEqual(state.languageDataAt('commentTokens', 5), [{ line: '"' }]);
+  });
+
+  it('takes a language as well as a language support', () => {
+    const state = stateOf(amdp, abapWithSql(sql({ dialect: PLSQL }).language));
+    assert.equal(syntaxTree(state).resolveInner(amdp.indexOf('select') + 1, 1).name, 'Keyword');
+  });
+
+  it('completes ABAP outside the SQL and SQL inside', () => {
+    const state = stateOf(exec);
+    assert.deepEqual(state.languageDataAt('autocomplete', exec.indexOf('IF')), [abapCompletion]);
+    const inside = state.languageDataAt('autocomplete', exec.indexOf('INTO'));
+    assert.ok(inside.length > 0 && !inside.includes(abapCompletion));
+  });
+
+  it('leaves unclosed EXEC SQL to the end of the block', () => {
+    const doc = 'EXEC SQL.\n  SELECT a FROM t';
+    assert.equal(syntaxTree(stateOf(doc)).resolveInner(doc.indexOf('FROM') + 1).name, 'Keyword');
+  });
+});
