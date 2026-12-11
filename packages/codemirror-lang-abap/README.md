@@ -41,12 +41,13 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 ## API
 
-| Export           | Type                    | What it is                                                   |
-| ---------------- | ----------------------- | ------------------------------------------------------------ |
-| `abap()`         | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
-| `abapLanguage`   | `LRLanguage`            | The language without completion.                             |
-| `abapCompletion` | `CompletionSource`      | The completion source `abap()` registers.                    |
-| `abapSnippets`   | `readonly Completion[]` | The block snippets `abapCompletion` offers.                  |
+| Export                  | Type                    | What it is                                                   |
+| ----------------------- | ----------------------- | ------------------------------------------------------------ |
+| `abap()`                | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
+| `abapLanguage`          | `LRLanguage`            | The language without completion.                             |
+| `abapCompletion`        | `CompletionSource`      | The completion source `abap()` registers.                    |
+| `abapSnippets`          | `readonly Completion[]` | The block snippets `abapCompletion` offers.                  |
+| `prettyPrint(options?)` | `StateCommand`          | Formats the document as SAP's pretty printer; see below.     |
 
 To use your own completion source, register it next to the language:
 
@@ -124,6 +125,24 @@ const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
 It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
 `Language`. The language it returns is a configured copy of `abapLanguage`, so it parses about a
 third slower than `abapLanguage` itself (see [Limitations](#limitations)).
+
+### Pretty printer
+
+`prettyPrint({ keywordCase })` is a command that formats the whole document as SAP's pretty
+printer does: keywords in upper case (`keywordCase: 'lower'` for lower case) and every line
+reindented. It changes only the case of keyword tokens and the indentation at line starts: names,
+literals, string templates, comments, pragmas and native SQL keep their text. Bind it in a keymap:
+
+```js
+import { keymap } from '@codemirror/view';
+import { abap, prettyPrint } from 'codemirror-lang-abap';
+
+const extensions = [abap(), keymap.of([{ key: 'Shift-F1', run: prettyPrint() }])];
+```
+
+A word counts as a keyword where the parser reads it as one (see `lezer-abap`'s token rules), so a
+name the parser takes for a keyword changes case too; ABAP ignores the case of both. It does not
+break or join lines.
 
 ## Features
 
