@@ -58,8 +58,8 @@ The root is `Program`.
   ENDMETHOD ends at the next METHOD. Class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION`
   and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
 - `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
-  `AT USER-COMMAND`, `AT PFnn` and the other report events. No closer; it ends at the next event or
-  block.
+  `AT USER-COMMAND`, `AT PFnn` and the other report events, and the dynpro flow logic events
+  (`PROCESS BEFORE OUTPUT`, ...). No closer; it ends at the next event or block.
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
 - AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`
   token up to `ENDMETHOD`.
@@ -109,7 +109,14 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 ## Parsing rules
 
 - Block keywords count only where the parser can use them. A block word first on its line ends a
-  half-typed statement or structure above it, so error recovery stays local.
+  half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
+  FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
+  class that lacks its END keyword ends with the error, and the next one starts cleanly.
+- WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
+  not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
+  PROCESS), where it calls a module. There these words are keywords.
+- `FORM ... DEFINITION`, `ENHANCEMENT OPTIONS` (SCAN) and an opening block word alone on a line
+  inside a statement (an exception name in `EXCEPTIONS`) open no block.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
 - CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement

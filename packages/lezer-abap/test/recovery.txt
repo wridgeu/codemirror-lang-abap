@@ -113,3 +113,106 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),⚠),"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),ENDMETHOD,"."))
+
+# Open IF ends at the next METHOD
+
+CLASS c IMPLEMENTATION.
+  METHOD a.
+    IF x = 1.
+  METHOD b.
+    y = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,".")),⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Open blocks end at the next METHOD
+
+CLASS c IMPLEMENTATION.
+  METHOD a.
+    LOOP AT t INTO s.
+      CASE y.
+        WHEN 1.
+  METHOD b.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,".")))),⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Open IF and method end at the next CLASS
+
+CLASS c IMPLEMENTATION.
+  METHOD a.
+    IF x = 1.
+CLASS d IMPLEMENTATION.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."))),⚠),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."))
+
+# Open IF ends at the next FUNCTION
+
+FUNCTION a.
+  DO.
+FUNCTION b.
+ENDFUNCTION.
+
+==>
+
+Program(FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),DoBlock(BlockHeader(DO,".")),⚠),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."))
+
+# ENDMETHOD ends the method around an open LOOP
+
+METHOD a.
+  LOOP AT t INTO s.
+ENDMETHOD.
+METHOD b.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),⚠),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+
+# Stray WHEN after a mistyped CASE
+
+METHOD m.
+  CAS y.
+    WHEN 1.
+    WHEN 2.
+  ENDCASE.
+ENDMETHOD.
+METHOD n.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Identifier,"."),Statement(Keyword,Number,"."),Statement(Keyword,Number,"."),⚠(ENDCASE),⚠("."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+
+# Stray CATCH and ELSE
+
+METHOD m.
+  CATCH cx_root.
+  ELSE.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,"."),ENDMETHOD,"."))
+
+# IF in a class definition
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    IF a = 1.
+    ENDIF.
+    METHODS m.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),⚠(ENDIF),Statement("."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))

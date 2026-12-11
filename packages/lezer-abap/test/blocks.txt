@@ -356,3 +356,68 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Dynpro flow logic: PROCESS events and MODULE calls
+
+PROCESS BEFORE OUTPUT.
+  MODULE status_0100.
+PROCESS AFTER INPUT.
+  CHAIN.
+    FIELD a MODULE check ON CHAIN-REQUEST.
+    MODULE x.
+  ENDCHAIN.
+  LOOP AT itab.
+    MODULE y.
+  ENDLOOP.
+  MODULE user_command_0100.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
+
+# PROCESS as a name
+
+process = 1.
+DATA process TYPE i.
+MODULE m.
+ENDMODULE.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ModuleBlock(BlockHeader(MODULE,Identifier,"."),ENDMODULE,"."))
+
+# FORM ... DEFINITION declares a subroutine
+
+FORM foo DEFINITION USING bar TYPE c.
+FORM foo USING bar TYPE c.
+ENDFORM.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,TypeName,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDFORM,"."))
+
+# SCAN with ENHANCEMENT OPTIONS on its own line
+
+SCAN ABAP-SOURCE buf TOKENS INTO t STATEMENTS INTO s
+  ENHANCEMENT OPTIONS INTO o
+  ENHANCEMENTS INTO e.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# Block words as exception names
+
+CALL FUNCTION 'X'
+  EXCEPTIONS
+    error
+    loop
+    OTHERS.
+CALL FUNCTION 'Y'
+  EXCEPTIONS
+    do = 1
+    OTHERS = 2.
+
+==>
+
+Program(Statement(Keyword,Keyword,String,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Identifier,Operator,Number,"."))

@@ -58,7 +58,17 @@ import {
 // `-` for `_` (END_OF_DEFINITION). CATCH SYSTEM-EXCEPTIONS is CATCH plus a look ahead.
 // `cond` names the look ahead that decides whether the word opens its block (CONDITIONS).
 /** Names of the look aheads in CONDITIONS. */
-type Cond = 'class' | 'interface' | 'at' | 'catch' | 'select' | 'with' | 'on' | 'exec' | 'of';
+type Cond =
+  | 'class'
+  | 'interface'
+  | 'at'
+  | 'catch'
+  | 'select'
+  | 'with'
+  | 'on'
+  | 'exec'
+  | 'of'
+  | 'process';
 
 const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
   class: 'class',
@@ -164,6 +174,8 @@ for (const [name, term] of Object.entries(terms)) {
   const word = name.toLowerCase().replaceAll('_', '-');
   define([word], { kind: BLOCK, term, cond: BLOCK_CONDS[word] ?? '' });
 }
+// PROCESS BEFORE OUTPUT / AFTER INPUT / ON ...: the events of dynpro flow logic.
+Object.assign(entryFor('process'), { kind: BLOCK, term: terms.FlowEvent, cond: 'process' });
 for (const word of FUNCTIONS) entryFor(word).func = true;
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
@@ -516,6 +528,26 @@ function codeEnd(input: InputStream, start: number, end: number) {
 const opaque = (stack: Stack) =>
   stack.canShift(terms.END_OF_DEFINITION) || stack.canShift(terms.ENDEXEC);
 
+// Openers whose block decides how a word inside reads, however deep: the context's mask.
+const IN_METHOD = 1;
+const IN_PROCEDURE = 2;
+const IN_CASE = 4;
+const IN_IF = 8;
+const IN_TRY = 16;
+const IN_FLOW_LOGIC = 32;
+const MASK_OF: ReadonlyMap<number, number> = new Map([
+  [terms.METHOD, IN_METHOD | IN_PROCEDURE],
+  [terms.AmdpMethod, IN_METHOD | IN_PROCEDURE],
+  [terms.FORM, IN_PROCEDURE],
+  [terms.FUNCTION, IN_PROCEDURE],
+  [terms.MODULE, IN_PROCEDURE],
+  [terms.CASE, IN_CASE],
+  [terms.IF, IN_IF],
+  [terms.ON, IN_IF],
+  [terms.TRY, IN_TRY],
+  [terms.FlowEvent, IN_FLOW_LOGIC],
+]);
+
 // Block words.
 
 /** A look ahead deciding whether the block word at `end` opens its block: its term, or -1. */
@@ -556,6 +588,10 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     nextWord(input, end).word === 'change' ? term : -1,
   exec: (input: InputStream, _stack: Stack, term: number, end: number) =>
     nextWord(input, end).word === 'sql' ? term : -1,
+  process(input: InputStream, _stack: Stack, term: number, end: number) {
+    const next = nextWord(input, end).word;
+    return next === 'before' || next === 'after' || next === 'on' ? term : -1;
+  },
   select: (input: InputStream, _stack: Stack, term: number, end: number) =>
     isSelectLoop(statementItems(input, end)) ? term : -1,
   with: (input: InputStream, _stack: Stack, term: number, end: number) =>
@@ -567,10 +603,65 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  if (entry.cond) return CONDITIONS[entry.cond](input, stack, entry.term, end);
+  const term = entry.cond
+    ? CONDITIONS[entry.cond](input, stack, entry.term, end)
+    : plainBlockTerm(input, entry, end);
+  return term >= 0 && misplaced(stack.context as BlockContext | null, term) ? -1 : term;
+}
+
+/** The block term of a block word without a look ahead in CONDITIONS, or -1. */
+function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   // `method = 'GET'.` assigns to a variable named like a block word.
   if (assignmentFollows(input, end)) return -1;
-  return entry.term === terms.METHOD && byDatabase(input, end) ? terms.AmdpMethod : entry.term;
+  const term = entry.term;
+  if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
+  // FORM ... DEFINITION declares a subroutine; SCAN ... ENHANCEMENT OPTIONS INTO is an addition.
+  if (term === terms.FORM)
+    return nextWord(input, nextWord(input, end).end).word === 'definition' ? -1 : term;
+  return term === terms.ENHANCEMENT && nextWord(input, end).word === 'options' ? -1 : term;
+}
+
+// Branches start only inside their block: elsewhere (`CAS y.` mistyped) WHEN is a plain word.
+const BRANCH_NEEDS: ReadonlyMap<number, number> = new Map([
+  [terms.WHEN, IN_CASE],
+  [terms.ELSEIF, IN_IF],
+  [terms.ELSE, IN_IF],
+  [terms.CATCH, IN_TRY],
+  [terms.CLEANUP, IN_TRY],
+]);
+const CLASS_PARTS: ReadonlySet<number> = new Set([
+  terms.CLASS,
+  terms.INTERFACE,
+  terms.SectionKeyword,
+]);
+const CONTROL_OPENERS: ReadonlySet<number> = new Set([
+  terms.IF,
+  terms.CASE,
+  terms.LOOP,
+  terms.DO,
+  terms.WHILE,
+  terms.TRY,
+  terms.SELECT,
+  terms.WITH,
+  terms.CATCH_SYSTEM_EXCEPTIONS,
+  terms.PROVIDE,
+  terms.ON,
+  terms.CHAIN,
+  terms.TEST_SEAM,
+  terms.TEST_INJECTION,
+]);
+
+/**
+ * Whether the block term is out of place in `context` and its word a plain one: a branch outside
+ * its block, a control block directly in a class or interface (it would end the class), or MODULE
+ * in dynpro flow logic, where it calls a module.
+ */
+function misplaced(context: BlockContext | null, term: number) {
+  const mask = context?.mask ?? 0;
+  const needs = BRANCH_NEEDS.get(term);
+  if (needs !== undefined) return (mask & needs) === 0;
+  if (term === terms.MODULE) return (mask & IN_FLOW_LOGIC) !== 0;
+  return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context?.opener ?? -1);
 }
 
 /** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */
@@ -647,9 +738,25 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   return endingToken(stack, term, statementStart);
 }
 
-/** An IF / CASE that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`. */
+/**
+ * Whether an opening block word ends its line without a period, after a line without one: a name
+ * in a list (`EXCEPTIONS⏎ error⏎ loop⏎ OTHERS.`), not the start of a block.
+ */
+function aloneOnLine(input: InputStream, entry: Entry, end: number) {
+  if (!NODE_OF.has(entry.term)) return false;
+  let i = end;
+  while (isLineSpace(input.peek(i))) i++;
+  const c = input.peek(i);
+  return c === NEWLINE || c === DQUOTE || c === -1;
+}
+
+/**
+ * A block word that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`,
+ * or a name in a list.
+ */
 function isAddition(input: InputStream, entry: Entry, end: number, statementStart: boolean) {
   if (statementStart) return false;
+  if (aloneOnLine(input, entry, end)) return true;
   if (entry.term === terms.IF) return nextWord(input, end).word === 'found';
   return entry.term === terms.CASE && CASE_ADDITION.has(previousEntry(input)?.word);
 }
@@ -658,8 +765,35 @@ function isAddition(input: InputStream, entry: Entry, end: number, statementStar
 function endingToken(stack: Stack, term: number, statementStart: boolean) {
   if (stack.canShift(terms.structBreak)) return terms.structBreak;
   if (stack.canShift(terms.implicitPeriod)) return terms.implicitPeriod;
+  if (!statementStart) return -1;
   // Otherwise the parser's error recovery closes what is open (ENDIF at a statement start).
-  return statementStart ? term : -1;
+  return endsBlocks(stack, term) ? terms.blockEnd : term;
+}
+
+// Words that start a procedure (or class), by the procedures they cannot nest in.
+const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
+  [terms.METHOD, IN_METHOD],
+  [terms.AmdpMethod, IN_METHOD],
+  [terms.FORM, IN_PROCEDURE],
+  [terms.FUNCTION, IN_PROCEDURE],
+  [terms.MODULE, IN_PROCEDURE],
+  [terms.CLASS, IN_PROCEDURE],
+  [terms.INTERFACE, IN_PROCEDURE],
+]);
+
+/**
+ * Whether a procedure word starting a statement in a block of an open procedure ends that block
+ * (blockEnd, one each): the control blocks, and for a word other than METHOD the method too.
+ * Error recovery then ends only the procedure or class that lacks its END keyword, and the next
+ * one starts cleanly. Recovery would rather drop the word than end two or more blocks.
+ */
+function endsBlocks(stack: Stack, term: number) {
+  const context = stack.context as BlockContext | null;
+  const needs = PROCEDURE_WORDS.get(term) ?? 0;
+  // A top-level procedure, or a method before METHOD, is the one left to error recovery.
+  if (!context?.parent || (context.mask & needs) === 0) return false;
+  if (needs === IN_METHOD && ((MASK_OF.get(context.opener) ?? 0) & IN_METHOD) !== 0) return false;
+  return stack.canShift(terms.blockEnd);
 }
 
 const SQL_CASE_TERMS = new Set([terms.CASE, terms.WHEN, terms.ELSE]);
@@ -796,8 +930,9 @@ function readWord(input: InputStream, stack: Stack) {
       : { entry: lookup(h, bufLen), end: nameEnd };
   if (!entry) return input.acceptToken(terms.Identifier, end);
   const term = wordTerm(input, stack, entry, end);
-  // structBreak and implicitPeriod end what is open before the word: zero length.
-  const zero = term === terms.structBreak || term === terms.implicitPeriod;
+  // structBreak, implicitPeriod and blockEnd end what is open before the word: zero length.
+  const zero =
+    term === terms.structBreak || term === terms.implicitPeriod || term === terms.blockEnd;
   input.acceptToken(term, zero ? 0 : end);
 }
 
@@ -880,10 +1015,14 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
 /** The innermost loop: LOOP (AT control levels allowed directly in it) or a SELECT / WITH loop. */
 type Loop = 'loop' | 'sql' | null;
 
-/** An open block or branch: the term that opened it, the innermost loop, and the one around it. */
+/**
+ * An open block or branch: the term that opened it, the innermost loop, the blocks open around it
+ * (`mask`, the IN_* bits of the openers here and outside) and the one around it.
+ */
 interface BlockContext {
   opener: number;
   loop: Loop;
+  mask: number;
   hash: number;
   parent: BlockContext | null;
 }
@@ -899,6 +1038,7 @@ const NODE_OF: ReadonlyMap<number, number> = new Map([
   [terms.FUNCTION, terms.FunctionBlock],
   [terms.MODULE, terms.ModuleBlock],
   [terms.EventKeyword, terms.EventBlock],
+  [terms.FlowEvent, terms.EventBlock],
   [terms.IF, terms.IfBlock],
   [terms.ELSEIF, terms.ElseIfBranch],
   [terms.ELSE, terms.ElseBranch],
@@ -931,7 +1071,9 @@ function open(parent: BlockContext | null, opener: number): BlockContext {
   let loop: Loop = parent?.loop ?? null;
   if (opener === terms.LOOP) loop = 'loop';
   else if (opener === terms.SELECT || opener === terms.WITH) loop = 'sql';
-  return { opener, loop, hash: opener * 3 + (loop ? LOOP_CODE[loop] : 0), parent };
+  const mask = (parent?.mask ?? 0) | (MASK_OF.get(opener) ?? 0);
+  const hash = (opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask;
+  return { opener, loop, mask, hash, parent };
 }
 
 /**

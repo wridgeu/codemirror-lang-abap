@@ -31,6 +31,9 @@ const method = (i: number) => `  METHOD m${i}.
     ENDLOOP.
   ENDMETHOD.
 `;
+// Branches and nested blocks in methods and forms, where edits leave blocks open or branches stray.
+const branches = (i: number) =>
+  `  METHOD m${i}.\n    TRY.\n      IF a = ${i}.\n        CASE b.\n          WHEN 1.\n            LOOP AT t INTO s.\n            ENDLOOP.\n          WHEN OTHERS.\n        ENDCASE.\n      ELSEIF b = 2.\n      ELSE.\n      ENDIF.\n    CATCH cx_root.\n    CLEANUP.\n    ENDTRY.\n  ENDMETHOD.\n`;
 const SQL_CASE = '  CASE WHEN a = 1 THEN 1\n  ELSE 2 END,\n';
 const DOCS = [
   `SELECT a,\n${SQL_CASE.repeat(120)} FROM t INTO TABLE @r.\nIF x = 1.\nCASE y.\nWHEN 2.\nENDCASE.\nENDIF.\n`,
@@ -43,6 +46,9 @@ const DOCS = [
   `METHOD m.\n  UPDATE ztab SET a = CASE\n${'    WHEN x = 1 THEN 2\n    ELSE 3\n'.repeat(30)}  END WHERE k = 1.\n  TRY.\n    IF a = 1.\n      CASE b.\n        WHEN 1.\n          DELETE FROM t WHERE c = CASE d\n${'            WHEN 1 THEN 2\n'.repeat(30)}          END.\n      ENDCASE.\n    ELSE.\n      x = 1.\n    ENDIF.\n  CATCH cx_root.\n  ENDTRY.\nENDMETHOD.\n`,
   // AMDP methods (SQLScript bodies) between ABAP methods.
   `CLASS c IMPLEMENTATION.\n${'  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\n    IF 1 = 1 THEN\n      et = SELECT * FROM "/BIC/AZ";\n    END IF;\n  ENDMETHOD.\n  METHOD b.\n    IF x = 1.\n    ENDIF.\n  ENDMETHOD.\n'.repeat(12)}ENDCLASS.\n`,
+  `CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS m.\nENDCLASS.\nCLASS c IMPLEMENTATION.\n${Array.from({ length: 15 }, (_, i) => branches(i)).join('')}ENDCLASS.\n${'FORM f.\n  DO.\n    IF x = 1.\n    ENDIF.\n  ENDDO.\nENDFORM.\n'.repeat(8)}`,
+  // Dynpro flow logic, where MODULE calls a module.
+  `PROCESS BEFORE OUTPUT.\n  MODULE status.\n${'  LOOP AT itab.\n    MODULE y.\n  ENDLOOP.\n  CHAIN.\n    FIELD a MODULE b ON CHAIN-REQUEST.\n  ENDCHAIN.\n'.repeat(20)}PROCESS AFTER INPUT.\n  MODULE user_command.\n`,
 ];
 const INSERTS = [
   '.',
@@ -68,6 +74,10 @@ const INSERTS = [
   '|',
   ' BY DATABASE FUNCTION',
   '\n  ENDMETHOD.\n',
+  '\n  METHOD x.\n',
+  '\nCATCH ',
+  '\nFORM f.\n',
+  '\nPROCESS AFTER INPUT.\n',
 ];
 // Deleted whole: periods, quotes, template bars, comment lines, SQL and CASE words, line breaks.
 const TARGETS = [
@@ -84,6 +94,8 @@ const TARGETS = [
   /\bELSE\b/giu,
   /\bDATABASE\b/giu,
   /\bENDMETHOD\b/giu,
+  /\bEND(?:IF|CASE|LOOP|TRY)\b/giu,
+  /\bPROCESS\b/giu,
   /\n/gu,
 ];
 
@@ -200,6 +212,14 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const event = `DATA:\n${'  a TYPE i,\n'.repeat(400)}* ${'c'.repeat(40)}\nEND-OF-SELECTION\n  b TYPE i.`;
   const end = event.indexOf('\n  b');
   assertEditMatches(parser, event, { from: end, to: end, insert: '.' });
+  // Opening a CASE far above a WHEN in an IF: the IF's context differs below the LOOP.
+  const lines = '          y = 1.\n'.repeat(40);
+  const stray = `METHOD m.\n  CASX x.\n    WHEN 1.\n      LOOP AT t INTO s.\n        IF a = 1.\n${lines}    WHEN 2.\n${lines}        ENDIF.\n      ENDLOOP.\n  ENDCASE.\nENDMETHOD.\n`;
+  const casx = stray.indexOf('CASX') + 3;
+  assertEditMatches(small, stray, { from: casx, to: casx + 1, insert: 'E' });
+  // Turning flow logic into ABAP far above a MODULE in a LOOP.
+  const flow = `PROCESS BEFORE OUTPUT.\n  LOOP AT itab.\n${lines}    MODULE y.\n${lines}  ENDLOOP.\n`;
+  assertEditMatches(small, flow, { from: 6, to: 7, insert: 'X' });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {
