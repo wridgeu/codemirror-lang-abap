@@ -38,7 +38,8 @@ Statement { tokenRun }
 // END keyword: that one then ends with the syntax error, and the next one starts cleanly (tokens.ts).
 end<kw> { kw "." | blockEnd }
 
-BlockHeader<kw> { kw tokenRun }
+// A header may end before its first token: `IF⏎ENDMETHOD.` while IF is being typed.
+BlockHeader<kw> { kw (tokenRun | implicitPeriod) }
 
 // A statement missing its period before a block keyword on the next line (half-typed code) ends
 // there with a zero-length implicitPeriod instead of swallowing the block (tokens.ts). The first

@@ -725,7 +725,7 @@ function blockToken(input: InputStream, stack: Stack, entry: Entry, end: number)
  */
 function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const { c, crossedLine } = precedingChar(input);
-  const statementStart = c === PERIOD || c === -1;
+  const statementStart = atStatementStart(stack, entry, c, crossedLine);
   // A block word first on its line (statement start, or after a line without its period) that
   // cannot continue the open statement or structure ends them, unless brackets are open (COND /
   // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
@@ -736,6 +736,21 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   const term = blockTerm(input, stack, entry, end);
   if (term < 0 || (!statementStart && sqlCaseWord(input, term))) return -1;
   return endingToken(stack, term, statementStart);
+}
+
+/**
+ * Whether a block word starts a statement: after a period, at the start of the text, or after a
+ * line an implicitPeriod ended (`y = 2⏎ METHOD b.`). No statement is open then, and the parser
+ * stands between statements of a block body or before a block word that may start there.
+ */
+function atStatementStart(stack: Stack, entry: Entry, c: number, crossedLine: boolean) {
+  return c === PERIOD || c === -1 || (crossedLine && afterImplicitPeriod(stack, entry));
+}
+
+/** Whether an implicitPeriod ended the line before: see atStatementStart. */
+function afterImplicitPeriod(stack: Stack, entry: Entry) {
+  if (stack.canShift(terms.implicitPeriod) || stack.canShift(terms.structBreak)) return false;
+  return stack.canShift(terms.blockEnd) || stack.canShift(entry.term);
 }
 
 /**

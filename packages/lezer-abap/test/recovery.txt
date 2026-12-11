@@ -216,3 +216,50 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),⚠(ENDIF),Statement("."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))
+
+# Period missing before the next METHOD
+
+CLASS c IMPLEMENTATION.
+  METHOD a.
+    y = 2
+  METHOD b.
+    x = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number),⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# IF typed alone before ENDMETHOD
+
+METHOD a.
+  x = 1.
+  IF
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),IfBlock(BlockHeader(IF),⚠),ENDMETHOD,"."))
+
+# IF with a half-typed condition before ENDMETHOD
+
+METHOD a.
+  IF a
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier),⚠),ENDMETHOD,"."))
+
+# IF alone on its line takes the next line as its condition
+
+METHOD a.
+  IF
+  y = 2.
+  ENDIF.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),ENDMETHOD,"."))
