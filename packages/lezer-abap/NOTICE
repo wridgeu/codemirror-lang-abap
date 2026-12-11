@@ -1,9 +1,10 @@
 lezer-abap
-Copyright (c) 2026 wridgeu. Licensed under the MIT License (see LICENSE).
+Copyright (c) 2026 Marco Beyer. Licensed under the MIT License (see LICENSE).
 
-The keyword, type, function and operator word lists in src/tokens.js are derived from the ABAP
-language definition of the Monaco Editor (monaco-editor, src/languages/definitions/abap/abap.ts),
-which carries the following notice:
+The word lists in src/words.ts (and their compiled form in dist/words.js) are derived from the
+ABAP language definition of the Monaco Editor
+(https://github.com/microsoft/monaco-editor, src/languages/definitions/abap/abap.ts),
+which is distributed under the following license:
 
 The MIT License (MIT)
 

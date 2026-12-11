@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fast checks only (npm run format:check, npm run lint); `npm run verify` is the full gate.
+node_modules/.bin/oxfmt --check && node_modules/.bin/oxlint

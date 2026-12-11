@@ -1,0 +1,4 @@
+#!/bin/sh
+# Checks the commit message against Conventional Commits (config: "commitlint" in package.json).
+# Git runs hooks from the top of the work tree; the direct binary skips npx's startup.
+exec node_modules/.bin/commitlint --edit "$1"
