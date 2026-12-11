@@ -22,10 +22,10 @@ syntax; use [abaplint](https://abaplint.org) for that.
 
 ## Packages
 
-| Package                                                 | Contents                                                                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.     |
-| [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion. |
+| Package                                                 | Contents                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.                                                                                                                                                                         |
+| [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion with class members and structure components; opt-in abaplint linting, SQL in EXEC SQL and AMDP bodies, hover, occurrence highlighting, outline and a pretty printer. |
 
 Both ship ES modules and CommonJS (`require`), each with TypeScript declarations. Neither is published to npm yet (0.1.0 is
 unreleased); see [Using a local checkout](#using-a-local-checkout).
@@ -64,10 +64,17 @@ What this repository adds:
 - It covers the whole language, not only ABAP Objects: reports and their events, FORMs, function
   modules, dynpro modules, selection screens, macros, SELECT loops, native SQL and AMDP bodies.
 - Every block keyword matches its closer (IF with ENDIF, METHOD with ENDMETHOD), not only
-  brackets.
-- An incremental parse gives exactly the tree a fresh parse gives. Random edit chains, property
-  tests and mutation testing check this, and the block structure is compared with abaplint's on
-  the abapGit sources.
+  brackets, and Enter after an opening statement adds its closer.
+- Completion follows selector chains (`me->mo_next->`, `super->`, `ls_row-sub-`, loop variables)
+  and offers keywords in the case you type; `abapCompletionPath` lets a backend add its own
+  members.
+- Editor features the others lack: abaplint diagnostics, SQL highlighting in native SQL and AMDP
+  bodies, declaration on hover, occurrence highlighting, an outline and a pretty printer. Each is
+  opt-in and stays out of the default bundle.
+- The block structure matches abaplint's on 1,601 real files (abapGit, open-abap, abap2xlsx and
+  others) with no error nodes. At CodeMirror's default buffer size an incremental parse gives the
+  tree a fresh parse gives in every tested edit chain; random edit chains, property tests and
+  mutation testing check this.
 
 ## Quick start
 
@@ -110,6 +117,9 @@ TypeScript sources: tests run with `node --conditions=abap-source`, and `tsconfi
 a custom condition. Published packages contain the compiled `dist/` (ES modules) and `dist/cjs/`
 (CommonJS, built from the same sources by `tsconfig.cjs.json`), and `src/` for source maps.
 
+`npm install` also applies the patches in [`patches/`](patches) (two `@lezer/lr` look-ahead bugs,
+documented there) to this repository's dependencies; published packages do not depend on them.
+
 TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an alias of
 `@typescript/typescript6`, for tools that import the TypeScript API (Stryker reads
 `tsconfig.json` through it); TypeScript 7 has no stable programmatic API yet.
@@ -123,7 +133,8 @@ TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an a
   pathological input parses in bounded time; folding, indentation and matching stay inside the
   document.
 - Incremental stress tests: chained random edits on documents where tokens depend on text far
-  away, with the default and a 128-node buffer. Every reparse must equal a fresh parse.
+  away, fed in line chunks as CodeMirror does, with the default buffer and 128- and 8-node
+  buffers. Every reparse must equal a fresh parse.
 - Reuse tests: where an incremental parse stops and restarts reusing the old tree, and that no
   node holding a syntax error is reused.
 - Editor tests: folding, indentation, matching and completion in a real `EditorState`.
