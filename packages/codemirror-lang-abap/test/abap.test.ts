@@ -540,6 +540,7 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(Object.keys(entry).toSorted(), [
       'abap',
       'abapCompletion',
+      'abapHover',
       'abapLanguage',
       'abapOccurrences',
       'abapOutline',

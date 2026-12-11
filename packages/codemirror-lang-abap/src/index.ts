@@ -18,6 +18,7 @@ import { abapCompletion } from './complete.ts';
 
 export { abapCompletion, abapSnippets } from './complete.ts';
 export { abapOutline, type AbapOutlineEntry } from './outline.ts';
+export { abapHover } from './hover.ts';
 export { abapOccurrences } from './occurrences.ts';
 export { prettyPrint, type PrettyPrintOptions } from './pretty.ts';
 

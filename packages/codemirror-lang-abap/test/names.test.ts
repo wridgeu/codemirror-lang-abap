@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 
-import { abap, abapOccurrences } from '../src/index.ts';
+import { declarationHover } from '../src/hover.ts';
+import { abap, abapHover, abapOccurrences } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/names.ts';
 
 const doc = [
@@ -98,5 +99,26 @@ describe('declarationOf', () => {
 
   it('finds nothing for names the document does not declare', () => {
     assert.equal(declared(at(0, 'zdemo')), null);
+  });
+});
+
+describe('abapHover', () => {
+  it('shows the declaration line of the name under the pointer', () => {
+    assert.deepEqual(declarationHover(state, at(17, 'run') + 1), {
+      from: at(17, 'run'),
+      to: at(17, 'run') + 3,
+      line: 6,
+      text: 'METHODS run IMPORTING iv_n TYPE i.',
+    });
+  });
+
+  it('shows nothing on a declaration, a keyword or an undeclared name', () => {
+    assert.equal(declarationHover(state, at(9, 'lv_x')), null);
+    assert.equal(declarationHover(state, at(9, 'DATA') + 1), null);
+    assert.equal(declarationHover(state, at(0, 'zdemo')), null);
+  });
+
+  it('is an editor extension', () => {
+    assert.ok(abapHover());
   });
 });

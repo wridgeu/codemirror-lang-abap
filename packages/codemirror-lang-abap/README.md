@@ -50,6 +50,7 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `prettyPrint(options?)` | `StateCommand`          | Formats the document as SAP's pretty printer; see below.           |
 | `abapOutline(state)`    | `AbapOutlineEntry[]`    | The document's classes, methods, procedures and events; see below. |
 | `abapOccurrences()`     | `Extension`             | Highlights the occurrences of the name at the cursor in its scope. |
+| `abapHover()`           | `Extension`             | Shows the declaration line of the name under the pointer.          |
 
 To use your own completion source, register it next to the language:
 
@@ -187,6 +188,21 @@ A procedure declares a name with `name TYPE` / `name LIKE` (DATA, TYPES, FIELD-S
 parameters), an inline declaration (`DATA(name)`, `FIELD-SYMBOL(<name>)`) or as a FORM
 parameter with a type. Method parameters are declared in the class definition, so they count as
 global names. Components (`ls_row-name`, `lo_obj->name`) match by name like any other word.
+
+### Declaration on hover
+
+`abapHover()` shows, when the pointer rests on a name the document declares, the line that
+declares it: `DATA lv_total TYPE p DECIMALS 2.` over a use of `lv_total`,
+`METHODS run IMPORTING iv_n TYPE i.` over a call of `run`, the `FORM` line over a `PERFORM`, the
+`CLASS ... DEFINITION` line over a class name. It finds declarations by the scope rules of
+`abapOccurrences()` and shows nothing on the declaration itself or on names declared elsewhere
+(DDIC types, global classes). The tooltip has the class `cm-abap-hover`.
+
+```js
+import { abap, abapHover } from 'codemirror-lang-abap';
+
+const extensions = [abap(), abapHover()];
+```
 
 ## Features
 
