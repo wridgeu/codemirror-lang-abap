@@ -422,24 +422,38 @@ function count(tally: Tally, item: string): void {
   tally.prev = item;
 }
 
+/** Takes no item: for scans that only count brackets. */
+const ignore: ItemSink = () => {};
+
 /**
  * Where an incremental parse may reuse nodes again after a change that ends at `from` (absolute
- * offsets in `text`, up to `to`): after the last period of the first line, from the next line
- * start on, that holds one. A token after it looks behind at most to the start of the line of
+ * offsets in `text`, up to `to`): after the last period of the first line after the change's that
+ * holds one outside brackets. A token after it looks behind at most to the start of the line of
  * the last period before it (the statement scan above stops there; the other look behinds end at
- * the previous code character), so it reads only text the change left alone.
+ * the previous code character), so it reads only text the change left alone. Brackets count from
+ * the start of the statement the change is in: a period inside one is a syntax error, and a node
+ * reused there would end where error recovery decides otherwise (the parse reduces a reused node
+ * before reading the token after it).
  */
 export function reuseStart(text: Chars, from: number, to: number): number {
   // Skip the line the change ends in, even when it ends at the line start: the change may have
   // turned a `*` comment line into code, which the old tokens behind it did not look past.
-  let line = lineEnd(text, from, to) + 1;
-  while (line < to) {
-    const end = lineEnd(text, line, to);
-    const period = text.peek(line) === STAR ? null : lastPeriod(text, line, end);
-    if (period !== null) return period + 1;
-    line = end + 1;
+  const next = lineEnd(text, from, to) + 1;
+  let found = -1;
+  let depth = 0;
+  for (let i = reuseEnd(text, from); i < to;) {
+    const c = text.peek(i);
+    if (c === NEWLINE && found >= 0) return found + 1;
+    const skipped = skipOpaque(text, c, i, to);
+    if (skipped > i) {
+      i = skipped;
+      continue;
+    }
+    if (c === PERIOD && depth === 0 && i >= next) found = i;
+    depth = bracketDepth(c, depth, ignore);
+    i++;
   }
-  return to;
+  return found >= 0 ? found + 1 : to;
 }
 
 /**

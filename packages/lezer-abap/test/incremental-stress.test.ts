@@ -205,6 +205,15 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const header = `TYPES: BEGIN OF s,\n${'  a TYPE i,\n'.repeat(300)}.\n" ${'c'.repeat(40)}\nCLASS zcl_a_rather_long_class_name DEFINITION.\nENDCLASS.\n`;
   const t = header.indexOf('DEFINITION') + 6;
   assertEditMatches(small, header, { from: t, to: t + 1, insert: '' });
+  // An unclosed bracket typed before statements: their periods are errors inside it, and a node
+  // reused before one ends where recovery reads the period otherwise.
+  const open = `METHOD m.\n  x = 1.\n  DATA a TYPE string.\n  DATA b TYPE string.\n  y = 'abc'.\nENDMETHOD.\n`;
+  const typed = open.indexOf('x = 1');
+  assertEditMatches(parser.configure({ bufferLength: 8 }), open, {
+    from: typed,
+    to: typed,
+    insert: 'f( g(\n',
+  });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {

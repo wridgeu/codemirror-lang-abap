@@ -32,6 +32,12 @@ describe('reuseStart', () => {
     assert.equal(restart('x " a.\ny.\n', 0), 9);
   });
 
+  it('restarts only at a period outside brackets opened in the statement of the change', () => {
+    assert.equal(restart('a = f(\nb.\nc).\nd.\n', 0), 13);
+    assert.equal(restart('x(.\na = 1.\nb.\n', 4), 13);
+    assert.equal(restart('f(\na.\nb.\n', 0), 9);
+  });
+
   it('gives the end of the range when no line holds a period', () => {
     assert.equal(restart('abc\ndef', 0), 7);
     assert.equal(restart('a\nb.\n', 0, 2), 2);
