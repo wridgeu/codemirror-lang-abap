@@ -80,3 +80,36 @@ ENDFORM.
 ==>
 
 Program(FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Identifier,Operator,Number,"."),⚠),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
+
+# Missing period before CASE outside SQL
+
+x = 1
+CASE a.
+  WHEN 1.
+ENDCASE.
+
+==>
+
+Program(Statement(Identifier,Operator,Number),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,".")),ENDCASE,"."))
+
+# IGNORING CASE is no CASE expression
+
+FIND a IN b IGNORING CASE
+CASE c.
+ENDCASE.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword),CaseBlock(BlockHeader(CASE,Identifier,"."),ENDCASE,"."))
+
+# Missing closing bracket stays local
+
+METHOD m.
+  lt = VALUE #( FOR wa IN lt2 ( wa ).
+  IF a = 1.
+  ENDIF.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),⚠),"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),ENDMETHOD,"."))

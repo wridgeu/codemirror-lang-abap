@@ -36,5 +36,5 @@ export const abapHighlighting = styleTags({
   '( )': t.paren,
   '[ ]': t.squareBracket,
   '.': t.punctuation,
-  ', :': t.separator
+  ', :': t.separator,
 });

@@ -1,0 +1,98 @@
+import type { InputStream } from '@lezer/lr';
+
+// Character codes and classes, and the line helpers the tokenizer and the statement scan share.
+// Everything works on char codes from `input.peek`, offsets relative to the input position.
+
+/** What the scans read: a tokenizer's input stream, or the whole text (index.ts). */
+export type Chars = Pick<InputStream, 'peek'>;
+
+/** `c` in lower case (ASCII letters only). */
+export const fold = (c: number) => (c >= 65 && c <= 90 ? c | 32 : c);
+
+// Character classes.
+const WORD = 1;
+const START = 2;
+const chars = new Uint8Array(128);
+for (let c = 0; c < 128; c++) {
+  const ch = String.fromCharCode(c);
+  if (/[a-zA-Z_%$]/u.test(ch)) chars[c] = WORD | START;
+  else if (/[0-9]/u.test(ch)) chars[c] = WORD;
+}
+export const isWord = (c: number) => c >= 0 && c < 128 && (chars[c]! & WORD) !== 0;
+export const isStart = (c: number) => c >= 0 && c < 128 && (chars[c]! & START) !== 0;
+
+export const TAB = 9;
+export const NEWLINE = 10;
+const CR = 13;
+export const SPACE = 32;
+export const BANG = 33;
+export const AMPERSAND = 38;
+export const DQUOTE = 34;
+export const QUOTE = 39;
+export const LPAREN = 40;
+export const RPAREN = 41;
+export const STAR = 42;
+export const PLUS = 43;
+export const COMMA = 44;
+export const MINUS = 45;
+export const PERIOD = 46;
+export const SLASH = 47;
+export const COLON = 58;
+export const LT = 60;
+export const EQUALS = 61;
+export const GT = 62;
+export const QUESTION = 63;
+export const AT_SIGN = 64;
+export const BACKSLASH = 92;
+export const RBRACKET = 93;
+export const BACKQUOTE = 96;
+export const LBRACE = 123;
+export const PIPE = 124;
+export const RBRACE = 125;
+export const TILDE = 126;
+
+export const isSpace = (c: number) => c === SPACE || c === NEWLINE || c === TAB || c === CR;
+export const isLineSpace = (c: number) => c === SPACE || c === TAB || c === CR;
+/** Whether `c` opens a literal or template (`'`, backquote, `|`). */
+export const isQuote = (c: number) => c === QUOTE || c === BACKQUOTE || c === PIPE;
+
+// Look-ahead bounds: words of a statement header, and a whole SELECT / WITH statement.
+export const HEADER_LIMIT = 256;
+export const STATEMENT_LIMIT = 4000;
+
+/** Whether a comment starts at `offset`: `"` anywhere, `*` in column 1. */
+export function commentAt(input: Chars, offset: number) {
+  const c = input.peek(offset);
+  if (c === DQUOTE) return true;
+  if (c !== STAR) return false;
+  const before = input.peek(offset - 1);
+  return before === NEWLINE || before === -1;
+}
+
+/**
+ * Offset of the last line break (or of the input start's -1) before `offset`, at most back to
+ * `min` (returned when none is found). Scans forward in growing windows: the input stream caches
+ * text forward from a position, so a backward scan fetches a new chunk for every character in
+ * CodeMirror's line-chunked input.
+ */
+export function lineBreakBefore(input: InputStream, offset: number, min: number) {
+  let to = offset;
+  for (let size = 64; to > min; size *= 2) {
+    const from = Math.max(to - size, min);
+    let found = null;
+    for (let j = from; j < to; j++) {
+      const c = input.peek(j);
+      if (c === NEWLINE || c === -1) found = j;
+    }
+    if (found !== null) return found;
+    to = from;
+  }
+  return min;
+}
+
+/** Offset of the line break (or input end) from `offset`, at most `limit`. */
+export function lineEnd(input: Chars, offset: number, limit: number) {
+  let i = offset;
+  while (i < limit && input.peek(i) !== NEWLINE && input.peek(i) !== -1) i++;
+  return i;
+}

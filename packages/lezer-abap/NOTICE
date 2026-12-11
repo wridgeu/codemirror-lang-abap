@@ -1,5 +1,5 @@
 lezer-abap
-Copyright (c) 2026 EWM Workbench contributors. Licensed under the MIT License (see LICENSE).
+Copyright (c) 2026 wridgeu. Licensed under the MIT License (see LICENSE).
 
 The keyword, type, function and operator word lists in src/tokens.js are derived from the ABAP
 language definition of the Monaco Editor (monaco-editor, src/languages/definitions/abap/abap.ts),

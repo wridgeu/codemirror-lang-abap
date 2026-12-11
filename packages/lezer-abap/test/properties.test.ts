@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+
+import { TreeFragment } from '@lezer/common';
+import * as fc from 'fast-check';
+
+import { parser } from '../src/index.ts';
+import { abapSource, editOf } from './arbitraries.ts';
+
+const anyText = fc.oneof(abapSource(), fc.string({ maxLength: 200, unit: 'binary' }));
+
+it('parses any input into a tree that covers it exactly', () => {
+  fc.assert(
+    fc.property(anyText, (src) => {
+      const tree = parser.parse(src);
+      assert.equal(tree.type.name, 'Program');
+      assert.equal(tree.length, src.length);
+    }),
+    { numRuns: 500 },
+  );
+});
+
+it('reparses an edit incrementally into the same tree as a fresh parse', () => {
+  // The tokenizer looks behind the token start, which Lezer does not track for node reuse.
+  const docAndEdits = abapSource().chain((doc) =>
+    fc.tuple(fc.constant(doc), fc.array(editOf(doc), { minLength: 1, maxLength: 5 })),
+  );
+  fc.assert(
+    fc.property(docAndEdits, ([doc, edits]) => {
+      let fragments = TreeFragment.addTree(parser.parse(doc));
+      for (const { from, to, insert } of edits) {
+        const at = Math.min(from, doc.length);
+        const end = Math.min(to, doc.length);
+        doc = doc.slice(0, at) + insert + doc.slice(end);
+        const change = { fromA: at, toA: end, fromB: at, toB: at + insert.length };
+        fragments = TreeFragment.applyChanges(fragments, [change]);
+        const tree = parser.parse(doc, fragments);
+        assert.equal(tree.toString(), parser.parse(doc).toString());
+        fragments = TreeFragment.addTree(tree, fragments);
+      }
+    }),
+    { numRuns: 300 },
+  );
+});
+
+it('ignores letter case', () => {
+  fc.assert(
+    fc.property(abapSource(), (src) => {
+      assert.equal(
+        parser.parse(src.toUpperCase()).toString(),
+        parser.parse(src.toLowerCase()).toString(),
+      );
+    }),
+    { numRuns: 300 },
+  );
+});
+
+/** Milliseconds to parse `src`. */
+function parseTime(src: string): number {
+  const start = performance.now();
+  assert.equal(parser.parse(src).length, src.length);
+  return performance.now() - start;
+}
+
+/** Ordinary code of at least `length` characters, the baseline for parse time. */
+const ordinary = (length: number): string =>
+  'METHOD m.\n  IF a = 1.\n    x = lo->m( b ).\n  ENDIF.\nENDMETHOD.\n'.repeat(length / 60 + 1);
+
+it('parses pathological input in time comparable to ordinary code', () => {
+  // Relative to ordinary code of the same length, so slow machines pass too. Bounded work stays
+  // below 25x. The unbounded look-behind for line-start CASE / WHEN / ELSE (fixed) measured 344x on
+  // the SQL CASE input, and about 2500x instrumented. Stryker instruments the tokenizer but not
+  // @lezer/lr, which inflates the scan-heavy inputs (86x to 143x seen), hence its own limit; a
+  // mutant that removes the bound mostly times out there anyway. The SELECT look-ahead needs no
+  // input here: it runs only at a statement start and stops at its period, so it stays linear.
+  // The baseline is the fastest of three runs: a slowed baseline would hide a regression.
+  // Stryker's instrumented code defines the global `__stryker__`.
+  const limit = '__stryker__' in globalThis ? 1000 : 100;
+  const inputs = [
+    `SELECT a,\n${'  CASE WHEN a = 1 THEN 1\n  ELSE 2 END,\n'.repeat(2000)} FROM t INTO TABLE @r.`,
+    `x = ${Array.from({ length: 20000 }, () => 'a').join(' + ')}.`,
+    `x = ${'( '.repeat(5000)}1${' )'.repeat(5000)}.`,
+    'IF a = 1.\n'.repeat(2000),
+    `|${'a{ '.repeat(5000)}`,
+  ];
+  for (const src of inputs) {
+    const code = ordinary(src.length);
+    const baseline = Math.max(Math.min(parseTime(code), parseTime(code), parseTime(code)), 5);
+    const ratio = parseTime(src) / baseline;
+    assert.ok(ratio < limit, `${ratio.toFixed(0)}x for ${JSON.stringify(src.slice(0, 30))}`);
+  }
+});

@@ -268,3 +268,21 @@ ENDINTERFACE.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),ENDINTERFACE,"."))
+
+# CASE TYPE OF and nested TRY with RETRY
+
+CASE TYPE OF lo.
+  WHEN TYPE zcl_a INTO DATA(a).
+  WHEN OTHERS.
+ENDCASE.
+TRY.
+    TRY.
+      CATCH cx_a.
+    ENDTRY.
+  CATCH BEFORE UNWIND cx_b.
+    RETRY.
+ENDTRY.
+
+==>
+
+Program(CaseBlock(BlockHeader(CASE,Keyword,Keyword,Identifier,"."),WhenBranch(BlockHeader(WHEN,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),WhenBranch(BlockHeader(WHEN,Keyword,".")),ENDCASE,"."),TryBlock(BlockHeader(TRY,"."),TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,".")),ENDTRY,"."),CatchBranch(BlockHeader(CATCH,Keyword,Keyword,Identifier,"."),Statement(Keyword,".")),ENDTRY,"."))

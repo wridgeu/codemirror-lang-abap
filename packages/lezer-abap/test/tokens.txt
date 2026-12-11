@@ -40,10 +40,20 @@ ls-option = 2.
 lo->load( ).
 s_r-low = data-low.
 x = !endif + ls-endif.
+cleanup( lo ).
+x = loop( 1 ) + if( ).
+raise( iv_text = lv ).
+IF exists( ls ) = abap_true OR back( ) = abap_false.
+ENDIF.
+sort( CHANGING cs = ls ).
+METHODS m IMPORTING REFERENCE(ir) TYPE i RETURNING VALUE(rv) TYPE i.
+x = value( ) + reference( a ).
+DATA exception(1) TYPE c.
+SELECT SINGLE CAST( a AS CHAR ) FROM t INTO @x.
 
 ==>
 
-Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,"."))
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",Identifier,")"),Operator,BuiltinConstant,Keyword,Identifier,ParenGroup("(",")"),Operator,BuiltinConstant,"."),ENDIF,"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",")"),Operator,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,HostVariable,"."))
 
 # Word categories
 
@@ -147,7 +157,7 @@ n = lines( lt ) + count.
 
 ==>
 
-Program(Statement(Keyword,String,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Keyword,"."))
+Program(Statement(Keyword,String,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Identifier,"."))
 
 # RAP words
 
@@ -205,3 +215,22 @@ zcl=>(lv_method)( ).
 ==>
 
 Program(Statement(Keyword,Keyword,ParenGroup("(",Identifier,")"),StaticSelector,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,StaticSelector,ParenGroup("(",Identifier,")"),ParenGroup("(",")"),"."))
+
+# Operator words after brackets, field symbols and literals
+
+IF m( ) EQ 1 AND lt[ 1 ] NE 2 AND <fs> LT 3 AND `a` CP b AND |x| CS c AND 'y' NA d.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",")"),OperatorWord,Number,Keyword,Identifier,BracketGroup("[",Number,"]"),OperatorWord,Number,Keyword,FieldSymbol,OperatorWord,Number,Keyword,String,OperatorWord,Identifier,Keyword,StringTemplate,OperatorWord,Identifier,Keyword,String,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Chained declarations named like block keywords
+
+DATA: a TYPE i,
+      if TYPE i,
+      loop LIKE a.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,"."))

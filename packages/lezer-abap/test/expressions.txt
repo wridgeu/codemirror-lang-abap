@@ -37,3 +37,84 @@ SELECT * FROM t WHERE a = @( lv + 1 ) INTO TABLE @lt.
 ==>
 
 Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,HostExpression(HostMarker,ParenGroup("(",Identifier,Operator,Number,")")),Keyword,Keyword,HostVariable,"."))
+
+# Nested VALUE, FOR, LET, COND and CORRESPONDING
+
+METHOD m.
+  DATA(lt) = VALUE tt_out(
+    FOR ls_h IN lt_head WHERE ( active = abap_true )
+    FOR ls_i IN ls_h-items INDEX INTO idx
+    LET total = ls_i-qty * ls_i-price
+        tax   = COND #( WHEN total > 100
+                        THEN total / 10
+                        ELSE 0 ) IN
+    ( id    = ls_h-id
+      sub   = VALUE #( FOR ls_s IN ls_i-subs ( CORRESPONDING #( ls_s MAPPING a = b EXCEPT c ) ) )
+      gross = total + tax ) ).
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Identifier,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Operator,BuiltinConstant,")"),Keyword,Identifier,Keyword,Identifier,StructureSelector,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Keyword,Operator,Number,Keyword,Number,")"),Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,StructureSelector,Identifier,ParenGroup("(",Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Identifier,")"),")"),")"),Identifier,Operator,Identifier,Operator,Identifier,")"),")"),"."),ENDMETHOD,"."))
+
+# VALUE with BASE, LINES OF and nested VALUE
+
+lt = VALUE #( BASE lt
+  ( a = 1 b = VALUE #( ( 1 ) ( 2 ) ) )
+  ( LINES OF lt2 FROM 2 TO 5 )
+  ( VALUE #( BASE ls c = 3 ) ) ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Keyword,Operator,ParenGroup("(",ParenGroup("(",Number,")"),ParenGroup("(",Number,")"),")"),")"),ParenGroup("(",Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,")"),ParenGroup("(",Keyword,Operator,ParenGroup("(",Keyword,Identifier,Identifier,Operator,Number,")"),")"),")"),"."))
+
+# REDUCE, FOR GROUPS and FILTER
+
+DATA(sum) = REDUCE i( INIT s = 0
+                      FOR wa IN lt WHERE ( a > 0 )
+                      NEXT s = s + wa-a ).
+DATA(grp) = VALUE tt( FOR GROUPS g OF ls IN lt GROUP BY ( k = ls-k cnt = GROUP SIZE )
+                      ( k = g-k members = VALUE #( FOR m IN GROUP g ( m ) ) ) ).
+lt2 = FILTER #( lt USING KEY k WHERE a = 1 ).
+
+==>
+
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Operator,Number,")"),Keyword,Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,")"),"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Identifier,ParenGroup("(",Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Keyword,")"),ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Identifier,ParenGroup("(",Identifier,")"),")"),")"),")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Number,")"),"."))
+
+# SWITCH and COND with WHEN and ELSE at line starts
+
+x = SWITCH #( a
+  WHEN 1 THEN COND #( WHEN b = 1 THEN 'x'
+                      ELSE THROW zcx( ) )
+  WHEN 2 THEN 'z'
+  ELSE 'w' ).
+IF x = 'a'.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Number,Keyword,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,String,Keyword,Keyword,Identifier,ParenGroup("(",")"),")"),Keyword,Number,Keyword,String,Keyword,String,")"),"."),IfBlock(BlockHeader(IF,Identifier,Operator,String,"."),ENDIF,"."))
+
+# Block words as component names in VALUE
+
+lt = VALUE #(
+  FOR wa IN lt2
+  ( do = 1 loop = 2 at = 3 case = 4 select = 5 ) ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,Identifier,Operator,Number,Identifier,Operator,Number,Identifier,Operator,Number,")"),")"),"."))
+
+# Keyword-named variables in expressions
+
+x = total + tax.
+IF count > 0 AND lines < 3.
+ENDIF.
+y = text && sum.
+ref ?= result.
+z = total.
+w = COND #( WHEN a = 1 THEN - 1 ).
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,Keyword,Identifier,Operator,Number,"."),ENDIF,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Operator,Number,")"),"."))

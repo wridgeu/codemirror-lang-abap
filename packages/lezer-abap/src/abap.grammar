@@ -1,13 +1,13 @@
 // ABAP for Lezer: statements (tokens up to `.`, chains included) nested in block nodes. Statement
 // contents stay token runs with bracket groups, inline declarations and component selectors; exact
 // ABAP syntax is left to a full parser such as abaplint. Words are read by the `abapTokens`
-// tokenizer in tokens.js, which also decides where block keywords open and close blocks.
+// tokenizer in tokens.ts, which also decides where block keywords open and close blocks.
 
 @top Program { (Statement | block | EventBlock)* }
 
 @skip { space | LineComment | Pragma }
 
-@context loopContext from "./tokens.js"
+@context blockContext from "./tokens.ts"
 
 // Procedure and control block bodies hold statements and control blocks only, so a missing
 // ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
@@ -36,8 +36,10 @@ Statement { tokenRun }
 BlockHeader<kw> { kw tokenRun }
 
 // A statement missing its period before a block keyword on the next line (half-typed code) ends
-// there with a zero-length implicitPeriod instead of swallowing the block (tokens.js).
-tokenRun { "." | token+ ("." | implicitPeriod) }
+// there with a zero-length implicitPeriod instead of swallowing the block (tokens.ts). The first
+// token stays out of the repeat: an incremental parse reuses repeat nodes, and one that started a
+// statement could then be glued onto an open run, skipping the implicitPeriod before it.
+tokenRun { "." | token token* ("." | implicitPeriod) }
 
 // Report events (INITIALIZATION, START-OF-SELECTION, AT SELECTION-SCREEN, ...) have no closing
 // keyword: the block runs to the next event, procedure or class.
@@ -62,7 +64,7 @@ CaseBlock { BlockHeader<CASE> WhenBranch* ENDCASE "." }
 WhenBranch { BlockHeader<WHEN> body }
 
 // AT FIRST / LAST / NEW / END OF / field group ... ENDAT: the tokenizer emits AT only where the
-// innermost loop is a LOOP (loopContext), so AT nests in IF / CASE inside a LOOP but not in SELECT.
+// innermost loop is a LOOP (blockContext), so AT nests in IF / CASE inside a LOOP but not in SELECT.
 LoopBlock { BlockHeader<LOOP> body ENDLOOP "." }
 AtBlock { BlockHeader<AT> body ENDAT "." }
 DoBlock { BlockHeader<DO> body ENDDO "." }
@@ -72,7 +74,7 @@ TryBlock { BlockHeader<TRY> body CatchBranch* CleanupBranch? ENDTRY "." }
 CatchBranch { BlockHeader<CATCH> body }
 CleanupBranch { BlockHeader<CLEANUP> body }
 
-// Only SELECT / WITH statements that open a loop (tokens.js, isSelectLoop) start these blocks.
+// Only SELECT / WITH statements that open a loop (tokens.ts, isSelectLoop) start these blocks.
 SelectBlock { BlockHeader<SELECT> body ENDSELECT "." }
 WithBlock { BlockHeader<WITH> body ENDWITH "." }
 
@@ -93,8 +95,12 @@ ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | ".")* ENDEXEC "." }
 // half-typed structure ends (zero-length structBreak) before a block keyword at a line start.
 StructBlock { BEGIN (token | ".")* (END | structBreak) }
 
-ParenGroup { "(" token* ")" }
-BracketGroup { "[" token* "]" }
+// Groups repeat their own term: an incremental parse must not reuse a run read inside brackets,
+// where line-start keywords never end the statement, as part of a statement run, or back.
+groupToken { token }
+
+ParenGroup { "(" groupToken* ")" }
+BracketGroup { "[" groupToken* "]" }
 
 // DATA(x), FINAL(x), FIELD-SYMBOL(<fs>), also after the Open SQL host marker: @DATA(x).
 InlineDeclaration { DeclarationKeyword "(" (VariableDefinition | FieldSymbol) ")" }
@@ -123,7 +129,7 @@ opaqueToken {
   StringTemplate { templateStart (templateContent | TemplateEscape | Interpolation)* templateEnd }
 }
 
-Interpolation { InterpolationStart token* InterpolationEnd }
+Interpolation { InterpolationStart groupToken* InterpolationEnd }
 
 // Literal text ends at the line end (an unclosed template stops there); embedded expressions may
 // span lines. `\` escapes `|`, `{`, `}`, `\` and writes `\n`, `\r`, `\t`.
@@ -134,7 +140,7 @@ Interpolation { InterpolationStart token* InterpolationEnd }
   @else templateContent
 }
 
-@external tokens abapTokens from "./tokens.js" {
+@external tokens abapTokens from "./tokens.ts" {
   Identifier, Keyword, TypeName, OperatorWord, BuiltinFunction, BuiltinConstant, Self,
   SystemVariable, DeclarationKeyword, VariableDefinition, HostVariable, HostMarker, LineComment,
   StructureSelector, InstanceSelector, StaticSelector, InterfaceSelector, Dereference,
@@ -148,7 +154,7 @@ Interpolation { InterpolationStart token* InterpolationEnd }
   implicitPeriod, structBreak
 }
 
-@external propSource abapHighlighting from "./highlight.js"
+@external propSource abapHighlighting from "./highlight.ts"
 
 @tokens {
   space { $[ \t\r\n]+ }

@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { type Input, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
+
+import { parser } from '../src/index.ts';
+import { reuseEnd, reuseStart } from '../src/statement.ts';
+
+const chars = (text: string) => ({
+  peek: (i: number) => (i < 0 || i >= text.length ? -1 : text.charCodeAt(i)),
+});
+
+const restart = (text: string, from: number, to = text.length) => reuseStart(chars(text), from, to);
+const stop = (text: string, word: string) => reuseEnd(chars(text), text.indexOf(word) + 1);
+
+describe('reuseStart', () => {
+  it('restarts after the last period of the first line that holds one', () => {
+    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 0), 6);
+    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 7), 13);
+    assert.equal(restart('a. b.\n', 0), 5);
+  });
+
+  it('skips the rest of a line the change ends in', () => {
+    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 2), 13);
+    assert.equal(restart('a = 1.\nb = 2.\n', 6), 13);
+  });
+
+  it('skips comment lines and periods in literals', () => {
+    assert.equal(restart('x\n* a.\nb.\n', 0), 9);
+    assert.equal(restart("x 'a.b'\ny.\n", 0), 10);
+    assert.equal(restart('x " a.\ny.\n', 0), 9);
+  });
+
+  it('gives the end of the range when no line holds a period', () => {
+    assert.equal(restart('abc\ndef', 0), 7);
+    assert.equal(restart('a\nb.\n', 0, 2), 2);
+  });
+});
+
+describe('reuseEnd', () => {
+  it('ends at the code before the word the change is in', () => {
+    assert.equal(stop('a = 1.\nELSE', 'L'), 6);
+    assert.equal(stop('a = b c', 'c'), 5);
+    assert.equal(stop('a * b\nX', 'X'), 5);
+  });
+
+  it('skips blanks, comment lines and trailing comments', () => {
+    assert.equal(stop('a.\n* comment\n\nX', 'X'), 2);
+    assert.equal(stop('a. " c\nX', 'X'), 2);
+    assert.equal(stop('a.   \nX', 'X'), 2);
+    assert.equal(stop('a.\r\n\t\nX', 'X'), 2);
+  });
+
+  it('keeps literals whole and stops at the text start', () => {
+    assert.equal(stop(`a = '"'\nX`, 'X'), 7);
+    assert.equal(stop('  X', 'X'), 0);
+    assert.equal(stop('* c\nX', 'X'), 0);
+  });
+});
+
+/** Reads `text` a line at a time, as CodeMirror's document input does. */
+function lineInput(text: string): Input {
+  return {
+    length: text.length,
+    lineChunks: true,
+    chunk(from) {
+      const end = text.indexOf('\n', from);
+      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
+    },
+    read: (from, to) => text.slice(from, to),
+  };
+}
+
+type Node = Tree | TreeBuffer;
+
+/** Every tree and buffer in `tree`. */
+function nodesOf(tree: Tree, out = new Set<Node>()) {
+  out.add(tree);
+  for (const child of tree.children) {
+    if (child instanceof Tree) nodesOf(child, out);
+    else out.add(child);
+  }
+  return out;
+}
+
+/** Whether `node` holds an error node. */
+function holdsError(node: Node) {
+  if (node instanceof Tree) {
+    let found = false;
+    node.iterate({ enter: (n) => !(found ||= n.type.isError) });
+    return found;
+  }
+  return node.buffer.some((type, i) => i % 4 === 0 && type === 0);
+}
+
+/** Ranges of the nodes of `tree` that come from `old`, outermost only. */
+function reusedRanges(tree: Tree, old: Set<Node>, pos = 0, out: [number, number][] = []) {
+  for (const [i, child] of tree.children.entries()) {
+    const start = pos + tree.positions[i]!;
+    if (old.has(child)) {
+      assert.ok(!holdsError(child), `reused an error at ${start}`);
+      out.push([start, start + child.length]);
+    } else if (child instanceof Tree) reusedRanges(child, old, start, out);
+  }
+  return out;
+}
+
+const method = (i: number) =>
+  `  METHOD m${i}.\n    IF a = ${i}.\n      x = y + ${i}.\n    ENDIF.\n  ENDMETHOD.\n`;
+
+/** Reparses `text` after inserting `insert` at `at`; the reused node starts and the trees. */
+function reparse(
+  text: string,
+  at: number,
+  insert: string,
+  { input = (t: string): Input | string => t, p = parser } = {},
+) {
+  const old = p.parse(input(text));
+  const next = text.slice(0, at) + insert + text.slice(at);
+  const change = { fromA: at, toA: at, fromB: at, toB: at + insert.length };
+  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [change]);
+  const tree = p.parse(input(next), fragments);
+  assert.equal(tree.toString(), p.parse(next).toString());
+  const ranges = reusedRanges(tree, nodesOf(old));
+  return { starts: ranges.map(([from]) => from), ranges, tree };
+}
+
+describe('incremental reuse', () => {
+  const methods = Array.from({ length: 80 }, (_, i) => method(i));
+  const doc = `CLASS c IMPLEMENTATION.\n${methods.join('')}ENDCLASS.\n`;
+
+  for (const [name, input] of [
+    ['a string', (t: string) => t],
+    ['line chunks', lineInput],
+  ] as const) {
+    it(`reuses nodes before and after a change (${name})`, () => {
+      const at = doc.indexOf('x = y + 40');
+      const { starts } = reparse(doc, at, ' ', { input });
+      assert.ok(
+        starts.some((s) => s < at - 1000),
+        'before',
+      );
+      assert.ok(
+        starts.some((s) => s > at + 1000),
+        'after',
+      );
+      assert.ok(
+        starts.every((s) => s < at - 40 || s > at),
+        'none at the change',
+      );
+    });
+  }
+
+  it('reuses nodes around syntax errors, but no node that holds one', () => {
+    const broken = doc.replace(
+      '    ENDIF.\n  ENDMETHOD.\n  METHOD m20.',
+      '  ENDMETHOD.\n  METHOD m20.',
+    );
+    const at = broken.indexOf('x = y + 60');
+    const errorAt = broken.indexOf('METHOD m20');
+    const { starts, tree } = reparse(broken, at, ' ');
+    assert.ok(tree.toString().includes('⚠'));
+    assert.ok(starts.some((s) => s < errorAt - 500));
+    assert.ok(starts.some((s) => s > errorAt && s < at - 500));
+    assert.ok(starts.some((s) => s > at + 100));
+  });
+
+  it('reuses no node holding an error after a change that moves the text', () => {
+    const broken = doc.replace(
+      '    ENDIF.\n  ENDMETHOD.\n  METHOD m60.',
+      '  ENDMETHOD.\n  METHOD m60.',
+    );
+    const at = broken.indexOf('x = y + 20');
+    const p = parser.configure({ bufferLength: 8 });
+    const { starts } = reparse(broken, at, `\n${'    x = 1.\n'.repeat(30)}`, { p });
+    assert.ok(starts.some((s) => s > broken.indexOf('METHOD m60')));
+  });
+
+  it('restarts reuse right behind the statement after the change', () => {
+    // Tiny buffers make every block a tree, so reuse can start at any statement.
+    const p = parser.configure({ bufferLength: 8 });
+    const at = doc.indexOf('x = y + 40');
+    const { starts } = reparse(doc, at, ' ', { p });
+    const next = doc.indexOf('ENDIF.', at) + 'ENDIF.'.length;
+    assert.ok(
+      starts.some((s) => s > at && s <= next + 60),
+      'close behind',
+    );
+  });
+
+  it('stops reuse before the code ahead of a change, even across comment lines', () => {
+    const commented = doc.replace('  METHOD m40.', `* ${'c'.repeat(60)}\n  METHOD m40.`);
+    const at = commented.indexOf('METHOD m40') + 2;
+    const { ranges } = reparse(commented, at, 'x', { p: parser.configure({ bufferLength: 8 }) });
+    const codeEnd = commented.lastIndexOf('ENDMETHOD.', at) + 'ENDMETHOD.'.length;
+    // The method before ends the code ahead of the change: METHOD m40 decided where it ends.
+    assert.ok(ranges.some(([from, to]) => to < codeEnd && from < at));
+    assert.ok(ranges.every(([from, to]) => to < codeEnd || from > at));
+  });
+});

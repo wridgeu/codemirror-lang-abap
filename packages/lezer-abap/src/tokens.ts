@@ -1,0 +1,894 @@
+import { ContextTracker, ExternalTokenizer, type InputStream, type Stack } from '@lezer/lr';
+
+import {
+  AMPERSAND,
+  AT_SIGN,
+  BACKSLASH,
+  BANG,
+  COLON,
+  COMMA,
+  DQUOTE,
+  EQUALS,
+  GT,
+  HEADER_LIMIT,
+  LPAREN,
+  LT,
+  MINUS,
+  NEWLINE,
+  PERIOD,
+  PLUS,
+  QUESTION,
+  RBRACKET,
+  RPAREN,
+  SLASH,
+  SPACE,
+  STAR,
+  TAB,
+  TILDE,
+  commentAt,
+  fold,
+  isLineSpace,
+  isQuote,
+  isSpace,
+  isStart,
+  isWord,
+  lineBreakBefore,
+  lineEnd,
+} from './chars.ts';
+import * as terms from './parser.terms.ts';
+import { inSqlCase, isSelectLoop, isWithLoop, statementItems } from './statement.ts';
+import {
+  CONSTANTS,
+  EVENTS,
+  FUNCTIONS,
+  KEYWORDS,
+  OPERATOR_WORDS,
+  SELF,
+  SYSTEM_VARIABLES,
+  TYPE_POSITION_TYPES,
+  TYPES,
+} from './words.ts';
+
+// One external tokenizer reads every word, selector, host variable and column-1 `*` comment. It
+// works on char codes with an incremental case-folded hash, so a word costs one pass and one Map
+// lookup; look ahead stays within the statement, mostly within a few characters.
+
+// Block keywords are the grammar's all-caps terms: the word is the term name in lower case with
+// `-` for `_` (END_OF_DEFINITION). CATCH SYSTEM-EXCEPTIONS is CATCH plus a look ahead.
+// `cond` names the look ahead that decides whether the word opens its block (CONDITIONS).
+/** Names of the look aheads in CONDITIONS. */
+type Cond = 'class' | 'interface' | 'at' | 'catch' | 'select' | 'with' | 'on' | 'exec' | 'of';
+
+const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
+  class: 'class',
+  interface: 'interface',
+  at: 'at',
+  catch: 'catch',
+  select: 'select',
+  with: 'with',
+  on: 'on',
+  exec: 'exec',
+  begin: 'of',
+  end: 'of',
+};
+
+// Word kinds.
+const KEYWORD = 1;
+const TYPE = 2;
+const WEAK_TYPE = 3;
+const CONSTANT = 4;
+const SELF_KIND = 5;
+const SYSVAR = 6;
+const OPERATOR_WORD = 7;
+const BLOCK = 8;
+
+/** The word hash `h` extended by the char code `c`. */
+const step = (h: number, c: number) => (Math.imul(h, 31) + c) | 0;
+
+/** Case-folded hash of `word`, the same as the tokenizer computes while reading. */
+function hashOf(word: string) {
+  let h = 0;
+  for (let i = 0; i < word.length; i++) h = step(h, word.charCodeAt(i));
+  return h;
+}
+
+/** What the tokenizer knows about a word of the tables. */
+interface Entry {
+  /** The word in lower case, with hyphens. */
+  word: string;
+  /** KEYWORD, TYPE, ... or 0 for a word with flags only. */
+  kind: number;
+  /** A built-in function (before `(`). */
+  func: boolean;
+  /** The block term of a block or event word, else -1. */
+  term: number;
+  /** The look ahead deciding whether a block word opens its block, or ''. */
+  cond: Cond | '';
+  /** DATA / FINAL / FIELD-SYMBOL: declares the name in its `( )`. */
+  declaration: boolean;
+  /** CLASS, METHOD, FORM, ...: the next word is the name it declares or calls. */
+  opener: boolean;
+  /** PUBLIC / PROTECTED / PRIVATE. */
+  section: boolean;
+}
+
+const table = new Map<number, Entry[]>();
+// Hashes of hyphenated keywords' leading parts (`move`, `end-of`), so `ls-comp` stops at once.
+const hyphenPrefixes = new Set<number>();
+
+function entryFor(word: string): Entry {
+  const h = hashOf(word);
+  let list = table.get(h);
+  if (!list) table.set(h, (list = []));
+  let entry = list.find((e) => e.word === word);
+  if (!entry) {
+    list.push(
+      (entry = {
+        word,
+        kind: 0,
+        func: false,
+        term: -1,
+        cond: '',
+        declaration: false,
+        opener: false,
+        section: false,
+      }),
+    );
+    for (let i = word.indexOf('-'); i > 0; i = word.indexOf('-', i + 1)) {
+      hyphenPrefixes.add(hashOf(word.slice(0, i)));
+    }
+  }
+  return entry;
+}
+
+/** Gives each word of the list its kind (and term); a word may have one kind only. */
+function define(list: readonly string[], props: Partial<Entry>) {
+  for (const word of list) {
+    const entry = entryFor(word);
+    if (entry.kind) throw new Error(`lezer-abap: "${word}" is in two word lists`);
+    Object.assign(entry, props);
+  }
+}
+
+define(KEYWORDS, { kind: KEYWORD });
+define(TYPES, { kind: TYPE });
+define(TYPE_POSITION_TYPES, { kind: WEAK_TYPE });
+define(CONSTANTS, { kind: CONSTANT });
+define(SELF, { kind: SELF_KIND });
+define(SYSTEM_VARIABLES, { kind: SYSVAR });
+define(OPERATOR_WORDS, { kind: OPERATOR_WORD });
+define(EVENTS, { kind: BLOCK, term: terms.EventKeyword });
+for (const [name, term] of Object.entries(terms)) {
+  if (!/^[A-Z_]+$/u.test(name) || term === terms.CATCH_SYSTEM_EXCEPTIONS) continue;
+  const word = name.toLowerCase().replaceAll('_', '-');
+  define([word], { kind: BLOCK, term, cond: BLOCK_CONDS[word] ?? '' });
+}
+for (const word of FUNCTIONS) entryFor(word).func = true;
+for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
+for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
+// Words whose next word is the name they declare or call, never a keyword (`CLASS load`).
+const OPENERS = `
+class interface method methods class-methods form perform function module data types constants
+statics class-data
+`;
+for (const word of OPENERS.trim().split(/\s+/u)) entryFor(word).opener = true;
+// Last letters of the openers, a cheap first test for nameAfterOpener.
+const OPENER_ENDS = new Set(
+  OPENERS.trim()
+    .split(/\s+/u)
+    .map((word) => word.charCodeAt(word.length - 1)),
+);
+
+/** `<name>` or a `/namespace/` prefix length at `offset`, or 0. */
+function namespaceLength(input: InputStream, offset: number) {
+  let i = offset + 1;
+  while (isWord(input.peek(i))) i++;
+  return i > offset + 1 && input.peek(i) === SLASH && isStart(input.peek(i + 1))
+    ? i + 1 - offset
+    : 0;
+}
+
+// The word being read: its case-folded char codes in `buf` (`bufLen` long) and its end offset in
+// `nameEnd`. Module scratch state rather than return objects, since every word passes here.
+const buf = new Int32Array(64);
+let bufLen = 0;
+let nameEnd = 0;
+// Second buffer for the word before the input position, so reading it keeps `buf` intact.
+const prevBuf = new Int32Array(64);
+
+/** Reads a name (optional namespace, word chars) at `offset` into `buf` / `nameEnd`; its hash. */
+function readName(input: InputStream, offset: number) {
+  let i = offset;
+  let h = 0;
+  bufLen = 0;
+  const ns = input.peek(i) === SLASH ? namespaceLength(input, i) : 0;
+  for (const end = i + ns; i < end; i++) {
+    const c = fold(input.peek(i));
+    h = step(h, c);
+    if (bufLen < 64) buf[bufLen++] = c;
+  }
+  for (let c = input.peek(i); isWord(c); c = input.peek(++i)) {
+    c = fold(c);
+    h = step(h, c);
+    if (bufLen < 64) buf[bufLen++] = c;
+  }
+  nameEnd = i;
+  return h;
+}
+
+/** The table entry for the `length` char codes in `codes` with hash `h`, or undefined. */
+function lookup(h: number, length: number, codes: Int32Array = buf): Entry | undefined {
+  const list = table.get(h);
+  if (!list || length > 64) return undefined;
+  for (const entry of list) if (spells(entry.word, codes, length)) return entry;
+  return undefined;
+}
+
+/** Whether `word` is the `length` char codes in `codes` (hash collisions differ here). */
+function spells(word: string, codes: Int32Array, length: number) {
+  if (word.length !== length) return false;
+  for (let i = 0; i < length; i++) if (word.charCodeAt(i) !== codes[i]) return false;
+  return true;
+}
+
+/** Whether the character `c` closes an operand, so `-` / `=>` / `~` after it select a component. */
+function closesOperand(c: number) {
+  return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
+}
+
+/** Whether the token at the input position directly follows a component selector. */
+function afterSelector(input: InputStream) {
+  const c = input.peek(-1);
+  if (c === TILDE || c === BACKSLASH) return true;
+  if (c === GT) return input.peek(-2) === MINUS || input.peek(-2) === EQUALS;
+  return c === MINUS && closesOperand(input.peek(-2));
+}
+
+/** Whether a component selector starts at `offset` (directly after a name). */
+function selectorAt(input: InputStream, offset: number) {
+  const c = input.peek(offset);
+  const next = input.peek(offset + 1);
+  if (c === MINUS) return next === GT || isWord(next) || next === SLASH;
+  if (c === EQUALS) {
+    // `=>(name)` calls a dynamic method: (lv_class)=>(lv_method).
+    const after = input.peek(offset + 2);
+    return next === GT && (isStart(after) || after === SLASH || after === LPAREN);
+  }
+  return c === TILDE && (isStart(next) || next === SLASH);
+}
+
+/** Offset of the next character after spaces and comments, from `offset`, at most to `limit`. */
+function skipBlank(input: InputStream, offset: number, limit: number) {
+  let i = offset;
+  while (i < limit) {
+    if (isSpace(input.peek(i))) i++;
+    else if (commentAt(input, i)) i = lineEnd(input, i, limit);
+    else break;
+  }
+  return i;
+}
+
+/** The lower-case word (with hyphens) after blanks from `offset`, and the offset after it. */
+function nextWord(input: InputStream, offset: number) {
+  const start = skipBlank(input, offset, offset + HEADER_LIMIT);
+  let word = '';
+  let i = start;
+  for (
+    let c = input.peek(i);
+    (isWord(c) || c === MINUS || c === SLASH) && i - start < 64;
+    c = input.peek(++i)
+  ) {
+    word += String.fromCharCode(fold(c));
+  }
+  return { word, end: i };
+}
+
+/** Whether `=` (an assignment or comparison, not `=>` / `==`) follows after spaces. */
+function equalsFollows(input: InputStream, offset: number) {
+  let i = offset;
+  while (input.peek(i) === SPACE) i++;
+  const next = input.peek(i + 1);
+  return input.peek(i) === EQUALS && next !== GT && next !== EQUALS;
+}
+
+// Keywords an operand follows, so a `+` / `-` after them is a sign.
+const SIGN_BEFORE = new Set('then else when to by from in into of return with'.split(' '));
+
+/** The lower-case text from the input position to `end` (a word of at most 8 characters). */
+function wordBefore(input: InputStream, end: number) {
+  let word = '';
+  for (let i = 0; i < end && i < 8; i++) word += String.fromCharCode(fold(input.peek(i)));
+  return word;
+}
+
+/**
+ * Whether the binary operator at `i` (after spaces) follows the word ending at `end`: `+` / `-`
+ * before a space, `>`, `<` (not a field symbol), `&&` and `?=` (`total + 1`, `count > 0`).
+ */
+function operatorAt(input: InputStream, i: number, end: number) {
+  const c = input.peek(i);
+  const next = input.peek(i + 1);
+  // After THEN, TO, ... a `+` / `-` is a sign (`THEN - 1`).
+  if (c === PLUS || c === MINUS) return isSpace(next) && !SIGN_BEFORE.has(wordBefore(input, end));
+  if (c === GT) return true;
+  if (c === LT) return !isWord(next) && next !== SLASH;
+  return (c === AMPERSAND && next === AMPERSAND) || (c === QUESTION && next === EQUALS);
+}
+
+const isOperatorChar = (c: number) =>
+  c === EQUALS ||
+  c === PLUS ||
+  c === MINUS ||
+  c === STAR ||
+  c === SLASH ||
+  c === GT ||
+  c === LT ||
+  c === AMPERSAND ||
+  c === QUESTION;
+
+/** Whether a free-standing operator comes before the word at the input position (`x = total`). */
+function operatorBefore(input: InputStream) {
+  let i = -1;
+  while (input.peek(i) === SPACE) i--;
+  if (i === -1 || !isOperatorChar(input.peek(i))) return false;
+  while (isOperatorChar(input.peek(i))) i--;
+  return isSpace(input.peek(i));
+}
+
+/** Whether the lower-case `word` is at `i`, as a whole word. */
+function wordAt(input: InputStream, i: number, word: string) {
+  for (let k = 0; k < word.length; k++) {
+    if (fold(input.peek(i + k)) !== word.charCodeAt(k)) return false;
+  }
+  return !isWord(input.peek(i + word.length));
+}
+
+/** Whether the word at the input position is a name declared in a chain (`DATA: if TYPE i,`). */
+function chainedName(input: InputStream, i: number) {
+  if (!wordAt(input, i, 'type') && !wordAt(input, i, 'like')) return false;
+  const { c } = precedingChar(input);
+  return c === COMMA || c === COLON;
+}
+
+/**
+ * Whether a keyword at the input position, ending at `end`, is used as a name: assigned to
+ * (`method = 1`), before a binary operator (`total + 1`), the last operand (`x = total.`), declared
+ * in a chain (`DATA: if TYPE i,`) or named by a definition word (`CLASS load`). The text after the
+ * word is read once and decides which test applies; most keywords need none of them.
+ */
+function usedAsName(input: InputStream, end: number) {
+  let i = end;
+  while (input.peek(i) === SPACE) i++;
+  const c = input.peek(i);
+  if (c === EQUALS) {
+    if (assignmentAt(input, i)) return true;
+  } else if (endsOperand(c)) {
+    if (operatorBefore(input)) return true;
+  } else if (i > end && nameBefore(input, i, end)) return true;
+  return nameAfterOpener(input);
+}
+
+/** Whether the `=` at `i` assigns or compares (not `=>` / `==`). */
+function assignmentAt(input: InputStream, i: number) {
+  const next = input.peek(i + 1);
+  return next !== GT && next !== EQUALS;
+}
+
+/** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
+const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
+
+/** Whether what follows at `i` makes the word ending at `end` a name: TYPE / LIKE in a chain, or a binary operator. */
+function nameBefore(input: InputStream, i: number, end: number) {
+  const lower = fold(input.peek(i));
+  // t(ype), l(ike)
+  return lower === 116 || lower === 108 ? chainedName(input, i) : operatorAt(input, i, end);
+}
+
+/** Whether the word before the input position (after spaces) is in `words`, case-insensitively. */
+function previousWordIn(input: InputStream, words: readonly string[], skip = 0) {
+  let i = -1;
+  while (isSpace(input.peek(i))) i--;
+  for (let n = 0; n < skip; n++) {
+    while (isWord(input.peek(i)) || input.peek(i) === MINUS) i--;
+    while (isSpace(input.peek(i))) i--;
+  }
+  let word = '';
+  for (let c = input.peek(i); isWord(c) && word.length < 16; c = input.peek(--i)) {
+    word = String.fromCharCode(fold(c)) + word;
+  }
+  return words.includes(word);
+}
+
+/**
+ * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
+ * TO, or AS directly before `)` (CAST( a AS i )); other AS name aliases (`AS b`).
+ */
+function typePosition(input: InputStream, end: number) {
+  return (
+    previousWordIn(input, ['type', 'like']) ||
+    (previousWordIn(input, ['as']) &&
+      input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === RPAREN) ||
+    (previousWordIn(input, ['of']) && previousWordIn(input, ['table', 'range'], 1)) ||
+    (previousWordIn(input, ['to']) && previousWordIn(input, ['ref'], 1))
+  );
+}
+
+/**
+ * The table entry of the word (with hyphens) whose last character is at `end`: undefined for a
+ * name, null when no word ends there.
+ */
+function entryEndingAt(input: InputStream, end: number) {
+  if (!isWord(input.peek(end))) return null;
+  let start = end;
+  while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
+  // !name is an escaped name, never a keyword.
+  if (input.peek(start - 1) === BANG) return;
+  let h = 0;
+  let length = 0;
+  for (let j = start; j <= end; j++) {
+    const c = fold(input.peek(j));
+    h = step(h, c);
+    if (length < 64) prevBuf[length++] = c;
+  }
+  return lookup(h, length, prevBuf);
+}
+
+/** The table entry of the word before the input position after spaces (see entryEndingAt). */
+function previousEntry(input: InputStream) {
+  let i = -1;
+  while (isSpace(input.peek(i))) i--;
+  return entryEndingAt(input, i);
+}
+
+/** Whether an operand ends before the word at the input position (`a LT b`, not `AT lt`). */
+function operandEndsBefore(input: InputStream) {
+  let i = -1;
+  while (isSpace(input.peek(i))) i--;
+  const c = input.peek(i);
+  if (c === RPAREN || c === RBRACKET || c === GT || isQuote(c)) return true;
+  const entry = previousEntry(input);
+  if (entry === null) return false;
+  // A name or number (no table word starts with a digit) ends an operand; a keyword does not.
+  const kind = entry?.kind;
+  return kind !== KEYWORD && kind !== OPERATOR_WORD && kind !== BLOCK;
+}
+
+/** Whether the word at the input position is the name a definition word declares (`CLASS load`). */
+function nameAfterOpener(input: InputStream) {
+  const c = input.peek(-1);
+  if (c !== SPACE && c !== TAB && c !== NEWLINE) return false;
+  let i = -2;
+  while (isSpace(input.peek(i))) i--;
+  // Most words follow no opener: test the last letter before looking the word up.
+  return OPENER_ENDS.has(fold(input.peek(i))) && previousEntry(input)?.opener === true;
+}
+
+/**
+ * The last character before the input position outside blanks and comments (-1 at the start of
+ * the input or after 8 lines of comments), and whether a line break came between.
+ */
+function precedingChar(input: InputStream) {
+  let i = -1;
+  let crossedLine = false;
+  for (let lines = 0; lines < 8; lines++) {
+    while (isLineSpace(input.peek(i))) i--;
+    const c = input.peek(i);
+    if (c !== NEWLINE) return { c, crossedLine };
+    crossedLine = true;
+    // Previous line: its last character outside a `"` comment, or skip a `*` comment line.
+    const start = lineBreakBefore(input, i, i - 512) + 1;
+    if (input.peek(start) === STAR) {
+      i = start - 1;
+      continue;
+    }
+    i = codeEnd(input, start, i) - 1;
+    while (isLineSpace(input.peek(i))) i--;
+    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), crossedLine };
+  }
+  return { c: -1, crossedLine };
+}
+
+/** Offset where the line from `start` to `end` turns into a `"` comment (literal aware), or end. */
+function codeEnd(input: InputStream, start: number, end: number) {
+  let quote = 0;
+  for (let j = start; j < end; j++) {
+    const d = input.peek(j);
+    if (quote) {
+      if (d === quote) quote = 0;
+    } else if (isQuote(d)) quote = d;
+    else if (d === DQUOTE) return j;
+  }
+  return end;
+}
+
+/** Whether the parser is in a macro body or native SQL, where block keywords are plain words. */
+const opaque = (stack: Stack) =>
+  stack.canShift(terms.END_OF_DEFINITION) || stack.canShift(terms.ENDEXEC);
+
+// Block words.
+
+/** A look ahead deciding whether the block word at `end` opens its block: its term, or -1. */
+type Condition = (input: InputStream, stack: Stack, term: number, end: number) => number;
+
+/** Look aheads deciding whether a block word at `end` opens its block: its term, or -1. */
+const CONDITIONS: Readonly<Record<Cond, Condition>> = {
+  of: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    nextWord(input, end).word === 'of' ? term : -1,
+  class(input: InputStream, _stack: Stack, term: number, end: number) {
+    const kind = nextWord(input, nextWord(input, end).end);
+    if (kind.word === 'implementation') return term;
+    if (kind.word !== 'definition') return -1;
+    const extra = nextWord(input, kind.end).word;
+    return extra === 'deferred' || extra === 'load' || extra === 'local' ? -1 : term;
+  },
+  interface(input: InputStream, _stack: Stack, term: number, end: number) {
+    const name = nextWord(input, end);
+    if (!name.word) return -1;
+    const extra = nextWord(input, name.end).word;
+    return extra === 'deferred' || extra === 'load' ? -1 : term;
+  },
+  at(input: InputStream, stack: Stack, term: number, end: number) {
+    const next = nextWord(input, end).word;
+    if (
+      next === 'selection-screen' ||
+      next === 'line-selection' ||
+      next === 'user-command' ||
+      /^pf\d\d?$/u.test(next)
+    ) {
+      return terms.EventKeyword;
+    }
+    return (stack.context as BlockContext | null)?.loop === 'loop' ? term : -1;
+  },
+  catch: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    nextWord(input, end).word === 'system-exceptions' ? terms.CATCH_SYSTEM_EXCEPTIONS : term,
+  on: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    nextWord(input, end).word === 'change' ? term : -1,
+  exec: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    nextWord(input, end).word === 'sql' ? term : -1,
+  select: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    isSelectLoop(statementItems(input, end)) ? term : -1,
+  with: (input: InputStream, _stack: Stack, term: number, end: number) =>
+    input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PLUS &&
+    isWithLoop(statementItems(input, end))
+      ? term
+      : -1,
+};
+
+/** The block term the word at the input position stands for, or -1 for a plain word. */
+function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (entry.cond) return CONDITIONS[entry.cond](input, stack, entry.term, end);
+  // `method = 'GET'.` assigns to a variable named like a block word.
+  return equalsFollows(input, end) ? -1 : entry.term;
+}
+
+/** Whether the parser can use a block term the word stands for, tested before any look ahead. */
+function fits(stack: Stack, entry: Entry) {
+  if (stack.canShift(entry.term)) return true;
+  if (entry.cond === 'at') return stack.canShift(terms.EventKeyword);
+  return entry.cond === 'catch' && stack.canShift(terms.CATCH_SYSTEM_EXCEPTIONS);
+}
+
+/**
+ * Token for a block or event word: its term where it fits, a zero-length structBreak /
+ * implicitPeriod that ends a half-typed structure or statement before it, or -1 (plain word).
+ */
+function blockToken(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  // Block keywords count where the parser can use them. Mid-statement they are plain words
+  // (`LOOP AT`, `CALL METHOD`, `IGNORING CASE`, `WITH KEY`); BEGIN / END only before OF.
+  if (fits(stack, entry)) {
+    const term = blockTerm(input, stack, entry, end);
+    if (term < 0 || stack.canShift(term)) return term;
+  }
+  return entry.cond === 'of' ? -1 : breakBefore(input, stack, entry, end);
+}
+
+/**
+ * For a block word that cannot continue the parse: a structBreak / implicitPeriod ending the
+ * half-typed structure or statement before it, its term at a statement start, or -1.
+ */
+function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  const { c, crossedLine } = precedingChar(input);
+  const statementStart = c === PERIOD || c === -1;
+  // A block word first on its line (statement start, or after a line without its period) that
+  // cannot continue the open statement or structure ends them, unless brackets are open (COND /
+  // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
+  if (!statementStart && (!crossedLine || entry.cond)) return -1;
+  if (continuesStatement(input, stack, c, end)) return -1;
+  const term = blockTerm(input, stack, entry, end);
+  if (term < 0 || (!statementStart && sqlCaseWord(input, term))) return -1;
+  return endingToken(stack, term, statementStart);
+}
+
+/** The zero-length token that ends what is open before the block word `term`, or its term / -1. */
+function endingToken(stack: Stack, term: number, statementStart: boolean) {
+  if (stack.canShift(terms.structBreak)) return terms.structBreak;
+  if (stack.canShift(terms.implicitPeriod)) return terms.implicitPeriod;
+  // Otherwise the parser's error recovery closes what is open (ENDIF at a statement start).
+  return statementStart ? term : -1;
+}
+
+const SQL_CASE_TERMS = new Set([terms.CASE, terms.WHEN, terms.ELSE]);
+
+/** Whether CASE / WHEN / ELSE starting a line inside an SQL statement belong to a CASE expression. */
+function sqlCaseWord(input: InputStream, term: number) {
+  return SQL_CASE_TERMS.has(term) && inSqlCase(input);
+}
+
+/** Whether a chain item goes on (`if TYPE i,` after `,`), or a macro body or native SQL is open. */
+function continuesStatement(input: InputStream, stack: Stack, c: number, end: number) {
+  if (c === COMMA) {
+    const next = nextWord(input, end).word;
+    if (next === 'type' || next === 'like' || !next) return true;
+  }
+  return opaque(stack);
+}
+
+/** Whether the word at the input position is the name in DATA( name ) / FINAL( name ). */
+function declaredName(input: InputStream) {
+  let i = -1;
+  while (input.peek(i) === SPACE) i--;
+  return input.peek(i) === LPAREN && entryEndingAt(input, i - 1)?.declaration === true;
+}
+
+/**
+ * The entry and end of the longest hyphenated keyword (MOVE-CORRESPONDING, END-OF-DEFINITION)
+ * that starts with the word in `buf` (hash `h`, ending at `end`), before `-` selects a component.
+ */
+function hyphenated(input: InputStream, h: number, end: number) {
+  let entry = lookup(h, bufLen);
+  let found = end;
+  let i = end;
+  let length = bufLen;
+  while (input.peek(i) === MINUS && isWord(input.peek(i + 1)) && hyphenPrefixes.has(h)) {
+    h = step(h, MINUS);
+    if (length < 64) buf[length++] = MINUS;
+    for (let c = input.peek(++i); isWord(c); c = input.peek(++i)) {
+      c = fold(c);
+      h = step(h, c);
+      if (length < 64) buf[length++] = c;
+    }
+    const longer = lookup(h, length);
+    if (longer) {
+      entry = longer;
+      found = i;
+    }
+  }
+  return { entry, end: found };
+}
+
+// Terms of the kinds that do not depend on the context.
+const KIND_TERMS: number[] = [];
+KIND_TERMS[TYPE] = terms.TypeName;
+KIND_TERMS[CONSTANT] = terms.BuiltinConstant;
+KIND_TERMS[SELF_KIND] = terms.Self;
+KIND_TERMS[SYSVAR] = terms.SystemVariable;
+
+/** The token of a known word (table entry) at the input position that ends at `end`. */
+function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  const fixed = contextFreeTerm(input, entry, end);
+  if (fixed >= 0) return fixed;
+  const kind = entry.kind;
+  if (kind === WEAK_TYPE) return typePosition(input, end) ? terms.TypeName : terms.Identifier;
+  if (kind === OPERATOR_WORD) return operatorWordTerm(input, end);
+  if (entry.section && sectionStart(input, stack, end)) return terms.SectionKeyword;
+  if (kind === BLOCK) return blockWordTerm(input, stack, entry, end);
+  if (kind !== KEYWORD) return terms.Identifier;
+  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+}
+
+/** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
+function operatorWordTerm(input: InputStream, end: number) {
+  return operandEndsBefore(input) && !equalsFollows(input, end) && !nameAfterOpener(input)
+    ? terms.OperatorWord
+    : terms.Identifier;
+}
+
+/** A block word's token: its block term, a zero-length break, a keyword or a name. */
+function blockWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  const block = blockToken(input, stack, entry, end);
+  if (block >= 0) return block;
+  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+}
+
+// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`.
+const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference']);
+// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`.
+const SQL_CALL_KEYWORDS = new Set(['cast', 'over']);
+
+/**
+ * Whether a keyword written directly before `(` is a name, as ABAP reads it: keywords stand
+ * apart, and a functional call has a blank after `(` (`cleanup( lo )`, `x = read( )`,
+ * `IF exists( a )`). Without the blank, `(` holds a length or a parameter: `exception(1)` is a
+ * name with its length, `VALUE(rv)` and `REFERENCE(p)` the keywords.
+ */
+function callsName(input: InputStream, entry: Entry, end: number) {
+  const kind = entry.kind;
+  if (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD) return false;
+  if (SQL_CALL_KEYWORDS.has(entry.word)) return false;
+  const inside = input.peek(end + 1);
+  return inside === SPACE || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
+}
+
+/** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
+function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
+  const kind = entry.kind;
+  if (input.peek(end) === LPAREN) {
+    if (entry.declaration) return terms.DeclarationKeyword;
+    if (entry.func) return terms.BuiltinFunction;
+    if (kind === WEAK_TYPE) return terms.TypeName;
+    if (callsName(input, entry, end)) return terms.Identifier;
+  }
+  if (selectorAt(input, end)) {
+    // Self and system variables have kind terms.
+    return kind === SELF_KIND || kind === SYSVAR ? KIND_TERMS[kind]! : terms.Identifier;
+  }
+  return KIND_TERMS[kind] ?? -1;
+}
+
+/** Whether PUBLIC / PROTECTED / PRIVATE at the input position opens a class section. */
+function sectionStart(input: InputStream, stack: Stack, end: number) {
+  return stack.canShift(terms.SectionKeyword) && nextWord(input, end).word === 'section';
+}
+
+/** A word: name, keyword, block keyword or one of the other word kinds. */
+function readWord(input: InputStream, stack: Stack) {
+  const h = readName(input, 0);
+  if (afterSelector(input)) return input.acceptToken(terms.Identifier, nameEnd);
+  if (declaredName(input)) return input.acceptToken(terms.VariableDefinition, nameEnd);
+  const { entry, end } =
+    input.peek(nameEnd) === MINUS && hyphenPrefixes.has(h)
+      ? hyphenated(input, h, nameEnd)
+      : { entry: lookup(h, bufLen), end: nameEnd };
+  if (!entry) return input.acceptToken(terms.Identifier, end);
+  const term = wordTerm(input, stack, entry, end);
+  // structBreak and implicitPeriod end what is open before the word: zero length.
+  const zero = term === terms.structBreak || term === terms.implicitPeriod;
+  input.acceptToken(term, zero ? 0 : end);
+}
+
+/** `-`, `->`, `->*`, `=>` and `~` directly after an operand select a component. */
+function readSelector(input: InputStream, ch: number) {
+  const afterOperand = closesOperand(input.peek(-1));
+  if (ch === MINUS) readMinus(input, afterOperand);
+  else if (ch === EQUALS) {
+    if (input.peek(1) === GT && afterOperand && selectorAt(input, 0)) {
+      input.acceptToken(terms.StaticSelector, 2);
+    }
+  } else if (afterOperand && selectorAt(input, 0)) {
+    input.acceptToken(terms.InterfaceSelector, 1);
+  }
+}
+
+/** `->`, `->*`, and `-` directly between an operand and a name. */
+function readMinus(input: InputStream, afterOperand: boolean) {
+  if (input.peek(1) === GT) {
+    const deref = input.peek(2) === STAR;
+    input.acceptToken(deref ? terms.Dereference : terms.InstanceSelector, deref ? 3 : 2);
+  } else if (afterOperand && (isWord(input.peek(1)) || input.peek(1) === SLASH)) {
+    input.acceptToken(terms.StructureSelector, 1);
+  }
+}
+
+/** Host expressions: `@lv`, `@( ... )`, `@DATA( ... )`. */
+function readHost(input: InputStream) {
+  const next = input.peek(1);
+  if (next === LPAREN) return input.acceptToken(terms.HostMarker, 1);
+  if (!isStart(next) && !(next === SLASH && namespaceLength(input, 1))) return;
+  const h = readName(input, 1);
+  const entry = input.peek(nameEnd) === LPAREN ? lookup(h, bufLen) : undefined;
+  if (entry?.declaration) input.acceptToken(terms.HostMarker, 1);
+  else input.acceptToken(terms.HostVariable, nameEnd);
+}
+
+/** `"` comments, and `*` comments in column 1 (also at the start of an embedded range). */
+function readComment(input: InputStream) {
+  while (input.next !== NEWLINE && input.next !== -1) input.advance();
+  input.acceptToken(terms.LineComment);
+}
+
+/** !name: an escaped name, never a keyword. */
+function readEscapedName(input: InputStream) {
+  if (!isStart(input.peek(1))) return;
+  readName(input, 1);
+  input.acceptToken(terms.Identifier, nameEnd);
+}
+
+/** \_assoc: a CDS association in a path expression (zi_a\_b, BY \_child). */
+function readAssociation(input: InputStream) {
+  if (isStart(input.peek(1))) input.acceptToken(terms.AssociationSelector, 1);
+}
+
+/** Comments, selectors and the other tokens starting with a symbol. */
+function readSymbol(input: InputStream, ch: number) {
+  if (ch === DQUOTE || (ch === STAR && commentAt(input, 0))) readComment(input);
+  else if (ch === MINUS || ch === EQUALS || ch === TILDE) readSelector(input, ch);
+  else if (ch === BACKSLASH) readAssociation(input);
+  else if (ch === AT_SIGN) readHost(input);
+  else if (ch === BANG) readEscapedName(input);
+}
+
+export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
+  (input, stack) => {
+    const ch = input.next;
+    // Spaces (about 40% of all calls) are the grammar's own token.
+    if (ch <= SPACE) return;
+    if (isStart(ch) || (ch === SLASH && namespaceLength(input, 0))) readWord(input, stack);
+    else readSymbol(input, ch);
+  },
+  { contextual: true },
+);
+
+/** The innermost loop: LOOP (AT control levels allowed directly in it) or a SELECT / WITH loop. */
+type Loop = 'loop' | 'sql' | null;
+
+/** An open block or branch: the term that opened it, the innermost loop, and the one around it. */
+interface BlockContext {
+  opener: number;
+  loop: Loop;
+  hash: number;
+  parent: BlockContext | null;
+}
+
+// Block and branch nodes by the term that opens them (shifted once, reduced once).
+const NODE_OF: ReadonlyMap<number, number> = new Map([
+  [terms.CLASS, terms.ClassBlock],
+  [terms.INTERFACE, terms.InterfaceBlock],
+  [terms.SectionKeyword, terms.SectionBlock],
+  [terms.METHOD, terms.MethodBlock],
+  [terms.FORM, terms.FormBlock],
+  [terms.FUNCTION, terms.FunctionBlock],
+  [terms.MODULE, terms.ModuleBlock],
+  [terms.EventKeyword, terms.EventBlock],
+  [terms.IF, terms.IfBlock],
+  [terms.ELSEIF, terms.ElseIfBranch],
+  [terms.ELSE, terms.ElseBranch],
+  [terms.CASE, terms.CaseBlock],
+  [terms.WHEN, terms.WhenBranch],
+  [terms.LOOP, terms.LoopBlock],
+  [terms.AT, terms.AtBlock],
+  [terms.DO, terms.DoBlock],
+  [terms.WHILE, terms.WhileBlock],
+  [terms.TRY, terms.TryBlock],
+  [terms.CATCH, terms.CatchBranch],
+  [terms.CLEANUP, terms.CleanupBranch],
+  [terms.SELECT, terms.SelectBlock],
+  [terms.WITH, terms.WithBlock],
+  [terms.CATCH_SYSTEM_EXCEPTIONS, terms.CatchSystemExceptionsBlock],
+  [terms.PROVIDE, terms.ProvideBlock],
+  [terms.ON, terms.OnChangeBlock],
+  [terms.CHAIN, terms.ChainBlock],
+  [terms.TEST_SEAM, terms.TestSeamBlock],
+  [terms.TEST_INJECTION, terms.TestInjectionBlock],
+  [terms.ENHANCEMENT, terms.EnhancementBlock],
+  [terms.ENHANCEMENT_SECTION, terms.EnhancementSectionBlock],
+  [terms.DEFINE, terms.DefineBlock],
+  [terms.EXEC, terms.ExecSqlBlock],
+]);
+const NODES: ReadonlySet<number> = new Set(NODE_OF.values());
+const LOOP_CODE = { loop: 1, sql: 2 } as const;
+
+function open(parent: BlockContext | null, opener: number): BlockContext {
+  let loop: Loop = parent?.loop ?? null;
+  if (opener === terms.LOOP) loop = 'loop';
+  else if (opener === terms.SELECT || opener === terms.WITH) loop = 'sql';
+  return { opener, loop, hash: opener * 3 + (loop ? LOOP_CODE[loop] : 0), parent };
+}
+
+/**
+ * The open blocks and branches, innermost first. How a statement start reads (WHEN, ELSE, CATCH,
+ * AT, an implicit period) depends on them, so an incremental parse may reuse a node only under
+ * the same innermost block: its hash. Every block pushes on its opening keyword and pops when its
+ * node is reduced.
+ */
+export const blockContext: ContextTracker<BlockContext | null> =
+  new ContextTracker<BlockContext | null>({
+    start: null,
+    shift: (context, term) => (NODE_OF.has(term) ? open(context, term) : context),
+    reduce(context, term) {
+      if (!NODES.has(term)) return context;
+      // Error recovery can leave inner frames open: close up to the block that ends.
+      for (let c = context; c; c = c.parent) if (NODE_OF.get(c.opener) === term) return c.parent;
+      return context;
+    },
+    hash: (context) => context?.hash ?? 0,
+  });

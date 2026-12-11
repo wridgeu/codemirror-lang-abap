@@ -125,3 +125,119 @@ SELECT a AS b, CAST( c AS i ) AS d FROM t INTO TABLE @DATA(r).
 ==>
 
 Program(Statement(Keyword,Identifier,Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# SQL CASE at a line start after an earlier statement
+
+METHOD m.
+  x = 1.
+  SELECT a,
+    CASE WHEN b = 1 THEN 2
+    ELSE 3 END AS c
+    FROM t INTO TABLE @DATA(r).
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,",",Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDMETHOD,"."))
+
+# Nested subqueries do not decide the outer SELECT
+
+SELECT a FROM t1
+  WHERE a IN ( SELECT b FROM t2 WHERE c IN ( SELECT c FROM t3 ) )
+  INTO TABLE @DATA(r).
+SELECT a FROM t1 WHERE EXISTS ( SELECT * FROM t2 WHERE t2~a = t1~a ) INTO @DATA(w).
+ENDSELECT.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# SELECT loop inside LOOP, LOOP inside SELECT loop
+
+LOOP AT lt INTO ls.
+  SELECT * FROM t INTO @DATA(w) WHERE k = @ls-k.
+    LOOP AT w-items INTO DATA(i).
+      AT FIRST.
+      ENDAT.
+    ENDLOOP.
+  ENDSELECT.
+  AT LAST.
+  ENDAT.
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Identifier,Operator,HostVariable,StructureSelector,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,StructureSelector,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."),AtBlock(BlockHeader(AT,Keyword,"."),ENDAT,"."),ENDLOOP,"."),ENDSELECT,"."),AtBlock(BlockHeader(AT,Keyword,"."),ENDAT,"."),ENDLOOP,"."))
+
+# UNION into a table is no loop
+
+SELECT a FROM t1 UNION SELECT a FROM t2 INTO TABLE @DATA(r).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# SQL CASE in OPEN CURSOR, INSERT, MODIFY and DELETE
+
+OPEN CURSOR @c FOR SELECT CASE a
+  WHEN 1 THEN 2 END AS x FROM t.
+INSERT t FROM ( SELECT CASE a
+  WHEN 1 THEN 2 END AS x FROM t2 ).
+MODIFY t FROM ( SELECT CASE a
+  WHEN 1 THEN 2 END AS x FROM t2 ).
+DELETE FROM t WHERE a = CASE b
+  WHEN 1 THEN 2 END.
+
+==>
+
+Program(Statement(Keyword,Keyword,HostVariable,Keyword,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,ParenGroup("(",Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,ParenGroup("(",Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,"."))
+
+# WHEN at a line start after an unclosed CASE
+
+x = y CASE a
+  WHEN 1 THEN 2 END.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,"."))
+
+# Periods in literals and templates do not end the SELECT
+
+SELECT * FROM t WHERE a = 'x.''y.' AND b = `p.``q.` INTO TABLE @DATA(r).
+SELECT * FROM t WHERE c = @( |a.\|{ 'b.' }{ |c.{ d }.| }.| ) INTO TABLE @DATA(s).
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,String,Keyword,Identifier,Operator,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,HostExpression(HostMarker,ParenGroup("(",StringTemplate(TemplateEscape,Interpolation(InterpolationStart,String,InterpolationEnd),Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),")")),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Comments inside a SELECT are skipped
+
+SELECT *
+* a comment line.
+  FROM t " a note.
+  INTO TABLE @DATA(r).
+
+==>
+
+Program(Statement(Keyword,Operator,LineComment,Keyword,Identifier,LineComment,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# SQL CASE after a comment that ends in a period
+
+SELECT a, 'x"y' AS q, " pick a flag.
+* more.
+  CASE WHEN b = 1 THEN 2
+  ELSE 3 END AS c FROM t INTO TABLE @DATA(r).
+
+==>
+
+Program(Statement(Keyword,Identifier,",",String,Keyword,Identifier,",",LineComment,LineComment,Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Words named like SELECT clauses
+
+SELECT * FROM t ORDER BY size INTO TABLE @DATA(r).
+SELECT * FROM package INTO TABLE @DATA(s).
+SELECT COUNT(*) FROM t ORDER BY k INTO @DATA(n).
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Operator,Keyword,Keyword,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
