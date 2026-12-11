@@ -16,7 +16,12 @@ import { EVENTS } from 'lezer-abap/words';
 
 import { abapCompletion } from './complete.ts';
 
-export { abapCompletion, abapSnippets } from './complete.ts';
+export {
+  abapCompletion,
+  abapCompletionPath,
+  type AbapCompletionPath,
+  abapSnippets,
+} from './complete.ts';
 
 // Closing keywords are the grammar's END... terms (ENDIF, END_OF_DEFINITION, END of END OF): the
 // node names are derived from the parser, not listed again.

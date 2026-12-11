@@ -5,8 +5,6 @@ import {
   snippetCompletion as snippet,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
-import type { Text } from '@codemirror/state';
-import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 import { parser } from 'lezer-abap';
 import {
   CONSTANTS,
@@ -20,6 +18,8 @@ import {
   TYPE_POSITION_TYPES,
   TYPES,
 } from 'lezer-abap/words';
+
+import { classScope, lineage, membersAfter, type Place, placeAt, type Scope } from './scope.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
 // Stryker disable Regex: the other node names are capitalized words or punctuation.
@@ -116,239 +116,109 @@ const NO_COMPLETION = new Set([
   'TemplateEscape',
   'Pragma',
 ]);
-// Names follow `<` (field symbols), and may hold `-` (keywords), `/` (namespaces), `%` and `$`.
-const WORD_BEFORE = /<?[\w%$/-]*/u; // matchBefore anchors it at the cursor
 // The name of an inline declaration being typed: `DATA(na`, `@DATA(na`, `FIELD-SYMBOL(<na`.
 const NEW_NAME = /(?<![\w-])(?:data|final|field-symbol)\(<?[\w%$/]*/iu;
-// Names declared in these bodies are local: they are offered only inside the same body.
-const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
+// Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `name`.
+const PATH = /(?:<?[\w%$/]+>?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
+// A selector or `>` right before a path: it follows a call or table expression (`get( )->`).
+const AFTER_SELECTOR = /[->~]$/u;
+// Keywords with a dash up to each dash (`CLASS-`, `END-OF-`): `class-me` is a keyword being typed.
+const DASH_PREFIXES = new Set(
+  [...KEYWORDS, ...CONTEXT_KEYWORDS, ...EVENTS, ...BLOCK_WORDS].flatMap((keyword) => {
+    const parts = keyword.toUpperCase().split('-');
+    return parts.slice(1).map((_, i) => `${parts.slice(0, i + 1).join('-')}-`);
+  }),
+);
 
-// Declared names per syntax tree, by the start of their procedure body (-1: global names).
-const namesByTree = new WeakMap<Tree, Map<number, Completion[]>>();
-
-// Statements that declare names, by their first keyword, with the completion type of the names.
-const DECLARING = new Map([
-  ...[
-    'data',
-    'class-data',
-    'statics',
-    'parameters',
-    'parameter',
-    'select-options',
-    'ranges',
-    'field-symbols',
-    'tables',
-    'nodes',
-    'events',
-    'class-events',
-    'aliases',
-  ].map((word): [string, string] => [word, 'variable']),
-  ['constants', 'constant'],
-  ['types', 'type'],
-  ['methods', 'method'],
-  ['class-methods', 'method'],
-  ['interfaces', 'interface'],
-  ['interface', 'interface'],
-  ['class', 'class'],
-]);
-// Blocks whose header declares a name, by the header's first node, with its completion type.
-const HEADERS = new Map([
-  ['CLASS', 'class'],
-  ['INTERFACE', 'interface'],
-  ['METHOD', 'method'],
-  ['FORM', 'function'],
-  ['FUNCTION', 'function'],
-  ['MODULE', 'function'],
-]);
-// Nodes that hold a name (`PARAMETERS p(10)` reads `p` as a TypeName).
-const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);
-// FORM parameters follow these keywords, a name or `VALUE( )`.
-const FORM_PARAMETER_AFTER = new Set(['using', 'changing', 'tables']);
-
-/** A declared name: its node, completion type and the declaring statement's keyword ('' else). */
-type Visit = (node: SyntaxNode, type: string, keyword: string) => void;
-
-/** A node's text, lower-cased. */
-const lowerText = (node: SyntaxNode, doc: Text): string =>
-  doc.sliceString(node.from, node.to).toLowerCase();
-
-/** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
-function typed(node: SyntaxNode, doc: Text): boolean {
-  const next = node.nextSibling;
-  if (next?.name !== 'Keyword') return false;
-  const text = lowerText(next, doc);
-  return text === 'type' || text === 'like';
-}
-
-/** The nodes from `node` on, with the nodes inside BEGIN OF ... END OF in their place. */
-function flat(node: SyntaxNode | null, out: SyntaxNode[] = []): SyntaxNode[] {
-  for (; node; node = node.nextSibling) {
-    if (node.name === 'StructBlock') flat(node.firstChild, out);
-    else out.push(node);
-  }
-  return out;
-}
-
-/** Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`. */
-function heads(prev: SyntaxNode, before: SyntaxNode | null, keyword: SyntaxNode): boolean {
-  if (prev.name === ',' || prev.name === ':' || prev === keyword) return true;
-  return prev.name === 'Keyword' && before?.name === 'BEGIN';
+/** What the cursor is in: the names and selectors before the name being typed, and that name. */
+export interface AbapCompletionPath {
+  /** Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. Empty for a plain name. */
+  path: readonly string[];
+  /** The name typed so far (empty right after a selector). */
+  name: string;
 }
 
 /**
- * The names a declaring statement declares: the first name of each chained part (`DATA: a, b`,
- * `BEGIN OF s`, `DATA x(10)`), and parameters (`IMPORTING p TYPE i`). Not the types after TYPE.
+ * The selector chain before the cursor, as `completionPath` of `@codemirror/lang-javascript` gives
+ * it, for completion sources that know more members than the document declares (a backend's
+ * classes or dictionary): `lo_obj->attr-co` gives `{ path: ['lo_obj', '->', 'attr', '-'], name:
+ * 'co' }`, `zcl_x=>` `{ path: ['zcl_x', '=>'], name: '' }`, a plain name an empty path. A dash
+ * that continues a keyword (`CLASS-DA`) is part of the name. Null when a selector follows something
+ * other than a name (`get( )->`, `tab[ 1 ]-`).
  */
-function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit): void {
-  const text = lowerText(keyword, doc);
-  let prev = keyword;
-  let before: SyntaxNode | null = null;
-  for (const node of flat(keyword.nextSibling)) {
-    if (NAMES.has(node.name) && heads(prev, before, keyword)) {
-      // Components of BEGIN OF ... END OF are fields, whatever the statement declares.
-      const component = prev.name === ',' && node.parent?.name === 'StructBlock';
-      visit(node, component ? 'variable' : type, component ? '' : text);
-    } else if (node.name === 'Identifier' && typed(node, doc)) {
-      visit(node, 'variable', '');
-    }
-    before = prev;
-    prev = node;
+export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
+  const match = context.matchBefore(PATH);
+  if (!match) return null;
+  if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from)))
+    return null;
+  const parts = match.text.split(/(->|=>|~|-)/u);
+  const name = parts.pop() ?? '';
+  const head = match.text.slice(0, match.text.length - name.length);
+  if (!parts.length || DASH_PREFIXES.has(head.toUpperCase())) return { path: [], name: match.text };
+  return { path: parts, name };
+}
+
+// Name options per scope, made once.
+const optionsByScope = new WeakMap<Scope, Completion[]>();
+
+/** Completion options of a scope's declared names. */
+function nameOptions(scope: Scope): Completion[] {
+  let list = optionsByScope.get(scope);
+  if (!list) {
+    list = [...scope.names].map(([label, type]) => ({ label, type, boost: 1 }));
+    optionsByScope.set(scope, list);
   }
+  return list;
+}
+
+/** The parameters of the method around the place (`METHOD zif~m` reads those of `zif`'s `m`). */
+function parametersAt(place: Place): Completion[] {
+  const [owner, method] = place.method?.includes('~')
+    ? place.method.split('~')
+    : [place.owner?.label.toLowerCase(), place.method];
+  for (const info of lineage(place, owner)) {
+    const found = method === undefined ? undefined : classScope(place, info).parameters.get(method);
+    if (found) return found;
+  }
+  return [];
 }
 
 /**
- * Visits the names the statement at `cursor` declares. Whether to look inside it (for inline
- * declarations). Peeks at the first child with the cursor: most statements declare nothing, and a
- * node object per statement would cost more than the rest of the scan.
+ * The names declared where the cursor is, nearest first: the procedure's own, the method's
+ * parameters, the members of the class and the classes it inherits from, then the global names.
+ * A nearer name hides a farther one of the same name.
  */
-function statement(cursor: TreeCursor, doc: Text, visit: Visit): boolean {
-  if (!cursor.firstChild()) return false;
-  const type =
-    cursor.name === 'Keyword'
-      ? DECLARING.get(doc.sliceString(cursor.from, cursor.to).toLowerCase())
-      : undefined;
-  const keyword = type && cursor.node;
-  cursor.parent();
-  if (!type || !keyword) return true;
-  declarations(keyword, type, doc, visit);
-  return false;
-}
-
-/** The parameters of a FORM header: `USING p VALUE(q) CHANGING r TYPE i TABLES t`. */
-function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
-  for (let node = name.nextSibling, prev = name; node; prev = node, node = node.nextSibling) {
-    if (node.name === 'Keyword' && lowerText(node, doc) === 'raising') return;
-    const value = node.name === 'ParenGroup' ? node.getChild('Identifier') : null;
-    const after = prev.name === 'Keyword' ? FORM_PARAMETER_AFTER.has(lowerText(prev, doc)) : true;
-    if (value) visit(value, 'variable', '');
-    else if (node.name === 'Identifier' && after) visit(node, 'variable', '');
+function namesAt(place: Place): Completion[] {
+  const lists = [place.local ? nameOptions(place.local) : [], parametersAt(place)];
+  for (const info of lineage(place, place.owner?.label.toLowerCase())) {
+    lists.push(classScope(place, info).members.map((member) => member.option));
   }
-}
-
-/**
- * Visits the name a block header declares (CLASS, INTERFACE, METHOD, FORM, FUNCTION, MODULE), and
- * with `parameters` those of a FORM. Whether to look inside it (other headers: inline declarations).
- */
-function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean): boolean {
-  const first = node.firstChild;
-  const type = first && HEADERS.get(first.name);
-  if (!type) return true;
-  const name = first.nextSibling;
-  // `METHOD zif~m` implements an interface method: no name of its own.
-  if (!name || !NAMES.has(name.name) || name.nextSibling?.name === 'InterfaceSelector')
-    return false;
-  visit(name, type, '');
-  if (parameters && first.name === 'FORM') formParameters(name, doc, visit);
-  return false;
-}
-
-/**
- * Visits the names declared under `scope`: those of declaring statements (DATA, TYPES, METHODS,
- * ...), block headers (CLASS, FORM, ...), inline declarations and field symbols. The global scope
- * leaves procedure bodies out but visits their names.
- */
-function walk(tree: Tree, scope: SyntaxNode | null, doc: Text, visit: Visit): void {
-  const cursor = (scope ?? tree.topNode).cursor();
-  for (let depth = 0; ; depth++) {
-    if (!enter(cursor, scope !== null, doc, visit) || !cursor.firstChild()) {
-      // Next node: a sibling, or that of a parent; never beyond the scope's root node.
-      while (depth > 0 && !cursor.nextSibling()) {
-        cursor.parent();
-        depth--;
-      }
-      if (depth === 0) return;
-      depth--;
-    }
-  }
-}
-
-/** Visits what the node at `cursor` declares. Whether to look inside it. */
-function enter(cursor: TreeCursor, local: boolean, doc: Text, visit: Visit): boolean {
-  const name = cursor.name;
-  if (name === 'Statement') return statement(cursor, doc, visit);
-  if (name === 'BlockHeader') return header(cursor.node, doc, visit, local);
-  if (!local && PROCEDURES.has(name)) {
-    // A METHOD only repeats the name of its METHODS declaration: skipped, as are most procedures.
-    const first = name === 'MethodBlock' ? null : cursor.node.firstChild;
-    if (first) header(first, doc, visit, false);
-    return false;
-  }
-  if (name === 'VariableDefinition' || name === 'FieldSymbol') visit(cursor.node, 'variable', '');
-  return true;
-}
-
-/**
- * Names declared under `scope`, each with the completion type of its declaration (class, method,
- * function, interface, type, constant or variable). The global scope leaves procedure bodies out;
- * a body is scanned only when completing inside it. Computed once per syntax tree.
- */
-function declaredNames(tree: Tree, scope: SyntaxNode | null, doc: Text): Completion[] {
-  let cache = namesByTree.get(tree);
-  if (!cache) namesByTree.set(tree, (cache = new Map()));
-  const key = scope?.from ?? -1;
-  const cached = cache.get(key);
-  // Stryker disable next-line ConditionalExpression: a cache, computing again gives the same.
-  if (cached) return cached;
-  const found = new Map<string, string>();
-  walk(tree, scope, doc, (node, type) => {
-    const label = doc.sliceString(node.from, node.to);
-    if (!found.has(label)) found.set(label, type);
-  });
-  const names = [...found].map(([label, type]) => ({ label, type, boost: 1 }));
-  // Stryker disable next-line all: a cache, see above.
-  cache.set(key, names);
-  return names;
-}
-
-/** The procedure body around `pos` (from `MethodBlock` to `ModuleBlock`), if any. */
-function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
-  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
-    if (PROCEDURES.has(node.name) && node.from < pos && pos <= node.to) return node;
-  }
-  return null;
+  lists.push(nameOptions(place.global));
+  const seen = new Set<string>();
+  return lists.flat().filter((option) => !seen.has(option.label) && seen.add(option.label));
 }
 
 /**
  * Completion source for ABAP: keywords, built-in types, functions and constants, block snippets
- * and the names declared in the document (those of other procedures left out). Nothing inside
- * comments, literals or pragmas.
+ * and the names declared where the cursor is; after `->`, `=>`, `~` or `-` the members of a class
+ * or the components of a structure the document declares, and nothing else. Nothing inside
+ * comments, literals or pragmas, or while a new name is typed (`DATA(na`).
  */
 export function abapCompletion(context: CompletionContext): CompletionResult | null {
   const tree = syntaxTree(context.state);
   if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
   // A new name: nothing to complete it from.
   if (context.matchBefore(NEW_NAME)) return null;
-  const word = context.matchBefore(WORD_BEFORE);
-  if (!word || (word.from === word.to && !context.explicit)) return null;
-  const doc = context.state.doc;
-  const procedure = procedureAt(tree, context.pos);
-  const global = declaredNames(tree, null, doc);
-  const local = procedure ? declaredNames(tree, procedure, doc) : [];
+  const path = abapCompletionPath(context);
+  if (!path) return null;
+  const from = context.pos - path.name.length;
+  const place = placeAt(tree, context.pos, context.state.doc);
+  if (path.path.length) {
+    const members = membersAfter(place, path.path);
+    return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;
+  }
+  if (!path.name && !context.explicit) return null;
   // The word being typed is no declared name of its own.
-  // A local name shadows a global one of the same name: offer it once.
-  const shadowed = new Set(local.map((option) => option.label));
-  const names = [...local, ...global.filter((option) => !shadowed.has(option.label))].filter(
-    (option) => option.label !== word.text,
-  );
-  return { from: word.from, options: [...names, ...WORD_OPTIONS], validFor: /^<?[\w%$/-]*$/u };
+  const names = namesAt(place).filter((option) => option.label !== path.name);
+  return { from, options: [...names, ...WORD_OPTIONS], validFor: /^<?[\w%$/-]*$/u };
 }

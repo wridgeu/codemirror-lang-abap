@@ -14,7 +14,13 @@ import type { EditorView } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
 
-import { abap, abapCompletion, abapLanguage, abapSnippets } from '../src/index.ts';
+import {
+  abap,
+  abapCompletion,
+  abapCompletionPath,
+  abapLanguage,
+  abapSnippets,
+} from '../src/index.ts';
 
 function stateOf(doc: string): EditorState {
   const state = EditorState.create({ doc, extensions: abap() });
@@ -51,6 +57,10 @@ function applied(option: Completion): EditorState {
   );
   return view.state;
 }
+
+/** The selector chain abapCompletionPath gives at the end of `doc`. */
+const path = (doc: string) =>
+  abapCompletionPath(new CompletionContext(stateOf(doc), doc.length, false));
 
 /** Labels of the options completion offers at `pos` of `doc` (explicitly), as a set. */
 function labelsAt(doc: string, pos = doc.length): Set<string> {
@@ -421,7 +431,7 @@ describe('codemirror-lang-abap', () => {
   });
 
   it('completes field symbols, namespaces, RAP names and components as one word', () => {
-    for (const word of ['<fs', '/scwm/cl', '%con', '$tmp', 'ls-com']) {
+    for (const word of ['<fs', '/scwm/cl', '%con', '$tmp', 'CLASS-DA']) {
       const doc = `x = ${word}`;
       const result = complete(doc);
       assert.equal(result?.from, 4, doc);
@@ -434,6 +444,8 @@ describe('codemirror-lang-abap', () => {
     assert.ok(!validFor.test('a('));
     assert.ok(!validFor.test('a<'));
     assert.equal(complete('x = 1 ##NEED'), null);
+    // A component of a structure the document does not type: nothing to offer.
+    assert.equal(complete('x = ls-com', true), null);
   });
 
   it('keeps the names of forms, function modules and dialog modules local', () => {
@@ -483,8 +495,13 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     const options = complete(doc, true)?.options ?? [];
     const labels = new Set(options.filter((o) => o.type === 'variable').map((o) => o.label));
-    for (const name of ['comp', 'iv_in', 'mv', 'p_x']) assert.ok(labels.has(name), name);
-    for (const name of ['ty', 'c', 'm', 'x', 'i', '(rv)']) assert.ok(!labels.has(name), name);
+    for (const name of ['comp', 'p_x']) assert.ok(labels.has(name), name);
+    // Parameters and attributes belong to their class.
+    for (const name of ['ty', 'c', 'm', 'x', 'i', '(rv)', 'iv_in', 'mv']) {
+      assert.ok(!labels.has(name), name);
+    }
+    const inClass = labelsAt(doc, doc.indexOf('ENDCLASS'));
+    for (const name of ['mv', 'm']) assert.ok(inClass.has(name), name);
   });
 
   it('completes classes, methods, forms, interfaces, types and constants with their types', () => {
@@ -527,20 +544,33 @@ describe('codemirror-lang-abap', () => {
       'lcl:class',
       'run:method',
       'create:method',
-      'changed:variable',
-      'run_alias:variable',
-      'ty_id:type',
-      'c_max:constant',
-      'iv_in:variable',
       'do_it:function',
       'z_func:function',
       'status_0100:function',
     ]) {
       assert.ok(labels.has(label), label);
     }
-    // Locals and FORM parameters stay in their procedure; the RAISING list holds no parameters.
-    for (const name of ['lv_local', 'lv_form', 'p_untyped', 'p_typed', 'p_value']) {
+    // Locals, FORM parameters and class members stay in their procedure or class; the RAISING
+    // list holds no parameters.
+    for (const name of ['lv_local', 'lv_form', 'p_untyped', 'p_typed', 'p_value', 'iv_in']) {
       assert.ok(!labels.has(`${name}:variable`), name);
+    }
+    for (const name of ['changed', 'run_alias', 'ty_id', 'c_max']) {
+      assert.ok(![...labels].some((label) => label.startsWith(`${name}:`)), name);
+    }
+    const method = abapCompletion(
+      new CompletionContext(stateOf(doc), doc.indexOf('ENDMETHOD'), true),
+    )?.options.map((o) => `${o.label}:${o.type}`);
+    for (const label of [
+      'changed:event',
+      'run_alias:method',
+      'ty_id:type',
+      'c_max:constant',
+      'iv_in:variable',
+      'create:method',
+      'lv_local:variable',
+    ]) {
+      assert.ok(method?.includes(label), label);
     }
     const form = labelsAt(doc, doc.indexOf('ENDFORM'));
     for (const name of ['p_untyped', 'p_value', 'p_typed', 'lv_form', 'do_it']) {
@@ -595,6 +625,126 @@ describe('codemirror-lang-abap', () => {
       "MESSAGE lv_msg TYPE 'E'.\nCREATE OBJECT lo_obj TYPE zcl_x.\nCREATE DATA lr_data TYPE i.\nx = ",
     );
     for (const name of ['lv_msg', 'lo_obj', 'lr_data', 'zcl_x']) assert.ok(!labels.has(name), name);
+  });
+
+  it('completes the members of classes and the components of structures the document declares', () => {
+    const before = [
+      'TYPES: BEGIN OF ty_line,',
+      '         id TYPE i,',
+      '         BEGIN OF sub,',
+      '           deep TYPE string,',
+      '         END OF sub,',
+      '       END OF ty_line,',
+      '       ty_tab TYPE STANDARD TABLE OF ty_line WITH DEFAULT KEY.',
+      'INTERFACE lif.',
+      '  METHODS if_m.',
+      '  CONSTANTS c_if TYPE i VALUE 1.',
+      'ENDINTERFACE.',
+      'CLASS lcl_base DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA mv_base TYPE i.',
+      '    METHODS base_m.',
+      'ENDCLASS.',
+      'CLASS lcl DEFINITION INHERITING FROM lcl_base.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif.',
+      '    CLASS-METHODS create RETURNING VALUE(ro) TYPE REF TO lcl.',
+      '    METHODS run IMPORTING it_rows TYPE ty_tab.',
+      '    DATA mo_next TYPE REF TO lcl.',
+      '    CLASS-DATA gv_count TYPE i.',
+      '    CONSTANTS c_max TYPE i VALUE 9.',
+      '    TYPES ty_id TYPE i.',
+      '    EVENTS changed.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl.',
+      '    DATA ls_line TYPE ty_line.',
+      '    DATA(lo_new) = NEW lcl( ).',
+      '    LOOP AT it_rows INTO DATA(ls_row).',
+      '    ENDLOOP.',
+      '    LOOP AT it_rows ASSIGNING FIELD-SYMBOL(<ls_row>).',
+      '    ENDLOOP.',
+      '    ',
+    ].join('\n');
+    const after = '\n  ENDMETHOD.\nENDCLASS.';
+    /** The `label:type` options after `text`, typed (not explicitly) inside the method. */
+    const at = (text: string) => {
+      const doc = `${before}${text}${after}`;
+      const state = stateOf(doc);
+      const result = abapCompletion(
+        new CompletionContext(state, before.length + text.length, false),
+      );
+      return result && new Set(result.options.map((o) => `${o.label}:${o.type}`));
+    };
+    const instance = [
+      'run:method',
+      'create:method',
+      'mo_next:property',
+      'gv_count:property',
+      'c_max:constant',
+      'ty_id:type',
+      'changed:event',
+      'mv_base:property',
+      'base_m:method',
+      'lif~if_m:method',
+      'lif~c_if:constant',
+    ];
+    for (const text of ['me->', 'lo->', 'lo_new->', 'me->mo_next->', 'lcl=>create( )->x']) {
+      const options = at(text);
+      if (text.endsWith('x')) {
+        assert.equal(options, null, text);
+        continue;
+      }
+      for (const label of instance) assert.ok(options?.has(label), `${text} ${label}`);
+      assert.ok(!options?.has('IF:keyword'), text);
+    }
+    assert.deepEqual(
+      at('lcl=>'),
+      new Set([
+        'create:method',
+        'gv_count:property',
+        'c_max:constant',
+        'ty_id:type',
+        'lif~c_if:constant',
+      ]),
+    );
+    assert.deepEqual(at('super->'), new Set(['mv_base:property', 'base_m:method']));
+    assert.deepEqual(at('lif~'), new Set(['if_m:method', 'c_if:constant']));
+    assert.deepEqual(at('lo->lif~'), new Set(['if_m:method', 'c_if:constant']));
+    for (const text of ['ls_line-', 'ls_row-', '<ls_row>-', 'ls_line-i']) {
+      assert.deepEqual(at(text), new Set(['id:property', 'sub:property']), text);
+    }
+    assert.deepEqual(at('ls_line-sub-'), new Set(['deep:property']));
+    for (const text of ['lx_unknown->', 'zcl_unknown=>', 'ls_line-id-', 'lo-', 'get( )->', 'sy-']) {
+      assert.equal(at(text), null, text);
+    }
+    // Inside the method: its parameters and the members of its class and superclass.
+    const names = at('x = i');
+    for (const label of [
+      'it_rows:variable',
+      'mo_next:property',
+      'mv_base:property',
+      'lo:variable',
+    ]) {
+      assert.ok(names?.has(label), label);
+    }
+  });
+
+  it('gives the selector chain before the cursor', () => {
+    assert.deepEqual(path('x = lo_obj->attr-co'), {
+      path: ['lo_obj', '->', 'attr', '-'],
+      name: 'co',
+    });
+    assert.deepEqual(path('x = zcl_x=>'), { path: ['zcl_x', '=>'], name: '' });
+    assert.deepEqual(path('x = <ls>-'), { path: ['<ls>', '-'], name: '' });
+    assert.deepEqual(path('x = /ns/cl=>m'), { path: ['/ns/cl', '=>'], name: 'm' });
+    assert.deepEqual(path('x = lv'), { path: [], name: 'lv' });
+    assert.deepEqual(path('x = '), { path: [], name: '' });
+    assert.deepEqual(path('CLASS-DA'), { path: [], name: 'CLASS-DA' });
+    assert.deepEqual(path('END-OF-SEL'), { path: [], name: 'END-OF-SEL' });
+    assert.equal(path('x = get( )->a'), null);
+    assert.equal(path('x = lt[ 1 ]-'), null);
   });
 
   it('completes the names of a procedure left open at the end of the document', () => {
@@ -665,6 +815,7 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(Object.keys(entry).toSorted(), [
       'abap',
       'abapCompletion',
+      'abapCompletionPath',
       'abapLanguage',
       'abapSnippets',
     ]);
