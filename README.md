@@ -30,6 +30,29 @@ syntax; use [abaplint](https://abaplint.org) for that.
 Both are ES modules only and ship TypeScript declarations. Neither is published to npm yet (0.1.0 is
 unreleased); see [Using a local checkout](#using-a-local-checkout).
 
+### Other ABAP packages for CodeMirror
+
+- [`@exercism/codemirror-lang-abap`](https://www.npmjs.com/package/@exercism/codemirror-lang-abap)
+  (CodeMirror 6, Lezer) is written for Exercism's ABAP track: it reads ABAP Objects code (class
+  definitions and implementations and the statements in methods) and completes the members of
+  classes and structures declared in the same file. Its grammar ships inside the package.
+- [`codemirror-abap`](https://www.npmjs.com/package/codemirror-abap) is a CodeMirror 5 mode, and
+  [`codemirror6-abap`](https://www.npmjs.com/package/codemirror6-abap) a CodeMirror 6 stream parser
+  (no syntax tree).
+
+These packages differ in four ways:
+
+- The grammar is a package of its own, `lezer-abap`, for use without CodeMirror (outlines,
+  analysis tools, other editors on Lezer).
+- They cover the whole language, not only ABAP Objects: reports and their events, FORMs,
+  function modules, dynpro modules, selection screens, macros, SELECT loops, native SQL and AMDP
+  bodies.
+- Every block keyword matches its closer (IF with ENDIF, METHOD with ENDMETHOD), not only
+  brackets.
+- An incremental parse gives exactly the tree a fresh parse gives. Random edit chains, property
+  tests and mutation testing check this, and the block structure is compared with abaplint's on
+  the abapGit sources.
+
 ## Quick start
 
 ```sh
