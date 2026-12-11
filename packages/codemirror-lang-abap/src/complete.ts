@@ -118,6 +118,8 @@ const NO_COMPLETION = new Set([
 ]);
 // Names follow `<` (field symbols), and may hold `-` (keywords), `/` (namespaces), `%` and `$`.
 const WORD_BEFORE = /<?[\w%$/-]*/u; // matchBefore anchors it at the cursor
+// The name of an inline declaration being typed: `DATA(na`, `@DATA(na`, `FIELD-SYMBOL(<na`.
+const NEW_NAME = /(?<![\w-])(?:data|final|field-symbol)\(<?[\w%$/]*/iu;
 // Names declared in these bodies are local: they are offered only inside the same body.
 const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
 
@@ -334,6 +336,8 @@ function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
 export function abapCompletion(context: CompletionContext): CompletionResult | null {
   const tree = syntaxTree(context.state);
   if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
+  // A new name: nothing to complete it from.
+  if (context.matchBefore(NEW_NAME)) return null;
   const word = context.matchBefore(WORD_BEFORE);
   if (!word || (word.from === word.to && !context.explicit)) return null;
   const doc = context.state.doc;

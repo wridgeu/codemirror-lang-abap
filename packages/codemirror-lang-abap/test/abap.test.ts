@@ -606,6 +606,21 @@ describe('codemirror-lang-abap', () => {
     assert.ok(!labelsAt('DATA lv_new TYPE i.\nx = lv_new').has('lv_new'));
   });
 
+  it('offers nothing while the name of an inline declaration is typed', () => {
+    for (const doc of [
+      'DATA(fo',
+      'DATA(',
+      'x = 1.\nFINAL(lv',
+      'LOOP AT lt ASSIGNING FIELD-SYMBOL(<ls',
+      'SELECT * FROM t INTO TABLE @DATA(lt',
+      'READ TABLE lt INTO data(ls',
+    ]) {
+      assert.equal(complete(doc, true), null, doc);
+    }
+    assert.ok(labelsAt('x = zdata(').has('DATA'));
+    assert.ok(labelsAt('DATA(lv) = 1.\nx = l').has('lv'));
+  });
+
   it('matches END OF back to its BEGIN OF', () => {
     const doc = 'TYPES: BEGIN OF ty,\n  a TYPE i,\nEND OF ty.';
     const match = matchBrackets(stateOf(doc), doc.indexOf('END') + 3, -1);
