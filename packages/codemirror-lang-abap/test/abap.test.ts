@@ -21,6 +21,7 @@ import {
   abapLanguage,
   abapSnippets,
 } from '../src/index.ts';
+import { ADDITIONS } from '../src/statements.ts';
 
 function stateOf(doc: string): EditorState {
   const state = EditorState.create({ doc, extensions: abap() });
@@ -834,6 +835,58 @@ describe('codemirror-lang-abap', () => {
     const code = expand(snippet);
     assert.ok(code.startsWith('loop at '), code);
     assert.ok(!parser.parse(code).toString().includes('\u26a0'), code);
+  });
+
+  it('ranks statement keywords first at a statement start, the fitting additions inside one', () => {
+    /** The boost of the keyword `label` offered at the end of `doc` (explicitly). */
+    const boost = (doc: string, label: string) =>
+      abapCompletion(new CompletionContext(stateOf(doc), doc.length, true))?.options.find(
+        (o) => o.label === label && o.type === 'keyword' && !o.apply,
+      )?.boost;
+    for (const doc of [
+      '',
+      'x = 1.\nLO',
+      'x = 1.\n',
+      'IF a = 1.\n  LO',
+      'METHOD m.\n  " note\n  LO',
+    ]) {
+      assert.equal(boost(doc, 'LOOP'), 2, doc);
+      assert.equal(boost(doc, 'INTO'), undefined, doc);
+    }
+    assert.equal(boost('x = 1.\nlo', 'loop'), 2);
+    assert.equal(boost('x = 1.\nCLASS-D', 'CLASS-DATA'), 2);
+    for (const [doc, fits] of [
+      ['LOOP AT lt IN', 'INTO'],
+      ['LOOP AT lt ASSIGNING <fs> WH', 'WHERE'],
+      ['READ TABLE lt WITH KEY id = 1 INTO ls TR', 'TRANSPORTING'],
+      ['DATA lv TY', 'TYPE'],
+      ['DATA: a TYPE i,\n      b TY', 'TYPE'],
+      ['IF a IS IN', 'INITIAL'],
+      ['METHODS m IM', 'IMPORTING'],
+      ['SELECT * FROM t WH', 'WHERE'],
+    ] as const) {
+      assert.equal(boost(doc, fits), 2, doc);
+      assert.equal(boost(doc, 'LOOP'), undefined, doc);
+    }
+    // An assignment ranks no keyword first; names keep their boost.
+    assert.equal(boost('x = a IN', 'INTO'), undefined);
+    assert.equal(
+      abapCompletion(new CompletionContext(stateOf('DATA lv TYPE i.\nl'), 17, true))?.options.find(
+        (o) => o.label === 'lv',
+      )?.boost,
+      1,
+    );
+  });
+
+  it('ranks only keywords that completion offers', () => {
+    const offered = new Set(
+      complete('X', true)
+        ?.options.filter((o) => o.type === 'keyword')
+        .map((o) => o.label),
+    );
+    for (const [statement, additions] of ADDITIONS) {
+      for (const word of additions) assert.ok(offered.has(word), `${statement}: ${word}`);
+    }
   });
 
   it('adds the completion source to the language data', () => {

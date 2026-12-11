@@ -5,6 +5,8 @@ import {
   snippetCompletion as snippet,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
+import type { Text } from '@codemirror/state';
+import type { SyntaxNode, Tree } from '@lezer/common';
 import { parser } from 'lezer-abap';
 import {
   CONSTANTS,
@@ -20,6 +22,7 @@ import {
 } from 'lezer-abap/words';
 
 import { classScope, lineage, membersAfter, type Place, placeAt, type Scope } from './scope.ts';
+import { ADDITIONS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
 // Stryker disable Regex: the other node names are capitalized words or punctuation.
@@ -98,6 +101,52 @@ const LOWER_OPTIONS = [
   ...OTHER_OPTIONS,
   ...snippetsIn(true),
 ];
+
+// Keywords that start a statement: those whose first word (up to a dash) starts one.
+const FIRST_WORDS = new Set(STATEMENT_FIRST_WORDS);
+const STATEMENT_STARTS = new Set(
+  KEYWORD_WORDS.filter(
+    (word) => FIRST_WORDS.has(word) || FIRST_WORDS.has(word.split('-')[0] ?? ''),
+  ),
+);
+// Word options with the keywords that fit boosted, by keyword case and statement word.
+const rankedByStatement = new Map<string, Completion[]>();
+
+/**
+ * The word options, the keywords that fit ranked first: statement keywords at a statement's start
+ * (no statement word), the additions of the statement otherwise.
+ */
+function rankedWords(lower: boolean, statementWord: string | null): Completion[] {
+  const words = lower ? LOWER_OPTIONS : UPPER_OPTIONS;
+  const fitting = statementWord === null ? STATEMENT_STARTS : ADDITIONS.get(statementWord);
+  if (!fitting) return words;
+  const key = `${lower}:${statementWord}`;
+  let ranked = rankedByStatement.get(key);
+  if (!ranked) {
+    ranked = words.map((option) =>
+      option.type === 'keyword' && fitting.has(option.label.toUpperCase())
+        ? Object.assign({}, option, { boost: 2 })
+        : option,
+    );
+    rankedByStatement.set(key, ranked);
+  }
+  return ranked;
+}
+
+/**
+ * The first word of the statement the word at `from` continues, lower-cased ('' if not a keyword:
+ * an assignment), or null when the word starts a statement.
+ */
+function statementWordAt(tree: Tree, from: number, doc: Text): string | null {
+  for (let node: SyntaxNode | null = tree.resolveInner(from, -1); node; node = node.parent) {
+    if (node.name === '.') return null;
+    if (node.name !== 'Statement' && node.name !== 'BlockHeader') continue;
+    const first = node.firstChild;
+    if (!first || first.from >= from) return null;
+    return first.name === 'Identifier' ? '' : doc.sliceString(first.from, first.to).toLowerCase();
+  }
+  return null;
+}
 
 /** Whether keywords go in lower case: always, never, or (auto) when the name typed is lower case. */
 const lowerCase = (keywordCase: KeywordCase, typed: string): boolean =>
@@ -230,7 +279,8 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     if (!path.name && !context.explicit) return null;
     // The word being typed is no declared name of its own.
     const names = namesAt(place).filter((option) => option.label !== path.name);
-    const words = lowerCase(keywordCase, path.name) ? LOWER_OPTIONS : UPPER_OPTIONS;
+    const statementWord = statementWordAt(tree, from, context.state.doc);
+    const words = rankedWords(lowerCase(keywordCase, path.name), statementWord);
     return { from, options: [...names, ...words], validFor: /^<?[\w%$/-]*$/u };
   };
 }

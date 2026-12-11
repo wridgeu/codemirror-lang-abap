@@ -108,6 +108,9 @@ Completion offers:
 
 - keywords in the case typed (or `keywordCase`), and built-in types, functions and constants in
   lower case;
+- at the start of a statement the keywords that start one first (`LOOP`, `DATA`, `CLASS-DATA`);
+  inside common statements their additions first (`INTO`, `ASSIGNING`, `WHERE` in a LOOP, `TYPE`
+  in DATA, `IMPORTING` in METHODS);
 - snippets for IF, CASE, LOOP, DO, WHILE, TRY, METHOD, CLASS and SELECT;
 - names the document declares, typed by their declaration: classes and interfaces, methods
   (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
