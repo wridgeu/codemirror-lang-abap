@@ -1,0 +1,22 @@
+{
+  "name": "codemirror-lang-abap-monorepo",
+  "private": true,
+  "description": "ABAP language support for CodeMirror 6: the lezer-abap grammar and the codemirror-lang-abap package",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/lezer-abap",
+    "packages/codemirror-lang-abap"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace lezer-abap",
+    "test": "npm run build && node --test \"packages/*/test/*.test.js\"",
+    "verify": "npm test && tsc --noEmit --strict --target esnext --lib esnext,dom --module esnext --moduleResolution bundler packages/lezer-abap/src/index.d.ts packages/codemirror-lang-abap/src/index.d.ts && npm pack --dry-run --ignore-scripts --workspace lezer-abap --workspace codemirror-lang-abap"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
