@@ -1,18 +1,22 @@
 {
   "name": "codemirror-lang-abap",
   "version": "0.1.0",
-  "description": "ABAP language support for the CodeMirror code editor",
+  "description": "ABAP language support for the CodeMirror 6 code editor: highlighting, folding, indentation and completion",
   "keywords": [
     "abap",
     "codemirror",
-    "editor"
+    "codemirror6",
+    "editor",
+    "language",
+    "sap",
+    "syntax-highlighting"
   ],
   "homepage": "https://github.com/wridgeu/codemirror-lang-abap/tree/main/packages/codemirror-lang-abap#readme",
   "bugs": {
     "url": "https://github.com/wridgeu/codemirror-lang-abap/issues"
   },
   "license": "MIT",
-  "author": "wridgeu",
+  "author": "Marco Beyer",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wridgeu/codemirror-lang-abap.git",
@@ -36,11 +40,12 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepack": "npm run build --workspace lezer-abap && npm run build",
     "test": "node --conditions=abap-source --test \"test/*.test.ts\""
   },
   "dependencies": {

@@ -1,18 +1,21 @@
 {
   "name": "lezer-abap",
   "version": "0.1.0",
-  "description": "ABAP grammar for the Lezer parser system",
+  "description": "ABAP grammar for the Lezer parser system (incremental parser and highlighting tags)",
   "keywords": [
     "abap",
+    "grammar",
     "lezer",
-    "parser"
+    "parser",
+    "sap",
+    "syntax-highlighting"
   ],
   "homepage": "https://github.com/wridgeu/codemirror-lang-abap/tree/main/packages/lezer-abap#readme",
   "bugs": {
     "url": "https://github.com/wridgeu/codemirror-lang-abap/issues"
   },
   "license": "MIT",
-  "author": "wridgeu",
+  "author": "Marco Beyer",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wridgeu/codemirror-lang-abap.git",
@@ -42,11 +45,12 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "generate": "lezer-generator --typeScript src/abap.grammar -o src/parser.ts",
-    "build": "npm run generate && tsc -p tsconfig.build.json",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run generate && tsc -p tsconfig.build.json",
     "prepare": "npm run generate",
     "prepack": "npm run build",
     "test": "node --conditions=abap-source --test \"test/*.test.ts\""
