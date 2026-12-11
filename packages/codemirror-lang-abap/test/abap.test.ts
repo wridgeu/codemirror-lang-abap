@@ -31,6 +31,11 @@ function complete(doc: string, explicit = false) {
 
 /** The text a completion inserts into an empty document, with a stand-in editor view. */
 function expand(option: Completion): string {
+  return applied(option).doc.toString();
+}
+
+/** The state after applying a completion to an empty document, with a stand-in editor view. */
+function applied(option: Completion): EditorState {
   const view = {
     state: stateOf(''),
     dispatch(tr: Transaction) {
@@ -44,7 +49,7 @@ function expand(option: Completion): string {
     0,
     0,
   );
-  return view.state.doc.toString();
+  return view.state;
 }
 
 /** Labels of the options completion offers at `pos` of `doc` (explicitly), as a set. */
@@ -114,6 +119,21 @@ describe('codemirror-lang-abap', () => {
   it('folds a multi-line header from its first line', () => {
     const state = stateOf('METHOD run\n  IMPORTING iv TYPE i.\n  x = 1.\nENDMETHOD.');
     assert.equal(foldText(state, 1), '\n  IMPORTING iv TYPE i.\n  x = 1.\n');
+  });
+
+  it('selects the CASE operand first in the CASE snippet', () => {
+    const state = applied(abapSnippets.find((option) => option.label === 'CASE')!);
+    const { from, to } = state.selection.main;
+    assert.equal(state.sliceDoc(from, to), 'value');
+  });
+
+  it('folds multi-line brackets inside them, and blocks before brackets on their line', () => {
+    const state = stateOf(
+      'x = VALUE #(\n  ( a = 1 )\n  ( a = 2 ) ).\nIF y = f(\n  1 ).\n  z = 1.\nENDIF.',
+    );
+    assert.equal(foldText(state, 1), '\n  ( a = 1 )\n  ( a = 2 ) ');
+    assert.equal(foldText(state, 2), null);
+    assert.equal(foldText(state, 4), '\n  1 ).\n  z = 1.\n');
   });
 
   it('folds branches and event blocks', () => {

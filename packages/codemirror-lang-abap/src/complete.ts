@@ -40,7 +40,7 @@ export const abapSnippets: readonly Completion[] = [
     detail: '/ ELSE block',
     type: 'keyword',
   }),
-  snippet('CASE ${value}.\n\tWHEN ${1}.\n\t\t${}\n\tWHEN OTHERS.\nENDCASE.', {
+  snippet('CASE ${1:value}.\n\tWHEN ${2}.\n\t\t${3}\n\tWHEN OTHERS.\nENDCASE.', {
     label: 'CASE',
     detail: 'block',
     type: 'keyword',

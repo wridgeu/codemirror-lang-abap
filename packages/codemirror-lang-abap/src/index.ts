@@ -1,6 +1,7 @@
 import {
   bracketMatchingHandle,
   continuedIndent,
+  foldInside,
   foldNodeProp,
   indentNodeProp,
   indentService,
@@ -120,6 +121,8 @@ const continuingChild =
 /** Fold range function of a node type: blocks to their closer, open-ended nodes to their end. */
 function foldFor(type: NodeType): typeof foldBlock | undefined {
   if (openEnded(type.name)) return foldOpen;
+  // A multi-line `VALUE #( ... )` or argument list folds inside its brackets.
+  if (type.name === 'ParenGroup') return foldInside;
   // Stryker disable next-line StringLiteral: foldBlock folds nothing without a closing keyword.
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
