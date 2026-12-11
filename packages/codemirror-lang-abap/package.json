@@ -29,13 +29,53 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/cjs/index.d.ts",
   "exports": {
     ".": {
       "abap-source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./description": {
+      "abap-source": "./src/description.ts",
+      "import": {
+        "types": "./dist/description.d.ts",
+        "default": "./dist/description.js"
+      },
+      "require": {
+        "types": "./dist/cjs/description.d.ts",
+        "default": "./dist/cjs/description.js"
+      }
+    },
+    "./lint": {
+      "abap-source": "./src/lint.ts",
+      "import": {
+        "types": "./dist/lint.d.ts",
+        "default": "./dist/lint.js"
+      },
+      "require": {
+        "types": "./dist/cjs/lint.d.ts",
+        "default": "./dist/cjs/lint.js"
+      }
+    },
+    "./sql": {
+      "abap-source": "./src/sql.ts",
+      "import": {
+        "types": "./dist/sql.d.ts",
+        "default": "./dist/sql.js"
+      },
+      "require": {
+        "types": "./dist/cjs/sql.d.ts",
+        "default": "./dist/cjs/sql.js"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -44,7 +84,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node ../../scripts/build-cjs.ts",
     "prepack": "npm run build --workspace lezer-abap && npm run build",
     "test": "node --conditions=abap-source --test \"test/*.test.ts\""
   },

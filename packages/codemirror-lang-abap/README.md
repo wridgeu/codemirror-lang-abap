@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM only](https://img.shields.io/badge/module-ESM%20only-F7DF1E)](#install)
+[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#install)
 
 </div>
 
@@ -21,7 +21,7 @@ structured like `@codemirror/lang-javascript`. Part of the
 npm install codemirror-lang-abap
 ```
 
-ES modules only, with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
+ES modules and CommonJS (`require`), each with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
 
 ## Usage
 
@@ -49,13 +49,17 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 ## API
 
-| Export               | Type                                      | What it is                                                   |
-| -------------------- | ----------------------------------------- | ------------------------------------------------------------ |
-| `abap(config?)`      | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
-| `abapLanguage`       | `LRLanguage`                              | The language without completion.                             |
-| `abapCompletion`     | `CompletionSource`                        | The completion source `abap()` registers.                    |
-| `abapSnippets`       | `readonly Completion[]`                   | The block snippets `abapCompletion` offers.                  |
-| `abapCompletionPath` | `(context) => AbapCompletionPath \| null` | The selector chain before the cursor, for your own sources.  |
+| Export                  | Type                                      | What it is                                                         |
+| ----------------------- | ----------------------------------------- | ------------------------------------------------------------------ |
+| `abap(config?)`         | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion`. Add this to an editor.       |
+| `abapLanguage`          | `LRLanguage`                              | The language without completion.                                   |
+| `abapCompletion`        | `CompletionSource`                        | The completion source `abap()` registers.                          |
+| `abapSnippets`          | `readonly Completion[]`                   | The block snippets `abapCompletion` offers.                        |
+| `abapCompletionPath`    | `(context) => AbapCompletionPath \| null` | The selector chain before the cursor, for your own sources.        |
+| `prettyPrint(options?)` | `StateCommand`                            | Formats the document as SAP's pretty printer; see below.           |
+| `abapOutline(state)`    | `AbapOutlineEntry[]`                      | The document's classes, methods, procedures and events; see below. |
+| `abapOccurrences()`     | `Extension`                               | Highlights the occurrences of the name at the cursor in its scope. |
+| `abapHover()`           | `Extension`                               | Shows the declaration line of the name under the pointer.          |
 
 `abap()` takes an optional `AbapConfig`:
 
@@ -93,6 +97,146 @@ const backendMembers = async (context) => {
   return { from: context.pos - found.name.length, options };
 };
 const extensions = [abap(), abapLanguage.data.of({ autocomplete: backendMembers })];
+```
+
+### Language lists and Markdown code blocks
+
+`codemirror-lang-abap/description` exports `abapDescription`, a `LanguageDescription` (name
+`ABAP`, alias `abap`, extension `.abap`) that loads the package only when it is first needed. Add
+it to a language list such as `@codemirror/language-data`, or to Markdown's code languages so
+` ```abap ` blocks are highlighted:
+
+```js
+import { markdown } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
+import { abapDescription } from 'codemirror-lang-abap/description';
+
+const extensions = [markdown({ codeLanguages: [...languages, abapDescription] })];
+```
+
+### Linting with abaplint
+
+`codemirror-lang-abap/lint` exports `abapLinter(abaplint, config?)`, a lint source for
+[`@codemirror/lint`](https://github.com/codemirror/lint) that checks the document with
+[abaplint](https://abaplint.org): syntax errors, undefined names and abaplint's style rules, each
+diagnostic with its range, severity and rule (`source`: `abaplint:check_syntax`). As with
+`@codemirror/lang-javascript`'s `esLint`, you pass the `@abaplint/core` module in; it is not a
+dependency of this package, so the default bundle does not grow.
+
+```js
+import * as abaplint from '@abaplint/core';
+import { linter, lintGutter } from '@codemirror/lint';
+import { abapLinter } from 'codemirror-lang-abap/lint';
+
+const extensions = [
+  abap(),
+  lintGutter(),
+  linter(abapLinter(abaplint, { config: { rules: { check_syntax: true, keyword_case: true } } })),
+];
+```
+
+- `config`: abaplint configuration (`abaplint.json` contents). Its top-level keys replace those of
+  abaplint's defaults, so `{ rules: {...} }` alone picks the rules and
+  `{ syntax: { version: 'Cloud' } }` the ABAP version. Without it all of abaplint's default rules
+  run.
+- `filename`: the name abaplint reads the document under (default `zcode.prog.abap`). abaplint
+  takes the object type and name from it: a global class needs `zcl_name.clas.abap`.
+
+`@abaplint/core` is large; load it with a dynamic `import()` if the editor should
+start without it.
+
+### Native SQL and AMDP bodies
+
+`codemirror-lang-abap/sql` exports `abapWithSql(sql)`: `abap()` with the native SQL between
+`EXEC SQL.` and `ENDEXEC` and the SQLScript body of AMDP methods (`METHOD m BY DATABASE
+PROCEDURE ...`) parsed by an SQL language you pass in, so they get SQL highlighting, comment
+tokens and completion. ABAP comment lines inside EXEC SQL stay ABAP comments.
+`@codemirror/lang-sql` is not a dependency of this package.
+
+```js
+import { PLSQL, sql } from '@codemirror/lang-sql';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
+
+const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
+```
+
+It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
+`Language`. The language it returns is a configured copy of `abapLanguage`, so it parses about a
+third slower than `abapLanguage` itself (see [Limitations](#limitations)).
+
+### Pretty printer
+
+`prettyPrint({ keywordCase })` is a command that formats the whole document as SAP's pretty
+printer does: keywords in upper case (`keywordCase: 'lower'` for lower case) and every line
+reindented. It changes only the case of keyword tokens and the indentation at line starts: names,
+literals, string templates, comments, pragmas and native SQL keep their text. Bind it in a keymap:
+
+```js
+import { keymap } from '@codemirror/view';
+import { abap, prettyPrint } from 'codemirror-lang-abap';
+
+const extensions = [abap(), keymap.of([{ key: 'Shift-F1', run: prettyPrint() }])];
+```
+
+A word counts as a keyword where the parser reads it as one (see `lezer-abap`'s token rules), so a
+name the parser takes for a keyword changes case too; ABAP ignores the case of both. It does not
+break or join lines.
+
+### Outline
+
+`abapOutline(state)` lists the document's classes (definition and implementation, each with its
+methods as `children`), interfaces, forms, function modules, dialog modules and report events, in
+document order, for an outline panel or breadcrumbs. Each entry has `kind` (`class`,
+`interface`, `method`, `form`, `function`, `module` or `event`), `name` as written (`lcl_app`,
+`zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`.
+
+```js
+import { abapOutline } from 'codemirror-lang-abap';
+
+const here = view.state.selection.main.head;
+const path = [];
+for (let level = abapOutline(view.state); level.length;) {
+  const entry = level.find((e) => e.from <= here && here <= e.to);
+  if (!entry) break;
+  path.push(entry.name);
+  level = entry.children;
+}
+// path: ['lcl_app', 'run']
+```
+
+### Occurrence highlighting
+
+`abapOccurrences()` highlights the occurrences of the name at the cursor, scope-aware: a name
+declared in a method, form, function module or dialog module is highlighted in that procedure
+only; any other name in the whole document, except in procedures that declare their own name of
+the same spelling. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
+templates and comments never match. The marks have the class `cm-abap-occurrence`, with a light
+and a dark default background you can override in your theme.
+
+```js
+import { abap, abapOccurrences } from 'codemirror-lang-abap';
+
+const extensions = [abap(), abapOccurrences()];
+```
+
+A procedure declares a name with `name TYPE` / `name LIKE` (DATA, TYPES, FIELD-SYMBOLS,
+parameters), an inline declaration (`DATA(name)`, `FIELD-SYMBOL(<name>)`) or as a FORM
+parameter with a type. Method parameters are declared in the class definition, so they count as
+global names. Components (`ls_row-name`, `lo_obj->name`) match by name like any other word.
+
+### Declaration on hover
+
+`abapHover()` shows, when the pointer rests on a name the document declares, the line that
+declares it: `DATA lv_total TYPE p DECIMALS 2.` over a use of `lv_total`,
+`METHODS run IMPORTING iv_n TYPE i.` over a call of `run`, the `FORM` line over a `PERFORM`, the
+`CLASS ... DEFINITION` line over a class name. It finds declarations by the scope rules of
+`abapOccurrences()` and shows nothing on the declaration itself or on names declared elsewhere
+(DDIC types, global classes). The tooltip has the class `cm-abap-hover`.
+
+```js
+import { abap, abapHover } from 'codemirror-lang-abap';
+
+const extensions = [abap(), abapHover()];
 ```
 
 ## Features

@@ -1105,8 +1105,12 @@ describe('codemirror-lang-abap', () => {
       'abap',
       'abapCompletion',
       'abapCompletionPath',
+      'abapHover',
       'abapLanguage',
+      'abapOccurrences',
+      'abapOutline',
       'abapSnippets',
+      'prettyPrint',
     ]);
     assert.equal(entry.abapLanguage, abapLanguage);
     assert.equal(entry.abap().language, abapLanguage);

@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node.js >= 24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![ESM only](https://img.shields.io/badge/module-ESM%20only-F7DF1E)](#packages)
+[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#packages)
 
 </div>
 
@@ -27,7 +27,7 @@ syntax; use [abaplint](https://abaplint.org) for that.
 | [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.     |
 | [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion. |
 
-Both are ES modules only and ship TypeScript declarations. Neither is published to npm yet (0.1.0 is
+Both ship ES modules and CommonJS (`require`), each with TypeScript declarations. Neither is published to npm yet (0.1.0 is
 unreleased); see [Using a local checkout](#using-a-local-checkout).
 
 ### Built on Lezer and CodeMirror
@@ -107,7 +107,8 @@ checks before each commit; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Inside the repository the export condition `abap-source` resolves both packages to their
 TypeScript sources: tests run with `node --conditions=abap-source`, and `tsconfig.json` sets it as
-a custom condition. Published packages contain the compiled `dist/` and `src/` for source maps.
+a custom condition. Published packages contain the compiled `dist/` (ES modules) and `dist/cjs/`
+(CommonJS, built from the same sources by `tsconfig.cjs.json`), and `src/` for source maps.
 
 TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an alias of
 `@typescript/typescript6`, for tools that import the TypeScript API (Stryker reads

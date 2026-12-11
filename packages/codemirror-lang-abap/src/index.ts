@@ -46,6 +46,10 @@ export interface AbapConfig {
   /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
   closeBlocks?: boolean;
 }
+export { abapOutline, type AbapOutlineEntry } from './outline.ts';
+export { abapHover } from './hover.ts';
+export { abapOccurrences } from './occurrences.ts';
+export { prettyPrint, type PrettyPrintOptions } from './pretty.ts';
 
 // Closing keywords are the grammar's END... terms (ENDIF, END_OF_DEFINITION, END of END OF): the
 // node names are derived from the parser, not listed again.
