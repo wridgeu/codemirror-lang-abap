@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+Notable changes to this package. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+### Added
 
 - `abapLanguage` and `abap()` on `lezer-abap`: folding of blocks (from the first line of a
   multi-line header), branches, class sections and event blocks; indentation in the SAP pretty

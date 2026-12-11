@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+Notable changes to this package. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+### Added
 
 - Contextual block tokenizer with `BlockHeader` nodes, event blocks without closers, opaque
   DEFINE / EXEC SQL bodies and the MODULE, PROVIDE, CHAIN, TEST-SEAM, TEST-INJECTION, ENHANCEMENT,
@@ -30,7 +36,7 @@
 - A keyword directly before `(` with a blank inside is a method call, as ABAP reads it
   (`cleanup( lo )`, `IF exists( a )`); without the blank it keeps its keyword reading
   (`VALUE(rv)`, `exception(1)` stays a name with a length). CAST and OVER stay SQL keywords.
-- Word lists checked against abaplint (`npm run check:words`, and monthly in CI together with a
+- Word lists checked against abaplint (`npm run test:words`, and monthly in CI together with a
   parse comparison on a large real-world ABAP corpus). New keywords, functions and `abap_on` /
   `abap_off`; keywords of rare statements that are everyday names (`flag`, `val`, `depth`) are
   in `CONTEXT_KEYWORDS`, which completion offers and the tokenizer reads as names.

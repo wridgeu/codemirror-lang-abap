@@ -1,12 +1,40 @@
-# ABAP for CodeMirror 6
+<div align="center">
 
-ABAP language support for [CodeMirror 6](https://codemirror.net/), in two packages that are
-versioned and tested together:
+<h1>ABAP for CodeMirror 6</h1>
 
-| Package                                                 | What it is                                                                                                         |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) incremental parser. Works without CodeMirror.          |
-| [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 language support built on `lezer-abap`: highlighting, folding, indentation and keyword-pair matching. |
+<p>A Lezer grammar and CodeMirror 6 language support for ABAP.</p>
+
+[![CI](https://github.com/wridgeu/codemirror-lang-abap/actions/workflows/ci.yml/badge.svg)](https://github.com/wridgeu/codemirror-lang-abap/actions/workflows/ci.yml)
+[![lezer-abap on npm](https://img.shields.io/npm/v/lezer-abap?label=lezer-abap)](https://www.npmjs.com/package/lezer-abap)
+[![codemirror-lang-abap on npm](https://img.shields.io/npm/v/codemirror-lang-abap?label=codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Node.js >= 24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![ESM only](https://img.shields.io/badge/module-ESM%20only-F7DF1E)](#packages)
+
+</div>
+
+This monorepo holds two packages, versioned and tested together. The grammar parses ABAP's block
+structure (classes, methods, control blocks, SELECT loops, report events, macros, native SQL) and
+splits each statement into typed tokens. It is built for an editor: the tree stays useful while
+code is half-typed, and a keystroke reparses about one statement. It does not check full ABAP
+syntax; use [abaplint](https://abaplint.org) for that.
+
+## Packages
+
+| Package                                                 | Contents                                                                                                       |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.     |
+| [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion. |
+
+Both are ES modules only and ship TypeScript declarations. Neither is published to npm yet (0.1.0 is
+unreleased); see [Using a local checkout](#using-a-local-checkout).
+
+## Quick start
+
+```sh
+npm install codemirror codemirror-lang-abap
+```
 
 ```js
 import { EditorView, basicSetup } from 'codemirror';
@@ -19,88 +47,93 @@ new EditorView({
 });
 ```
 
-Both packages are ESM only and still private: neither is on npm yet.
-
-## Scope
-
-The grammar recognises ABAP's block structure (classes, methods, control blocks, SELECT loops, report
-events, macros, native SQL, and so on) and splits each statement into typed tokens. It does not
-check full ABAP syntax. That job belongs to a complete parser such as
-[abaplint](https://abaplint.org). An editor needs something else: a tree that stays useful while
-you type half-finished code and that updates in microseconds on every keystroke. The package READMEs
-cover the tree and the rules.
-
 ## Development
 
-Requires Node.js 24 or later. Both packages are written in TypeScript (7), as erasable syntax
-only: Node runs the sources directly, so tests need no build step.
+Requires Node.js 24 or later. The sources are TypeScript with erasable syntax only, so Node runs
+them directly and tests need no build step.
 
 ```sh
-npm install            # installs and generates the parser (prepare)
-npm test               # runs both packages' tests on the TypeScript sources
-npm run typecheck      # strict type check of sources and tests (tsc)
-npm run build          # compiles each package to dist/ (JavaScript, declarations, source maps)
-npm run lint           # oxlint (.oxlintrc.json)
-npm run format         # oxfmt (.oxfmtrc.json); format:check only checks
-npm run verify         # lint, format check, tests, type check, build, pack dry run
-npm run test:mutation  # Stryker mutation testing; report in reports/mutation/index.html
+npm install   # also generates the parser and turns on the git hooks
+npm run verify
 ```
 
-Published packages contain `dist/` (what `exports` points consumers to) and `src/` (for the
-source maps); `prepack` builds them. Inside the repository, the export condition `abap-source`
-resolves the packages to their TypeScript sources instead: the tests run with
-`node --conditions=abap-source` and `tsconfig.json` sets it as a custom condition, so nothing
-needs building first.
+`npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), lint
+(oxlint), build, type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
+run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
+`compare:parse` (parses compared with abaplint) and `test:mutation`.
 
-TypeScript is installed as the pair the TypeScript 7 release recommends: `@typescript/native`
-is TypeScript 7 (the `tsc` that type-checks and builds), and `typescript` is an alias of
-`@typescript/typescript6`, the 6.0 JavaScript API for tools that import `typescript` (Stryker
-reads `tsconfig.json` through it). TypeScript 7 has no stable programmatic API yet.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
+`.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint
+checks before each commit; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Lint runs the correctness, suspicious and perf categories as errors, plus a set of modern-syntax
-and ESM rules, and a complexity budget: cyclomatic complexity 10 per function, nesting depth 3,
-4 parameters, 3 nested callbacks (4 in tests). Warnings fail the run, as do unused disable
-comments.
+Inside the repository the export condition `abap-source` resolves both packages to their
+TypeScript sources: tests run with `node --conditions=abap-source`, and `tsconfig.json` sets it as
+a custom condition. Published packages contain the compiled `dist/` and `src/` for source maps.
 
-The tests cover:
+TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an alias of
+`@typescript/typescript6`, for tools that import the TypeScript API (Stryker reads
+`tsconfig.json` through it); TypeScript 7 has no stable programmatic API yet.
 
-- **Corpus tests** (`packages/lezer-abap/test/*.txt`): Lezer `fileTests` with an expected tree for
-  each ABAP snippet.
-- **Property tests** (`*/test/properties.test.ts`, [fast-check](https://fast-check.dev)), checking
-  that:
-  - any input parses into a tree that covers it exactly;
-  - an incremental reparse after random edits equals a fresh parse;
-  - letter case never changes the tree;
-  - pathological input parses in bounded time;
-  - folding, indentation and keyword matching stay inside the document.
-- **Incremental stress tests** (`packages/lezer-abap/test/incremental-stress.test.ts`): chained
-  random edits (periods, quotes, comments, block and SQL CASE words, brackets) on documents where
-  tokens depend on text far away, with the default and a 128-node buffer; every reparse must
-  equal a fresh parse.
-- **Editor tests** (`packages/codemirror-lang-abap/test`): folding, indentation, matching and
-  completion in a real `EditorState`.
-- **Language sync** (`npm run check:words`, part of `verify`): the word lists against
-  [abaplint](https://abaplint.org)'s statements, built-ins and SQL functions (dev dependency
-  only). A monthly workflow also runs it against the latest abaplint and compares the block
-  structure with abaplint's parse on a large real-world ABAP source (`npm run compare:parse`).
-- **Mutation tests** ([Stryker](https://stryker-mutator.io)) on the tokenizer and the editor
-  glue code, to find logic that no test checks.
+## Testing
+
+- Corpus tests: Lezer `fileTests` in `packages/lezer-abap/test/*.txt`, an expected tree per
+  snippet.
+- Property tests ([fast-check](https://fast-check.dev)): any input yields a tree that covers it
+  exactly; an incremental reparse equals a fresh parse; letter case never changes the tree;
+  pathological input parses in bounded time; folding, indentation and matching stay inside the
+  document.
+- Incremental stress tests: chained random edits on documents where tokens depend on text far
+  away, with the default and a 128-node buffer. Every reparse must equal a fresh parse.
+- Reuse tests: where an incremental parse stops and restarts reusing the old tree, and that no
+  node holding a syntax error is reused.
+- Editor tests: folding, indentation, matching and completion in a real `EditorState`.
+- Mutation tests ([Stryker](https://stryker-mutator.io)) on the tokenizer, the reuse logic and the
+  editor code. The HTML report goes to `reports/mutation/index.html`.
+- abaplint word sync: checks the word lists against abaplint's statements, built-ins and SQL
+  functions. Part of `verify`.
+- Parse comparison: compares the block structure with abaplint's parse of given ABAP files.
+
+A monthly workflow runs the word check against the latest abaplint and the parse comparison on
+abapGit's standalone source (about 165,000 lines), and opens an issue on any difference.
 
 ## Using a local checkout
 
-Until the packages are published, an app can depend on the folder:
+Until the packages are on npm, an app can depend on the folder:
 
 ```sh
 npm install ../codemirror-lang-abap/packages/codemirror-lang-abap
 ```
 
-npm links the folder, so the app resolves `@codemirror/*` and `@lezer/*` from two `node_modules`
-trees. Make the bundler use one copy. In Vite, for example:
-`resolve: { dedupe: ['@codemirror/state', '@codemirror/view', '@codemirror/language', '@lezer/common', '@lezer/lr', '@lezer/highlight'] }`.
+npm links the folder, so the app can resolve `@codemirror/*` and `@lezer/*` from two
+`node_modules` trees. Make the bundler use one copy. In Vite (`vite.config.js`):
 
-## License
+```js
+import { defineConfig } from 'vite';
 
-MIT © wridgeu. The keyword lists derive from the Monaco Editor's ABAP grammar (MIT, Microsoft); see
+export default defineConfig({
+  resolve: {
+    dedupe: [
+      '@codemirror/state',
+      '@codemirror/view',
+      '@codemirror/language',
+      '@lezer/common',
+      '@lezer/lr',
+      '@lezer/highlight',
+    ],
+  },
+});
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities as described in
+[SECURITY.md](SECURITY.md). Changes are listed in each package's `CHANGELOG.md`.
+
+## License and credits
+
+[MIT](LICENSE) © Marco Beyer ([wridgeu](https://github.com/wridgeu)).
+
+The keyword lists derive from the Monaco Editor's ABAP grammar (MIT, Microsoft); see
 [NOTICE](packages/lezer-abap/NOTICE).
 
 ABAP and SAP are trademarks or registered trademarks of SAP SE. This project is not affiliated with

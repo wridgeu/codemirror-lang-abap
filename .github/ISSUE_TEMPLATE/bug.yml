@@ -1,0 +1,42 @@
+name: Bug
+description: Wrong parse tree, highlighting, indentation, folding or completion.
+labels: [bug]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - lezer-abap
+        - codemirror-lang-abap
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: ABAP snippet
+      description: The smallest code that shows the problem.
+      render: abap
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: The tree you get (`parser.parse(code).toString()`) or what the editor does.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: The tree or editor behavior you expect.
+    validations:
+      required: true

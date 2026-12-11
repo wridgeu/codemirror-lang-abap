@@ -1,93 +1,156 @@
-# lezer-abap
+<div align="center">
 
-An ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser system, written like
-`@lezer/javascript`. Private to this repository for now; planned for npm under the unscoped community
-name `lezer-abap` (`@lezer/*` is reserved for official packages). ESM only.
+<h1>lezer-abap</h1>
+
+<p>An ABAP grammar for the Lezer parser system.</p>
+
+[![npm](https://img.shields.io/npm/v/lezer-abap)](https://www.npmjs.com/package/lezer-abap)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![ESM only](https://img.shields.io/badge/module-ESM%20only-F7DF1E)](#install)
+
+</div>
+
+A [Lezer](https://lezer.codemirror.net/) grammar for ABAP, structured like `@lezer/javascript`. It
+parses block structure and token types, with highlighting tags attached, and works without
+CodeMirror. For an editor, use [`codemirror-lang-abap`](../codemirror-lang-abap). Part of the
+[ABAP for CodeMirror 6](../../README.md) monorepo.
+
+## Install
+
+```sh
+npm install lezer-abap
+```
+
+ES modules only, with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
+
+## Usage
 
 ```js
 import { parser } from 'lezer-abap';
+
 console.log(parser.parse('IF a = 1.\n  b = 2.\nENDIF.').toString());
+// Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),
+//   Statement(Identifier,Operator,Number,"."),ENDIF,"."))
 ```
 
-`lezer-abap/words` exports the word lists the tokenizer classifies by (`KEYWORDS`, `TYPES`,
-`FUNCTIONS`, ...), lower case, for completion sources and other tools.
+`parser` is the package's only export. `lezer-abap/words` exports the lower-case word lists the
+tokenizer classifies by, for completion sources and other tools: `KEYWORDS`, `CONTEXT_KEYWORDS`,
+`OPERATOR_WORDS`, `TYPES`, `TYPE_POSITION_TYPES`, `FUNCTIONS`, `CONSTANTS`, `SELF`,
+`SYSTEM_VARIABLES` and `EVENTS`.
 
-## Tree
+```js
+import { KEYWORDS, FUNCTIONS } from 'lezer-abap/words';
+```
 
-- `Statement`: a flat token run up to `.` (chains included). Each block opens with a
-  `BlockHeader` (its keyword plus the rest of the opening statement) and ends with its closer.
-  Procedure and control block bodies hold statements and control blocks only (a missing ENDMETHOD
-  ends at the next METHOD); class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION` and the
-  other sections, keyword `SectionKeyword`, no closer); interface bodies hold statements:
-  `ClassBlock`, `InterfaceBlock`, `MethodBlock`, `FormBlock`, `FunctionBlock`, `ModuleBlock`,
-  `IfBlock` (`ElseIfBranch`, `ElseBranch`), `CaseBlock` (`WhenBranch`), `LoopBlock`, `AtBlock`,
-  `DoBlock`, `WhileBlock`, `TryBlock` (`CatchBranch`, `CleanupBranch`), `SelectBlock`, `WithBlock`,
-  `CatchSystemExceptionsBlock`, `ProvideBlock`, `OnChangeBlock`, `ChainBlock`, `TestSeamBlock`,
-  `TestInjectionBlock`, `EnhancementBlock`, `EnhancementSectionBlock`.
-- `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`, `AT USER-COMMAND`,
-  `AT PFnn` and the other report events have no closer and end at the next event or block.
+## Syntax tree
+
+The root is `Program`.
+
+- `Statement`: a flat token run up to `.`, chains included.
+- Blocks open with a `BlockHeader` (the keyword and the rest of the opening statement) and end with
+  their closing keyword: `ClassBlock`, `InterfaceBlock`, `MethodBlock`, `FormBlock`,
+  `FunctionBlock`, `ModuleBlock`, `IfBlock` (`ElseIfBranch`, `ElseBranch`), `CaseBlock`
+  (`WhenBranch`), `LoopBlock`, `AtBlock`, `DoBlock`, `WhileBlock`, `TryBlock` (`CatchBranch`,
+  `CleanupBranch`), `SelectBlock`, `WithBlock`, `CatchSystemExceptionsBlock`, `ProvideBlock`,
+  `OnChangeBlock`, `ChainBlock`, `TestSeamBlock`, `TestInjectionBlock`, `EnhancementBlock`,
+  `EnhancementSectionBlock`.
+- Procedure and control block bodies hold statements and control blocks only, so a missing
+  ENDMETHOD ends at the next METHOD. Class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION`
+  and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
+- `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
+  `AT USER-COMMAND`, `AT PFnn` and the other report events. No closer; it ends at the next event or
+  block.
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
-- `StructBlock` (`BEGIN OF ... END OF`), `ParenGroup`, `BracketGroup`, `StringTemplate`
-  (`Interpolation`, `TemplateEscape`; literal text ends at the line end, as in ABAP, so an unclosed
-  template stops there; embedded expressions may span lines).
-- `InlineDeclaration` (`DATA(x)`, `FINAL(x)`, `FIELD-SYMBOL(<fs>)`: `DeclarationKeyword` plus
-  `VariableDefinition` or `FieldSymbol`), `HostExpression` (`@DATA(x)`, `@( expr )`), `HostVariable`.
-- Selectors are their own tokens: `StructureSelector` (`-`, only without spaces after an operand;
-  `a - b` is a minus), `InstanceSelector` (`->`), `StaticSelector` (`=>`), `InterfaceSelector` (`~`),
-  `Dereference` (`->*`), `AssociationSelector` (`\` in CDS path expressions: `zi_a\_b`,
-  `BY \_child`). A word after a selector, after `!`, in front of `=` or after a definition
-  word (`CLASS load`, `METHOD run`) is an `Identifier`, never a keyword.
-- A keyword-named variable inside an expression is an `Identifier`: before a binary operator
-  (`total + 1`, `count > 0`, `text && x`, `ref ?= x`), as the last operand (`x = total.`) and as a
-  chained declaration's name (`DATA: if TYPE i,`).
+- `StructBlock` (`BEGIN OF ... END OF`), `ParenGroup`, `BracketGroup`.
+- `StringTemplate` with `Interpolation` and `TemplateEscape`. Literal text ends at the line end, as
+  in ABAP, so an unclosed template stops there; embedded expressions may span lines.
+- `InlineDeclaration` (`DATA(x)`, `FINAL(x)`, `FIELD-SYMBOL(<fs>)`): `DeclarationKeyword` plus
+  `VariableDefinition` or `FieldSymbol`. `HostExpression` (`@DATA(x)`, `@( expr )`),
+  `HostVariable`.
+- Selectors: `StructureSelector` (`-` directly after an operand; `a - b` is a minus),
+  `InstanceSelector` (`->`), `StaticSelector` (`=>`), `InterfaceSelector` (`~`), `Dereference`
+  (`->*`), `AssociationSelector` (`\` in CDS paths: `zi_a\_b`, `BY \_child`).
 - Words: `Keyword`, `OperatorWord` (`EQ`, `AND`, ... after an operand), `TypeName` (built-in types;
   one-letter and DDIC types only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
+  Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).
+- A word is an `Identifier`, never a keyword, after a selector or `!`, before `=`, after a
+  definition word (`CLASS load`, `METHOD run`), before a binary operator (`total + 1`,
+  `ref ?= x`), as the last operand (`x = total.`) and as a chained declaration's name
+  (`DATA: if TYPE i,`).
 - `LineComment` (`"` anywhere, `*` in column 1, `"#EC` pseudo-comments) and `Pragma` (`##X[Y]`).
 
-## Rules
+## Highlighting
 
-- Block keywords count where the parser can use them (contextual tokenizer); a block word first on
-  its line ends a half-typed statement or structure above it, so error recovery stays local.
-- AT opens a control level (`AtBlock`) only inside LOOP, also nested in IF; inside a SELECT loop it is
-  a plain word.
-- CASE, WHEN and ELSE at a line start inside an SQL statement (SELECT, WITH, OPEN CURSOR, UPDATE,
-  MODIFY, INSERT, DELETE) or after an unclosed `CASE` belong to an SQL CASE expression, as do those
-  more than 4000 characters into a statement without its period. A block word followed by `=` is a
-  name (`method = 'GET'.`).
-- A SELECT opens a loop (`SelectBlock`, needs ENDSELECT) unless: it has no FROM (not a SELECT
-  statement); it is SELECT SINGLE; its target is an internal table (INTO / APPENDING
-  [CORRESPONDING FIELDS OF] TABLE) without PACKAGE SIZE; or its select list (old form before
-  FROM / INTO, new form after FIELDS) holds an aggregate function (not a window function with OVER)
-  and there is no GROUP BY. Only
-  the top level of the statement counts: subqueries, literals, templates and comments are skipped.
-  WITH follows the rule for its main query. Look-ahead is bounded (4000 characters per statement); a
-  longer statement counts as no loop.
-- It does not check ABAP syntax beyond block structure; use a full parser such as abaplint for that.
+The parser carries `styleTags` from `@lezer/highlight`, so any highlighter styles it. The main
+mappings:
 
-## Stability
+| Nodes                                                        | Tag                                         |
+| ------------------------------------------------------------ | ------------------------------------------- |
+| Control block words (`IF`, `LOOP`, `TRY`, `SELECT`, ...)     | `controlKeyword`                            |
+| Definition words (`CLASS`, `METHOD`, `FORM`, event keywords) | `definitionKeyword`                         |
+| `SectionKeyword`                                             | `modifier`                                  |
+| `Keyword` / `OperatorWord`                                   | `keyword` / `operatorKeyword`               |
+| `TypeName`                                                   | `typeName`                                  |
+| `Identifier` / `VariableDefinition`                          | `variableName` / `definition(variableName)` |
+| `BuiltinFunction`                                            | `standard(function(variableName))`          |
+| `BuiltinConstant`                                            | `bool`                                      |
+| `Self`                                                       | `self`                                      |
+| `SystemVariable`                                             | `standard(variableName)`                    |
+| `FieldSymbol`, `HostVariable`, `MacroParameter`              | `special(variableName)`                     |
+| `Number` / `String`, `StringTemplate` / `TemplateEscape`     | `number` / `string` / `escape`              |
+| `LineComment` / `Pragma`                                     | `lineComment` / `meta`                      |
+| `Operator` / selectors                                       | `operator` / `derefOperator`                |
 
-Node names (the names listed above) are the public API: queries, `styleTags` and fold or indent
-props select by them. Until 1.0 a minor version may rename or regroup nodes, and the changelog says
-so; a patch version never does. The way a statement's tokens are split (which word is a `Keyword`
-and which an `Identifier`) may change in any version, as the word lists improve.
+The full list is in [`src/highlight.ts`](src/highlight.ts).
+
+## Parsing rules
+
+- Block keywords count only where the parser can use them. A block word first on its line ends a
+  half-typed statement or structure above it, so error recovery stays local.
+- AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
+  loop it is a plain word.
+- CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
+  (SELECT, WITH, OPEN CURSOR, UPDATE, MODIFY, INSERT, DELETE), after an unclosed `CASE`, or more
+  than 4000 characters into a statement without its period. A block word followed by `=` is a name
+  (`method = 'GET'.`).
+- A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
+  SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
+  PACKAGE SIZE, or has an aggregate function in its select list (not a window function with OVER)
+  and no GROUP BY. Only the statement's top level counts; subqueries, literals, templates and
+  comments are skipped. WITH follows its main query. Look-ahead stops at 4000 characters per
+  statement; a longer statement is not a loop.
+- An incremental parse gives the same tree as a fresh parse. Reuse of the old tree stops at the
+  code before a change, restarts behind the next statement end after it, and skips nodes that
+  hold syntax errors.
+
+## Limitations
+
+- No syntax check beyond block structure. Use a full parser such as
+  [abaplint](https://abaplint.org).
+- Node names are the public API (queries, `styleTags`, fold and indent props select by them). Until
+  1.0 a minor version may rename or regroup nodes, and the changelog says so; a patch version
+  never does. How a statement's tokens are classified (`Keyword` or `Identifier`) may change in any
+  version as the word lists improve.
 
 ## Development
 
-Requires Node.js 24 or later for development. The package is written in TypeScript:
-`npm run generate` writes the parser (`src/parser.ts`) from `src/abap.grammar`, `npm run build`
-also compiles `src/` to `dist/`, which the package exports. `prepare` generates the parser, so
-an install from git works too. `npm test` runs the Lezer `fileTests` corpus in `test/*.txt`, the
-fast-check property tests in `test/properties.test.ts` and the export checks. The repository README covers mutation testing.
+From the repository root, see the [root README](../../README.md#development). In this package,
+`npm run generate` writes `src/parser.ts` from `src/abap.grammar`, and `npm run build` also compiles
+`src/` to `dist/`. `prepare` generates the parser, so an install from git works.
 
-The tokenizer (`src/tokens.ts`) reads every word: it looks words up in the keyword tables,
-classifies them from the text around them, and asks the parser (`canShift`) where a block keyword
-fits. `src/statement.ts` reads a whole SELECT / WITH statement for the SELECT loop rule and the
-open statement before a line-start CASE / WHEN / ELSE; `src/chars.ts` holds the character codes and
-line helpers both share; `src/words.ts` the word lists. Look-ahead and look-behind are bounded, so
-pathological input still parses in time close to linear.
+The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`), classifies
+it from the surrounding text, and asks the parser (`canShift`) where a block keyword fits.
+`src/statement.ts` scans a whole SELECT / WITH statement for the loop rule and the open statement
+before a line-start CASE / WHEN / ELSE. `src/chars.ts` holds the character helpers both share.
+Look-ahead and look-behind are bounded.
 
-The word lists derive from the Monaco Editor's ABAP grammar (MIT, Microsoft); see `NOTICE`.
+Changes: [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE). The word lists derive from the Monaco Editor's ABAP grammar (MIT, Microsoft); see
+[NOTICE](NOTICE).
 
 ABAP and SAP are trademarks or registered trademarks of SAP SE. This project is not affiliated with
 or endorsed by SAP SE.
