@@ -30,7 +30,24 @@ syntax; use [abaplint](https://abaplint.org) for that.
 Both are ES modules only and ship TypeScript declarations. Neither is published to npm yet (0.1.0 is
 unreleased); see [Using a local checkout](#using-a-local-checkout).
 
+### Built on Lezer and CodeMirror
+
+Nothing here replaces the standard machinery. The grammar (`abap.grammar`) is compiled by
+[`@lezer/generator`](https://github.com/lezer-parser/generator) and runs on
+[`@lezer/lr`](https://github.com/lezer-parser/lr); highlighting maps the tree's nodes to the
+standard [`@lezer/highlight`](https://github.com/lezer-parser/highlight) tags, so any CodeMirror
+theme styles it. Folding, indentation, bracket matching and completion use the
+[`@codemirror/language`](https://github.com/codemirror/language) and
+[`@codemirror/autocomplete`](https://github.com/codemirror/autocomplete) APIs.
+
+The one hand-written part is an external tokenizer, Lezer's own extension point for languages a
+grammar file cannot tokenize alone. ABAP needs it: it has no reserved words, so whether `if`,
+`method` or `data` is a keyword or a name depends on where it stands, and whether a SELECT opens a
+loop depends on the rest of the statement.
+
 ### Other ABAP packages for CodeMirror
+
+We know of these packages and wrote this one on purpose, with a different scope:
 
 - [`@exercism/codemirror-lang-abap`](https://www.npmjs.com/package/@exercism/codemirror-lang-abap)
   (CodeMirror 6, Lezer) is written for Exercism's ABAP track: it reads ABAP Objects code (class
@@ -40,13 +57,12 @@ unreleased); see [Using a local checkout](#using-a-local-checkout).
   [`codemirror6-abap`](https://www.npmjs.com/package/codemirror6-abap) a CodeMirror 6 stream parser
   (no syntax tree).
 
-These packages differ in four ways:
+What this repository adds:
 
 - The grammar is a package of its own, `lezer-abap`, for use without CodeMirror (outlines,
   analysis tools, other editors on Lezer).
-- They cover the whole language, not only ABAP Objects: reports and their events, FORMs,
-  function modules, dynpro modules, selection screens, macros, SELECT loops, native SQL and AMDP
-  bodies.
+- It covers the whole language, not only ABAP Objects: reports and their events, FORMs, function
+  modules, dynpro modules, selection screens, macros, SELECT loops, native SQL and AMDP bodies.
 - Every block keyword matches its closer (IF with ENDIF, METHOD with ENDMETHOD), not only
   brackets.
 - An incremental parse gives exactly the tree a fresh parse gives. Random edit chains, property
