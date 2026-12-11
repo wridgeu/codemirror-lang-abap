@@ -214,6 +214,51 @@ function foldFor(type: NodeType): typeof foldBlock | undefined {
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
 
+// A macro body is a run of tokens, not statements: its blocks nest by the first word of each line,
+// as the pretty printer lays them out (CASE and TRY bodies two levels in).
+// shortcut: one block keyword per line counts; `IF a. b = 1. ENDIF.` on one line nests wrongly.
+const macroDepth = new Map<string, number>([
+  ['if', 1],
+  ['loop', 1],
+  ['do', 1],
+  ['while', 1],
+  ['case', 2],
+  ['try', 2],
+  ['endif', -1],
+  ['endloop', -1],
+  ['enddo', -1],
+  ['endwhile', -1],
+  ['endcase', -2],
+  ['endtry', -2],
+  ['else', 0],
+  ['elseif', 0],
+  ['when', 0],
+  ['catch', 0],
+  ['cleanup', 0],
+]);
+
+/** The nesting a macro body line's first word opens (> 0), closes (< 0) or branches (0). */
+function macroWord(text: string): number | undefined {
+  const word = /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1];
+  return word === undefined ? undefined : macroDepth.get(word.toLowerCase());
+}
+
+// DEFINE: the body one level in, nested by the blocks its lines open; END-OF-DEFINITION under DEFINE.
+function macroIndent(cx: TreeIndentContext): number {
+  const base = cx.baseIndent;
+  if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) return base;
+  let depth = 0;
+  for (let pos = cx.state.doc.lineAt(cx.node.from).to + 1; pos < cx.pos;) {
+    const line = cx.state.doc.lineAt(pos);
+    depth = Math.max(0, depth + (macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0));
+    pos = line.to + 1;
+  }
+  const own = macroWord(cx.textAfter);
+  // A closer sits at its opener's level, a branch one level out.
+  const back = own === 0 ? 1 : Math.max(0, -(own ?? 0));
+  return base + cx.unit * (1 + Math.max(0, depth - back));
+}
+
 // Nodes whose lines continue a statement.
 const groupIndent = new Map<string, IndentRule>([
   ['Statement', continuationIndent],
@@ -231,6 +276,7 @@ function indentFor(type: NodeType): IndentRule | undefined {
   if (group) return keepingOffset(group);
   if (type.isTop) return continuingChild(() => 0);
   if (name === 'TryBlock') return continuingChild(tryIndent);
+  if (name === 'DefineBlock') return macroIndent;
   return name.endsWith('Block') ? continuingChild(indentBy(blockEnd)) : undefined;
 }
 

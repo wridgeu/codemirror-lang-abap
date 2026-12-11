@@ -74,6 +74,8 @@ const extensions = [
   offset to its statement's first line and moves it with that line. A new continuation line goes
   under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
   RAISING and the other parameter keywords, and otherwise under the line above it.
+- Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
+  nested by the first word of each line.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.

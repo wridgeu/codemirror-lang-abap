@@ -566,6 +566,28 @@ describe('codemirror-lang-abap', () => {
     for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });
 
+  it('nests the blocks of a macro body by the first word of each line', () => {
+    const doc = [
+      'METHOD m.',
+      '  DEFINE m.',
+      '    IF &1 = 1.',
+      '      &2 = 1.',
+      '    ELSE.',
+      '      CASE &1.',
+      '        WHEN 1.',
+      '          TRY.',
+      '              x = 1.',
+      '            CATCH cx_root.',
+      '          ENDTRY.',
+      '      ENDCASE.',
+      '    ENDIF.',
+      '  END-OF-DEFINITION.',
+      'ENDMETHOD.',
+    ].join('\n');
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+  });
+
   it('indents TRY bodies by the keyword at the line start only', () => {
     const doc = [
       'TRY.',
