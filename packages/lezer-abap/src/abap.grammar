@@ -49,7 +49,10 @@ tokenRun { "." | token token* ("." | implicitPeriod) }
 // Report events (INITIALIZATION, START-OF-SELECTION, AT SELECTION-SCREEN, ...) have no closing
 // keyword: the block runs to the next event, procedure or class.
 @precedence { event @left }
-EventBlock { BlockHeader<EventKeyword> (!event (Statement | controlBlock))* }
+// Dynpro flow logic: PROCESS BEFORE OUTPUT / AFTER INPUT / ON ... (FlowEvent) opens an event too.
+EventBlock {
+  (BlockHeader<EventKeyword> | BlockHeader<FlowEvent>) (!event (Statement | controlBlock))*
+}
 
 ClassBlock { BlockHeader<CLASS> classBody ENDCLASS "." }
 InterfaceBlock { BlockHeader<INTERFACE> Statement* ENDINTERFACE "." }
@@ -160,7 +163,8 @@ Interpolation { InterpolationStart groupToken* InterpolationEnd }
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript
+  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript,
+  FlowEvent[@name=EventKeyword]
 }
 
 @external propSource abapHighlighting from "./highlight.ts"

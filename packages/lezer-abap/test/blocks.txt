@@ -356,3 +356,32 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Dynpro flow logic: PROCESS events and MODULE calls
+
+PROCESS BEFORE OUTPUT.
+  MODULE status_0100.
+PROCESS AFTER INPUT.
+  CHAIN.
+    FIELD a MODULE check ON CHAIN-REQUEST.
+    MODULE x.
+  ENDCHAIN.
+  LOOP AT itab.
+    MODULE y.
+  ENDLOOP.
+  MODULE user_command_0100.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
+
+# PROCESS as a name
+
+process = 1.
+DATA process TYPE i.
+MODULE m.
+ENDMODULE.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ModuleBlock(BlockHeader(MODULE,Identifier,"."),ENDMODULE,"."))

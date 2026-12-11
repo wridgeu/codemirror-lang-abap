@@ -47,6 +47,8 @@ const DOCS = [
   // AMDP methods (SQLScript bodies) between ABAP methods.
   `CLASS c IMPLEMENTATION.\n${'  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\n    IF 1 = 1 THEN\n      et = SELECT * FROM "/BIC/AZ";\n    END IF;\n  ENDMETHOD.\n  METHOD b.\n    IF x = 1.\n    ENDIF.\n  ENDMETHOD.\n'.repeat(12)}ENDCLASS.\n`,
   `CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS m.\nENDCLASS.\nCLASS c IMPLEMENTATION.\n${Array.from({ length: 15 }, (_, i) => branches(i)).join('')}ENDCLASS.\n${'FORM f.\n  DO.\n    IF x = 1.\n    ENDIF.\n  ENDDO.\nENDFORM.\n'.repeat(8)}`,
+  // Dynpro flow logic, where MODULE calls a module.
+  `PROCESS BEFORE OUTPUT.\n  MODULE status.\n${'  LOOP AT itab.\n    MODULE y.\n  ENDLOOP.\n  CHAIN.\n    FIELD a MODULE b ON CHAIN-REQUEST.\n  ENDCHAIN.\n'.repeat(20)}PROCESS AFTER INPUT.\n  MODULE user_command.\n`,
 ];
 const INSERTS = [
   '.',
@@ -75,6 +77,7 @@ const INSERTS = [
   '\n  METHOD x.\n',
   '\nCATCH ',
   '\nFORM f.\n',
+  '\nPROCESS AFTER INPUT.\n',
 ];
 // Deleted whole: periods, quotes, template bars, comment lines, SQL and CASE words, line breaks.
 const TARGETS = [
@@ -92,6 +95,7 @@ const TARGETS = [
   /\bDATABASE\b/giu,
   /\bENDMETHOD\b/giu,
   /\bEND(?:IF|CASE|LOOP|TRY)\b/giu,
+  /\bPROCESS\b/giu,
   /\n/gu,
 ];
 
@@ -213,6 +217,9 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const stray = `METHOD m.\n  CASX x.\n    WHEN 1.\n      LOOP AT t INTO s.\n        IF a = 1.\n${lines}    WHEN 2.\n${lines}        ENDIF.\n      ENDLOOP.\n  ENDCASE.\nENDMETHOD.\n`;
   const casx = stray.indexOf('CASX') + 3;
   assertEditMatches(small, stray, { from: casx, to: casx + 1, insert: 'E' });
+  // Turning flow logic into ABAP far above a MODULE in a LOOP.
+  const flow = `PROCESS BEFORE OUTPUT.\n  LOOP AT itab.\n${lines}    MODULE y.\n${lines}  ENDLOOP.\n`;
+  assertEditMatches(small, flow, { from: 6, to: 7, insert: 'X' });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {

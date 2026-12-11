@@ -58,7 +58,17 @@ import {
 // `-` for `_` (END_OF_DEFINITION). CATCH SYSTEM-EXCEPTIONS is CATCH plus a look ahead.
 // `cond` names the look ahead that decides whether the word opens its block (CONDITIONS).
 /** Names of the look aheads in CONDITIONS. */
-type Cond = 'class' | 'interface' | 'at' | 'catch' | 'select' | 'with' | 'on' | 'exec' | 'of';
+type Cond =
+  | 'class'
+  | 'interface'
+  | 'at'
+  | 'catch'
+  | 'select'
+  | 'with'
+  | 'on'
+  | 'exec'
+  | 'of'
+  | 'process';
 
 const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
   class: 'class',
@@ -164,6 +174,8 @@ for (const [name, term] of Object.entries(terms)) {
   const word = name.toLowerCase().replaceAll('_', '-');
   define([word], { kind: BLOCK, term, cond: BLOCK_CONDS[word] ?? '' });
 }
+// PROCESS BEFORE OUTPUT / AFTER INPUT / ON ...: the events of dynpro flow logic.
+Object.assign(entryFor('process'), { kind: BLOCK, term: terms.FlowEvent, cond: 'process' });
 for (const word of FUNCTIONS) entryFor(word).func = true;
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
@@ -522,6 +534,7 @@ const IN_PROCEDURE = 2;
 const IN_CASE = 4;
 const IN_IF = 8;
 const IN_TRY = 16;
+const IN_FLOW_LOGIC = 32;
 const MASK_OF: ReadonlyMap<number, number> = new Map([
   [terms.METHOD, IN_METHOD | IN_PROCEDURE],
   [terms.AmdpMethod, IN_METHOD | IN_PROCEDURE],
@@ -532,6 +545,7 @@ const MASK_OF: ReadonlyMap<number, number> = new Map([
   [terms.IF, IN_IF],
   [terms.ON, IN_IF],
   [terms.TRY, IN_TRY],
+  [terms.FlowEvent, IN_FLOW_LOGIC],
 ]);
 
 // Block words.
@@ -574,6 +588,10 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     nextWord(input, end).word === 'change' ? term : -1,
   exec: (input: InputStream, _stack: Stack, term: number, end: number) =>
     nextWord(input, end).word === 'sql' ? term : -1,
+  process(input: InputStream, _stack: Stack, term: number, end: number) {
+    const next = nextWord(input, end).word;
+    return next === 'before' || next === 'after' || next === 'on' ? term : -1;
+  },
   select: (input: InputStream, _stack: Stack, term: number, end: number) =>
     isSelectLoop(statementItems(input, end)) ? term : -1,
   with: (input: InputStream, _stack: Stack, term: number, end: number) =>
@@ -630,12 +648,14 @@ const CONTROL_OPENERS: ReadonlySet<number> = new Set([
 
 /**
  * Whether the block term is out of place in `context` and its word a plain one: a branch outside
- * its block, or a control block directly in a class or interface (it would end the class).
+ * its block, a control block directly in a class or interface (it would end the class), or MODULE
+ * in dynpro flow logic, where it calls a module.
  */
 function misplaced(context: BlockContext | null, term: number) {
   const mask = context?.mask ?? 0;
   const needs = BRANCH_NEEDS.get(term);
   if (needs !== undefined) return (mask & needs) === 0;
+  if (term === terms.MODULE) return (mask & IN_FLOW_LOGIC) !== 0;
   return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context?.opener ?? -1);
 }
 
@@ -997,6 +1017,7 @@ const NODE_OF: ReadonlyMap<number, number> = new Map([
   [terms.FUNCTION, terms.FunctionBlock],
   [terms.MODULE, terms.ModuleBlock],
   [terms.EventKeyword, terms.EventBlock],
+  [terms.FlowEvent, terms.EventBlock],
   [terms.IF, terms.IfBlock],
   [terms.ELSEIF, terms.ElseIfBranch],
   [terms.ELSE, terms.ElseBranch],
