@@ -44,6 +44,17 @@
         "default": "./dist/cjs/index.js"
       }
     },
+    "./description": {
+      "abap-source": "./src/description.ts",
+      "import": {
+        "types": "./dist/description.d.ts",
+        "default": "./dist/description.js"
+      },
+      "require": {
+        "types": "./dist/cjs/description.d.ts",
+        "default": "./dist/cjs/description.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

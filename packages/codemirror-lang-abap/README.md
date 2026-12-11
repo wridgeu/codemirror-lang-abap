@@ -60,6 +60,21 @@ const extensions = [
 ];
 ```
 
+### Language lists and Markdown code blocks
+
+`codemirror-lang-abap/description` exports `abapDescription`, a `LanguageDescription` (name
+`ABAP`, alias `abap`, extension `.abap`) that loads the package only when it is first needed. Add
+it to a language list such as `@codemirror/language-data`, or to Markdown's code languages so
+` ```abap ` blocks are highlighted:
+
+```js
+import { markdown } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
+import { abapDescription } from 'codemirror-lang-abap/description';
+
+const extensions = [markdown({ codeLanguages: [...languages, abapDescription] })];
+```
+
 ## Features
 
 - Highlighting: the tags `lezer-abap` assigns; see its
