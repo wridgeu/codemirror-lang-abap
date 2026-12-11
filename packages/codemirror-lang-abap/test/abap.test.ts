@@ -11,14 +11,14 @@ import {
   matchBrackets,
 } from '@codemirror/language';
 import { EditorState, type Transaction } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
+import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
 
 import { abap, abapCompletion, abapLanguage, abapSnippets } from '../src/index.ts';
 
-function stateOf(doc: string): EditorState {
-  const state = EditorState.create({ doc, extensions: abap() });
+function stateOf(doc: string, config?: Parameters<typeof abap>[0]): EditorState {
+  const state = EditorState.create({ doc, extensions: abap(config) });
   ensureSyntaxTree(state, doc.length, 5000);
   // ensureSyntaxTree finishes the parse; an update moves the finished tree into the state.
   return state.update({}).state;
@@ -70,6 +70,28 @@ function enterIndent(doc: string): number | null {
   const pos = doc.indexOf('|');
   const state = stateOf(doc.replace('|', ''));
   return getIndentation(new IndentContext(state, { simulateBreak: pos }), pos);
+}
+
+/**
+ * Runs the key binding of `abap(config)` for `key` with the cursor at the `|` in `doc` (or the
+ * selection between two `|`): the document after it with `|` at the cursor, or null when the
+ * binding leaves the key to the next one.
+ */
+function press(key: string, doc: string, config?: Parameters<typeof abap>[0]): string | null {
+  const [anchor = 0, head = anchor] = [...doc.matchAll(/\|/gu)].map((m, i) => m.index - i);
+  const view = {
+    state: stateOf(doc.replaceAll('|', ''), config).update({ selection: { anchor, head } }).state,
+    dispatch(tr: Transaction) {
+      this.state = tr.state;
+    },
+  };
+  const binding = view.state
+    .facet(keymap)
+    .flat()
+    .find((b) => b.key === key);
+  if (!binding?.run?.(view as unknown as EditorView)) return null;
+  const cursor = view.state.selection.main.head;
+  return `${view.state.sliceDoc(0, cursor)}|${view.state.sliceDoc(cursor)}`;
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -586,6 +608,43 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
     assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+  });
+
+  it('adds the closer of a block left open on Enter after its opening statement', () => {
+    const cases: [string, string][] = [
+      ['IF x.|', 'IF x.\n  |\nENDIF.'],
+      ['if x.|  ', 'if x.\n  |\nendif.'],
+      [
+        'METHOD m.\n  LOOP AT t INTO x.|\nENDMETHOD.',
+        'METHOD m.\n  LOOP AT t INTO x.\n    |\n  ENDLOOP.\nENDMETHOD.',
+      ],
+      ['TRY.|', 'TRY.\n    |\nENDTRY.'],
+      ['CLASS c DEFINITION.|', 'CLASS c DEFINITION.\n  |\nENDCLASS.'],
+      ['DEFINE m.|', 'DEFINE m.\n  |\nEND-OF-DEFINITION.'],
+      ['TEST-SEAM s.|', 'TEST-SEAM s.\n  |\nEND-TEST-SEAM.'],
+      ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
+    ];
+    for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
+  });
+
+  it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
+    const docs = [
+      'IF x.|\nENDIF.',
+      'IF a.\n  IF b.|\n  x = 1.\nENDIF.',
+      'METHOD m.\n  IF a.|\n  x = 1.\nENDMETHOD.\nENDIF.',
+      'IF a.\n  WHILE b.|\nENDIF.\nENDWHILE.',
+      'IF x|',
+      'IF x.| y = 1.',
+      '|IF x.',
+      'IF |x.|',
+      'IF a.\nELSE.|',
+      'SELECT SINGLE a FROM t INTO @x.|',
+      'CLASS c DEFINITION DEFERRED.|',
+      'DATA: BEGIN OF s,|',
+      '" IF x.|',
+    ];
+    for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
+    assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
   });
 
   it('indents TRY bodies by the keyword at the line start only', () => {

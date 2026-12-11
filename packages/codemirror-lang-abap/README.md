@@ -43,10 +43,16 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 | Export           | Type                    | What it is                                                   |
 | ---------------- | ----------------------- | ------------------------------------------------------------ |
-| `abap()`         | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
+| `abap(config?)`  | `LanguageSupport`       | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
 | `abapLanguage`   | `LRLanguage`            | The language without completion.                             |
 | `abapCompletion` | `CompletionSource`      | The completion source `abap()` registers.                    |
 | `abapSnippets`   | `readonly Completion[]` | The block snippets `abapCompletion` offers.                  |
+
+`abap()` takes an optional `AbapConfig`:
+
+| Option        | Default | What it does                                                                                         |
+| ------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `closeBlocks` | `true`  | Enter at the end of a block's opening statement that nothing closes yet adds its closer (see below). |
 
 To use your own completion source, register it next to the language:
 
@@ -78,6 +84,11 @@ const extensions = [
   nested by the first word of each line.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
+- Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
+  the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
+  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed and no stray
+  closer of its kind follows; otherwise Enter works as usual. Turn it off with
+  `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
 - `"` as the line comment token. Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.

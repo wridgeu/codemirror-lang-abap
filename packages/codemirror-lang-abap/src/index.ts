@@ -3,13 +3,18 @@ import {
   continuedIndent,
   delimitedIndent,
   foldNodeProp,
+  getIndentation,
+  IndentContext,
   indentNodeProp,
   indentService,
+  indentString,
   LanguageSupport,
   LRLanguage,
+  syntaxTree,
   type TreeIndentContext,
 } from '@codemirror/language';
-import type { EditorState } from '@codemirror/state';
+import { EditorSelection, type EditorState, Prec, type SelectionRange } from '@codemirror/state';
+import { type Command, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode } from '@lezer/common';
 import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
@@ -331,10 +336,104 @@ const starComments = indentService.of((cx, pos) =>
   cx.textAfterPos(pos).startsWith('*') ? 0 : undefined,
 );
 
+// The closer of each opening keyword: END + the keyword (IF: ENDIF, TEST-SEAM: END-TEST-SEAM),
+// but for the two that do not follow the pattern.
+const closerOf = new Map(
+  parser.nodeSet.types.flatMap((t) => {
+    const close = [`END${t.name}`, `END_${t.name}`].find((name) => CLOSERS.has(name));
+    return close ? [[t.name, close] as const] : [];
+  }),
+);
+closerOf.set('DEFINE', 'END_OF_DEFINITION');
+closerOf.set('CATCH_SYSTEM_EXCEPTIONS', 'ENDCATCH');
+
+/**
+ * Whether a closer of the given name follows the block as an error node of the parse: a closer
+ * that a broken statement between kept from closing it (and that errors sit beside the block or
+ * one of its ancestors).
+ */
+function strayCloser(block: SyntaxNode, name: string): boolean {
+  for (let node: SyntaxNode | null = block; node; node = node.parent) {
+    for (let next = node.nextSibling; next; next = next.nextSibling) {
+      if (next.type.isError && next.getChild(name)) return true;
+    }
+  }
+  return false;
+}
+
+/** The opening statement, ended by its period, that ends at `pos`, or null. */
+function headerAt(state: EditorState, pos: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node;) {
+    if (node.name === 'BlockHeader')
+      return node.to === pos && node.lastChild?.name === '.' ? node : null;
+    node = node.parent;
+  }
+  return null;
+}
+
+/** The block whose opening statement ends at `pos`, when nothing closes it: its header and closer. */
+function unclosedBlock(
+  state: EditorState,
+  pos: number,
+): { header: SyntaxNode; close: string } | null {
+  const header = headerAt(state, pos);
+  const close = header?.firstChild && closerOf.get(header.firstChild.name);
+  if (!header?.parent || !close || closer(header.parent)) return null;
+  return strayCloser(header.parent, close) ? null : { header, close };
+}
+
+/** The change Enter makes at the end of an unclosed block's opening statement, or null. */
+function closeBlock(state: EditorState, range: SelectionRange) {
+  const line = state.doc.lineAt(range.head);
+  const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
+  if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
+  const block = abapLanguage.isActiveAt(state, pos) ? unclosedBlock(state, pos) : null;
+  if (!block) return null;
+  const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
+  const word = block.close.replaceAll('_', '-');
+  const head = state.doc.lineAt(block.header.from).text;
+  const outer = head.slice(0, head.length - head.trimStart().length);
+  const cx = new IndentContext(state, { simulateBreak: pos, simulateDoubleBreak: true });
+  const inner = indentString(state, getIndentation(cx, pos) ?? 0);
+  // The closer in the opener's case: `if` gets `endif`, `IF` and `If` get `ENDIF`.
+  const close = `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
+  return {
+    range: EditorSelection.cursor(pos + 1 + inner.length),
+    changes: { from: pos, to: line.to, insert: `\n${inner}\n${close}` },
+  };
+}
+
+/**
+ * Enter at the end of a block's opening statement that nothing closes yet (`IF a.`): opens an
+ * indented line and adds the closing statement (`ENDIF.`) below it. Otherwise it does nothing,
+ * and the next Enter binding runs.
+ */
+const insertNewlineCloseBlock: Command = (view) => {
+  const { state } = view;
+  let all = true;
+  const spec = state.changeByRange((range) => {
+    const change = closeBlock(state, range);
+    all &&= change !== null;
+    return change ?? { range };
+  });
+  if (!all) return false;
+  view.dispatch(state.update(spec, { scrollIntoView: true, userEvent: 'input' }));
+  return true;
+};
+
+/** Options of abap(). */
+export interface AbapConfig {
+  /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
+  closeBlocks?: boolean;
+}
+
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
-export function abap(): LanguageSupport {
+export function abap(config: AbapConfig = {}): LanguageSupport {
+  const enter =
+    config.closeBlocks === false ? [] : [{ key: 'Enter', run: insertNewlineCloseBlock }];
   return new LanguageSupport(abapLanguage, [
     abapLanguage.data.of({ autocomplete: abapCompletion }),
     starComments,
+    Prec.high(keymap.of(enter)),
   ]);
 }
