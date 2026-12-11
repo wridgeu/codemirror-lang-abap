@@ -1,7 +1,6 @@
 import {
   bracketMatchingHandle,
   continuedIndent,
-  foldInside,
   foldNodeProp,
   indentNodeProp,
   indentService,
@@ -51,6 +50,12 @@ interface FoldRange {
 function foldBlock(node: SyntaxNode, state: EditorState): FoldRange | null {
   const close = closer(node);
   return close && { from: state.doc.lineAt(node.from).to, to: close.from };
+}
+
+// Brackets fold from the end of their first line to the `)`, or to their end when unclosed.
+function foldGroup(node: SyntaxNode, state: EditorState): FoldRange {
+  const close = node.lastChild;
+  return { from: state.doc.lineAt(node.from).to, to: close?.name === ')' ? close.from : node.to };
 }
 
 // Branches, sections and report events have no closing keyword: they fold to the end of their
@@ -122,7 +127,7 @@ const continuingChild =
 function foldFor(type: NodeType): typeof foldBlock | undefined {
   if (openEnded(type.name)) return foldOpen;
   // A multi-line `VALUE #( ... )` or argument list folds inside its brackets.
-  if (type.name === 'ParenGroup') return foldInside;
+  if (type.name === 'ParenGroup') return foldGroup;
   // Stryker disable next-line StringLiteral: foldBlock folds nothing without a closing keyword.
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
