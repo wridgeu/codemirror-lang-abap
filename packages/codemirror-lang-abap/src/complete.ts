@@ -121,23 +121,8 @@ const WORD_BEFORE = /<?[\w%$/-]*/u; // matchBefore anchors it at the cursor
 // Names declared in these bodies are local: they are offered only inside the same body.
 const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
 
-/** The names declared in a procedure body (`from`, `to`), as completions. */
-interface Scope {
-  from: number;
-  to: number;
-  names: Completion[];
-}
-
-/** The global names and those of each procedure, of one syntax tree. */
-interface Scopes {
-  global: Completion[];
-  procedures: Scope[];
-}
-
-const scopesByTree = new WeakMap<Tree, Scopes>();
-
-const asOptions = (found: ReadonlySet<string>): Completion[] =>
-  [...found].map((label) => ({ label, type: 'variable', boost: 1 }));
+// Declared names per syntax tree, by the start of their procedure body (-1: global names).
+const namesByTree = new WeakMap<Tree, Map<number, Completion[]>>();
 
 /** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
 function typed(node: SyntaxNode, doc: Text): boolean {
@@ -148,42 +133,40 @@ function typed(node: SyntaxNode, doc: Text): boolean {
 }
 
 /**
- * Names the document declares: `name TYPE ...` / `name LIKE ...` (DATA, TYPES, parameters,
- * components), inline declarations and field symbols, split into the global ones and those
- * local to each procedure. Computed once per syntax tree.
+ * Names declared under `scope`: `name TYPE ...` / `name LIKE ...` (DATA, TYPES, parameters,
+ * components), inline declarations and field symbols. The global scope leaves procedure bodies
+ * out; a body is scanned only when completing inside it. Computed once per syntax tree.
  */
-function declaredNames(tree: Tree, doc: Text): Scopes {
-  const cached = scopesByTree.get(tree);
+function declaredNames(tree: Tree, scope: SyntaxNode | null, doc: Text): Completion[] {
+  let cache = namesByTree.get(tree);
+  if (!cache) namesByTree.set(tree, (cache = new Map()));
+  const key = scope?.from ?? -1;
+  const cached = cache.get(key);
   // Stryker disable next-line ConditionalExpression: a cache, computing again gives the same.
   if (cached) return cached;
-  const global = new Set<string>();
-  const procedures: { from: number; to: number; found: Set<string> }[] = [];
-  let local: Set<string> | null = null;
-  tree.iterate({
-    enter(node) {
-      const name = node.name;
-      if (PROCEDURES.has(name)) {
-        local = new Set();
-        procedures.push({ from: node.from, to: node.to, found: local });
-        return;
-      }
-      const declared =
-        name === 'VariableDefinition' ||
-        name === 'FieldSymbol' ||
-        (name === 'Identifier' && typed(node.node, doc));
-      if (declared) (local ?? global).add(doc.sliceString(node.from, node.to));
-    },
-    leave(node) {
-      if (PROCEDURES.has(node.name)) local = null;
-    },
+  const found = new Set<string>();
+  (scope ?? tree.topNode).cursor().iterate((node) => {
+    const name = node.name;
+    if (!scope && PROCEDURES.has(name)) return false;
+    const declared =
+      name === 'VariableDefinition' ||
+      name === 'FieldSymbol' ||
+      (name === 'Identifier' && typed(node.node, doc));
+    if (declared) found.add(doc.sliceString(node.from, node.to));
+    return true;
   });
-  const scopes: Scopes = {
-    global: asOptions(global),
-    procedures: procedures.map(({ from, to, found }) => ({ from, to, names: asOptions(found) })),
-  };
+  const names = [...found].map((label) => ({ label, type: 'variable', boost: 1 }));
   // Stryker disable next-line all: a cache, see above.
-  scopesByTree.set(tree, scopes);
-  return scopes;
+  cache.set(key, names);
+  return names;
+}
+
+/** The procedure body around `pos` (from `MethodBlock` to `ModuleBlock`), if any. */
+function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
+    if (PROCEDURES.has(node.name) && node.from < pos && pos <= node.to) return node;
+  }
+  return null;
 }
 
 /**
@@ -196,8 +179,10 @@ export function abapCompletion(context: CompletionContext): CompletionResult | n
   if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
   const word = context.matchBefore(WORD_BEFORE);
   if (!word || (word.from === word.to && !context.explicit)) return null;
-  const { global, procedures } = declaredNames(tree, context.state.doc);
-  const local = procedures.find((p) => p.from < context.pos && context.pos <= p.to)?.names ?? [];
+  const doc = context.state.doc;
+  const procedure = procedureAt(tree, context.pos);
+  const global = declaredNames(tree, null, doc);
+  const local = procedure ? declaredNames(tree, procedure, doc) : [];
   // The word being typed is no declared name of its own.
   // A local name shadows a global one of the same name: offer it once.
   const shadowed = new Set(local.map((option) => option.label));
