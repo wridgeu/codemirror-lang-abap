@@ -516,6 +516,17 @@ function codeEnd(input: InputStream, start: number, end: number) {
 const opaque = (stack: Stack) =>
   stack.canShift(terms.END_OF_DEFINITION) || stack.canShift(terms.ENDEXEC);
 
+// Openers whose block decides how a word inside reads, however deep: the context's mask.
+const IN_METHOD = 1;
+const IN_PROCEDURE = 2;
+const MASK_OF: ReadonlyMap<number, number> = new Map([
+  [terms.METHOD, IN_METHOD | IN_PROCEDURE],
+  [terms.AmdpMethod, IN_METHOD | IN_PROCEDURE],
+  [terms.FORM, IN_PROCEDURE],
+  [terms.FUNCTION, IN_PROCEDURE],
+  [terms.MODULE, IN_PROCEDURE],
+]);
+
 // Block words.
 
 /** A look ahead deciding whether the block word at `end` opens its block: its term, or -1. */
@@ -658,8 +669,35 @@ function isAddition(input: InputStream, entry: Entry, end: number, statementStar
 function endingToken(stack: Stack, term: number, statementStart: boolean) {
   if (stack.canShift(terms.structBreak)) return terms.structBreak;
   if (stack.canShift(terms.implicitPeriod)) return terms.implicitPeriod;
+  if (!statementStart) return -1;
   // Otherwise the parser's error recovery closes what is open (ENDIF at a statement start).
-  return statementStart ? term : -1;
+  return endsBlocks(stack, term) ? terms.blockEnd : term;
+}
+
+// Words that start a procedure (or class), by the procedures they cannot nest in.
+const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
+  [terms.METHOD, IN_METHOD],
+  [terms.AmdpMethod, IN_METHOD],
+  [terms.FORM, IN_PROCEDURE],
+  [terms.FUNCTION, IN_PROCEDURE],
+  [terms.MODULE, IN_PROCEDURE],
+  [terms.CLASS, IN_PROCEDURE],
+  [terms.INTERFACE, IN_PROCEDURE],
+]);
+
+/**
+ * Whether a procedure word starting a statement in a block of an open procedure ends that block
+ * (blockEnd, one each): the control blocks, and for a word other than METHOD the method too.
+ * Error recovery then ends only the procedure or class that lacks its END keyword, and the next
+ * one starts cleanly. Recovery would rather drop the word than end two or more blocks.
+ */
+function endsBlocks(stack: Stack, term: number) {
+  const context = stack.context as BlockContext | null;
+  const needs = PROCEDURE_WORDS.get(term) ?? 0;
+  // A top-level procedure, or a method before METHOD, is the one left to error recovery.
+  if (!context?.parent || (context.mask & needs) === 0) return false;
+  if (needs === IN_METHOD && ((MASK_OF.get(context.opener) ?? 0) & IN_METHOD) !== 0) return false;
+  return stack.canShift(terms.blockEnd);
 }
 
 const SQL_CASE_TERMS = new Set([terms.CASE, terms.WHEN, terms.ELSE]);
@@ -796,8 +834,9 @@ function readWord(input: InputStream, stack: Stack) {
       : { entry: lookup(h, bufLen), end: nameEnd };
   if (!entry) return input.acceptToken(terms.Identifier, end);
   const term = wordTerm(input, stack, entry, end);
-  // structBreak and implicitPeriod end what is open before the word: zero length.
-  const zero = term === terms.structBreak || term === terms.implicitPeriod;
+  // structBreak, implicitPeriod and blockEnd end what is open before the word: zero length.
+  const zero =
+    term === terms.structBreak || term === terms.implicitPeriod || term === terms.blockEnd;
   input.acceptToken(term, zero ? 0 : end);
 }
 
@@ -880,10 +919,14 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
 /** The innermost loop: LOOP (AT control levels allowed directly in it) or a SELECT / WITH loop. */
 type Loop = 'loop' | 'sql' | null;
 
-/** An open block or branch: the term that opened it, the innermost loop, and the one around it. */
+/**
+ * An open block or branch: the term that opened it, the innermost loop, the blocks open around it
+ * (`mask`, the IN_* bits of the openers here and outside) and the one around it.
+ */
 interface BlockContext {
   opener: number;
   loop: Loop;
+  mask: number;
   hash: number;
   parent: BlockContext | null;
 }
@@ -931,7 +974,9 @@ function open(parent: BlockContext | null, opener: number): BlockContext {
   let loop: Loop = parent?.loop ?? null;
   if (opener === terms.LOOP) loop = 'loop';
   else if (opener === terms.SELECT || opener === terms.WITH) loop = 'sql';
-  return { opener, loop, hash: opener * 3 + (loop ? LOOP_CODE[loop] : 0), parent };
+  const mask = (parent?.mask ?? 0) | (MASK_OF.get(opener) ?? 0);
+  const hash = (opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask;
+  return { opener, loop, mask, hash, parent };
 }
 
 /**
