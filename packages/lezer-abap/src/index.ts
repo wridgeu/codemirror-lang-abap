@@ -5,13 +5,12 @@ import { parser as generated } from './parser.ts';
 import { reuseEnd, reuseStart } from './statement.ts';
 
 // Incremental parses reuse nodes of the old tree only where a fresh parse would build the same.
-// Lezer checks how far tokens looked ahead, but not how far they looked behind (the statement
-// scan for line-start CASE / WHEN / ELSE goes back to the statement start), it keeps only 25
-// characters clear before a change (comment lines can put the token that ends a statement
-// further away), and it reuses nodes that hold syntax errors, whose recovery depended on what was
-// around them. So reuse stops at the code before a change (reuseEnd), restarts only behind the
-// next line after it that ends a statement (reuseStart), and skips every node that holds an
-// error node. The grammar and the block context cover how nodes are reused (abap.grammar,
+// Lezer checks how far tokens looked ahead, but loses that on a node a comment follows and on
+// nodes built around reused ones, it does not check how far tokens looked behind (the statement
+// scan for line-start CASE / WHEN / ELSE goes back to the statement start), and it reuses nodes
+// that hold syntax errors, whose recovery depended on what was around them. So reuse stops at the
+// statement before a change (reuseEnd), restarts only behind the next line after it that ends a
+// statement (reuseStart), and skips every node that holds an error node. The grammar and the block context cover how nodes are reused (abap.grammar,
 // blockContext in tokens.ts).
 
 /** Trees and buffers known to hold no error node (memo: reused subtrees keep their entry). */

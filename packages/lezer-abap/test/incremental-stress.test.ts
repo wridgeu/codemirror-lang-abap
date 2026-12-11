@@ -200,6 +200,11 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const event = `DATA:\n${'  a TYPE i,\n'.repeat(400)}* ${'c'.repeat(40)}\nEND-OF-SELECTION\n  b TYPE i.`;
   const end = event.indexOf('\n  b');
   assertEditMatches(parser, event, { from: end, to: end, insert: '.' });
+  // A typo in DEFINITION behind a comment: CLASS ends the open structure only as a class header,
+  // and Lezer records that look-ahead behind the comment, not on the structure.
+  const header = `TYPES: BEGIN OF s,\n${'  a TYPE i,\n'.repeat(300)}.\n" ${'c'.repeat(40)}\nCLASS zcl_a_rather_long_class_name DEFINITION.\nENDCLASS.\n`;
+  const t = header.indexOf('DEFINITION') + 6;
+  assertEditMatches(small, header, { from: t, to: t + 1, insert: '' });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {

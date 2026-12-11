@@ -39,23 +39,21 @@ describe('reuseStart', () => {
 });
 
 describe('reuseEnd', () => {
-  it('ends at the code before the word the change is in', () => {
+  it('ends after the last period before the change', () => {
     assert.equal(stop('a = 1.\nELSE', 'L'), 6);
-    assert.equal(stop('a = b c', 'c'), 5);
-    assert.equal(stop('a * b\nX', 'X'), 5);
+    assert.equal(stop('a = 1. b = c d', 'd'), 6);
+    assert.equal(stop('a.\nb = c\nd e', 'e'), 2);
   });
 
-  it('skips blanks, comment lines and trailing comments', () => {
-    assert.equal(stop('a.\n* comment\n\nX', 'X'), 2);
-    assert.equal(stop('a. " c\nX', 'X'), 2);
-    assert.equal(stop('a.   \nX', 'X'), 2);
-    assert.equal(stop('a.\r\n\t\nX', 'X'), 2);
+  it('skips periods in comments and literals', () => {
+    assert.equal(stop('a.\n* b.\n\nX', 'X'), 2);
+    assert.equal(stop('a. " b.\nX', 'X'), 2);
+    assert.equal(stop("a. b = '.'\nX", 'X'), 2);
   });
 
-  it('keeps literals whole and stops at the text start', () => {
-    assert.equal(stop(`a = '"'\nX`, 'X'), 7);
+  it('stops at the text start', () => {
     assert.equal(stop('  X', 'X'), 0);
-    assert.equal(stop('* c\nX', 'X'), 0);
+    assert.equal(stop('* c.\nX', 'X'), 0);
   });
 });
 
