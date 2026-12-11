@@ -208,6 +208,11 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const event = `DATA:\n${'  a TYPE i,\n'.repeat(400)}* ${'c'.repeat(40)}\nEND-OF-SELECTION\n  b TYPE i.`;
   const end = event.indexOf('\n  b');
   assertEditMatches(parser, event, { from: end, to: end, insert: '.' });
+  // Opening a CASE far above a WHEN in an IF: the IF's context differs below the LOOP.
+  const lines = '          y = 1.\n'.repeat(40);
+  const stray = `METHOD m.\n  CASX x.\n    WHEN 1.\n      LOOP AT t INTO s.\n        IF a = 1.\n${lines}    WHEN 2.\n${lines}        ENDIF.\n      ENDLOOP.\n  ENDCASE.\nENDMETHOD.\n`;
+  const casx = stray.indexOf('CASX') + 3;
+  assertEditMatches(small, stray, { from: casx, to: casx + 1, insert: 'E' });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {

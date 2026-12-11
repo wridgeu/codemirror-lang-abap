@@ -519,12 +519,19 @@ const opaque = (stack: Stack) =>
 // Openers whose block decides how a word inside reads, however deep: the context's mask.
 const IN_METHOD = 1;
 const IN_PROCEDURE = 2;
+const IN_CASE = 4;
+const IN_IF = 8;
+const IN_TRY = 16;
 const MASK_OF: ReadonlyMap<number, number> = new Map([
   [terms.METHOD, IN_METHOD | IN_PROCEDURE],
   [terms.AmdpMethod, IN_METHOD | IN_PROCEDURE],
   [terms.FORM, IN_PROCEDURE],
   [terms.FUNCTION, IN_PROCEDURE],
   [terms.MODULE, IN_PROCEDURE],
+  [terms.CASE, IN_CASE],
+  [terms.IF, IN_IF],
+  [terms.ON, IN_IF],
+  [terms.TRY, IN_TRY],
 ]);
 
 // Block words.
@@ -578,10 +585,32 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  if (entry.cond) return CONDITIONS[entry.cond](input, stack, entry.term, end);
+  const term = entry.cond
+    ? CONDITIONS[entry.cond](input, stack, entry.term, end)
+    : plainBlockTerm(input, entry, end);
+  return term >= 0 && misplaced(stack.context as BlockContext | null, term) ? -1 : term;
+}
+
+/** The block term of a block word without a look ahead in CONDITIONS, or -1. */
+function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   // `method = 'GET'.` assigns to a variable named like a block word.
   if (assignmentFollows(input, end)) return -1;
   return entry.term === terms.METHOD && byDatabase(input, end) ? terms.AmdpMethod : entry.term;
+}
+
+// Branches start only inside their block: elsewhere (`CAS y.` mistyped) WHEN is a plain word.
+const BRANCH_NEEDS: ReadonlyMap<number, number> = new Map([
+  [terms.WHEN, IN_CASE],
+  [terms.ELSEIF, IN_IF],
+  [terms.ELSE, IN_IF],
+  [terms.CATCH, IN_TRY],
+  [terms.CLEANUP, IN_TRY],
+]);
+
+/** Whether the block term is out of place in `context` and its word a plain one: a branch outside its block. */
+function misplaced(context: BlockContext | null, term: number) {
+  const needs = BRANCH_NEEDS.get(term);
+  return needs !== undefined && ((context?.mask ?? 0) & needs) === 0;
 }
 
 /** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */

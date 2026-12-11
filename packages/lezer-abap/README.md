@@ -112,6 +112,8 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
   half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
   FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
   class that lacks its END keyword ends with the error, and the next one starts cleanly.
+- WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; elsewhere they are
+  keywords.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
 - CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement

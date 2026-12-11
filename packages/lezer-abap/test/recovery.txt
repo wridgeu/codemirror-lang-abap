@@ -177,3 +177,29 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),⚠),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+
+# Stray WHEN after a mistyped CASE
+
+METHOD m.
+  CAS y.
+    WHEN 1.
+    WHEN 2.
+  ENDCASE.
+ENDMETHOD.
+METHOD n.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Identifier,"."),Statement(Keyword,Number,"."),Statement(Keyword,Number,"."),⚠(ENDCASE),⚠("."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+
+# Stray CATCH and ELSE
+
+METHOD m.
+  CATCH cx_root.
+  ELSE.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,"."),ENDMETHOD,"."))
