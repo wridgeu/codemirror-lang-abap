@@ -38,32 +38,40 @@ export type Items = string[] & { truncated?: boolean };
 
 /**
  * Offset after the string template starting at `offset` (escapes and nested `{ }` aware); its
- * literal text ends at the line end.
+ * literal text ends at the line end. Templates and embedded expressions nest by turns, so the
+ * depth is odd in template text and even in an expression: a loop, as nesting has no bound.
  */
 function skipTemplate(input: Chars, offset: number, limit: number) {
+  let depth = 1;
   let i = offset + 1;
   while (i < limit) {
     const c = input.peek(i);
-    if (c === -1 || c === PIPE) return i + 1;
-    if (c === NEWLINE) return i;
-    if (c === BACKSLASH) i += 2;
-    else if (c === LBRACE) i = skipEmbedded(input, i + 1, limit);
-    else i++;
+    // Past the input end, each open level steps one further (as recursion would).
+    if (c === -1) return i + 1 >= limit ? i + 1 : Math.min(i + depth, limit);
+    const text = depth % 2 === 1;
+    const change = text ? textDepth(c) : expressionDepth(c);
+    if (depth + change === 0) return c === PIPE ? i + 1 : i;
+    depth += change;
+    i = text ? i + (c === BACKSLASH ? 2 : 1) : skipInExpression(input, c, i, limit);
   }
   return i;
 }
 
-/** Offset after the `}` closing an embedded expression that starts at `offset`. */
-function skipEmbedded(input: Chars, offset: number, limit: number) {
-  let i = offset;
-  while (i < limit) {
-    const c = input.peek(i);
-    if (c === -1 || c === RBRACE) return i + 1;
-    if (c === PIPE) i = skipTemplate(input, i, limit);
-    else if (c === QUOTE || c === BACKQUOTE) i = skipLiteral(input, i, limit);
-    else i++;
-  }
-  return i;
+/** Template text: `{` opens an expression; `|` ends the text, and so does a line end. */
+function textDepth(c: number) {
+  if (c === LBRACE) return 1;
+  return c === PIPE || c === NEWLINE ? -1 : 0;
+}
+
+/** An embedded expression (it goes on across line ends): `|` opens a template, `}` ends it. */
+function expressionDepth(c: number) {
+  if (c === PIPE) return 1;
+  return c === RBRACE ? -1 : 0;
+}
+
+/** Offset after `c` at `offset` in an embedded expression: literals are skipped whole. */
+function skipInExpression(input: Chars, c: number, offset: number, limit: number) {
+  return c === QUOTE || c === BACKQUOTE ? skipLiteral(input, offset, limit) : offset + 1;
 }
 
 /** Offset after the `'` or backquote literal at `offset` (doubled quotes escape). */
@@ -408,8 +416,9 @@ function count(tally: Tally, item: string): void {
  * the previous code character), so it reads only text the change left alone.
  */
 export function reuseStart(text: Chars, from: number, to: number): number {
-  const before = text.peek(from - 1);
-  let line = before === NEWLINE || before === -1 ? from : lineEnd(text, from, to) + 1;
+  // Skip the line the change ends in, even when it ends at the line start: the change may have
+  // turned a `*` comment line into code, which the old tokens behind it did not look past.
+  let line = lineEnd(text, from, to) + 1;
   while (line < to) {
     const end = lineEnd(text, line, to);
     const period = text.peek(line) === STAR ? null : lastPeriod(text, line, end);
@@ -445,7 +454,8 @@ function codeEnd(text: Chars, from: number, to: number): number {
  */
 export function reuseEnd(text: Chars, to: number): number {
   let limit = to;
-  while (limit > 0 && isWord(text.peek(limit - 1))) limit--;
+  // `END-OF-SELECTION`: a word goes on across `-`.
+  for (let c = text.peek(limit - 1); isWord(c) || c === MINUS; c = text.peek(limit - 1)) limit--;
   for (;;) {
     let line = limit;
     while (line > 0 && text.peek(line - 1) !== NEWLINE) line--;

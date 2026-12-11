@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { TreeFragment, type Tree } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
+import { shape } from './shape.ts';
 
 // Chained random edits on documents where line-start CASE / WHEN / ELSE depend on text far before
 // them (an SQL statement, an open CASE expression) and where edits break block structure, so
@@ -115,7 +116,7 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
     tree = p.parse(text, TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]));
     const fresh = p.parse(text);
     // Go on from the incremental tree, whose reused nodes the next edit's fragments hold.
-    if (tree.toString() !== fresh.toString()) {
+    if (shape(tree) !== shape(fresh)) {
       bad++;
       tree = fresh;
     }
@@ -147,7 +148,7 @@ function assertEditMatches(p: typeof parser, doc: string, edit: Edit) {
     toB: edit.from + edit.insert.length,
   };
   const fragments = TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]);
-  assert.equal(p.parse(next, fragments).toString(), p.parse(next).toString());
+  assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)));
 }
 
 it('reparses edits at reuse boundaries as fresh parses do', () => {
@@ -177,4 +178,26 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const types = `IF z = 1.\n  TYPES: BEGIN OF ty,\n${'    a TYPE i,\n'.repeat(60)}* ${'c'.repeat(40)}\nELSE\n    b TYPE string,\n  END OF ty.\nENDIF.\n`;
   const at = types.indexOf('ELSE') + 2;
   assertEditMatches(small, types, { from: at, to: at, insert: '(' });
+  // Un-commenting a `*` line: the change ends at the start of a line that now reads as code.
+  const star = `METHOD m.\n* a. SELECT b\n* ${'-'.repeat(30)}\nIF x = 1\n  CASE y.\n${'    WHEN 1. z = 1.\n'.repeat(20)}  ENDCASE.\nENDIF.\n${'WRITE x.\n'.repeat(20)}ENDMETHOD.\n`;
+  assertEditMatches(small, star, {
+    from: star.indexOf('*'),
+    to: star.indexOf('*') + 1,
+    insert: '',
+  });
+  // A reused LOOP header inside a LOOP: the block it opens must stay open for AT FIRST.
+  const where = Array.from({ length: 40 }, (_, i) => `f${i} = ${i}`).join(' AND ');
+  const loops = `LOOP AT t INTO s.\n  LOOP AT t2 INTO s2 WHERE ${where}.\n    a = 1.\n    b = 2.\n    c = 3.\n    x = 1.\n  ENDLOOP.\n  AT FIRST.\n  ENDAT.\nENDLOOP.\n`;
+  const x = loops.indexOf('x = 1');
+  assertEditMatches(small, loops, { from: x, to: x + 1, insert: 'y' });
+  // A period typed after a hyphenated event word that a chain ran into.
+  const event = `DATA:\n${'  a TYPE i,\n'.repeat(400)}* ${'c'.repeat(40)}\nEND-OF-SELECTION\n  b TYPE i.`;
+  const end = event.indexOf('\n  b');
+  assertEditMatches(parser, event, { from: end, to: end, insert: '.' });
+});
+
+it('parses string templates nested beyond any recursion depth', () => {
+  const deep = `x = ${'|{ '.repeat(20_000)}\nWHEN a`;
+  assert.equal(parser.parse(deep).length, deep.length);
+  assertEditMatches(parser, deep, { from: 10_000, to: 10_000, insert: 'a' });
 });

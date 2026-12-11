@@ -891,4 +891,12 @@ export const blockContext: ContextTracker<BlockContext | null> =
       return context;
     },
     hash: (context) => context?.hash ?? 0,
+    // A reused block header skips the shift of its opening keyword: open the block here.
+    reuse(context, node) {
+      if (node.type.name !== 'BlockHeader') return context;
+      const cursor = node.cursor();
+      return cursor.firstChild() && NODE_OF.has(cursor.type.id)
+        ? open(context, cursor.type.id)
+        : context;
+    },
   });

@@ -5,6 +5,7 @@ import { type Input, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
 import { reuseEnd, reuseStart } from '../src/statement.ts';
+import { shape } from './shape.ts';
 
 const chars = (text: string) => ({
   peek: (i: number) => (i < 0 || i >= text.length ? -1 : text.charCodeAt(i)),
@@ -14,15 +15,15 @@ const restart = (text: string, from: number, to = text.length) => reuseStart(cha
 const stop = (text: string, word: string) => reuseEnd(chars(text), text.indexOf(word) + 1);
 
 describe('reuseStart', () => {
-  it('restarts after the last period of the first line that holds one', () => {
-    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 0), 6);
-    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 7), 13);
-    assert.equal(restart('a. b.\n', 0), 5);
-  });
-
-  it('skips the rest of a line the change ends in', () => {
+  it('restarts after the last period of the first line after the change', () => {
     assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 2), 13);
     assert.equal(restart('a = 1.\nb = 2.\n', 6), 13);
+    assert.equal(restart('x\na. b.\n', 0), 7);
+  });
+
+  it('skips the line the change ends in, also when it ends at the line start', () => {
+    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 0), 13);
+    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 7), 20);
   });
 
   it('skips comment lines and periods in literals', () => {
@@ -120,7 +121,7 @@ function reparse(
   const change = { fromA: at, toA: at, fromB: at, toB: at + insert.length };
   const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [change]);
   const tree = p.parse(input(next), fragments);
-  assert.equal(tree.toString(), p.parse(next).toString());
+  assert.equal(shape(tree), shape(p.parse(next)));
   const ranges = reusedRanges(tree, nodesOf(old));
   return { starts: ranges.map(([from]) => from), ranges, tree };
 }
