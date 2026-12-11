@@ -280,3 +280,45 @@ SELECT * FROM HIERARCHY( SOURCE zi CHILD TO PARENT ASSOCIATION _p START WHERE id
 ==>
 
 Program(Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,FieldSymbol,Keyword,TypeName,"."),Statement(Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,Dereference,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Dereference,Operator,Number,"."),Statement(Keyword,Operator,Keyword,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Operator,Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Keywords used as names: declared, compared, listed and RAP parameters
+
+METHODS accept FOR MODIFY IMPORTING keys FOR ACTION travel~accept RESULT result.
+READ ENTITIES OF zi_travel IN LOCAL MODE ENTITY travel ALL FIELDS WITH CORRESPONDING #( keys )
+  RESULT DATA(travels) FAILED failed REPORTED reported.
+result = VALUE #( FOR key IN keys ( %tky = key-%tky ) ).
+METHODS m IMPORTING name TYPE string RETURNING VALUE(result) TYPE timestamp.
+DATA: include TYPE progname.
+INCLUDE TYPE ty_base.
+RAISE EXCEPTION TYPE cx_x.
+CONSTANTS c TYPE i VALUE IS INITIAL.
+IF name IS INITIAL OR id NOT IN lt OR type = 'E'.
+ENDIF.
+SELECT id object FROM t FOR ALL ENTRIES IN lt WHERE id IN @lr ORDER BY id, version INTO TABLE @rt.
+SORT lt BY name version DESCENDING.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY type name WITH NON-UNIQUE SORTED KEY k COMPONENTS key.
+CLEAR: name, key.
+x = to_upper( name ).
+CALL TRANSFORMATION id SOURCE x = y RESULT XML lv.
+SPLIT lv AT ',' INTO TABLE lt IN CHARACTER MODE.
+METHODS:
+  create IMPORTING iv TYPE i,
+  read RETURNING VALUE(rv) TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,Keyword,Keyword,Identifier,",",Keyword,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
+# Words in comments start no list of names
+
+TRY.
+  CATCH cx.
+    " remove invalid key
+    CLEAR rv_key.
+ENDTRY.
+SORT lt BY a " by key
+  name.
+
+==>
+
+Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,"."),LineComment,Statement(Keyword,Identifier,".")),ENDTRY,"."),Statement(Keyword,Identifier,Keyword,Identifier,LineComment,Identifier,"."))

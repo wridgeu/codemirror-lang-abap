@@ -76,10 +76,15 @@ The root is `Program`.
   one-letter and DDIC types, and the generic `data` and `object`, only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
   Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).
-- A word is an `Identifier`, never a keyword, after a selector or `!`, before `=`, after a
-  definition word (`CLASS load`, `METHOD run`), before a binary operator (`total + 1`,
-  `ref ?= x`), as the last operand (`x = total.`) and as a chained declaration's name
-  (`DATA: if TYPE i,`).
+- A word is an `Identifier`, never a keyword, after a selector or `!`, before `=` (but `OTHERS = 2`
+  and template format options such as `{ d DATE = ISO }` stay keywords), after a definition word
+  that starts its statement or follows CALL / CREATE (`CLASS load`, `METHOD run`, `CALL METHOD
+  get`), before a binary operator (`total + 1`, `ref ?= x`) or a comparison (`name IS INITIAL`,
+  `id IN lt`), as the last operand (`x = total.`), alone in a list (`CLEAR: name, key.`,
+  `to_upper( name )`), as a declared name (`name TYPE string`, `METHODS: read RETURNING ...`), in
+  a list of names (`SORT lt BY name`, `WITH KEY type`, `SELECT id FROM`) and as a RAP or
+  parameter name (`IMPORTING keys FOR`, `FAILED failed`). A keyword after TYPE is a `TypeName`
+  (`TYPE timestamp`).
 - `LineComment` (`"` anywhere, `*` in column 1, `"#EC` pseudo-comments) and `Pragma` (`##X[Y]`).
 
 ## Highlighting

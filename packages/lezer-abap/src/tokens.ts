@@ -83,6 +83,9 @@ const SYSVAR = 6;
 const OPERATOR_WORD = 7;
 const BLOCK = 8;
 
+/** The words of a space-separated `list`, as a set. */
+const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(' '));
+
 /** The word hash `h` extended by the char code `c`. */
 const step = (h: number, c: number) => (Math.imul(h, 31) + c) | 0;
 
@@ -361,18 +364,12 @@ function wordAt(input: InputStream, i: number, word: string) {
   return !isWord(input.peek(i + word.length));
 }
 
-/** Whether the word at the input position is a name declared in a chain (`DATA: if TYPE i,`). */
-function chainedName(input: InputStream, i: number) {
-  if (!wordAt(input, i, 'type') && !wordAt(input, i, 'like')) return false;
-  const { c } = precedingChar(input);
-  return c === COMMA || c === COLON;
-}
-
 /**
  * Whether a keyword at the input position, ending at `end`, is used as a name: assigned to
- * (`method = 1`), before a binary operator (`total + 1`), the last operand (`x = total.`), declared
- * in a chain (`DATA: if TYPE i,`) or named by a definition word (`CLASS load`). The text after the
- * word is read once and decides which test applies; most keywords need none of them.
+ * (`method = 1`), before a binary operator (`total + 1`) or a comparison (`name IS INITIAL`),
+ * declared (`name TYPE string`), the last operand (`x = total.`), alone in a list (`CLEAR: name,`),
+ * named by a definition word (`CLASS load`) or in a list of names (`SORT lt BY name`). The text
+ * after the word is read once and decides which test applies; most keywords need none of them.
  */
 function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
   let i = end;
@@ -381,9 +378,207 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   if (c === EQUALS) {
     if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
   } else if (endsOperand(c)) {
-    if (operatorBefore(input)) return true;
-  } else if (i > end && nameBefore(input, i, end)) return true;
-  return nameAfterOpener(input);
+    if (operatorBefore(input) || listItem(input)) return true;
+  } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
+  return nameAfterOpener(input) || inNameList(input, entry.word, i);
+}
+
+/** Whether a list item stands alone before the input position: after `(`, `,` or `:`. */
+function listItem(input: InputStream) {
+  const { c } = precedingChar(input);
+  return c === LPAREN || c === COMMA || c === COLON;
+}
+
+// Keywords that come before TYPE / LIKE: `CASTING TYPE`, `DISPLAY LIKE`, `NOT LIKE`.
+const KEYWORDS_BEFORE_TYPE = wordSet(
+  'casting case when shortdump display not base program extension',
+);
+// Comparisons a name comes before: `name IS INITIAL`, `id IN lt_range`, `x BETWEEN a AND b`.
+const COMPARISONS = wordSet('is in between');
+// Keywords that come before IN / IS / BETWEEN: `NOT IN`, `FOR ALL ENTRIES IN`, `DESTINATION IN
+// GROUP`, `VALUE IS INITIAL`, `ROWS BETWEEN`.
+const KEYWORDS_BEFORE_IN = wordSet('not entries destination places value rows range');
+// Words after IN that make it no comparison: `IN CHARACTER MODE`, `IN UPDATE TASK`, ...
+const IN_ADDITIONS = wordSet(
+  'character byte text binary legacy group update background program local',
+);
+// Additions after a method name: `METHODS: create IMPORTING ..., read RETURNING ...`.
+const METHOD_ADDITIONS = wordSet(
+  'importing exporting changing returning raising exceptions redefinition abstract final for',
+);
+// First letters of the words nameBefore looks for.
+const NEXT_FIRST = new Set(
+  [...COMPARISONS, ...METHOD_ADDITIONS, 'type', 'like'].map((word) => word.charCodeAt(0)),
+);
+
+/**
+ * Whether what follows at `i` makes the keyword `word` ending at `end` a name: TYPE / LIKE
+ * (`name TYPE string`), IS / IN / BETWEEN (`id IN lt`, not `NOT IN`, `ENTRIES IN`) or a binary
+ * operator.
+ */
+function nameBefore(input: InputStream, i: number, end: number, word: string) {
+  const first = fold(input.peek(i));
+  if (!isStart(first)) return operatorAt(input, i, end);
+  // Most keywords are followed by none of the words below: test the first letter.
+  return NEXT_FIRST.has(first) && nameBeforeWord(input, i, word);
+}
+
+/** Whether the word at `i` makes the keyword `word` before it a name (see nameBefore). */
+function nameBeforeWord(input: InputStream, i: number, word: string) {
+  const next = entryAt(input, i)?.word;
+  if (!next) return false;
+  if (METHOD_ADDITIONS.has(next)) return listItem(input);
+  const after = skipBlank(input, i + next.length, i + HEADER_LIMIT);
+  if (next === 'type' || next === 'like') {
+    return typeFollows(input, after) && !keptBeforeType(input, word);
+  }
+  return COMPARISONS.has(next) && !KEYWORDS_BEFORE_IN.has(word) && comparisonAt(input, next, after);
+}
+
+/** Whether IS / IN / BETWEEN (`next`), followed by what is at `after`, compares. */
+function comparisonAt(input: InputStream, next: string, after: number) {
+  return next !== 'in' || !IN_ADDITIONS.has(entryAt(input, after)?.word ?? '');
+}
+
+/**
+ * Whether a type or a name follows TYPE / LIKE at `i`, so they are keywords: a name, a type or a
+ * word that goes on a type (`TYPE REF TO`); not `type = 1`, `type CA 'E'`, `KEY type name`.
+ */
+function typeFollows(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (c === SLASH || c === LPAREN) return true;
+  if (c === LT) return isWord(input.peek(i + 1));
+  if (!isStart(c)) return false;
+  const entry = entryAt(input, i);
+  if (!entry) return true;
+  const word = entry.word;
+  return (
+    entry.kind === TYPE ||
+    entry.kind === WEAK_TYPE ||
+    TYPE_WORDS.has(word) ||
+    GENERIC_TYPES.has(word)
+  );
+}
+
+/**
+ * Whether the keyword `word` before TYPE / LIKE is one: `INCLUDE TYPE` (at a statement start),
+ * `RAISE EXCEPTION TYPE`, `PROGRAM TYPE` (INSERT REPORT); not as the first word of a chain item
+ * (`DATA: program TYPE`).
+ */
+function keptBeforeType(input: InputStream, word: string) {
+  const { c } = precedingChar(input);
+  if (c === COMMA || c === COLON) return false;
+  // No statement starts with a name: `INCLUDE TYPE`, `SELECT type tadir INTO`.
+  if (c === PERIOD || c === -1) return true;
+  if (word === 'exception') return previousWordIn(input, ['raise', 'resumable']);
+  return KEYWORDS_BEFORE_TYPE.has(word);
+}
+
+/** The table entry of the word (with hyphens) that starts at `i`: undefined for a name. */
+function entryAt(input: InputStream, i: number) {
+  let h = 0;
+  let length = 0;
+  for (let c = input.peek(i + length); isWord(c) || c === MINUS; c = input.peek(i + length)) {
+    c = fold(c);
+    h = step(h, c);
+    prevBuf[length++] = c;
+    if (length === 64) return undefined;
+  }
+  entryStart = i;
+  return lookup(h, length, prevBuf);
+}
+
+// Keywords after which the next keyword is a name, with the keywords that stay keywords there:
+// lists of names (`SORT lt BY name`, `WITH KEY type`, `SELECT id object FROM`) and RAP and
+// parameter names (`IMPORTING keys FOR`, `FAILED failed`, `CALL TRANSFORMATION id`).
+const NAME_AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries({
+    by: 'database primary grouping case cast',
+    key: '',
+    components: '',
+    comparing: 'all',
+    fields: 'of case cast',
+    select: 'single distinct from for case cast',
+    single: 'distinct from for case cast',
+    distinct: 'from case cast',
+    importing: 'value reference request',
+    failed: 'reported mapped',
+    reported: 'failed mapped',
+    mapped: 'failed reported',
+    result: 'xml failed reported mapped',
+    transformation: '',
+  }).map(([word, keep]) => [word, wordSet(keep)]),
+);
+// The ones whose names make a list (`BY path name version`); the others name one word. ABAP SQL
+// lists separate the names with commas (`SELECT a, name FROM`), chained statements their items.
+const LIST_HEADS = wordSet('by key components comparing fields select single distinct');
+const COMMA_HEADS = wordSet('by fields select single distinct');
+const LIST_HEAD_WORDS = [...LIST_HEADS];
+// Keywords that follow a list of names: `BY name DESCENDING`, `KEY id WITH ...`, `name FROM`.
+const AFTER_NAMES = wordSet(
+  `ascending descending as nulls into up offset appending bypassing connection union intersect
+  except having order group rows places in respecting assigning reference without where from with
+  initial alias components using transporting index binary casting step to for and or not is
+  default empty unique non-unique sorted hashed client`.replaceAll(/\s+/gu, ' '),
+);
+
+/**
+ * Whether the keyword `word` at the input position follows a word that names it (NAME_AFTER),
+ * directly or after other names of a list (`SORT lt BY path name`, `SELECT id object FROM`); what
+ * follows the word starts at `next`.
+ */
+function inNameList(input: InputStream, word: string, next: number) {
+  if (AFTER_NAMES.has(word)) return false;
+  // `key TYPE string` declares; `WITH KEY type name` lists names.
+  if ((word === 'type' || word === 'like') && typeFollows(input, next)) return false;
+  // Comment words could pass for names or a head: a raw walk finds a head, a slower one that skips
+  // comments confirms it. shortcut: a raw walk stops at a comment's `.`, missing a head before it.
+  return walkToHead(input, word, rawBefore) && walkToHead(input, word, codeBefore);
+}
+
+/** Offset of the last character at or before `i` after blanks, comments included. */
+function rawBefore(input: InputStream, i: number) {
+  while (isSpace(input.peek(i))) i--;
+  return i;
+}
+
+/** Offset of the last character at or before `i` outside blanks and comments. */
+const codeBefore = (input: InputStream, i: number) => precedingChar(input, i).at;
+
+/** Whether the words before the input position, read with `before`, lead to a head of `word`. */
+function walkToHead(
+  input: InputStream,
+  word: string,
+  before: (input: InputStream, i: number) => number,
+) {
+  let i = -1;
+  let commas = false;
+  for (let n = 0; n < 8; n++) {
+    i = before(input, i);
+    if (input.peek(i) === COMMA) {
+      commas = true;
+      i = before(input, i - 1);
+    }
+    const entry = entryEndingAt(input, i);
+    if (entry === null) return false;
+    if (entry) return nameHead(input, entry.word, word, n === 0 ? 'direct' : commas);
+    i = entryStart - 1;
+  }
+  return false;
+}
+
+/**
+ * Whether `head`, a word before `word`, makes it a name: `direct`ly before it, or before other
+ * names of a list, separated by commas (`true`, SQL lists only) or not.
+ */
+function nameHead(input: InputStream, head: string, word: string, list: 'direct' | boolean) {
+  const keep = NAME_AFTER.get(head);
+  if (!keep || keep.has(word)) return false;
+  if (list !== 'direct' && !(list ? COMMA_HEADS : LIST_HEADS).has(head)) return false;
+  // SELECT starts a statement or a subquery, unlike a method named `select`.
+  if (head !== 'select') return true;
+  const { c } = precedingChar(input, entryStart - 1);
+  return c === PERIOD || c === LPAREN || c === -1;
 }
 
 /**
@@ -403,13 +598,6 @@ function assignmentAt(input: InputStream, i: number) {
 
 /** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
 const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
-
-/** Whether what follows at `i` makes the word ending at `end` a name: TYPE / LIKE in a chain, or a binary operator. */
-function nameBefore(input: InputStream, i: number, end: number) {
-  const lower = fold(input.peek(i));
-  // t(ype), l(ike)
-  return lower === 116 || lower === 108 ? chainedName(input, i) : operatorAt(input, i, end);
-}
 
 /** Whether the word before the input position (after spaces) is in `words`, case-insensitively. */
 function previousWordIn(input: InputStream, words: readonly string[], skip = 0) {
@@ -440,14 +628,18 @@ function typePosition(input: InputStream, end: number) {
   );
 }
 
+// Start offset of the word entryEndingAt last read.
+let entryStart = 0;
+
 /**
  * The table entry of the word (with hyphens) whose last character is at `end`: undefined for a
- * name, null when no word ends there.
+ * name, null when no word ends there. Sets entryStart.
  */
 function entryEndingAt(input: InputStream, end: number) {
   if (!isWord(input.peek(end))) return null;
   let start = end;
   while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
+  entryStart = start;
   // !name is an escaped name, never a keyword.
   if (input.peek(start - 1) === BANG) return;
   let h = 0;
@@ -511,8 +703,8 @@ function openerStarts(input: InputStream, end: number) {
 
 /**
  * The last character before the input position (or at and before `from`) outside blanks and
- * comments (-1 at the start of the input or after 8 lines of comments), and whether a line break
- * came between.
+ * comments (-1 at the start of the input or after 8 lines of comments), its offset `at`, and
+ * whether a line break came between.
  */
 function precedingChar(input: InputStream, from = -1) {
   let i = from;
@@ -520,7 +712,7 @@ function precedingChar(input: InputStream, from = -1) {
   for (let lines = 0; lines < 8; lines++) {
     while (isLineSpace(input.peek(i))) i--;
     const c = input.peek(i);
-    if (c !== NEWLINE) return { c, crossedLine };
+    if (c !== NEWLINE) return { c, at: i, crossedLine };
     crossedLine = true;
     // Previous line: its last character outside a `"` comment, or skip a `*` comment line.
     const start = lineBreakBefore(input, i, i - 512) + 1;
@@ -530,9 +722,9 @@ function precedingChar(input: InputStream, from = -1) {
     }
     i = codeEnd(input, start, i) - 1;
     while (isLineSpace(input.peek(i))) i--;
-    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), crossedLine };
+    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), at: i, crossedLine };
   }
-  return { c: -1, crossedLine };
+  return { c: -1, at: i, crossedLine };
 }
 
 /** Offset where the line from `start` to `end` turns into a `"` comment (literal aware), or end. */
@@ -766,14 +958,46 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   return kind === KEYWORD ? keywordTerm(input, stack, entry, end) : terms.Identifier;
 }
 
-/** A keyword's token: a keyword, a name, or a generic type in type position (`TYPE data`). */
+/**
+ * A keyword's token: a keyword, a name, or a type: generic in type position (`TYPE REF TO data`),
+ * a dictionary type named like a keyword after TYPE (`TYPE timestamp`).
+ */
 function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  if (GENERIC_TYPES.has(entry.word) && typePosition(input, end)) return terms.TypeName;
+  const word = entry.word;
+  if (
+    GENERIC_TYPES.has(word) ? typePosition(input, end) : afterType(input) && !TYPE_WORDS.has(word)
+  ) {
+    return terms.TypeName;
+  }
   return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
+}
+
+/**
+ * Whether the word before the input position is the keyword TYPE (`TYPE timestamp`), read back
+ * cheaply; not a name in a list (`WITH KEY type name`).
+ */
+function afterType(input: InputStream) {
+  let i = -1;
+  while (input.peek(i) === SPACE) i--;
+  // e, p, y, t: TYPE backwards.
+  return (
+    i < -1 &&
+    fold(input.peek(i)) === 101 &&
+    fold(input.peek(i - 1)) === 112 &&
+    fold(input.peek(i - 2)) === 121 &&
+    fold(input.peek(i - 3)) === 116 &&
+    !isWord(input.peek(i - 4)) &&
+    input.peek(i - 4) !== MINUS &&
+    !previousWordIn(input, LIST_HEAD_WORDS, 1)
+  );
 }
 
 // Keywords that are also the generic types `TYPE data`, `TYPE REF TO object`.
 const GENERIC_TYPES = new Set(['data', 'object']);
+// Keywords that follow TYPE: `TYPE REF TO`, `TYPE STANDARD TABLE OF`, `CASE TYPE OF`, ...
+const TYPE_WORDS = wordSet(
+  'ref table standard sorted hashed any index line range structure response request of handle',
+);
 
 /** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
 function operatorWordTerm(input: InputStream, end: number) {
