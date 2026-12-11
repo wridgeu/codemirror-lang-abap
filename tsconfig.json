@@ -1,0 +1,11 @@
+{
+  // Type-checks sources and tests together, resolving the workspace packages to their sources.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["esnext", "dom"],
+    "types": ["node"],
+    "customConditions": ["abap-source"]
+  },
+  "include": ["packages/*/src", "packages/*/test", "scripts"]
+}

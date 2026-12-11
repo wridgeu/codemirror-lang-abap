@@ -1,0 +1,57 @@
+# Monthly: checks the word lists and the block structure against the latest @abaplint/core (the
+# lockfile pins it for CI, so new ABAP keywords only show up here). A difference fails the run
+# and opens an issue, or comments on the open one.
+name: ABAP language sync
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save @abaplint/core@latest
+
+      - name: Word lists
+        run: npm run check:words 2>&1 | tee words.log
+
+      - name: Block structure on abapGit (about 165,000 lines)
+        if: ${{ !cancelled() }}
+        run: |
+          curl -sSfL -o zabapgit.abap https://raw.githubusercontent.com/abapGit/build/main/zabapgit_standalone.prog.abap
+          npm run compare:parse -- zabapgit.abap 2>&1 | tee parse.log
+
+      - name: Open or update the issue
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          version=$(node -p "require('@abaplint/core/package.json').version")
+          title="ABAP language sync: differences with @abaplint/core"
+          {
+            echo "Checked against @abaplint/core $version: $RUN_URL"
+            for log in words.log parse.log; do
+              if [ -f "$log" ]; then
+                printf '\n<details><summary>%s</summary>\n\n```\n%s\n```\n</details>\n' "$log" "$(tail -n 150 "$log")"
+              fi
+            done
+          } > body.md
+          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
+          fi

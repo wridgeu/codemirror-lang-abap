@@ -1,0 +1,79 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "oxc", "unicorn", "import", "jsdoc", "node"],
+  "env": { "builtin": true, "es2024": true, "browser": true },
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "options": {
+    "reportUnusedDisableDirectives": "error",
+    "denyWarnings": true
+  },
+  "rules": {
+    // Complexity budget. 10 is McCabe's original limit and ESLint's former default.
+    "complexity": ["error", { "max": 10 }],
+    "max-depth": ["error", { "max": 3 }],
+    "max-params": ["error", { "max": 4 }],
+    "max-nested-callbacks": ["error", { "max": 3 }],
+
+    // Modern, unambiguous JavaScript.
+    "eqeqeq": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-template": "error",
+    "prefer-object-has-own": "error",
+    "object-shorthand": "error",
+    "no-nested-ternary": "error",
+    "no-labels": "error",
+    "no-console": "error",
+    "require-unicode-regexp": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-string-raw": "error",
+    "unicorn/prefer-string-replace-all": "error",
+    "unicorn/prefer-at": "error",
+    "unicorn/prefer-includes": "error",
+    "unicorn/new-for-builtins": "error",
+    "unicorn/no-array-for-each": "error",
+    "unicorn/no-instanceof-array": "error",
+    "unicorn/throw-new-error": "error",
+    "unicorn/prefer-number-properties": "error",
+    "unicorn/prefer-optional-catch-binding": "error",
+    "unicorn/consistent-function-scoping": "error",
+
+    // ESM hygiene.
+    "import/no-cycle": "error",
+    "import/no-self-import": "error",
+    "import/no-duplicates": "error",
+    "import/first": "error",
+    "import/no-commonjs": "error",
+
+    // JSDoc that exists must be well formed; one-sentence summaries without @param are the house style.
+    "jsdoc/check-tag-names": "error",
+    "jsdoc/check-property-names": "error",
+    "jsdoc/no-defaults": "error",
+
+    // The tokenizer works in UTF-16 code units, as Lezer's input does: charCodeAt is the exact match.
+    "unicorn/prefer-code-point": "off",
+    // `(h * 31 + c) | 0` is 32-bit wraparound in the word hash, not truncation: Math.trunc would break it.
+    "unicorn/prefer-math-trunc": "off",
+    // TypeScript's noImplicitReturns wants the explicit `return undefined` this rule removes.
+    "unicorn/no-useless-undefined": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/test/**", "scripts/**"],
+      "env": { "node": true },
+      // describe → it → fc.property → callback.
+      "rules": { "max-nested-callbacks": ["error", { "max": 4 }] }
+    }
+  ],
+  "ignorePatterns": [
+    "**/src/parser.ts",
+    "**/src/parser.terms.ts",
+    "**/dist/**",
+    "reports/**",
+    ".stryker-tmp/**"
+  ]
+}
