@@ -62,6 +62,14 @@ function applied(option: Completion): EditorState {
 const path = (doc: string) =>
   abapCompletionPath(new CompletionContext(stateOf(doc), doc.length, false));
 
+/** Keyword and snippet labels offered at the end of `doc` by abap(config)'s source. */
+function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
+  const state = EditorState.create({ doc, extensions: abap(config) });
+  const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
+  const result = source?.(new CompletionContext(state, doc.length, true));
+  return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));
+}
+
 /** Labels of the options completion offers at `pos` of `doc` (explicitly), as a set. */
 function labelsAt(doc: string, pos = doc.length): Set<string> {
   const result = abapCompletion(new CompletionContext(stateOf(doc), pos, true));
@@ -335,8 +343,8 @@ describe('codemirror-lang-abap', () => {
       'lv_total:variable',
       'lo:variable',
       '<fs>:variable',
-      'LOOP:keyword',
-      'END-OF-DEFINITION:keyword',
+      'loop:keyword',
+      'end-of-definition:keyword',
       'string:type',
       'condense:function',
       'abap_true:constant',
@@ -345,7 +353,7 @@ describe('codemirror-lang-abap', () => {
     }
     // The word being typed is no declared name.
     assert.ok(!result.labels.includes('lv:variable'));
-    assert.ok(result.options.some((o) => o.label === 'TRY' && o.apply));
+    assert.ok(result.options.some((o) => o.label === 'try' && o.apply));
     assert.equal(complete("x = 'ab"), null);
     assert.equal(complete('" note'), null);
     assert.equal(complete('x = |te'), null);
@@ -415,7 +423,7 @@ describe('codemirror-lang-abap', () => {
   });
 
   it('offers every keyword once, block words written as in code', () => {
-    const result = complete('x', true);
+    const result = complete('X', true);
     assert.ok(result);
     const keywords = result.options.filter((o) => o.type === 'keyword' && !o.apply);
     const labels = keywords.map((o) => o.label);
@@ -461,14 +469,14 @@ describe('codemirror-lang-abap', () => {
       '  DATA lv_module TYPE i.',
       'ENDMODULE.',
       'DATA lv_global TYPE i.',
-      'y = z.',
+      'lv_y = lv_z.',
       '',
     ].join('\n');
     const top = labelsAt(doc, 'x = lv'.length);
     const end = labelsAt(doc);
     for (const labels of [top, end]) {
       assert.ok(labels.has('lv_global'));
-      for (const local of ['lv_form', 'lv_function', 'lv_module', 'y', 'z']) {
+      for (const local of ['lv_form', 'lv_function', 'lv_module', 'lv_y', 'lv_z']) {
         assert.ok(!labels.has(local), local);
       }
     }
@@ -803,6 +811,29 @@ describe('codemirror-lang-abap', () => {
     const state = stateOf(doc);
     const indents = [2, 3, 4, 5].map((n) => getIndentation(state, state.doc.line(n).from));
     assert.deepEqual(indents, [4, 4, 4, 0]);
+  });
+
+  it('writes keywords in the case typed, or in the configured case', () => {
+    for (const [doc, config, word, other] of [
+      ['x = 1.\n', undefined, 'LOOP', 'loop'],
+      ['LO', undefined, 'LOOP', 'loop'],
+      ['lo', undefined, 'loop', 'LOOP'],
+      ['Lo', undefined, 'loop', 'LOOP'],
+      ['lo', { keywordCase: 'upper' }, 'LOOP', 'loop'],
+      ['LO', { keywordCase: 'lower' }, 'loop', 'LOOP'],
+      ['LO', { keywordCase: 'auto' }, 'LOOP', 'loop'],
+    ] as const) {
+      const labels = keywordsOffered(doc, config);
+      assert.ok(labels.has(word), `${doc} ${word}`);
+      assert.ok(!labels.has(other), `${doc} ${other}`);
+    }
+    // Snippets follow the keyword case, and still parse.
+    const lower = abapCompletion(new CompletionContext(stateOf('lo'), 2, true))?.options;
+    const snippet = lower?.find((o) => o.label === 'loop' && o.apply);
+    assert.ok(snippet);
+    const code = expand(snippet);
+    assert.ok(code.startsWith('loop at '), code);
+    assert.ok(!parser.parse(code).toString().includes('\u26a0'), code);
   });
 
   it('adds the completion source to the language data', () => {

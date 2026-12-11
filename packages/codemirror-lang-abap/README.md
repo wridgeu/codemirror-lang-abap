@@ -36,6 +36,14 @@ new EditorView({
 });
 ```
 
+Completion writes keywords (and the keywords of snippets) in the case you type: `if` offers
+`loop`, `IF` or an explicit completion with nothing typed offers `LOOP`. To always use one case,
+for a team that writes lower-case keywords, pass `keywordCase`:
+
+```js
+abap({ keywordCase: 'lower' }); // 'upper' | 'lower' | 'auto' (the default)
+```
+
 `basicSetup` already includes the fold gutter, bracket matching and the completion UI. With a
 smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yourself.
 
@@ -43,7 +51,7 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 | Export               | Type                                      | What it is                                                   |
 | -------------------- | ----------------------------------------- | ------------------------------------------------------------ |
-| `abap()`             | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
+| `abap(config?)`      | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion`. Add this to an editor. |
 | `abapLanguage`       | `LRLanguage`                              | The language without completion.                             |
 | `abapCompletion`     | `CompletionSource`                        | The completion source `abap()` registers.                    |
 | `abapSnippets`       | `readonly Completion[]`                   | The block snippets `abapCompletion` offers.                  |
@@ -98,7 +106,8 @@ const extensions = [abap(), abapLanguage.data.of({ autocomplete: backendMembers 
 
 Completion offers:
 
-- keywords in upper case, and built-in types, functions and constants in lower case;
+- keywords in the case typed (or `keywordCase`), and built-in types, functions and constants in
+  lower case;
 - snippets for IF, CASE, LOOP, DO, WHILE, TRY, METHOD, CLASS and SELECT;
 - names the document declares, typed by their declaration: classes and interfaces, methods
   (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
