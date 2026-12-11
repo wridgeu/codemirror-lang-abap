@@ -49,6 +49,7 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `abapSnippets`          | `readonly Completion[]` | The block snippets `abapCompletion` offers.                        |
 | `prettyPrint(options?)` | `StateCommand`          | Formats the document as SAP's pretty printer; see below.           |
 | `abapOutline(state)`    | `AbapOutlineEntry[]`    | The document's classes, methods, procedures and events; see below. |
+| `abapOccurrences()`     | `Extension`             | Highlights the occurrences of the name at the cursor in its scope. |
 
 To use your own completion source, register it next to the language:
 
@@ -166,6 +167,26 @@ for (let level = abapOutline(view.state); level.length;) {
 }
 // path: ['lcl_app', 'run']
 ```
+
+### Occurrence highlighting
+
+`abapOccurrences()` highlights the occurrences of the name at the cursor, scope-aware: a name
+declared in a method, form, function module or dialog module is highlighted in that procedure
+only; any other name in the whole document, except in procedures that declare their own name of
+the same spelling. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
+templates and comments never match. The marks have the class `cm-abap-occurrence`, with a light
+and a dark default background you can override in your theme.
+
+```js
+import { abap, abapOccurrences } from 'codemirror-lang-abap';
+
+const extensions = [abap(), abapOccurrences()];
+```
+
+A procedure declares a name with `name TYPE` / `name LIKE` (DATA, TYPES, FIELD-SYMBOLS,
+parameters), an inline declaration (`DATA(name)`, `FIELD-SYMBOL(<name>)`) or as a FORM
+parameter with a type. Method parameters are declared in the class definition, so they count as
+global names. Components (`ls_row-name`, `lo_obj->name`) match by name like any other word.
 
 ## Features
 

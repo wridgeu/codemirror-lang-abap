@@ -18,6 +18,7 @@ import { abapCompletion } from './complete.ts';
 
 export { abapCompletion, abapSnippets } from './complete.ts';
 export { abapOutline, type AbapOutlineEntry } from './outline.ts';
+export { abapOccurrences } from './occurrences.ts';
 export { prettyPrint, type PrettyPrintOptions } from './pretty.ts';
 
 // Closing keywords are the grammar's END... terms (ENDIF, END_OF_DEFINITION, END of END OF): the
