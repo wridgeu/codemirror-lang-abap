@@ -22,7 +22,7 @@ import {
 } from 'lezer-abap/words';
 
 import { classScope, lineage, membersAfter, type Place, placeAt, type Scope } from './scope.ts';
-import { ADDITIONS, STATEMENT_FIRST_WORDS } from './statements.ts';
+import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
 // Stryker disable Regex: the other node names are capitalized words or punctuation.
@@ -146,22 +146,28 @@ const STATEMENT_STARTS = new Set(
 // Word options with the keywords that fit boosted, by keyword case and statement word.
 const rankedByStatement = new Map<string, Completion[]>();
 
+/** The boost of a keyword that fits where the cursor is: see rankedWords. */
+function fit(keyword: string, statementWord: string | null): number {
+  if (statementWord !== null) return ADDITIONS.get(statementWord)?.has(keyword) ? 2 : 0;
+  if (COMMON_STATEMENTS.has(keyword)) return 3;
+  return STATEMENT_STARTS.has(keyword) ? 2 : 0;
+}
+
 /**
- * The word options, the keywords that fit ranked first: statement keywords at a statement's start
- * (no statement word), the additions of the statement otherwise.
+ * The word options, the keywords that fit ranked first: at a statement's start (no statement word)
+ * the statement keywords, the common ones before the rare ones; the statement's additions inside
+ * one.
  */
 function rankedWords(lower: boolean, statementWord: string | null): Completion[] {
   const words = lower ? LOWER_OPTIONS : UPPER_OPTIONS;
-  const fitting = statementWord === null ? STATEMENT_STARTS : ADDITIONS.get(statementWord);
-  if (!fitting) return words;
+  if (statementWord !== null && !ADDITIONS.has(statementWord)) return words;
   const key = `${lower}:${statementWord}`;
   let ranked = rankedByStatement.get(key);
   if (!ranked) {
-    ranked = words.map((option) =>
-      option.type === 'keyword' && fitting.has(option.label.toUpperCase())
-        ? Object.assign({}, option, { boost: 2 })
-        : option,
-    );
+    ranked = words.map((option) => {
+      const boost = option.type === 'keyword' ? fit(option.label.toUpperCase(), statementWord) : 0;
+      return boost ? Object.assign({}, option, { boost }) : option;
+    });
     rankedByStatement.set(key, ranked);
   }
   return ranked;
