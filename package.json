@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@abaplint/core": "^2.120.143",
+    "@codemirror/view": "^6.44.3",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@stryker-mutator/core": "^10.1.1",
@@ -40,6 +41,11 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
+  },
+  "overrides": {
+    "typed-rest-client": {
+      "qs": "^6.17.2"
+    }
   },
   "commitlint": {
     "extends": [

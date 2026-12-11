@@ -29,6 +29,8 @@
     "no-labels": "error",
     "no-console": "error",
     "require-unicode-regexp": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
     "unicorn/prefer-node-protocol": "error",
     "unicorn/prefer-string-raw": "error",
     "unicorn/prefer-string-replace-all": "error",

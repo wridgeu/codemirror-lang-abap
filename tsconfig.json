@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/tsconfig",
   // Type-checks sources and tests together, resolving the workspace packages to their sources.
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
