@@ -1,0 +1,170 @@
+// ABAP for Lezer: statements (tokens up to `.`, chains included) nested in block nodes. Statement
+// contents stay token runs with bracket groups, inline declarations and component selectors; exact
+// ABAP syntax is left to a full parser such as abaplint. Words are read by the `abapTokens`
+// tokenizer in tokens.js, which also decides where block keywords open and close blocks.
+
+@top Program { (Statement | block | EventBlock)* }
+
+@skip { space | LineComment | Pragma }
+
+@context loopContext from "./tokens.js"
+
+// Procedure and control block bodies hold statements and control blocks only, so a missing
+// ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
+body { (Statement | controlBlock)* }
+
+// Class parts: sections (definition) or methods (implementation); interfaces hold statements.
+classBody {
+  (Statement | MethodBlock | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* SectionBlock*
+}
+
+block {
+  ClassBlock | InterfaceBlock | MethodBlock | FormBlock | FunctionBlock | ModuleBlock | controlBlock
+}
+
+controlBlock {
+  IfBlock | CaseBlock | LoopBlock | AtBlock | DoBlock | WhileBlock | TryBlock | SelectBlock |
+  WithBlock | CatchSystemExceptionsBlock | ProvideBlock | OnChangeBlock | ChainBlock |
+  TestSeamBlock | TestInjectionBlock | EnhancementBlock | EnhancementSectionBlock | DefineBlock |
+  ExecSqlBlock
+}
+
+// Every statement and block header ends in the same token run, so all of them share its parse
+// states: reductions inside the run then find their goto target at once.
+Statement { tokenRun }
+
+BlockHeader<kw> { kw tokenRun }
+
+// A statement missing its period before a block keyword on the next line (half-typed code) ends
+// there with a zero-length implicitPeriod instead of swallowing the block (tokens.js).
+tokenRun { "." | token+ ("." | implicitPeriod) }
+
+// Report events (INITIALIZATION, START-OF-SELECTION, AT SELECTION-SCREEN, ...) have no closing
+// keyword: the block runs to the next event, procedure or class.
+@precedence { event @left }
+EventBlock { BlockHeader<EventKeyword> (!event (Statement | controlBlock))* }
+
+ClassBlock { BlockHeader<CLASS> classBody ENDCLASS "." }
+InterfaceBlock { BlockHeader<INTERFACE> Statement* ENDINTERFACE "." }
+// PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
+SectionBlock { BlockHeader<SectionKeyword> Statement* }
+
+MethodBlock { BlockHeader<METHOD> body ENDMETHOD "." }
+FormBlock { BlockHeader<FORM> body ENDFORM "." }
+FunctionBlock { BlockHeader<FUNCTION> body ENDFUNCTION "." }
+ModuleBlock { BlockHeader<MODULE> body ENDMODULE "." }
+
+IfBlock { BlockHeader<IF> body ElseIfBranch* ElseBranch? ENDIF "." }
+ElseIfBranch { BlockHeader<ELSEIF> body }
+ElseBranch { BlockHeader<ELSE> body }
+
+CaseBlock { BlockHeader<CASE> WhenBranch* ENDCASE "." }
+WhenBranch { BlockHeader<WHEN> body }
+
+// AT FIRST / LAST / NEW / END OF / field group ... ENDAT: the tokenizer emits AT only where the
+// innermost loop is a LOOP (loopContext), so AT nests in IF / CASE inside a LOOP but not in SELECT.
+LoopBlock { BlockHeader<LOOP> body ENDLOOP "." }
+AtBlock { BlockHeader<AT> body ENDAT "." }
+DoBlock { BlockHeader<DO> body ENDDO "." }
+WhileBlock { BlockHeader<WHILE> body ENDWHILE "." }
+
+TryBlock { BlockHeader<TRY> body CatchBranch* CleanupBranch? ENDTRY "." }
+CatchBranch { BlockHeader<CATCH> body }
+CleanupBranch { BlockHeader<CLEANUP> body }
+
+// Only SELECT / WITH statements that open a loop (tokens.js, isSelectLoop) start these blocks.
+SelectBlock { BlockHeader<SELECT> body ENDSELECT "." }
+WithBlock { BlockHeader<WITH> body ENDWITH "." }
+
+CatchSystemExceptionsBlock { BlockHeader<CATCH_SYSTEM_EXCEPTIONS> body ENDCATCH "." }
+ProvideBlock { BlockHeader<PROVIDE> body ENDPROVIDE "." }
+OnChangeBlock { BlockHeader<ON> body ENDON "." }
+ChainBlock { BlockHeader<CHAIN> body ENDCHAIN "." }
+TestSeamBlock { BlockHeader<TEST_SEAM> body END_TEST_SEAM "." }
+TestInjectionBlock { BlockHeader<TEST_INJECTION> body END_TEST_INJECTION "." }
+EnhancementBlock { BlockHeader<ENHANCEMENT> body ENDENHANCEMENT "." }
+EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> body END_ENHANCEMENT_SECTION "." }
+
+// Macro bodies and native SQL are opaque token runs: no blocks, groups or structures inside.
+DefineBlock { BlockHeader<DEFINE> (opaqueToken | ".")* END_OF_DEFINITION "." }
+ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | ".")* ENDEXEC "." }
+
+// BEGIN OF ... END OF in TYPES / DATA / CONSTANTS / SELECTION-SCREEN, chained or not. A
+// half-typed structure ends (zero-length structBreak) before a block keyword at a line start.
+StructBlock { BEGIN (token | ".")* (END | structBreak) }
+
+ParenGroup { "(" token* ")" }
+BracketGroup { "[" token* "]" }
+
+// DATA(x), FINAL(x), FIELD-SYMBOL(<fs>), also after the Open SQL host marker: @DATA(x).
+InlineDeclaration { DeclarationKeyword "(" (VariableDefinition | FieldSymbol) ")" }
+
+// @lv (HostVariable), @( expression ) and @DATA( ... ).
+HostExpression { HostMarker (ParenGroup | InlineDeclaration) }
+
+// Words and selectors are listed in `token` itself rather than through nested rules: every rule
+// level costs one reduction per token, and tokens are most of the parse.
+token {
+  Identifier | Keyword | TypeName | OperatorWord | BuiltinFunction | BuiltinConstant | Self |
+  SystemVariable | StructureSelector | InstanceSelector | StaticSelector | InterfaceSelector |
+  Dereference | AssociationSelector | FieldSymbol | HostVariable | Number | String | Operator | ":" |
+  "," | ParenGroup | BracketGroup | StructBlock | InlineDeclaration | HostExpression | StringTemplate
+}
+
+opaqueToken {
+  Identifier | Keyword | TypeName | OperatorWord | BuiltinFunction | BuiltinConstant | Self |
+  SystemVariable | StructureSelector | InstanceSelector | StaticSelector | InterfaceSelector |
+  Dereference | AssociationSelector | FieldSymbol | HostVariable | Number | String | Operator | ":" |
+  "," | MacroParameter | StringTemplate | DeclarationKeyword | VariableDefinition | HostMarker | "(" |
+  ")" | "[" | "]"
+}
+
+@skip {} {
+  StringTemplate { templateStart (templateContent | TemplateEscape | Interpolation)* templateEnd }
+}
+
+Interpolation { InterpolationStart token* InterpolationEnd }
+
+// Literal text ends at the line end (an unclosed template stops there); embedded expressions may
+// span lines. `\` escapes `|`, `{`, `}`, `\` and writes `\n`, `\r`, `\t`.
+@local tokens {
+  templateEnd { "|" | "\n" }
+  TemplateEscape { "\\" ![\n] }
+  InterpolationStart[closedBy=InterpolationEnd] { "{" }
+  @else templateContent
+}
+
+@external tokens abapTokens from "./tokens.js" {
+  Identifier, Keyword, TypeName, OperatorWord, BuiltinFunction, BuiltinConstant, Self,
+  SystemVariable, DeclarationKeyword, VariableDefinition, HostVariable, HostMarker, LineComment,
+  StructureSelector, InstanceSelector, StaticSelector, InterfaceSelector, Dereference,
+  AssociationSelector, EventKeyword, SectionKeyword,
+  CLASS, ENDCLASS, INTERFACE, ENDINTERFACE, METHOD, ENDMETHOD, FORM, ENDFORM, FUNCTION, ENDFUNCTION,
+  MODULE, ENDMODULE, IF, ELSEIF, ELSE, ENDIF, CASE, WHEN, ENDCASE, LOOP, ENDLOOP, AT, ENDAT, DO, ENDDO,
+  WHILE, ENDWHILE, TRY, CATCH, CLEANUP, ENDTRY, SELECT, ENDSELECT, WITH, ENDWITH,
+  CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
+  END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
+  ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
+  implicitPeriod, structBreak
+}
+
+@external propSource abapHighlighting from "./highlight.js"
+
+@tokens {
+  space { $[ \t\r\n]+ }
+  Pragma { "##" $[a-zA-Z0-9_]+ ("[" ![\]\n]* "]")* }
+
+  FieldSymbol { "<" $[a-zA-Z0-9_/$%]+ ">" }
+  MacroParameter { "&" @digit }
+  Number { @digit+ }
+  String { "'" (!['\n] | "''")* "'"? | "`" (![`\n] | "``")* "`"? }
+  templateStart { "|" }
+  InterpolationEnd[openedBy=InterpolationStart] { "}" }
+
+  Operator { $[=<>!~?&+\-*/^#@]+ }
+  @precedence { Pragma, FieldSymbol, MacroParameter, Operator }
+
+  "." "," ":" "(" ")" "[" "]"
+}
+
+@detectDelim

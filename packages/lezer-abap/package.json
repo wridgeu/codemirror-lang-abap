@@ -1,0 +1,57 @@
+{
+  "name": "lezer-abap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ABAP grammar for the Lezer parser system",
+  "keywords": [
+    "abap",
+    "lezer",
+    "parser"
+  ],
+  "homepage": "https://github.com/wridgeu/codemirror-lang-abap/tree/main/packages/lezer-abap#readme",
+  "bugs": {
+    "url": "https://github.com/wridgeu/codemirror-lang-abap/issues"
+  },
+  "license": "MIT",
+  "author": "EWM Workbench contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wridgeu/codemirror-lang-abap.git",
+    "directory": "packages/lezer-abap"
+  },
+  "files": [
+    "src",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/parser.js",
+  "module": "./src/parser.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/parser.js",
+      "default": "./src/parser.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "lezer-generator src/abap.grammar -o src/parser.js",
+    "prepare": "npm run build",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@lezer/highlight": "^1.0.0",
+    "@lezer/lr": "^1.4.0"
+  },
+  "devDependencies": {
+    "@lezer/generator": "^1.8.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

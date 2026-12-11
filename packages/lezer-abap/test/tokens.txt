@@ -1,0 +1,207 @@
+# Inline declarations
+
+DATA(a) = 1.
+FINAL(b) = 2.
+LOOP AT lt ASSIGNING FIELD-SYMBOL(<fs>).
+ENDLOOP.
+SELECT SINGLE * FROM t INTO @DATA(w).
+SELECT SINGLE * FROM t INTO @FINAL(v).
+
+==>
+
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",FieldSymbol,")"),"."),ENDLOOP,"."),Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Selectors
+
+a = <fs>-comp.
+b = lo->m( )-comp.
+c = struct-comp-sub.
+d = zcl=>attr.
+e = t~a.
+f = ref->*.
+
+==>
+
+Program(Statement(Identifier,Operator,FieldSymbol,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StaticSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,InterfaceSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Dereference,"."))
+
+# Minus with spaces is arithmetic
+
+a = b - c.
+a = b-c.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."))
+
+# Keywords as identifiers
+
+sign = 1.
+ls-option = 2.
+lo->load( ).
+s_r-low = data-low.
+x = !endif + ls-endif.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,"."))
+
+# Word categories
+
+b = 2.
+LOOP AT lt INTO ls.
+ENDLOOP.
+IF a LT b AND m = o.
+ENDIF.
+DATA x TYPE c LENGTH 10.
+y = lines( lt ) + strlen( abap_true ).
+lines = me->lines.
+z = sy-subrc.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,Keyword,Identifier,Operator,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,BuiltinFunction,ParenGroup("(",BuiltinConstant,")"),"."),Statement(Identifier,Operator,Self,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,SystemVariable,StructureSelector,Identifier,"."))
+
+# Comments
+
+* star comment
+ * not a comment
+x = 1. " trailing
+"#EC NEEDED
+
+==>
+
+Program(LineComment,Statement(Operator,Keyword,Identifier,Keyword,Identifier,Operator,Number,"."),LineComment,LineComment)
+
+# Pragmas with parameters
+
+DATA x TYPE i ##NEEDED ##SHADOW[load].
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,TypeName,Pragma,Pragma,"."))
+
+# String templates
+
+a = |{ b WIDTH = 5 }\|{ |nested { c }| }|.
+b = |line 1 { x
+  } line 2|.
+c = 'it''s'.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Identifier,Operator,Number,InterpolationEnd),TemplateEscape,Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,String,"."))
+
+# RAP derived types and field symbols
+
+DATA ls TYPE STRUCTURE FOR READ RESULT zi_x.
+ls-%key = 1.
+x = <%key>.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,Operator,FieldSymbol,"."))
+
+# Namespaces
+
+/abc/cl_x=>run( ).
+DATA x TYPE /abc/ty.
+
+==>
+
+Program(Statement(Identifier,StaticSelector,Identifier,ParenGroup("(",")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,"."))
+
+# An unclosed string template ends at the line end
+
+x = |abc
+y = 1.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate,Identifier,Operator,Number,"."))
+
+# Block words assigned to are names
+
+method = 'GET'.
+function = 'X'.
+
+==>
+
+Program(Statement(Identifier,Operator,String,"."),Statement(Identifier,Operator,String,"."))
+
+# CDS association paths
+
+SELECT FROM zi_a\_child FIELDS a INTO TABLE @DATA(r).
+READ ENTITIES OF zi_t ENTITY t BY \_Booking ALL FIELDS WITH VALUE #( ) RESULT DATA(r2).
+x = \_b-c.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,AssociationSelector,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,AssociationSelector,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."),Statement(Identifier,Operator,AssociationSelector,Identifier,StructureSelector,Identifier,"."))
+
+# Statement words that are also functions
+
+FIND 'a' IN lv MATCH COUNT n.
+TRANSLATE lv TO UPPER CASE.
+SUM.
+n = lines( lt ) + count.
+
+==>
+
+Program(Statement(Keyword,String,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Keyword,"."))
+
+# RAP words
+
+GET PERMISSIONS ONLY GLOBAL AUTHORIZATION ENTITY zi_x REQUEST r RESULT DATA(p).
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."))
+
+# Escaped names before keywords
+
+DATA !data TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."))
+
+# Type positions
+
+DATA a TYPE i.
+DATA b LIKE c.
+DATA t TYPE STANDARD TABLE OF i.
+DATA r TYPE RANGE OF d.
+DATA o TYPE REF TO p.
+x = CONV i( y ).
+i = c.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,"."))
+
+# Hyphenated keywords
+
+MOVE-CORRESPONDING a TO b.
+ls-move = 1.
+AUTHORITY-CHECK OBJECT 'X' ID 'A' FIELD lv.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,String,Keyword,String,Keyword,Identifier,"."))
+
+# Namespaced host variables
+
+SELECT SINGLE * FROM /abc/t INTO @/abc/v WHERE a = @/abc/k.
+
+==>
+
+Program(Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostVariable,Keyword,Identifier,Operator,HostVariable,"."))
+
+# Dynamic static method call
+
+CALL METHOD (lv_class)=>(lv_method).
+zcl=>(lv_method)( ).
+
+==>
+
+Program(Statement(Keyword,Keyword,ParenGroup("(",Identifier,")"),StaticSelector,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,StaticSelector,ParenGroup("(",Identifier,")"),ParenGroup("(",")"),"."))

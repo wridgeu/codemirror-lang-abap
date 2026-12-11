@@ -1,0 +1,270 @@
+# IF with ELSEIF and ELSE
+
+IF a = 1.
+  b = 2.
+ELSEIF a = 2.
+ELSE.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+
+# Keywords are case-insensitive
+
+if a = 1.
+EndIf.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# CASE with WHEN branches, COND WHEN stays a keyword
+
+CASE a.
+  WHEN 1.
+    v = COND #( WHEN a = 1 THEN 2 ).
+  WHEN OTHERS.
+ENDCASE.
+
+==>
+
+Program(CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,")"),".")),WhenBranch(BlockHeader(WHEN,Keyword,".")),ENDCASE,"."))
+
+# LOOP with AT control level
+
+LOOP AT lt_rows INTO DATA(ls_row).
+  AT NEW matnr.
+  ENDAT.
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."),AtBlock(BlockHeader(AT,Keyword,Identifier,"."),ENDAT,"."),ENDLOOP,"."))
+
+# CLASS blocks, DEFERRED is a plain statement
+
+CLASS lcl DEFINITION DEFERRED.
+CLASS lcl IMPLEMENTATION.
+  METHOD do_run.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Chained BEGIN OF structure
+
+TYPES: BEGIN OF ty,
+  a TYPE i,
+END OF ty.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."))
+
+# SELECT loop and single-row SELECT
+
+SELECT SINGLE * FROM t INTO @DATA(w).
+SELECT * FROM t INTO @DATA(v).
+ENDSELECT.
+
+==>
+
+Program(Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# TRY with CATCH and CLEANUP
+
+TRY.
+  CATCH cx_root INTO DATA(e).
+  CLEANUP.
+ENDTRY.
+
+==>
+
+Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),CleanupBranch(BlockHeader(CLEANUP,".")),ENDTRY,"."))
+
+# Comments, templates, field symbols, host variables, pragmas
+
+x = |a{ y }\n|. " comment
+* star comment
+z = <fs>-a + @lv ##NEEDED.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd),TemplateEscape),"."),LineComment,LineComment,Statement(Identifier,Operator,FieldSymbol,StructureSelector,Identifier,Operator,HostVariable,Pragma,"."))
+
+# Unclosed IF is closed by ENDMETHOD
+
+METHOD a.
+  IF x = 1.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),⚠),ENDMETHOD,"."))
+
+# Nested AT inside IF inside LOOP
+
+LOOP AT lt INTO ls.
+  IF ls-a = 1.
+    AT END OF matnr.
+      SUM.
+    ENDAT.
+  ENDIF.
+  AT FIRST.
+  ENDAT.
+  AT LAST.
+  ENDAT.
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,StructureSelector,Identifier,Operator,Number,"."),AtBlock(BlockHeader(AT,Keyword,Keyword,Identifier,"."),Statement(Keyword,"."),ENDAT,"."),ENDIF,"."),AtBlock(BlockHeader(AT,Keyword,"."),ENDAT,"."),AtBlock(BlockHeader(AT,Keyword,"."),ENDAT,"."),ENDLOOP,"."))
+
+# Event blocks end at the next event keyword
+
+START-OF-SELECTION.
+  WRITE 'x'.
+AT SELECTION-SCREEN OUTPUT.
+  LOOP AT SCREEN.
+  ENDLOOP.
+AT LINE-SELECTION.
+AT USER-COMMAND.
+AT PF13.
+END-OF-SELECTION.
+  IF a = 1.
+  ENDIF.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),LoopBlock(BlockHeader(LOOP,Keyword,SystemVariable,"."),ENDLOOP,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,".")))
+
+# AT is a plain word inside a SELECT loop
+
+SELECT * FROM t INTO @DATA(w).
+  AT NEW x.
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,"."),ENDSELECT,"."))
+
+# CLASS headers: DEFERRED, LOAD, LOCAL FRIENDS, class named load
+
+CLASS lcl DEFINITION LOAD.
+CLASS lcl DEFINITION LOCAL FRIENDS lcl_test.
+INTERFACE lif DEFERRED.
+CLASS load DEFINITION.
+ENDCLASS.
+CLASS load IMPLEMENTATION.
+  METHOD load.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Multi-line block header
+
+METHOD run
+  IMPORTING iv TYPE i.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDMETHOD,"."))
+
+# DEFINE body is an opaque token stream
+
+DEFINE add.
+  IF &1 = &2. ENDIF.
+  LOOP AT x.
+END-OF-DEFINITION.
+
+==>
+
+Program(DefineBlock(BlockHeader(DEFINE,Keyword,"."),Keyword,MacroParameter,Operator,MacroParameter,".",Keyword,".",Keyword,Keyword,Identifier,".",END_OF_DEFINITION,"."))
+
+# EXEC SQL is opaque
+
+EXEC SQL.
+  SELECT * FROM t WHERE a = :lv
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,":",Identifier,ENDEXEC,"."))
+
+# MODULE, PROVIDE, CHAIN, TEST-SEAM, TEST-INJECTION
+
+MODULE status_0100 OUTPUT.
+ENDMODULE.
+PROVIDE FIELDS * FROM a INTO b BETWEEN 1 AND 2.
+ENDPROVIDE.
+CHAIN.
+  FIELD a.
+ENDCHAIN.
+TEST-SEAM s.
+TEST-INJECTION s.
+END-TEST-INJECTION.
+END-TEST-SEAM.
+
+==>
+
+Program(ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),ProvideBlock(BlockHeader(PROVIDE,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Number,"."),ENDPROVIDE,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),TestSeamBlock(BlockHeader(TEST_SEAM,Identifier,"."),TestInjectionBlock(BlockHeader(TEST_INJECTION,Identifier,"."),END_TEST_INJECTION,"."),END_TEST_SEAM,"."))
+
+# ENHANCEMENT and ENHANCEMENT-SECTION
+
+ENHANCEMENT 1 z_enh.
+ENDENHANCEMENT.
+ENHANCEMENT-SECTION z_sec SPOTS z_spot.
+END-ENHANCEMENT-SECTION.
+
+==>
+
+Program(EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),END_ENHANCEMENT_SECTION,"."))
+
+# CATCH SYSTEM-EXCEPTIONS, ON CHANGE OF, DO, WHILE
+
+CATCH SYSTEM-EXCEPTIONS arithmetic_errors = 4.
+ENDCATCH.
+ON CHANGE OF a.
+ENDON.
+DO 3 TIMES.
+ENDDO.
+WHILE a < 3.
+ENDWHILE.
+
+==>
+
+Program(CatchSystemExceptionsBlock(BlockHeader(CATCH_SYSTEM_EXCEPTIONS,Keyword,Identifier,Operator,Number,"."),ENDCATCH,"."),OnChangeBlock(BlockHeader(ON,Keyword,Keyword,Identifier,"."),ENDON,"."),DoBlock(BlockHeader(DO,Number,Keyword,"."),ENDDO,"."),WhileBlock(BlockHeader(WHILE,Identifier,Operator,Number,"."),ENDWHILE,"."))
+
+# WITH loop and WITH single
+
+WITH +a AS ( SELECT * FROM t ) SELECT * FROM +a INTO @DATA(w).
+ENDWITH.
+WITH +a AS ( SELECT * FROM t ) SELECT * FROM +a INTO TABLE @DATA(r).
+
+==>
+
+Program(WithBlock(BlockHeader(WITH,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDWITH,"."),Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Class sections
+
+CLASS c DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  PUBLIC SECTION.
+    METHODS a.
+  PROTECTED SECTION.
+  PRIVATE SECTION.
+    DATA x TYPE i.
+ENDCLASS.
+INTERFACE i.
+  METHODS m.
+ENDINTERFACE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),ENDINTERFACE,"."))

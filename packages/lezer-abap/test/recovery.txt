@@ -1,0 +1,82 @@
+# Unclosed IF is closed by ENDMETHOD
+
+METHOD a.
+  IF x = 1.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),⚠),ENDMETHOD,"."))
+
+# Missing period before a block
+
+x = 1
+IF a = 1.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Number),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# Half-typed chained structure above IF
+
+TYPES: BEGIN OF ty,
+  a TYPE i,
+IF a = 1.
+ENDIF.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",")),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# Half-typed structure above LOOP
+
+TYPES BEGIN OF a.
+LOOP AT lt INTO ls.
+ENDLOOP.
+
+==>
+
+Program(Statement(Keyword,StructBlock(BEGIN,Keyword,Identifier,".")),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."))
+
+# Multi-line COND keeps ELSE in the group
+
+x = COND #( WHEN a = 1 THEN 2
+            ELSE 3 ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."))
+
+# Half-typed statement at the end
+
+IF a =
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,⚠),⚠))
+
+# Missing ENDMETHOD ends at the next METHOD
+
+CLASS c IMPLEMENTATION.
+  METHOD a.
+    x = 1.
+  METHOD b.
+    y = 2.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Missing ENDFORM ends at the next FORM
+
+FORM a.
+  x = 1.
+FORM b.
+ENDFORM.
+
+==>
+
+Program(FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Identifier,Operator,Number,"."),⚠),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))

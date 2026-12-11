@@ -1,0 +1,55 @@
+{
+  "name": "codemirror-lang-abap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ABAP language support for the CodeMirror code editor",
+  "keywords": [
+    "abap",
+    "codemirror",
+    "editor"
+  ],
+  "homepage": "https://github.com/wridgeu/codemirror-lang-abap/tree/main/packages/codemirror-lang-abap#readme",
+  "bugs": {
+    "url": "https://github.com/wridgeu/codemirror-lang-abap/issues"
+  },
+  "license": "MIT",
+  "author": "EWM Workbench contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wridgeu/codemirror-lang-abap.git",
+    "directory": "packages/codemirror-lang-abap"
+  },
+  "files": [
+    "src",
+    "CHANGELOG.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "default": "./src/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@codemirror/language": "^6.4.0",
+    "@lezer/common": "^1.0.0",
+    "lezer-abap": "^0.1.0"
+  },
+  "devDependencies": {
+    "@codemirror/state": "^6.7.6"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,39 @@
+# Parentheses and brackets group
+
+x = COND #( WHEN a = 1 THEN 2 ELSE 3 ).
+y = lt[ 1 ]-a.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Number,"]"),StructureSelector,Identifier,"."))
+
+# Chains
+
+DATA: a TYPE i,
+      b TYPE string.
+WRITE: / a, b.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,"."),Statement(Keyword,":",Operator,Identifier,",",Identifier,"."))
+
+# BEGIN OF structures
+
+TYPES: BEGIN OF ty,
+  a TYPE i,
+  BEGIN OF sub,
+    b TYPE i,
+  END OF sub,
+END OF ty.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,",",END),Keyword,Identifier,"."))
+
+# Host expressions
+
+SELECT * FROM t WHERE a = @( lv + 1 ) INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,HostExpression(HostMarker,ParenGroup("(",Identifier,Operator,Number,")")),Keyword,Keyword,HostVariable,"."))
