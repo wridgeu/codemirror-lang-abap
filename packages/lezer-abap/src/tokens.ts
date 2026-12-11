@@ -367,16 +367,25 @@ function chainedName(input: InputStream, i: number) {
  * in a chain (`DATA: if TYPE i,`) or named by a definition word (`CLASS load`). The text after the
  * word is read once and decides which test applies; most keywords need none of them.
  */
-function usedAsName(input: InputStream, end: number) {
+function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
   let i = end;
   while (input.peek(i) === SPACE) i++;
   const c = input.peek(i);
   if (c === EQUALS) {
-    if (assignmentAt(input, i)) return true;
+    if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
   } else if (endsOperand(c)) {
     if (operatorBefore(input)) return true;
   } else if (i > end && nameBefore(input, i, end)) return true;
   return nameAfterOpener(input);
+}
+
+/**
+ * Whether a keyword before `=` stays a keyword: `EXCEPTIONS ... OTHERS = 2` (not `others = 1.`), and the format options
+ * directly in a template's `{ }` (`{ lv DATE = ISO WIDTH = 10 }`), where no assignment can stand.
+ */
+function keywordBeforeEquals(input: InputStream, stack: Stack, entry: Entry) {
+  if (entry.word === 'others') return precedingChar(input).c !== PERIOD;
+  return stack.canShift(terms.InterpolationEnd);
 }
 
 /** Whether the `=` at `i` assigns or compares (not `=>` / `==`). */
@@ -748,7 +757,7 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (entry.section && sectionStart(input, stack, end)) return terms.SectionKeyword;
   if (kind === BLOCK) return blockWordTerm(input, stack, entry, end);
   if (kind !== KEYWORD) return terms.Identifier;
-  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+  return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
 
 /** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
@@ -762,7 +771,7 @@ function operatorWordTerm(input: InputStream, end: number) {
 function blockWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const block = blockToken(input, stack, entry, end);
   if (block >= 0) return block;
-  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+  return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
 
 // Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`.

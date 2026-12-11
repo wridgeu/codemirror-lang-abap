@@ -99,7 +99,7 @@ c = 'it''s'.
 
 ==>
 
-Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Identifier,Operator,Number,InterpolationEnd),TemplateEscape,Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,String,"."))
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Number,InterpolationEnd),TemplateEscape,Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,String,"."))
 
 # RAP derived types and field symbols
 
@@ -251,3 +251,16 @@ ENDMETHOD.
 ==>
 
 Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."))
+
+# Keywords before = in EXCEPTIONS and template format options
+
+CALL FUNCTION 'Z_X'
+  EXCEPTIONS
+    not_found = 1
+    OTHERS    = 2.
+others = 1.
+x = |{ d DATE = ISO } { n WIDTH = 10 ALIGN = RIGHT } { VALUE #( type = 1 ) }|.
+
+==>
+
+Program(Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Number,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Keyword,Operator,ParenGroup("(",Identifier,Operator,Number,")"),InterpolationEnd)),"."))
