@@ -80,7 +80,10 @@ Completion offers:
 
 - keywords in upper case, and built-in types, functions and constants in lower case;
 - snippets for IF, CASE, LOOP, DO, WHILE, TRY, METHOD, CLASS and SELECT;
-- names the document declares (`name TYPE ...`, `name LIKE ...`, `DATA(name)`, field symbols):
+- names the document declares, typed by their declaration: classes and interfaces, methods
+  (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
+  `CONSTANTS` (`constant`), and as variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`,
+  `DATA(name)`), parameters, select-options, ranges, field symbols, events and aliases. Offered are
   the global ones and those of the enclosing method, form, function module or module. A local name
   hides a global one of the same name.
 

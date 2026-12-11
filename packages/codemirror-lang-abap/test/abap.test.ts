@@ -487,6 +487,116 @@ describe('codemirror-lang-abap', () => {
     for (const name of ['ty', 'c', 'm', 'x', 'i', '(rv)']) assert.ok(!labels.has(name), name);
   });
 
+  it('completes classes, methods, forms, interfaces, types and constants with their types', () => {
+    const doc = [
+      'INTERFACE lif.',
+      '  METHODS if_run.',
+      'ENDINTERFACE.',
+      'CLASS lcl_later DEFINITION DEFERRED.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif.',
+      '    ALIASES run_alias FOR lif~if_run.',
+      '    METHODS run IMPORTING iv_in TYPE i.',
+      '    CLASS-METHODS create.',
+      '    EVENTS changed.',
+      '    TYPES ty_id TYPE i.',
+      '    CONSTANTS c_max TYPE i VALUE 9.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lv_local TYPE i.',
+      '  ENDMETHOD.',
+      '  METHOD lif~if_run.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'FORM do_it USING p_untyped VALUE(p_value) CHANGING p_typed TYPE i RAISING cx_a cx_b.',
+      '  DATA lv_form TYPE i.',
+      'ENDFORM.',
+      'FUNCTION z_func.',
+      'ENDFUNCTION.',
+      'MODULE status_0100 OUTPUT.',
+      'ENDMODULE.',
+      'x = ',
+    ].join('\n');
+    const labels = new Set(complete(doc, true)?.labels);
+    for (const label of [
+      'lif:interface',
+      'if_run:method',
+      'lcl_later:class',
+      'lcl:class',
+      'run:method',
+      'create:method',
+      'changed:variable',
+      'run_alias:variable',
+      'ty_id:type',
+      'c_max:constant',
+      'iv_in:variable',
+      'do_it:function',
+      'z_func:function',
+      'status_0100:function',
+    ]) {
+      assert.ok(labels.has(label), label);
+    }
+    // Locals and FORM parameters stay in their procedure; the RAISING list holds no parameters.
+    for (const name of ['lv_local', 'lv_form', 'p_untyped', 'p_typed', 'p_value']) {
+      assert.ok(!labels.has(`${name}:variable`), name);
+    }
+    const form = labelsAt(doc, doc.indexOf('ENDFORM'));
+    for (const name of ['p_untyped', 'p_value', 'p_typed', 'lv_form', 'do_it']) {
+      assert.ok(form.has(name), name);
+    }
+    for (const name of ['cx_a', 'cx_b', 'lv_local']) assert.ok(!form.has(name), name);
+    assert.ok(labelsAt(doc, doc.indexOf('ENDMETHOD')).has('lv_local'));
+  });
+
+  it('completes structures, sized and untyped data, selection parameters and ranges', () => {
+    const doc = [
+      'DATA: BEGIN OF ls_s,',
+      '        comp TYPE i,',
+      '      END OF ls_s.',
+      'CONSTANTS: BEGIN OF c_s,',
+      '             one TYPE i VALUE 1,',
+      '           END OF c_s.',
+      'TYPES: BEGIN OF ty_s, a TYPE i, END OF ty_s.',
+      'DATA lv_len(10) TYPE c.',
+      'DATA lv_untyped.',
+      'DATA: lv_a, lv_b TYPE i.',
+      'PARAMETERS p_size(10).',
+      'SELECT-OPTIONS s_date FOR sy-datum.',
+      'RANGES r_id FOR lv_a.',
+      'FIELD-SYMBOLS <ls_any> TYPE any.',
+      'x = ',
+    ].join('\n');
+    const labels = new Set(complete(doc, true)?.labels);
+    for (const label of [
+      'ls_s:variable',
+      'comp:variable',
+      'c_s:constant',
+      'one:variable',
+      'ty_s:type',
+      'a:variable',
+      'lv_len:variable',
+      'lv_untyped:variable',
+      'lv_a:variable',
+      'lv_b:variable',
+      'p_size:variable',
+      's_date:variable',
+      'r_id:variable',
+      '<ls_any>:variable',
+    ]) {
+      assert.ok(labels.has(label), label);
+    }
+    for (const name of ['c', 'datum', 'any']) assert.ok(!labels.has(`${name}:variable`), name);
+  });
+
+  it('does not read MESSAGE ... TYPE or CREATE OBJECT ... TYPE as declarations', () => {
+    const labels = labelsAt(
+      "MESSAGE lv_msg TYPE 'E'.\nCREATE OBJECT lo_obj TYPE zcl_x.\nCREATE DATA lr_data TYPE i.\nx = ",
+    );
+    for (const name of ['lv_msg', 'lo_obj', 'lr_data', 'zcl_x']) assert.ok(!labels.has(name), name);
+  });
+
   it('completes the names of a procedure left open at the end of the document', () => {
     assert.ok(labelsAt('METHOD m.\n  DATA lv_open TYPE i.\n  x = lv').has('lv_open'));
   });
