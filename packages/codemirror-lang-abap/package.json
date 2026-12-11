@@ -55,6 +55,17 @@
         "default": "./dist/cjs/description.js"
       }
     },
+    "./lint": {
+      "abap-source": "./src/lint.ts",
+      "import": {
+        "types": "./dist/lint.d.ts",
+        "default": "./dist/lint.js"
+      },
+      "require": {
+        "types": "./dist/cjs/lint.d.ts",
+        "default": "./dist/cjs/lint.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

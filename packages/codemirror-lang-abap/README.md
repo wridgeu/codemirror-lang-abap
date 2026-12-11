@@ -75,6 +75,37 @@ import { abapDescription } from 'codemirror-lang-abap/description';
 const extensions = [markdown({ codeLanguages: [...languages, abapDescription] })];
 ```
 
+### Linting with abaplint
+
+`codemirror-lang-abap/lint` exports `abapLinter(abaplint, config?)`, a lint source for
+[`@codemirror/lint`](https://github.com/codemirror/lint) that checks the document with
+[abaplint](https://abaplint.org): syntax errors, undefined names and abaplint's style rules, each
+diagnostic with its range, severity and rule (`source`: `abaplint:check_syntax`). As with
+`@codemirror/lang-javascript`'s `esLint`, you pass the `@abaplint/core` module in; it is not a
+dependency of this package, so the default bundle does not grow.
+
+```js
+import * as abaplint from '@abaplint/core';
+import { linter, lintGutter } from '@codemirror/lint';
+import { abapLinter } from 'codemirror-lang-abap/lint';
+
+const extensions = [
+  abap(),
+  lintGutter(),
+  linter(abapLinter(abaplint, { config: { rules: { check_syntax: true, keyword_case: true } } })),
+];
+```
+
+- `config`: abaplint configuration (`abaplint.json` contents). Its top-level keys replace those of
+  abaplint's defaults, so `{ rules: {...} }` alone picks the rules and
+  `{ syntax: { version: 'Cloud' } }` the ABAP version. Without it all of abaplint's default rules
+  run.
+- `filename`: the name abaplint reads the document under (default `zcode.prog.abap`). abaplint
+  takes the object type and name from it: a global class needs `zcl_name.clas.abap`.
+
+`@abaplint/core` is large; load it with a dynamic `import()` if the editor should
+start without it.
+
 ## Features
 
 - Highlighting: the tags `lezer-abap` assigns; see its
