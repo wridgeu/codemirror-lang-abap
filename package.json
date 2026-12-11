@@ -9,19 +9,30 @@
   ],
   "type": "module",
   "scripts": {
+    "prepare": "node scripts/install-hooks.ts",
+    "generate": "npm run generate --workspace lezer-abap",
     "build": "npm run build --workspaces",
-    "test": "npm run generate --workspace lezer-abap && node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
-    "check:words": "npm run generate --workspace lezer-abap && node --conditions=abap-source --test scripts/check-words.test.ts",
-    "compare:parse": "npm run generate --workspace lezer-abap && node --conditions=abap-source scripts/compare-parse.ts",
-    "test:mutation": "npm run generate --workspace lezer-abap && stryker run",
-    "typecheck": "tsc",
     "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "verify": "npm run lint && npm run format:check && npm test && npm run check:words && npm run typecheck && npm run build && npm pack --dry-run --ignore-scripts --workspaces"
+    "pretypecheck": "npm run generate",
+    "typecheck": "tsc",
+    "pretest": "npm run generate",
+    "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
+    "pretest:words": "npm run generate",
+    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts",
+    "pretest:mutation": "npm run generate",
+    "test:mutation": "stryker run",
+    "precompare:parse": "npm run generate",
+    "compare:parse": "node --conditions=abap-source scripts/compare-parse.ts",
+    "pack:check": "npm pack --dry-run --ignore-scripts --workspaces",
+    "verify": "npm run format:check && npm run lint && npm run build && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },
   "devDependencies": {
     "@abaplint/core": "^2.120.143",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@stryker-mutator/core": "^10.1.1",
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.0.2",
@@ -30,7 +41,13 @@
     "oxlint": "^1.97.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ]
+  },
   "engines": {
-    "node": ">=24.0.0"
-  }
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.18.0"
 }

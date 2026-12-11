@@ -12,9 +12,17 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Explicit bash adds -o pipefail: without it `npm run ... | tee` reports tee's exit code.
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -25,12 +33,15 @@ jobs:
       - run: npm install --no-save @abaplint/core@latest
 
       - name: Word lists
-        run: npm run check:words 2>&1 | tee words.log
+        run: npm run test:words 2>&1 | tee words.log
 
       - name: Block structure on abapGit (about 165,000 lines)
         if: ${{ !cancelled() }}
+        env:
+          # abapGit/build at 2026-12-11; a pinned corpus keeps differences down to abaplint and us.
+          ABAPGIT_SHA: 961459fa13caaed3bce04faa51b017dabd3e92c4
         run: |
-          curl -sSfL -o zabapgit.abap https://raw.githubusercontent.com/abapGit/build/main/zabapgit_standalone.prog.abap
+          curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
           npm run compare:parse -- zabapgit.abap 2>&1 | tee parse.log
 
       - name: Open or update the issue
