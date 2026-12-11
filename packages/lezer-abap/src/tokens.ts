@@ -613,7 +613,12 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
 function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   // `method = 'GET'.` assigns to a variable named like a block word.
   if (assignmentFollows(input, end)) return -1;
-  return entry.term === terms.METHOD && byDatabase(input, end) ? terms.AmdpMethod : entry.term;
+  const term = entry.term;
+  if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
+  // FORM ... DEFINITION declares a subroutine; SCAN ... ENHANCEMENT OPTIONS INTO is an addition.
+  if (term === terms.FORM)
+    return nextWord(input, nextWord(input, end).end).word === 'definition' ? -1 : term;
+  return term === terms.ENHANCEMENT && nextWord(input, end).word === 'options' ? -1 : term;
 }
 
 // Branches start only inside their block: elsewhere (`CAS y.` mistyped) WHEN is a plain word.
@@ -733,9 +738,25 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   return endingToken(stack, term, statementStart);
 }
 
-/** An IF / CASE that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`. */
+/**
+ * Whether an opening block word ends its line without a period, after a line without one: a name
+ * in a list (`EXCEPTIONS⏎ error⏎ loop⏎ OTHERS.`), not the start of a block.
+ */
+function aloneOnLine(input: InputStream, entry: Entry, end: number) {
+  if (!NODE_OF.has(entry.term)) return false;
+  let i = end;
+  while (isLineSpace(input.peek(i))) i++;
+  const c = input.peek(i);
+  return c === NEWLINE || c === DQUOTE || c === -1;
+}
+
+/**
+ * A block word that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`,
+ * or a name in a list.
+ */
 function isAddition(input: InputStream, entry: Entry, end: number, statementStart: boolean) {
   if (statementStart) return false;
+  if (aloneOnLine(input, entry, end)) return true;
   if (entry.term === terms.IF) return nextWord(input, end).word === 'found';
   return entry.term === terms.CASE && CASE_ADDITION.has(previousEntry(input)?.word);
 }

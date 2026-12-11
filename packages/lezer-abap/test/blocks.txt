@@ -385,3 +385,39 @@ ENDMODULE.
 ==>
 
 Program(Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ModuleBlock(BlockHeader(MODULE,Identifier,"."),ENDMODULE,"."))
+
+# FORM ... DEFINITION declares a subroutine
+
+FORM foo DEFINITION USING bar TYPE c.
+FORM foo USING bar TYPE c.
+ENDFORM.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,TypeName,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDFORM,"."))
+
+# SCAN with ENHANCEMENT OPTIONS on its own line
+
+SCAN ABAP-SOURCE buf TOKENS INTO t STATEMENTS INTO s
+  ENHANCEMENT OPTIONS INTO o
+  ENHANCEMENTS INTO e.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# Block words as exception names
+
+CALL FUNCTION 'X'
+  EXCEPTIONS
+    error
+    loop
+    OTHERS.
+CALL FUNCTION 'Y'
+  EXCEPTIONS
+    do = 1
+    OTHERS = 2.
+
+==>
+
+Program(Statement(Keyword,Keyword,String,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Identifier,Operator,Number,"."))

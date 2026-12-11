@@ -115,6 +115,8 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 - WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
   not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
   PROCESS), where it calls a module. There these words are keywords.
+- `FORM ... DEFINITION`, `ENHANCEMENT OPTIONS` (SCAN) and an opening block word alone on a line
+  inside a statement (an exception name in `EXCEPTIONS`) open no block.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
 - CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
