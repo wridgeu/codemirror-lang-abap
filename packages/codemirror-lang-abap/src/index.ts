@@ -13,7 +13,13 @@ import {
   syntaxTree,
   type TreeIndentContext,
 } from '@codemirror/language';
-import { EditorSelection, type EditorState, Prec, type SelectionRange } from '@codemirror/state';
+import {
+  EditorSelection,
+  type EditorState,
+  type Line,
+  Prec,
+  type SelectionRange,
+} from '@codemirror/state';
 import { type Command, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode } from '@lezer/common';
 import type { LRParser } from '@lezer/lr';
@@ -421,6 +427,40 @@ const insertNewlineCloseBlock: Command = (view) => {
   return true;
 };
 
+/** The lines the selection covers, blank ones aside. */
+function selectedLines(state: EditorState): Line[] {
+  const lines = new Map<number, Line>();
+  for (const range of state.selection.ranges) {
+    // A selection ending at a line start leaves that line out.
+    const end =
+      range.empty || state.doc.lineAt(range.to).from !== range.to ? range.to : range.to - 1;
+    for (let pos = range.from; pos <= end;) {
+      const line = state.doc.lineAt(pos);
+      if (/\S/u.test(line.text)) lines.set(line.from, line);
+      pos = line.to + 1;
+    }
+  }
+  return [...lines.values()];
+}
+
+/**
+ * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
+ * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment.
+ */
+const toggleStarComment: Command = (view) => {
+  const { state } = view;
+  const lines = selectedLines(state);
+  if (!lines[0] || !abapLanguage.isActiveAt(state, lines[0].from, 1)) return false;
+  const starred = lines.every((line) => line.text.startsWith('*'));
+  if (!starred && lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
+  const changes = lines.map((line) =>
+    starred ? { from: line.from, to: line.from + 1 } : { from: line.from, insert: '*' },
+  );
+  const userEvent = starred ? 'delete.uncomment' : 'input.comment';
+  view.dispatch(state.update({ changes, userEvent, scrollIntoView: true }));
+  return true;
+};
+
 /** Options of abap(). */
 export interface AbapConfig {
   /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
@@ -429,11 +469,11 @@ export interface AbapConfig {
 
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
 export function abap(config: AbapConfig = {}): LanguageSupport {
-  const enter =
-    config.closeBlocks === false ? [] : [{ key: 'Enter', run: insertNewlineCloseBlock }];
+  const keys = [{ key: 'Mod-/', run: toggleStarComment }];
+  if (config.closeBlocks !== false) keys.push({ key: 'Enter', run: insertNewlineCloseBlock });
   return new LanguageSupport(abapLanguage, [
     abapLanguage.data.of({ autocomplete: abapCompletion }),
     starComments,
-    Prec.high(keymap.of(enter)),
+    Prec.high(keymap.of(keys)),
   ]);
 }

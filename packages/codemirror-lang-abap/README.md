@@ -90,7 +90,10 @@ const extensions = [
   closer of its kind follows; otherwise Enter works as usual. Turn it off with
   `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
-- `"` as the line comment token. Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
+- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
+  again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
+  `toggleComment`, as `"` is the line comment token.
+- Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
 Completion offers:

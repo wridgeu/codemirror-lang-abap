@@ -647,6 +647,22 @@ describe('codemirror-lang-abap', () => {
     assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
   });
 
+  it('toggles `*` comments in column 1 as ADT does', () => {
+    const cases: [string, string | null][] = [
+      ['* old|\nx = 1.', ' old|\nx = 1.'],
+      ['|  x = 1.', '|*  x = 1.'],
+      ['|*  x = 1.', '|  x = 1.'],
+      ['|IF a.\n  x = 1.\n\nENDIF.\n|', '*IF a.\n*  x = 1.\n\n*ENDIF.\n|'],
+      ['|*IF a.\n*  x = 1.\n|y = 1.', 'IF a.\n  x = 1.\n|y = 1.'],
+      ['|* a\nx = 1.|', '** a\n*x = 1.|'],
+      ['|" a\nx = 1.|', '*" a\n*x = 1.|'],
+      // `"` comments and empty lines are left to the default toggleComment.
+      ['  " x = 1.|', null],
+      ['|', null],
+    ];
+    for (const [doc, expected] of cases) assert.equal(press('Mod-/', doc), expected, doc);
+  });
+
   it('indents TRY bodies by the keyword at the line start only', () => {
     const doc = [
       'TRY.',
