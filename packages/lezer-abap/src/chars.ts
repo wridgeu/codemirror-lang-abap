@@ -43,6 +43,7 @@ export const EQUALS = 61;
 export const GT = 62;
 export const QUESTION = 63;
 export const AT_SIGN = 64;
+export const LBRACKET = 91;
 export const BACKSLASH = 92;
 export const RBRACKET = 93;
 export const BACKQUOTE = 96;

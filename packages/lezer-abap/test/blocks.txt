@@ -286,3 +286,42 @@ ENDTRY.
 ==>
 
 Program(CaseBlock(BlockHeader(CASE,Keyword,Keyword,Identifier,"."),WhenBranch(BlockHeader(WHEN,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),WhenBranch(BlockHeader(WHEN,Keyword,".")),ENDCASE,"."),TryBlock(BlockHeader(TRY,"."),TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,".")),ENDTRY,"."),CatchBranch(BlockHeader(CATCH,Keyword,Keyword,Identifier,"."),Statement(Keyword,".")),ENDTRY,"."))
+
+# Block words as names before compound assignments and table expressions
+
+do += 1.
+if ?= lo.
+when[ 1 ] = 5.
+case -= 2.
+x &&= y.
+
+==>
+
+Program(Statement(Keyword,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Keyword,BracketGroup("[",Number,"]"),Operator,Number,"."),Statement(Keyword,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# IF FOUND and CASE as additions on a line of their own
+
+INCLUDE zinc_optional
+  IF FOUND.
+TRANSLATE lv TO UPPER
+  CASE.
+FIND a IN b IGNORING
+  CASE.
+IF a = 1.
+ENDIF.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# ON CHANGE OF with ELSE
+
+ON CHANGE OF a.
+  x = 1.
+ELSE.
+  y = 2.
+ENDON.
+
+==>
+
+Program(OnChangeBlock(BlockHeader(ON,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,".")),ENDON,"."))

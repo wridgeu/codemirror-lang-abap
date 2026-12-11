@@ -115,7 +115,17 @@ function readItemWord(input: InputStream, offset: number, depth: number, take: I
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
   if (depth === 0) take(word);
+  else if (depth === 1) takeNested(input, word, i, take);
   return i;
+}
+
+/**
+ * Hands on what a SELECT list needs from inside a bracket group: `(agg)` for an aggregate call
+ * (`coalesce( MAX( a ), 0 )`), `(select)` for a subquery, whose aggregates do not count.
+ */
+function takeNested(input: InputStream, word: string, end: number, take: ItemSink) {
+  if (word === 'select') take('(select)');
+  else if (AGGREGATES.has(word) && input.peek(end) === LPAREN) take('(agg)');
 }
 
 /** Depth-0 items of the statement from `offset` to its period (or `stop`). */
@@ -193,11 +203,16 @@ const OLD_LIST_END: ReadonlySet<string | undefined> = new Set(['from', 'into', '
 
 /**
  * Whether the SELECT list `items[from, to)` holds an aggregate function (not a window function,
- * which OVER follows). Without GROUP BY that makes one result row, also in `SUM( a ) + 1`.
+ * which OVER follows), also inside a function or CAST, but not in a subquery. Without GROUP BY that makes one result row, also in `SUM( a ) + 1`.
  */
 function hasAggregate(items: Items, from: number, to: number) {
+  let subquery = false;
   for (let i = from; i < to; i++) {
-    if (AGGREGATES.has(items[i]) && items[i + 1] === '()' && items[i + 2] !== 'over') return true;
+    const item = items[i];
+    if (item === '()') subquery = false;
+    else if (item === '(select)') subquery = true;
+    else if (item === '(agg)' && !subquery) return true;
+    else if (AGGREGATES.has(item) && items[i + 1] === '()' && items[i + 2] !== 'over') return true;
   }
   return false;
 }
@@ -272,7 +287,7 @@ const SQL_STATEMENTS: ReadonlySet<string | undefined> = new Set([
   'delete',
 ]);
 // Words before CASE that make it an addition (IGNORING CASE), not a CASE expression.
-const CASE_ADDITION: ReadonlySet<string | undefined> = new Set([
+export const CASE_ADDITION: ReadonlySet<string | undefined> = new Set([
   'ignoring',
   'respecting',
   'upper',

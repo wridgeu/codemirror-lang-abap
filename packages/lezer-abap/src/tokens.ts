@@ -11,6 +11,7 @@ import {
   EQUALS,
   GT,
   HEADER_LIMIT,
+  LBRACKET,
   LPAREN,
   LT,
   MINUS,
@@ -36,7 +37,7 @@ import {
   lineEnd,
 } from './chars.ts';
 import * as terms from './parser.terms.ts';
-import { inSqlCase, isSelectLoop, isWithLoop, statementItems } from './statement.ts';
+import { CASE_ADDITION, inSqlCase, isSelectLoop, isWithLoop, statementItems } from './statement.ts';
 import {
   CONSTANTS,
   EVENTS,
@@ -283,12 +284,22 @@ function nextWord(input: InputStream, offset: number) {
   return { word, end: i };
 }
 
-/** Whether `=` (an assignment or comparison, not `=>` / `==`) follows after spaces. */
-function equalsFollows(input: InputStream, offset: number) {
+// Characters before `=` in a compound assignment: `+=`, `-=`, `*=`, `/=`, `?=` (and `&&=`).
+const COMPOUND_ASSIGNMENT = new Set([PLUS, MINUS, STAR, SLASH, QUESTION, AMPERSAND]);
+
+/**
+ * Whether the word ending at `offset` is assigned to or compared: `=` (not `=>` / `==`), a
+ * compound assignment, or a table expression `[` right after it.
+ */
+function assignmentFollows(input: InputStream, offset: number) {
+  if (input.peek(offset) === LBRACKET) return true;
   let i = offset;
   while (input.peek(i) === SPACE) i++;
+  let c = input.peek(i);
+  if (c === AMPERSAND && input.peek(i + 1) === AMPERSAND) i++;
+  if (COMPOUND_ASSIGNMENT.has(c)) c = input.peek(++i);
   const next = input.peek(i + 1);
-  return input.peek(i) === EQUALS && next !== GT && next !== EQUALS;
+  return c === EQUALS && next !== GT && next !== EQUALS;
 }
 
 // Keywords an operand follows, so a `+` / `-` after them is a sign.
@@ -558,7 +569,7 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (entry.cond) return CONDITIONS[entry.cond](input, stack, entry.term, end);
   // `method = 'GET'.` assigns to a variable named like a block word.
-  return equalsFollows(input, end) ? -1 : entry.term;
+  return assignmentFollows(input, end) ? -1 : entry.term;
 }
 
 /** Whether the parser can use a block term the word stands for, tested before any look ahead. */
@@ -593,10 +604,19 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   // cannot continue the open statement or structure ends them, unless brackets are open (COND /
   // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
   if (!statementStart && (!crossedLine || entry.cond)) return -1;
-  if (continuesStatement(input, stack, c, end)) return -1;
+  if (continuesStatement(input, stack, c, end) || isAddition(input, entry, end, statementStart)) {
+    return -1;
+  }
   const term = blockTerm(input, stack, entry, end);
   if (term < 0 || (!statementStart && sqlCaseWord(input, term))) return -1;
   return endingToken(stack, term, statementStart);
+}
+
+/** An IF / CASE that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`. */
+function isAddition(input: InputStream, entry: Entry, end: number, statementStart: boolean) {
+  if (statementStart) return false;
+  if (entry.term === terms.IF) return nextWord(input, end).word === 'found';
+  return entry.term === terms.CASE && CASE_ADDITION.has(previousEntry(input)?.word);
 }
 
 /** The zero-length token that ends what is open before the block word `term`, or its term / -1. */
@@ -678,7 +698,7 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
 
 /** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
 function operatorWordTerm(input: InputStream, end: number) {
-  return operandEndsBefore(input) && !equalsFollows(input, end) && !nameAfterOpener(input)
+  return operandEndsBefore(input) && !assignmentFollows(input, end) && !nameAfterOpener(input)
     ? terms.OperatorWord
     : terms.Identifier;
 }

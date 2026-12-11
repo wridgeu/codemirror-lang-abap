@@ -80,7 +80,7 @@ WithBlock { BlockHeader<WITH> body ENDWITH "." }
 
 CatchSystemExceptionsBlock { BlockHeader<CATCH_SYSTEM_EXCEPTIONS> body ENDCATCH "." }
 ProvideBlock { BlockHeader<PROVIDE> body ENDPROVIDE "." }
-OnChangeBlock { BlockHeader<ON> body ENDON "." }
+OnChangeBlock { BlockHeader<ON> body ElseBranch? ENDON "." }
 ChainBlock { BlockHeader<CHAIN> body ENDCHAIN "." }
 TestSeamBlock { BlockHeader<TEST_SEAM> body END_TEST_SEAM "." }
 TestInjectionBlock { BlockHeader<TEST_INJECTION> body END_TEST_INJECTION "." }
