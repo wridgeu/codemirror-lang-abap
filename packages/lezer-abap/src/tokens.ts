@@ -471,15 +471,35 @@ function nameAfterOpener(input: InputStream) {
   let i = -2;
   while (isSpace(input.peek(i))) i--;
   // Most words follow no opener: test the last letter before looking the word up.
-  return OPENER_ENDS.has(fold(input.peek(i))) && previousEntry(input)?.opener === true;
+  return (
+    OPENER_ENDS.has(fold(input.peek(i))) &&
+    previousEntry(input)?.opener === true &&
+    openerStarts(input, i)
+  );
 }
 
 /**
- * The last character before the input position outside blanks and comments (-1 at the start of
- * the input or after 8 lines of comments), and whether a line break came between.
+ * Whether the opener ending at `end` starts its statement or follows CALL / CREATE (`CALL METHOD
+ * x`), so it is a keyword: `DATA method TYPE string` and `TYPE REF TO data` use it as a name.
  */
-function precedingChar(input: InputStream) {
-  let i = -1;
+function openerStarts(input: InputStream, end: number) {
+  let start = end;
+  while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
+  let i = start - 1;
+  while (isSpace(input.peek(i))) i--;
+  const word = entryEndingAt(input, i)?.word;
+  if (word === 'call' || word === 'create') return true;
+  const { c } = precedingChar(input, start - 1);
+  return c === PERIOD || c === -1;
+}
+
+/**
+ * The last character before the input position (or at and before `from`) outside blanks and
+ * comments (-1 at the start of the input or after 8 lines of comments), and whether a line break
+ * came between.
+ */
+function precedingChar(input: InputStream, from = -1) {
+  let i = from;
   let crossedLine = false;
   for (let lines = 0; lines < 8; lines++) {
     while (isLineSpace(input.peek(i))) i--;

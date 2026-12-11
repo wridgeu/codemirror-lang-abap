@@ -234,3 +234,20 @@ DATA: a TYPE i,
 ==>
 
 Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,"."))
+
+# Definition words used as names leave the next keyword alone
+
+TYPES: BEGIN OF ty,
+         method TYPE string,
+       END OF ty.
+DATA form TYPE string.
+APPEND method TO lt.
+METHODS m IMPORTING ir TYPE REF TO data OPTIONAL.
+CALL BADI lo->method EXPORTING x = 1.
+CALL METHOD lo->m.
+METHOD get BY DATABASE FUNCTION FOR HDB LANGUAGE SQLSCRIPT.
+ENDMETHOD.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."))
