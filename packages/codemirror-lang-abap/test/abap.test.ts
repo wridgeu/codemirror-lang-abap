@@ -68,7 +68,7 @@ const path = (doc: string) =>
 
 /** Keyword and snippet labels offered at the end of `doc` by abap(config)'s source. */
 function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
-  const state = EditorState.create({ doc, extensions: abap(config) });
+  const state = stateOf(doc, config);
   const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
   const result = source?.(new CompletionContext(state, doc.length, true));
   return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));

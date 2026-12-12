@@ -58,6 +58,13 @@ describe('prettyPrint', () => {
     );
   });
 
+  it('formats past the part of a long document the editor had parsed', () => {
+    const block = 'if a = 1.\nb = 2.\nendif.\n';
+    const lines = pretty(block.repeat(2000)).split('\n');
+    assert.equal(lines.at(-3), '  b = 2.');
+    assert.equal(lines.at(-2), 'ENDIF.');
+  });
+
   it('lower-cases keywords', () => {
     assert.equal(
       pretty('IF A = 1.\nWRITE ABAP_TRUE.\nENDIF.', { keywordCase: 'lower' }),

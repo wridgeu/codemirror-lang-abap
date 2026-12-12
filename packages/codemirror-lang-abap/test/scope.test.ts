@@ -33,8 +33,14 @@ const doc = [
   '  PERFORM show USING gv_count.', // 21
 ].join('\n');
 
-const state = EditorState.create({ doc, extensions: abap() });
-ensureSyntaxTree(state, doc.length, 5000);
+/** A state of `text` with its finished parse tree (an update moves it into the state). */
+function parsed(text: string): EditorState {
+  const created = EditorState.create({ doc: text, extensions: abap() });
+  ensureSyntaxTree(created, text.length, 5000);
+  return created.update({}).state;
+}
+
+const state = parsed(doc);
 const lines = doc.split('\n');
 
 /** The position of the `nth` match of `word` on line `line` (0-based). */
@@ -113,8 +119,7 @@ describe('declarationOf', () => {
       '  ENDMETHOD.', // 11
       'ENDCLASS.', // 12
     ].join('\n');
-    const st = EditorState.create({ doc: text, extensions: abap() });
-    ensureSyntaxTree(st, text.length, 5000);
+    const st = parsed(text);
     const decl = (line: number, word: string) => {
       const pos = st.doc.line(line + 1).from + (text.split('\n')[line] ?? '').indexOf(word);
       const node = nameAt(st, pos);

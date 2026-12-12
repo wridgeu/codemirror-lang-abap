@@ -1,4 +1,4 @@
-import { ensureSyntaxTree, indentRange } from '@codemirror/language';
+import { ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
 import type { ChangeSpec, EditorState, StateCommand } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
@@ -21,14 +21,12 @@ function sqlBody(block: SyntaxNode): { from: number; to: number } {
   };
 }
 
-/** The changes that put the document's keywords in `keywordCase`, or null without a full tree. */
-function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower'): ChangeSpec[] | null {
-  const tree = ensureSyntaxTree(state, state.doc.length, 1000);
-  if (!tree) return null;
+/** The changes that put the document's keywords in `keywordCase`. */
+function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower'): ChangeSpec[] {
   const changes: ChangeSpec[] = [];
   // Native SQL between EXEC SQL and ENDEXEC is not ABAP: its words keep their case.
   let sql = { from: -1, to: -1 };
-  tree.iterate({
+  syntaxTree(state).iterate({
     enter(node) {
       if (node.name === 'ExecSqlBlock') sql = sqlBody(node.node);
       if (!KEYWORD.test(node.name) || (node.from >= sql.from && node.to <= sql.to))
@@ -49,11 +47,14 @@ function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower'): Cha
  */
 export function prettyPrint({ keywordCase = 'upper' }: PrettyPrintOptions = {}): StateCommand {
   return ({ state, dispatch }) => {
-    const keywords = keywordChanges(state, keywordCase);
-    if (!keywords) return false;
+    // Finish the parse, then move the finished tree into a state: indentRange reads the state's
+    // tree, which otherwise is what the parse had reached when the state was made.
+    if (!ensureSyntaxTree(state, state.doc.length, 1000)) return false;
+    const parsed = state.update({}).state;
+    const keywords = keywordChanges(parsed, keywordCase);
     // Both change sets apply to the original document: one rewrites words, the other only the
     // whitespace at line starts, so they never overlap.
-    const changes = state.changes([...keywords, indentRange(state, 0, state.doc.length)]);
+    const changes = state.changes([...keywords, indentRange(parsed, 0, state.doc.length)]);
     if (!changes.empty) dispatch(state.update({ changes, userEvent: 'format' }));
     return true;
   };
