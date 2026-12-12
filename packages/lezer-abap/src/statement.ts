@@ -544,8 +544,7 @@ function lastPeriod(input: Chars, from: number, to: number): number | null {
 
 /**
  * Offset where the line from `start` to its line break `end` turns into a comment (a `"` one, or
- * the whole line for a `*` one), read as readLine reads it, or `end`: a read stops before the
- * comment that runs to `end`, and before nothing else that is a comment.
+ * all of a `*` line), read as readLine reads it, past literals and templates; or `end`.
  */
 export function codeEnd(input: Chars, start: number, end: number): number {
   const read: LineRead = { i: start, period: null };
