@@ -145,7 +145,9 @@ function typingIn(scope: Scope, key: string, kind: Kind, namespace: Namespace) {
 function foundIn(level: Level, key: string, kind: Kind, namespace: Namespace): Found | undefined {
   const at = level.scope.declared[namespace].get(key);
   if (at === undefined) return undefined;
-  const { site, base } = level;
+  const { base } = level;
+  // Its typing's names are read where it is declared: a later declaration does not retype it.
+  const site = { ...level.site, pos: base + at };
   const alias = level.scope.aliases.get(key);
   const target = alias === undefined ? undefined : resolvePath(site, alias, kind);
   if (target) return { ...target, at: base + at };
@@ -195,11 +197,8 @@ function lookupIn(place: Place, key: string, kind: Kind, namespace: Namespace) {
   const { local } = place;
   // A call names a method: no local name hides it.
   const at = local && kind !== 'call' ? localDeclared(place, key, namespace) : undefined;
-  if (local && at !== undefined) {
-    // Its typing's names are read where it is declared: a later declaration does not retype it.
-    const level = { scope: local, site: { ...place, pos: at }, base: place.localFrom ?? 0 };
-    return foundIn(level, key, kind, namespace);
-  }
+  if (local && at !== undefined)
+    return foundIn({ scope: local, site: place, base: place.localFrom ?? 0 }, key, kind, namespace);
   const parameter = kind === 'data' && namespace === 'data' ? parameterOf(place, key) : undefined;
   if (parameter) return parameter;
   return ownMember(place, key, kind, namespace) ?? globalName(place, key, kind, namespace);
@@ -389,10 +388,14 @@ function visible(place: Place, info: ClassInfo, member: Pick<Member, 'visibility
 /**
  * Whether code at the place sees a member of its class, or of one that class inherits from, by
  * the member's name alone: one it may access (`visible`), in a static method (CLASS-METHODS) only
- * a static one. Lookups and completion of a name alone both follow it.
+ * a static one, in the class's definition one declared before (`DATA foo LIKE foo` reads another
+ * foo). Lookups and completion of a name alone both follow it.
  */
 export function sees(place: Place, info: ClassInfo, member: Member): boolean {
-  return visible(place, info, member) && (member.isStatic || !inStaticMethod(place));
+  if (!visible(place, info, member) || (!member.isStatic && inStaticMethod(place))) return false;
+  // Implementations follow their definition: they see all of it.
+  const from = info.from + visibleFrom(classScope(place, info), member.at);
+  return place.pos === undefined || from < place.pos;
 }
 
 // Whether the method around a place is static, per place: completion asks per member.
@@ -919,12 +922,13 @@ class Resolver {
   }
 
   /**
-   * Per namespace, '<' where `node` comes before the procedure `home` declares the name `first`
-   * (lower case) in it, which it then does not see yet (localDeclared), else '-': names alike
-   * resolve alike where they see the same of the procedure's declarations of the name.
+   * Per namespace, '<' where `node` comes before the procedure or definition `home` declares the
+   * name `first` (lower case) in it, which it then does not see yet (localDeclared, sees), else
+   * '-': names alike resolve alike where they see the same of home's declarations of the name.
    */
   private early(home: Home, first: string | undefined, node: SyntaxNode): string {
-    if (first === undefined || !PROCEDURES.has(home.node.name)) return '';
+    const { name } = home.node;
+    if (first === undefined || (!PROCEDURES.has(name) && !DEFINITIONS.has(name))) return '';
     const marks = NAMESPACES.map((namespace) => {
       const at = home.scope.declared[namespace].get(first);
       return at !== undefined && home.node.from + visibleFrom(home.scope, at) >= node.to

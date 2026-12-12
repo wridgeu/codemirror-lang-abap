@@ -876,6 +876,30 @@ describe('members by their name alone', () => {
     assert.equal(declared(mark(source, 'run', 6)), '7: run TYPE c LENGTH 4.');
   });
 
+  it('are seen in their class’s definition from the end of their item on', () => {
+    const source = [
+      'DATA: BEGIN OF foo, x TYPE i, END OF foo.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA foo LIKE foo.',
+      '    DATA bar LIKE foo.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    WRITE: foo-x, bar-x.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    // Its own typing reads the global foo, as abaplint does; the next item and the
+    // implementation read the attribute.
+    assert.equal(declared(mark(source, 'foo', 3)), '1: foo, x TYPE i, END OF foo.');
+    assert.equal(declared(mark(source, 'foo', 4)), '4: foo LIKE foo.');
+    assert.deepEqual(marks(mark(source, 'foo', 2)), ['4:9', '5:18', '10:11']);
+    assert.match(declared(mark(source, 'bar-x')) ?? '', /^1: x TYPE i/u);
+    assert.deepEqual(labels(mark(source, 'foo-').replace('§x', '§')), ['x']);
+  });
+
   it('are called by each target of a chained CALL METHOD, not by a dynamic one', () => {
     const source = [
       'CLASS lcl DEFINITION.',

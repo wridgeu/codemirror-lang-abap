@@ -60,6 +60,8 @@ export interface Member {
   /** CLASS-DATA, CLASS-METHODS, CONSTANTS, TYPES, CLASS-EVENTS: reachable with `=>`. */
   isStatic: boolean;
   visibility: Visibility;
+  /** Where its name starts, relative to the class or interface block. */
+  at: number;
 }
 
 /** The parameters of a method, as its METHODS declaration gives them. */
@@ -1007,7 +1009,8 @@ class Recorder {
     const visibility = visibilityOf(node, this.doc);
     if (kind) {
       const option = { label, type: kind[0], boost: 1 };
-      this.scope.members.push({ option, isStatic: kind[1], visibility });
+      const at = node.from - this.base;
+      this.scope.members.push({ option, isStatic: kind[1], visibility, at });
     }
     if (keyword === 'interfaces')
       this.scope.interfaces.push({ name: label.toLowerCase(), visibility });
