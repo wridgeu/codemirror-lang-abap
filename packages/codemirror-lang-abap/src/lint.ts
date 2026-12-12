@@ -238,9 +238,10 @@ function clientOf(worker: AbapLintEndpoint): Client {
 /** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
 export interface AbapWorkerLinterConfig extends AbapLinterConfig {
   /**
-   * Milliseconds the worker may take for one check before it is given up (rejected), so a worker
-   * that died or was terminated does not hold up the checks after it. Until it answers the check
-   * it was given, later checks are rejected without being sent. Default 60 000.
+   * Milliseconds the worker may take for one check before it is given up (rejected), so the
+   * editor does not wait on a worker that died or was terminated. Later checks are not sent
+   * before the worker answers: each editor's last waits, and goes out once a late worker answers.
+   * Default 60 000.
    */
   timeout?: number;
 }
@@ -258,19 +259,6 @@ export function abapWorkerLinter(
   { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
   const check = clientOf(worker);
-  // At most one request is out: while the worker owes an answer (it timed out, or never started
-  // serving), checks fail at once instead of piling up requests that a dead worker never answers.
-  let owing = false;
-  function issues(text: string): Promise<Issue[]> {
-    if (owing) return Promise.reject(new Error('the abaplint worker still owes an earlier answer'));
-    owing = true;
-    const answer = check(text, filename, config);
-    const paid = () => {
-      owing = false;
-    };
-    answer.then(paid, paid);
-    return withTimeout(answer, timeout);
-  }
   // Replacing a pending check keeps its editor's place in the queue.
   type Turn = 'run' | 'superseded';
   const waiting = new Map<object, (turn: Turn) => void>();
@@ -298,11 +286,12 @@ export function abapWorkerLinter(
       if (turn === 'superseded') return [];
     }
     busy = true;
-    try {
-      return diagnosticsOf(doc, await issues(doc.toString()));
-    } finally {
-      handOn();
-    }
+    // The next check goes out once the worker answers this one, also when that is after the
+    // timeout: so one request at most is out (a dead worker gets no pile of them), and the editors
+    // that asked meanwhile are checked as soon as a late worker answers.
+    const answer = check(doc.toString(), filename, config);
+    answer.then(handOn, handOn);
+    return diagnosticsOf(doc, await withTimeout(answer, timeout));
   };
 }
 

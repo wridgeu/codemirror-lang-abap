@@ -7,14 +7,16 @@ import { runInNewContext } from 'node:vm';
 import { MessageChannel, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
-import { type Diagnostic, linter } from '@codemirror/lint';
+import { type Diagnostic, forceLinting, forEachDiagnostic, linter } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import {
   abapLinter,
   type AbapLinterConfig,
   abapWorkerLinter,
   serveAbapLinter,
 } from 'codemirror-lang-abap/lint';
+import { Window } from 'happy-dom';
 
 const check = (doc: string, config?: AbapLinterConfig) =>
   abapLinter(abaplint, config)({ state: EditorState.create({ doc }) });
@@ -80,6 +82,15 @@ function brokenFile(): never {
 
 /** A report that writes the undeclared `name`. */
 const report = (name: string) => EditorState.create({ doc: `REPORT zfoo.\nWRITE ${name}.\n` });
+/** Whether `promise` settled within a turn of the event loop. */
+const settled = (promise: Promise<unknown>) =>
+  Promise.race([
+    promise.then(
+      () => 'resolved',
+      () => 'rejected',
+    ),
+    tick().then(() => 'pending'),
+  ]);
 /** The messages of each check's diagnostics. */
 const messages = (results: { message: string }[][]) => results.map((r) => r.map((d) => d.message));
 
@@ -149,11 +160,10 @@ describe('abapWorkerLinter', () => {
     channel.port1.on('message', () => received++);
     const silent = abapWorkerLinter(channel.port2, { timeout: 50 });
     const first = silent({ state: report('a') });
-    const waiting = silent({ state: report('b') });
+    const waiting = ['b', 'c', 'd'].map((name) => silent({ state: report(name) }));
     await assert.rejects(first, /no answer in 50 ms/u);
-    await assert.rejects(waiting, /still owes an earlier answer/u);
-    const later = ['c', 'd', 'e'].map((name) => silent({ state: report(name) }));
-    await Promise.all(later.map((rejected) => assert.rejects(rejected, /still owes/u)));
+    // The others wait for the worker's answer, without a request of their own.
+    assert.deepEqual(await Promise.all(waiting.map(settled)), ['pending', 'pending', 'pending']);
     assert.equal(received, 1); // the handshake's hello: no check went out
   });
 
@@ -178,15 +188,9 @@ describe('abapWorkerLinter', () => {
     const first = slow({ state: report('a') });
     t.mock.timers.tick(50);
     await assert.rejects(first, /no answer in 50 ms/u);
-    const answered = new Promise((resolve) => {
-      channel.port2.addEventListener('message', (event) => {
-        if (event.data !== 'abap-lint:ready') resolve(null);
-      });
-    });
+    const second = slow({ state: report('b') });
     serveAbapLinter(abaplint, channel.port1);
-    await answered;
-    await tick();
-    assert.deepEqual(messages([await slow({ state: report('b') })]), [['"b" not found, findTop']]);
+    assert.deepEqual(messages([await second]), [['"b" not found, findTop']]);
   });
 
   it('shares one listener among the sources on an endpoint', async (t) => {
@@ -231,5 +235,65 @@ describe('abapWorkerLinter', () => {
     await assert.rejects(broken({ state }), /no file/u);
     await assert.rejects(broken({ state }), /no file/u);
     channel.port1.close();
+  });
+});
+
+const window = new Window();
+// The globals EditorView reads; each test file runs in a process of its own.
+Object.assign(globalThis, {
+  window,
+  document: window.document,
+  MutationObserver: window.MutationObserver,
+});
+after(() => window.happyDOM.close());
+
+type Source = ReturnType<typeof abapWorkerLinter>;
+
+/**
+ * An editor on `doc` that lints with `source`, and the checks it ran, latest last. Lint runs only
+ * on forceLinting: the timers that schedule them are mocked and never reach the delay.
+ */
+function lintedEditor(doc: string, source: Source) {
+  const checks: Promise<unknown>[] = [];
+  const recorded: Source = (view) => {
+    const run = source(view);
+    checks.push(run);
+    return run;
+  };
+  const view = new EditorView({
+    doc,
+    // A rejected check is logged: keep that out of the test output.
+    extensions: [linter(recorded), EditorView.exceptionSink.of(() => {})],
+    parent: window.document.body as unknown as HTMLElement,
+  });
+  return { view, checks };
+}
+
+/** The messages of the diagnostics the editor shows. */
+function shown(view: EditorView): string[] {
+  const found: string[] = [];
+  forEachDiagnostic(view.state, (d) => found.push(d.message));
+  return found;
+}
+
+describe('abapWorkerLinter in an editor', () => {
+  const config = { rules: { check_syntax: true } };
+
+  it('checks the current document once a worker that timed out answers', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const source = abapWorkerLinter(channel.port2, { config, timeout: 50 });
+    const { view, checks } = lintedEditor('REPORT zfoo.\nWRITE first.\n', source);
+    forceLinting(view);
+    t.mock.timers.tick(50);
+    await assert.rejects(checks[0] ?? Promise.resolve(), /no answer in 50 ms/u);
+    view.dispatch({ changes: { from: 19, to: 24, insert: 'second' } });
+    forceLinting(view);
+    serveAbapLinter(abaplint, channel.port1);
+    await checks[1];
+    await tick();
+    assert.deepEqual(shown(view), ['"second" not found, findTop']);
+    view.destroy();
   });
 });

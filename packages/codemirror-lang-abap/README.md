@@ -214,10 +214,10 @@ const extensions = [
 classic scripts by default (Vite's `worker.format` is `iife`), which allow no top-level `await`.
 Checks sent while the worker still loads wait until `serveAbapLinter` runs. The options are those
 of `abapLinter`, and `timeout`: the milliseconds a check may take (default 60 000) before it is
-rejected, so a worker that died or was terminated does not hold up the checks after it. Until the
-worker answers that check, later checks are rejected without being sent. A worker that
-terminated never answers: to check again, start a new worker and give the editor a new
-`abapWorkerLinter` for it (through a `Compartment`, say).
+rejected, so the editor does not wait on a worker that died or was terminated. Later checks are
+not sent before the worker answers: each editor's last waits, and is checked as soon as a late
+worker answers. A worker that terminated never answers: to check again, start a new worker and
+give the editor a new `abapWorkerLinter` for it (through a `Compartment`, say).
 
 ### Native SQL and AMDP bodies
 
