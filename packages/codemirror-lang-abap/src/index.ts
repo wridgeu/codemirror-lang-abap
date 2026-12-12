@@ -21,7 +21,7 @@ import {
   type SelectionRange,
 } from '@codemirror/state';
 import { type Command, keymap } from '@codemirror/view';
-import { NodeProp, type NodeType, type SyntaxNode } from '@lezer/common';
+import { NodeProp, type NodeType, type SyntaxNode, type Tree } from '@lezer/common';
 import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
@@ -78,11 +78,26 @@ interface FoldRange {
   to: number;
 }
 
+// Fold ranges of blocks, relative to the block start, by the block's own tree. foldable() asks
+// every block around a line; the same tree spans the same text, also after an edit elsewhere.
+const folds = new WeakMap<Tree, FoldRange>();
+
 // Blocks fold from the end of their first line (multi-line headers too) to the closing keyword.
 // (foldable() drops ranges that end on that line: a block on one line does not fold.)
 function foldBlock(node: SyntaxNode, state: EditorState): FoldRange | null {
+  const tree = node.tree;
+  const kept = tree && folds.get(tree);
+  // Stryker disable next-line ConditionalExpression: a cache, reading again gives the same.
+  if (kept) return { from: node.from + kept.from, to: node.from + kept.to };
   const close = closer(node);
-  return close && { from: state.doc.lineAt(node.from).to, to: close.from };
+  if (!close) return null;
+  const range = { from: state.doc.lineAt(node.from).to, to: close.from };
+  // Only a first line that ends inside the block is the same wherever the block is.
+  // Stryker disable next-line all: a cache; foldable() drops the ranges this leaves out.
+  if (tree && range.from < range.to) {
+    folds.set(tree, { from: range.from - node.from, to: range.to - node.from });
+  }
+  return range;
 }
 
 // Brackets fold from the end of their first line to the `)`, or to their end when unclosed.

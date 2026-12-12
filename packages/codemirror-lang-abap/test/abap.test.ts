@@ -884,6 +884,19 @@ describe('codemirror-lang-abap', () => {
     assert.equal(foldText(state, 3), '\n    c = 1.');
   });
 
+  it('folds a block where it is after an edit before it', () => {
+    // Blocks long enough to be tree nodes of their own, which an edit elsewhere leaves in the tree.
+    const body = '  x = 1.\n'.repeat(15);
+    const doc = ['one', 'two', 'three', 'four']
+      .map((m) => `METHOD ${m}.\n${body}ENDMETHOD.\n`)
+      .join('');
+    const before = stateOf(doc);
+    assert.equal(foldText(before, 52), `\n${body}`);
+    const edited = before.update({ changes: { from: 0, insert: '* note\n' } }).state;
+    ensureSyntaxTree(edited, edited.doc.length, 5000);
+    assert.equal(foldText(edited.update({}).state, 53), `\n${body}`);
+  });
+
   it('indents the continuation lines of a statement', () => {
     const state = stateOf('DATA: a TYPE i,\n      b TYPE i.\nx = a +\n  b.');
     assert.deepEqual(
