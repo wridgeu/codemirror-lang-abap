@@ -48,7 +48,14 @@ import {
 } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
 import * as terms from './parser.terms.ts';
-import { CASE_ADDITION, inSqlCase, isSelectLoop, isWithLoop, statementItems } from './statement.ts';
+import {
+  CASE_ADDITION,
+  inSqlCase,
+  isSelectLoop,
+  isWithLoop,
+  statementItems,
+  statementWord,
+} from './statement.ts';
 import {
   CONSTANTS,
   EVENTS,
@@ -139,8 +146,11 @@ interface Entry {
   section: boolean;
   /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
   name: boolean;
-  /** The keywords that can follow this keyword where a name can too (KEYWORD_FOLLOWERS), or null. */
-  followers: ReadonlySet<string> | null;
+  /**
+   * The keywords that can follow this keyword where a name can too (KEYWORD_FOLLOWERS), each with
+   * the first words of the statements it is limited to (null: any statement), or null.
+   */
+  followers: ReadonlyMap<string, readonly string[] | null> | null;
 }
 
 const table = new Map<number, Entry[]>();
@@ -221,8 +231,14 @@ for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
 }
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const line of KEYWORD_FOLLOWERS.trim().split(/\n(?! )/u)) {
-  const [word, ...followers] = line.split(/\s+/u);
-  entryFor(word!).followers = new Set(followers);
+  const [word, ...words] = line.split(/\s+/u);
+  const followers = new Map<string, readonly string[] | null>();
+  let statements: readonly string[] | null = null;
+  for (const w of words) {
+    if (w.startsWith('@')) statements = w.slice(1).split(',');
+    else followers.set(w, statements);
+  }
+  entryFor(word!).followers = followers;
 }
 
 /** Whether the tokenizer can read `word` as a keyword or block word (scripts/keyword-followers.ts). */
@@ -463,14 +479,21 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
 
 /**
  * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
- * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`. A keyword that starts
- * an operand (`VALUE #(`, `lines(`) is one whatever comes before it.
+ * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`, or none that starts like
+ * the open statement (`TYPES BEGIN OF line`, not `SELECTION-SCREEN BEGIN OF LINE`). A keyword that
+ * starts an operand (`VALUE #(`, `lines(`) is one whatever comes before it.
  */
 function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (lastOf(stack) !== LAST_KEYWORD) return false;
   const followers = previousEntry(input)?.followers;
-  if (!followers || followers.has(entry.word)) return false;
+  if (!followers || followsHere(input, followers.get(entry.word))) return false;
   return input.peek(end) !== LPAREN && !startsOperand(input, entry, end);
+}
+
+/** Whether a keyword pair holds in the open statement, by its KEYWORD_FOLLOWERS statements. */
+function followsHere(input: InputStream, statements: readonly string[] | null | undefined) {
+  if (statements === undefined) return false;
+  return statements === null || statements.includes(statementWord(input));
 }
 
 /** Constructor operators: a type directly follows them. */

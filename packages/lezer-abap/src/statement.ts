@@ -21,6 +21,7 @@ import {
   type Chars,
   commentAt,
   fold,
+  isSpace,
   isWord,
   lineBreakBefore,
   lineEnd,
@@ -508,6 +509,53 @@ export function reuseEnd(text: Chars, to: number): number {
     if (line === 0) return 0;
     end = line - 1;
   }
+}
+
+// The last statementWord answer per parse, and the (absolute) code offset it was asked at.
+const words = new WeakMap<InputStream, { at: number; word: string }>();
+
+/**
+ * The open statement's first word, lower case, up to a hyphen (`selection` for SELECTION-SCREEN),
+ * or ''. Asked again later on the same line, it reads only the text since: a long line of keywords
+ * would otherwise be read from its start for each.
+ */
+export function statementWord(input: InputStream): string {
+  const last = words.get(input);
+  const base = input.pos;
+  if (last && last.at <= base && sameStatementLine(input, last.at - base)) {
+    last.at = base;
+    return last.word;
+  }
+  const word = firstWord(input, openStatementStart(input));
+  words.set(input, { at: base, word });
+  return word;
+}
+
+/** Whether the code from `from` (relative) to the input position holds no line break or period. */
+function sameStatementLine(input: InputStream, from: number) {
+  for (let i = from; i < 0;) {
+    const c = input.peek(i);
+    if (c === NEWLINE || c === PERIOD) return false;
+    const next = c === RBRACE ? skipTemplate(input, i, 0) : skipOpaque(input, c, i, 0);
+    i = next === i ? i + 1 : next;
+  }
+  return true;
+}
+
+/** The word at `start` (relative) after blanks and comments, up to a hyphen, or ''. */
+function firstWord(input: InputStream, start: number) {
+  let i = start;
+  for (;;) {
+    if (i >= 0) return '';
+    if (isSpace(input.peek(i))) i++;
+    else if (commentAt(input, i)) i = lineEnd(input, i, 0);
+    else break;
+  }
+  let word = '';
+  for (let c = input.peek(i); i < 0 && isWord(c); c = input.peek(++i)) {
+    word += String.fromCharCode(fold(c));
+  }
+  return word;
 }
 
 export function inSqlCase(input: InputStream): boolean {

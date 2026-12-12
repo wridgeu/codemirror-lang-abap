@@ -508,3 +508,16 @@ ENDIF.
 ==>
 
 Program(Statement(Identifier,Operator,Identifier,Operator,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# Keywords after a keyword only in other statements are names
+
+TYPES: BEGIN OF line,
+         a TYPE i,
+       END OF line.
+TYPES t TYPE STANDARD TABLE OF line WITH EMPTY KEY.
+SELECTION-SCREEN BEGIN OF LINE.
+SELECTION-SCREEN END OF LINE.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Keyword,".",Keyword,END),Keyword,Keyword,"."))

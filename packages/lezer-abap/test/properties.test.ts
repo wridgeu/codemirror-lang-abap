@@ -85,6 +85,8 @@ it('parses pathological input in time comparable to ordinary code', () => {
     'IF a = 1.\n'.repeat(2000),
     // Methods without their period or ENDMETHOD: error recovery for each one measured 30x.
     'METHOD m\n'.repeat(2000),
+    // Keyword pairs limited to some statements on one line: each read its statement's first word.
+    'TYPES t TYPE TABLE OF line WITH EMPTY KEY '.repeat(2000),
     `|${'a{ '.repeat(5000)}`,
     // Text that is no ABAP: Lezer's error recovery tried dozens of parses for each such token
     // (measured 50x for the closing brackets, 15x for the unclosed ones).

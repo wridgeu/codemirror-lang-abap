@@ -11,38 +11,78 @@ export const FOLLOWERS_FILE = new URL('../packages/lezer-abap/src/followers.ts',
 // A keyword right before `(` is read by what follows it (a built-in function, DATA( ), ...).
 const PAREN = /^\(W?ParenLeftW?\)$/u;
 
-/** The keywords that can follow each keyword a name can follow, sorted. */
-export function keywordFollowers(): Map<string, string[]> {
-  const followers = new Map<string, Set<string>>();
+// A pair of keywords seen in statements starting with at most this many words keeps that list:
+// elsewhere the second word is a name (`SELECTION-SCREEN BEGIN OF LINE`, `TYPES BEGIN OF line`).
+const MAX_STATEMENTS = 3;
+const PLAIN_WORD = /^[a-z][a-z\d_]*$/u;
+
+/**
+ * For each keyword a name can follow, sorted: the keywords that can follow it, each with the
+ * first words (before a hyphen) of the statements that have the pair, or '' for any statement.
+ */
+export function keywordFollowers(): Map<string, Map<string, string>> {
+  const followers = new Map<string, Map<string, Set<string>>>();
   const takesName = new Set<string>();
-  for (const { places } of wordPlaces({ brackets: true, operands: true })) {
+  for (const { first, places } of wordPlaces({ brackets: true, operands: true })) {
     for (const { word, before, after } of places) {
       if (after.includes(NAME)) takesName.add(word);
-      if (!after.every((w) => PAREN.test(w))) addFollower(followers, before, word);
+      if (!after.every((w) => PAREN.test(w))) addFollower(followers, { before, word, first });
     }
   }
   const keywords = [...takesName].filter(readsAsKeyword).toSorted();
+  return new Map(keywords.map((w) => [w, statementsOf(followers.get(w))]));
+}
+
+/** The keywords in `pairs` with their statements: '' for more than MAX_STATEMENTS, or a name. */
+function statementsOf(pairs: Map<string, Set<string>> | undefined) {
+  const words = [...(pairs?.keys() ?? [])].filter(readsAsKeyword).toSorted();
   return new Map(
-    keywords.map((w) => [w, [...(followers.get(w) ?? [])].filter(readsAsKeyword).toSorted()]),
+    words.map((w) => {
+      const first = [...pairs!.get(w)!];
+      const kept = first.length <= MAX_STATEMENTS && first.every((f) => PLAIN_WORD.test(f));
+      return [w, kept ? first.toSorted().join(',') : ''];
+    }),
   );
 }
 
 const WIDTH = 100;
 
-/** Adds `word` to the followers of each word in `before`. */
-function addFollower(followers: Map<string, Set<string>>, before: string[], word: string) {
+/** Adds `word` to the followers of each word in `before`, with the statement's first words. */
+function addFollower(
+  followers: Map<string, Map<string, Set<string>>>,
+  { before, word, first }: { before: string[]; word: string; first: string[] },
+) {
   for (const w of before) {
-    let set = followers.get(w);
-    if (!set) followers.set(w, (set = new Set()));
-    set.add(word);
+    let pairs = followers.get(w);
+    if (!pairs) followers.set(w, (pairs = new Map()));
+    let statements = pairs.get(word);
+    if (!statements) pairs.set(word, (statements = new Set()));
+    for (const f of first) statements.add(f);
   }
+}
+
+/** One keyword's line: its followers for any statement, then `@first,...` and theirs. */
+function followerWords(word: string, pairs: Map<string, string>) {
+  const groups = new Map<string, string[]>([['', []]]);
+  for (const [w, statements] of pairs) {
+    let group = groups.get(statements);
+    if (!group) groups.set(statements, (group = []));
+    group.push(w);
+  }
+  const words = [word];
+  for (const [key, ws] of groups) {
+    if (key) words.push(`@${key}`);
+    words.push(...ws);
+  }
+  return words;
 }
 
 /** The source of followers.ts: one line per keyword, wrapped with indented lines. */
 export function followersSource() {
   const lines: string[] = [];
-  for (const [word, words] of keywordFollowers()) {
-    let line = word;
+  for (const [word, pairs] of keywordFollowers()) {
+    const [first, ...words] = followerWords(word, pairs);
+    let line = first!;
     for (const w of words) {
       if (line.length + 1 + w.length > WIDTH) {
         lines.push(line);
@@ -58,6 +98,8 @@ export function followersSource() {
 /**
  * Each line: a keyword a name can follow, then the keywords that can follow it in a statement (a
  * line goes on indented). Another keyword after it is a name: \`INTO error\`, \`LOOP AT keys\`.
+ * The words after \`@first,...\` follow it only in statements starting with one of those words
+ * (before a hyphen: \`selection\` for SELECTION-SCREEN).
  * Operands are left out: the tokenizer reads the words they start with (VALUE #( ), DATA( )) by
  * what follows them.
  */
