@@ -81,6 +81,16 @@ ENDFORM.
 
 Program(FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Identifier,Operator,Number,"."),⚠),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
 
+# Missing period after EXEC SQL
+
+EXEC SQL
+IF a = 1.
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword),Keyword,Identifier,Operator,Number,".",ENDEXEC,"."))
+
 # Missing period before CASE outside SQL
 
 x = 1

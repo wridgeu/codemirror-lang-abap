@@ -821,9 +821,17 @@ function codeEnd(input: InputStream, start: number, end: number) {
   return end;
 }
 
-/** Whether the parser is in a macro body or native SQL, where block keywords are plain words. */
-const opaque = (stack: Stack) =>
-  stack.canShift(terms.END_OF_DEFINITION) || stack.canShift(terms.ENDEXEC);
+/**
+ * Whether the parser is in a macro body or native SQL, where block keywords are plain words. No
+ * block opens inside one, so its DEFINE / EXEC is the innermost open block (blockContext): only
+ * then is the parser asked, which costs a simulated parse for each closing keyword.
+ */
+function opaque(stack: Stack) {
+  const opener = (stack.context as BlockContext | null)?.opener;
+  if (opener === terms.DEFINE) return stack.canShift(terms.END_OF_DEFINITION);
+  // Stryker disable next-line ConditionalExpression: asking the parser anyway finds the same.
+  return opener === terms.EXEC && stack.canShift(terms.ENDEXEC);
+}
 
 // Openers whose block decides how a word inside reads, however deep: the context's mask.
 const IN_METHOD = 1;
