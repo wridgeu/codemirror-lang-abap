@@ -415,6 +415,16 @@ function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
 }
 
 /**
+ * The name after a block header's opening keyword, past comments: `m` of `METHOD " note
+ * m.`, `zif` of `METHOD zif~m.`. Every reader of a block's name reads it here.
+ */
+export function headerName(block: SyntaxNode | null | undefined): SyntaxNode | null {
+  const first = block?.firstChild;
+  const name = first && nextOf(first);
+  return name && NAMES.has(name.name) ? name : null;
+}
+
+/**
  * Visits the name a block header declares (CLASS, INTERFACE, METHOD, FORM, FUNCTION, MODULE,
  * DEFINE), and with `parameters` those of a FORM. Whether to look inside it (other headers:
  * inline declarations).
@@ -423,9 +433,9 @@ function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean):
   const first = node.firstChild;
   const type = first && HEADERS.get(first.name);
   if (!type) return true;
-  const name = nextOf(first);
+  const name = headerName(node);
   // `METHOD zif~m` implements an interface method: no name of its own.
-  if (!name || !NAMES.has(name.name) || nextOf(name)?.name === 'InterfaceSelector') return false;
+  if (!name || nextOf(name)?.name === 'InterfaceSelector') return false;
   visit(name, type, '');
   if (parameters && first.name === 'FORM') formParameters(name, doc, visit);
   return false;
@@ -1019,8 +1029,7 @@ export interface Place {
 
 /** The text of the name after a block's opening keyword: `METHOD zif~m` gives `zif~m`. */
 function blockName(block: SyntaxNode, doc: Text): string {
-  const first = block.firstChild?.firstChild;
-  const name = first && nextOf(first);
+  const name = headerName(block.firstChild);
   if (!name) return '';
   const selector = nextOf(name);
   const end = selector?.name === 'InterfaceSelector' ? (nextOf(selector) ?? selector) : name;

@@ -106,6 +106,22 @@ describe('method parameters', () => {
     assert.deepEqual(marks(mark(methods, 'val', 5)), ['1:5', '16:2']);
   });
 
+  it('are found in a method whose header has a comment before its name', () => {
+    const source = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING p TYPE i.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD " comment',
+      '    m.',
+      '    WRITE p.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.deepEqual(marks(mark(source, 'p', 1)), ['3:24', '8:10']);
+  });
+
   it('are those of the redefined method in a redefinition', () => {
     const source = [
       'CLASS lsup DEFINITION.',

@@ -18,6 +18,7 @@ import {
   type ClassInfo,
   classScope,
   globalPart,
+  headerName,
   isWord,
   lineage,
   lowerText,
@@ -670,9 +671,8 @@ class Resolver {
 
   /** Whether a class block is an implementation: it declares no names outside its methods. */
   private implementation(block: SyntaxNode): boolean {
-    const name = block.firstChild?.firstChild?.nextSibling;
-    const word = name?.nextSibling;
-    return isWord(word ?? null, 'implementation', this.doc);
+    const name = headerName(block.firstChild);
+    return isWord(name && nextOf(name), 'implementation', this.doc);
   }
 }
 
@@ -777,7 +777,7 @@ function implementations(state: EditorState, method: string): (node: SyntaxNode)
 
 /** Whether a METHOD block implements the method `method`: see implementations. */
 function implementsMethod(tree: Tree, block: SyntaxNode, method: string, doc: Text): boolean {
-  const name = block.firstChild?.firstChild?.nextSibling;
+  const name = headerName(block.firstChild);
   if (!name) return false;
   const end = chainEnd(name);
   const key = lowerText(end, doc);
