@@ -632,11 +632,9 @@ function callOf(node: SyntaxNode, doc: Text): Call | null {
 /** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`. */
 function groupCall(node: SyntaxNode, doc: Text): Call | null {
   const name = calleeName(node);
-  const first = name && chainStart(name);
   const callee = name && chainAt(name, doc);
-  if (!first || !callee) return null;
-  const word = first.from === name.from ? prevOf(first) : null;
-  const keyword = word?.name === 'Keyword' ? lowerText(word, doc) : '';
+  if (!name || !callee) return null;
+  const keyword = constructorOf(chainStart(name), callee, doc);
   const constructs = keyword === 'new' || COMPONENT_OPERATORS.has(keyword);
   return { callee, operator: constructs ? keyword : '' };
 }
@@ -742,10 +740,47 @@ const CLASS_LISTS = new Set(['friends', 'raising', 'catch', 'unwind']);
 const CLASS_AFTER = new Set(['inheriting from', 'event * of']);
 
 /**
+ * What a name and the chain it ends refer to, as they stand: the chain (see chainAt), a method a
+ * chain ends calling as `name( )`, the selector right after the name, and what the chain's start
+ * is looked up as. The constructor type of `VALUE lcl=>ty( )` is a type, and no call.
+ */
+interface Reference {
+  chain: string[];
+  after: string;
+  kind: Kind;
+}
+
+/** The reference the name `node` makes, see Reference; null after a table expression. */
+function referenceAt(node: SyntaxNode, doc: Text): Reference | null {
+  const chain = chainAt(node, doc);
+  if (!chain) return null;
+  const first = chainStart(node);
+  const constructor = constructorOf(first, chain, doc);
+  const kind = constructor ? constructedKind(node) : kindAt(first, doc);
+  // `run( )` names the method where a variable `run` is seen.
+  if (kind === 'data' && callsMethod(node, doc)) chain.push(`${chain.pop()}${CALL}`);
+  return { chain, after: selectorAfter(node, doc), kind };
+}
+
+/**
+ * The constructor operator (lower case) a chain names the type of (`VALUE lcl=>ty( )`), '' if
+ * none: one through a call (`NEW lcl( )->m( )`) names what the call gives.
+ */
+function constructorOf(first: SyntaxNode, chain: string[], doc: Text): string {
+  const word = prevOf(first);
+  if (word?.name !== 'Keyword' || chain.some((part) => part.endsWith(CALL))) return '';
+  const keyword = lowerText(word, doc);
+  return CONSTRUCTORS.has(keyword) ? keyword : '';
+}
+
+/** A constructor's operand: its type before its parentheses (`VALUE t( )`), data else (`VALUE c`). */
+const constructedKind = (node: SyntaxNode): Kind => (calls(node) ? 'type' : 'data');
+
+/**
  * What the name that starts a chain at `node` is looked up as, by where it stands: a block
  * header's name in its namespace, a name after `PERFORM` a procedure, one where only a class
- * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) or a
- * constructor operator a type, others data.
+ * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) a type,
+ * others data. A constructor's operand: see constructorOf.
  */
 function kindAt(node: SyntaxNode, doc: Text): Kind {
   const header = headerNamespace(node);
@@ -755,7 +790,6 @@ function kindAt(node: SyntaxNode, doc: Text): Kind {
   const kind = KIND_AFTER.get(word);
   if (kind) return kind;
   if (classAt(node, doc)) return 'class';
-  if (CONSTRUCTORS.has(word)) return calls(node) ? 'type' : 'data';
   return prev && typedAfter(prev, doc) ? 'type' : 'data';
 }
 
@@ -855,13 +889,9 @@ class Resolver {
       const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
       return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
     }
-    const chain = chainAt(node, this.doc);
-    if (!chain) return '?';
-    const after = selectorAfter(node, this.doc);
-    const kind = kindAt(chainStart(node), this.doc);
-    // A method a chain ends calling: `run( )` names the method where a variable `run` is seen.
-    if ((kind === 'data' || chain.length > 1) && callsMethod(node, this.doc))
-      chain.push(`${chain.pop()}${CALL}`);
+    const reference = referenceAt(node, this.doc);
+    if (!reference) return '?';
+    const { chain, after, kind } = reference;
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
     const key = `${scope}:${kind}:${chain.join('')}${after}`;
     return this.remember(key, () => this.resolve(node, chain, [after, kind]));

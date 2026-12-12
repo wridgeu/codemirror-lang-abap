@@ -170,6 +170,20 @@ const fixtures: Fixture[] = [
     occurrences: ['1:20', '5:12'],
     offers: ['a'],
   },
+  ...['CONV lcl=>ty§( 1 )', 'VALUE lcl=>ty§( )', 'REF lcl=>ty§( gv )'].map((operand) => ({
+    name: `a qualified constructor type names the class's type: ${operand.split(' ')[0]}`,
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES ty TYPE i.',
+      'ENDCLASS.',
+      'DATA gv TYPE i.',
+      'START-OF-SELECTION.',
+      `  DATA(x) = ${operand}.`,
+    ].join('\n'),
+    declaration: '3:10',
+    occurrences: ['3:10', `7:${operand.indexOf('ty') + 12}`],
+  })),
 ];
 
 /** An editor on `doc` with the cursor at `cursor`, its document parsed. */

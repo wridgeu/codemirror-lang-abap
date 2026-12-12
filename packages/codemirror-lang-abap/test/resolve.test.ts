@@ -197,6 +197,24 @@ describe('method parameters', () => {
     assert.equal(declared(mark(source, 'iv_c', 1)), '4: iv_c TYPE i.');
     assert.equal(declared(mark(source, 'comp', 1)), '1: comp TYPE i, END OF ty.');
   });
+
+  it('name a class’s type in a qualified constructor: `CONV lcl=>ty( )`, its components', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES ty TYPE i.',
+      '    TYPES: BEGIN OF st, comp TYPE i, END OF st.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  DATA(a) = CONV lcl=>ty( 1 ).',
+      '  DATA(b) = VALUE lcl=>st( comp = 2 ).',
+      '  DATA(c) = REF lcl=>ty( a ).',
+    ].join('\n');
+    assert.equal(declared(mark(source, 'ty', 1)), '3: ty TYPE i.');
+    assert.deepEqual(marks(mark(source, 'ty', 1)), ['3:10', '7:22', '9:21']);
+    assert.equal(declared(mark(source, 'st', 1)), '4: st, comp TYPE i, END OF st.');
+    assert.equal(declared(mark(source, 'comp', 1)), '4: comp TYPE i, END OF st.');
+  });
 });
 
 describe('namespaces', () => {
