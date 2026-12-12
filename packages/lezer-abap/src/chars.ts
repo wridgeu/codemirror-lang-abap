@@ -59,7 +59,8 @@ export const isLineSpace = (c: number) => c === SPACE || c === TAB || c === CR;
 /** Whether `c` opens a literal or template (`'`, backquote, `|`). */
 export const isQuote = (c: number) => c === QUOTE || c === BACKQUOTE || c === PIPE;
 
-// Look-ahead bounds: words of a statement header, and a whole SELECT / WITH statement.
+// Look-ahead bounds: words of a statement header, and a whole SELECT / WITH statement (a word
+// crossing it is read as far as its item, 32 characters: readItemWord).
 export const HEADER_LIMIT = 256;
 export const STATEMENT_LIMIT = 4000;
 

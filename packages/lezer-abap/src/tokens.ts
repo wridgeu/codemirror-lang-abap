@@ -1189,7 +1189,13 @@ const periodAfter = (input: InputStream, end: number) =>
 
 /** Whether ENDMETHOD / ENDCLASS ending at `end` is a statement: its period (or a comment) follows. */
 const closesHere = (input: InputStream, end: number) => {
-  const c = input.peek(skipBlank(input, end, end + HEADER_LIMIT));
+  let i = skipBlank(input, end, end + HEADER_LIMIT);
+  // Pragmas may stand before the period: `ENDMETHOD ##NEEDED.`
+  while (input.peek(i) === HASH && input.peek(i + 1) === HASH && i < end + HEADER_LIMIT) {
+    const after = wordEnd(input, i + 2);
+    i = skipBlank(input, after, after + HEADER_LIMIT);
+  }
+  const c = input.peek(i);
   return c === PERIOD || c === DQUOTE;
 };
 
@@ -1223,6 +1229,8 @@ const SQL_SCRIPT_ENDS: ReadonlyMap<string, (input: InputStream, end: number) => 
 
 /** Whether the line from `i` ends an AMDP method's SQLScript body (SQL_SCRIPT_ENDS). */
 function endsSqlScript(input: InputStream, i: number) {
+  // A quoted SQLScript name (`"SCHEMA"."T"`) starts no ABAP word: nextWord would skip it as a comment.
+  if (!isStart(input.peek(i))) return false;
   const { word, end } = nextWord(input, i);
   return SQL_SCRIPT_ENDS.get(word)?.(input, end) === true;
 }

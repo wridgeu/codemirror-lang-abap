@@ -292,3 +292,20 @@ ENDSELECT.
 ==>
 
 Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,Keyword,"."),ENDSELECT,"."))
+
+# A table named like a clause is the INTO TABLE target
+
+SELECT * FROM scarr INTO TABLE order.
+SELECT * FROM scarr APPENDING TABLE where.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# A target named like a set operator
+
+SELECT COUNT( * ) FROM scarr INTO union.
+
+==>
+
+Program(Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,"."))

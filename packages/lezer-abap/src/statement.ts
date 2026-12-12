@@ -47,19 +47,35 @@ type StatementInput = Pick<InputStream, 'pos' | 'peek'>;
  * nesting has no bound.
  */
 function skipTemplate(input: Chars, offset: number, limit: number) {
-  let depth = 1;
-  let i = offset + 1;
-  while (i < limit) {
+  return goOnInTemplate(input, { i: offset + 1, depth: 1 }, limit) ?? limit;
+}
+
+/** Where a template read stands: at `i`, `depth` levels deep (odd in text, even in an expression). */
+interface TemplateRead {
+  i: number;
+  depth: number;
+}
+
+/**
+ * Reads the template on from `read` (skipTemplate): its end offset, or null when `limit` stops
+ * the read inside it, `read` then standing before the escape, literal or comment the limit cuts.
+ * Going on from there reads what one read up to the new limit reads.
+ */
+function goOnInTemplate(input: Chars, read: TemplateRead, limit: number): number | null {
+  while (read.i < limit) {
+    const { i, depth } = read;
     const c = input.peek(i);
     // Past the input end, each open level steps one further (as recursion would).
     if (c === -1) return Math.min(i + depth, limit);
     const text = depth % 2 === 1;
     const change = text ? textDepth(c) : expressionDepth(c, depth);
     if (depth + change === 0) return c === PIPE ? i + 1 : i;
-    depth += change;
-    i = text ? i + (c === BACKSLASH ? 2 : 1) : skipInExpression(input, c, i, limit);
+    const next = text ? i + (c === BACKSLASH ? 2 : 1) : skipInExpression(input, c, i, limit);
+    if (next > i + 1 && next >= limit) return null;
+    read.depth += change;
+    read.i = next;
   }
-  return i;
+  return null;
 }
 
 /** Template text: `{` opens an expression; `|` ends the text, and so does a line end. */
@@ -270,9 +286,33 @@ function selectClauses(items: Items) {
 function intoTable(items: Items, i: number) {
   const j =
     items[i] === 'corresponding' && items[i + 1] === 'fields' && items[i + 2] === 'of' ? i + 3 : i;
-  // `INTO table.` / `INTO table WHERE ...` names a scalar target `table`.
-  const target = items[j + 1];
-  return items[j] === 'table' && target !== undefined && target !== 'from' && !LIST_END.has(target);
+  if (items[j] !== 'table') return false;
+  // APPENDING has only the TABLE form; `INTO table.` / `INTO table WHERE ...` names a scalar
+  // target `table`, `INTO TABLE order.` a table named like a clause.
+  return items[i - 1] === 'appending' || (j + 1 < items.length && !startsClause(items, j + 1));
+}
+
+// Clause words that need a second word to start their clause.
+const CLAUSE_SECOND: ReadonlyMap<string | undefined, string> = new Map([
+  ['order', 'by'],
+  ['group', 'by'],
+  ['up', 'to'],
+]);
+
+/** Whether `items[k]` starts a clause (`WHERE a`, `ORDER BY`), not names a target (`order.`). */
+function startsClause(items: Items, k: number) {
+  const word = items[k];
+  const next = items[k + 1];
+  if ((word !== 'from' && !LIST_END.has(word)) || next === undefined) return false;
+  const second = CLAUSE_SECOND.get(word);
+  return second === undefined || next === second;
+}
+
+/** Whether a set operator at `k` joins another query: UNION [ALL | DISTINCT] SELECT / ( ... ). */
+function setOperation(items: Items, k: number) {
+  if (!SET_OPERATORS.has(items[k])) return false;
+  const next = items[k + 1] === 'all' || items[k + 1] === 'distinct' ? items[k + 2] : items[k + 1];
+  return next === 'select' || next === '()';
 }
 
 /**
@@ -287,7 +327,7 @@ export function isSelectLoop(items: Items) {
   if (items.truncated || !items.includes('from') || items[0] === 'single') return false;
   const { tableTarget, groupBy } = selectClauses(items);
   if (tableTarget) return false;
-  if (groupBy || items.some((item) => SET_OPERATORS.has(item))) return true;
+  if (groupBy || items.some((_, k) => setOperation(items, k))) return true;
   const list = selectList(items, items[0] === 'distinct' ? 1 : 0);
   return !list || !hasAggregate(items, list[0], list[1]);
 }
@@ -400,6 +440,7 @@ function currentLine(input: StatementInput, memo: Memo): LineRead & { start: num
 /** Moves the offsets of `read` by `by` (between absolute and relative to the input position). */
 function shift(read: LineRead, by: number) {
   read.i += by;
+  if (read.template) read.template.i += by;
   if (read.period !== null) read.period += by;
 }
 
@@ -438,6 +479,8 @@ interface LineRead {
   i: number;
   period: number | null;
   braced?: number | null;
+  /** The template the last read stopped in: going on reads on in it, not again from its start. */
+  template?: TemplateRead | undefined;
 }
 
 /**
@@ -447,18 +490,44 @@ interface LineRead {
  * again when it goes on: going on reads what one read up to the new end reads.
  */
 function readLine(input: Chars, read: LineRead, to: number): void {
-  let i = read.i;
-  while (i < to) {
+  while (read.i < to) {
+    const i = read.i;
     const c = input.peek(i);
-    if (c === RBRACE && read.braced === undefined) read.braced = read.period;
-    const next = c === RBRACE ? skipTemplate(input, i, to) : skipOpaque(input, c, i, to);
+    const template = templateAt(read, c, i);
+    if (template) {
+      if (!templateRead(input, read, template, to)) return;
+      continue;
+    }
+    const next = skipOpaque(input, c, i, to);
     if (next === i) {
       if (c === PERIOD) read.period = i;
-      i++;
-    } else if (next < to) i = next;
-    else break;
+      read.i = i + 1;
+    } else if (next < to) read.i = next;
+    else return;
   }
-  read.i = i;
+}
+
+/**
+ * The template the line read stands in: the open one, or one that `c` at `i` starts (`|`, or a
+ * `}` ending an expression begun on a line before, template text following it).
+ */
+function templateAt(read: LineRead, c: number, i: number) {
+  if (read.template) return read.template;
+  if (c === RBRACE && read.braced === undefined) read.braced = read.period;
+  if (c === RBRACE || c === PIPE) read.template = { i: i + 1, depth: 1 };
+  return read.template;
+}
+
+/** Reads on in the line's open template (readLine): whether it ended before `to`. */
+function templateRead(input: Chars, read: LineRead, template: TemplateRead, to: number) {
+  const end = goOnInTemplate(input, template, to);
+  if (end === null || end >= to) {
+    read.i = template.i;
+    return false;
+  }
+  read.template = undefined;
+  read.i = end;
+  return true;
 }
 
 /**

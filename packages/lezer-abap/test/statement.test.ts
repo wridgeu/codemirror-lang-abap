@@ -44,8 +44,8 @@ it('ends an unfinished query at EOF after a namespaced table', () => {
   assert.equal(items.at(-1), '/abc/tab');
 });
 
-it('reads a statement no further than its look-ahead bound, also inside a word', () => {
-  const text = `select ${'a'.repeat(100_000)}.`;
+/** The furthest offset statementItems reads of `text` from `offset`, and its items. */
+function furthestRead(text: string, offset: number) {
   let max = 0;
   const input = {
     peek(i: number) {
@@ -53,15 +53,22 @@ it('reads a statement no further than its look-ahead bound, also inside a word',
       return i >= text.length ? -1 : text.charCodeAt(i);
     },
   };
-  const items = statementItems(input, 7);
+  return { items: statementItems(input, offset), max };
+}
+
+it('reads a statement no further than its look-ahead bound, also inside a word', () => {
+  const { items, max } = furthestRead(`select ${'a'.repeat(100_000)}.`, 7);
   assert.equal(items.truncated, true);
   assert.equal(items[0], 'a'.repeat(32));
   assert.ok(max <= 7 + 4000, `read up to ${max}`);
+  // A word crossing the bound is read as far as its item (32 characters), no further.
+  const crossing = furthestRead(`${' '.repeat(3999)}${'a'.repeat(1000)}`, 0);
+  assert.equal(crossing.items.truncated, true);
+  assert.ok(crossing.max <= 3999 + 32, `read up to ${crossing.max}`);
 });
 
-/** The chunks a parse of `n` statements on one line fetches, 64 characters each. */
-function lineChunks(n: number) {
-  const text = 'APPEND INITIAL LINE TO t. '.repeat(n);
+/** The chunks a parse of `text` fetches, 64 characters each. */
+function lineChunks(text: string) {
   let calls = 0;
   const input: Input = {
     length: text.length,
@@ -76,9 +83,19 @@ function lineChunks(n: number) {
   return calls;
 }
 
+const statements = (n: number) => lineChunks('APPEND INITIAL LINE TO t. '.repeat(n));
+const template = (n: number) =>
+  lineChunks(`x = |${'{ COND i( WHEN others = 1 THEN 1 ELSE 0 ) }'.repeat(n)}|.`);
+
 it('reads a line of statements once, not from the line start for each', () => {
   // Keywords limited to some statements ask for the statement's first word (statementWord).
   // Twice the statements fetch twice the chunks; reading back to the line start fetched four times.
-  const ratio = lineChunks(800) / lineChunks(400);
+  const ratio = statements(800) / statements(400);
+  assert.ok(ratio < 2.5, `${ratio.toFixed(2)}x the chunks`);
+});
+
+it('reads a template on one line once, not from its `|` for each keyword in it', () => {
+  // A read that stops inside the template goes on in it (goOnInTemplate in statement.ts).
+  const ratio = template(400) / template(200);
   assert.ok(ratio < 2.5, `${ratio.toFixed(2)}x the chunks`);
 });
