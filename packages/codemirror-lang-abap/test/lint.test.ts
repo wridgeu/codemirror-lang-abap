@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { getEventListeners, once } from 'node:events';
 import { describe, it, type TestContext } from 'node:test';
-import { setTimeout as sleep, setImmediate as tick } from 'node:timers/promises';
+import {
+  setInterval as every,
+  setTimeout as sleep,
+  setImmediate as tick,
+} from 'node:timers/promises';
 import { MessageChannel, type MessagePort, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
@@ -88,16 +92,17 @@ function brokenFile(): never {
   throw new Error('no file');
 }
 
-/** Resolves once `condition` holds, checked each turn of the event loop; fails after 5 s. */
+/** Resolves once `condition` holds, checked every millisecond; fails after 5 s. */
 async function until(condition: () => boolean, deadline = performance.now() + 5000): Promise<void> {
   if (condition()) return;
-  // performance.now, as some tests mock Date.
-  assert.ok(performance.now() < deadline, 'the condition never held');
-  await tick();
-  return until(condition, deadline);
+  for await (const _ of every(1)) {
+    if (condition()) return;
+    // performance.now, as some tests mock Date.
+    assert.ok(performance.now() < deadline, 'the condition never held');
+  }
 }
 
-/** Resolves after `count` turns of the event loop, calling `each` before every one. */
+/** Resolves after `count` of until's checks, calling `each` before every one. */
 function turns(count: number, each = () => {}): Promise<void> {
   let turn = 0;
   return until(() => {

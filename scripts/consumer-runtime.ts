@@ -6,7 +6,7 @@
 // with @codemirror/lang-sql, and a worker lint round trip with @abaplint/core over a MessageChannel.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { setImmediate as tick } from 'node:timers/promises';
+import { setInterval as every } from 'node:timers/promises';
 import { MessageChannel } from 'node:worker_threads';
 
 const load = createRequire(import.meta.url);
@@ -65,11 +65,13 @@ async function modules(get: (id: string) => unknown): Promise<Modules> {
 }
 
 /** Resolves once `condition` holds; fails after 30 s. */
-async function until(condition: () => boolean, deadline = Date.now() + 30_000): Promise<void> {
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 30_000;
   if (condition()) return;
-  assert.ok(Date.now() < deadline, 'the condition never held');
-  await tick();
-  return until(condition, deadline);
+  for await (const _ of every(1)) {
+    if (condition()) return;
+    assert.ok(Date.now() < deadline, 'the condition never held');
+  }
 }
 
 /** A worker lint round trip: abaplint serves on one port, an editor lints through the other. */
@@ -87,13 +89,16 @@ async function workerLint(m: Modules, parent: HTMLElement): Promise<void> {
     ],
     parent,
   });
-  m.lint.forceLinting(view);
-  await until(() => m.lint.diagnosticCount(view.state) > 0);
-  const found: string[] = [];
-  m.lint.forEachDiagnostic(view.state, (d) => found.push(d.message));
-  assert.deepEqual(found, ['"lv_b" not found, findTop']);
-  view.destroy();
-  port1.close();
+  try {
+    m.lint.forceLinting(view);
+    await until(() => m.lint.diagnosticCount(view.state) > 0);
+    const found: string[] = [];
+    m.lint.forEachDiagnostic(view.state, (d) => found.push(d.message));
+    assert.deepEqual(found, ['"lv_b" not found, findTop']);
+  } finally {
+    view.destroy();
+    port1.close();
+  }
 }
 
 async function check(m: Modules, parent: HTMLElement): Promise<void> {
