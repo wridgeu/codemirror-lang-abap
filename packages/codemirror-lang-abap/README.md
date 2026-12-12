@@ -247,7 +247,9 @@ break or join lines.
 methods as `children`), interfaces, forms, function modules, dialog modules and report events, in
 document order, for an outline panel or breadcrumbs. Each entry has `kind` (`class`,
 `interface`, `method`, `form`, `function`, `module` or `event`), `name` as written (`lcl_app`,
-`zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`.
+`zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`. A method of a class
+definition spans its declaration, from its name in `METHODS` or `CLASS-METHODS` to the `,` or
+`.` after it.
 
 The outline parses for at most 20 ms. In a large document whose parse is not done yet, it lists
 what that parse reached, and later calls list more as the editor's background parse continues.

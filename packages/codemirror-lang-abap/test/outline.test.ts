@@ -65,6 +65,30 @@ it('starts each entry at its keyword', () => {
   }
 });
 
+it('lists the methods a class definition declares, chained ones too', () => {
+  const text = [
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS run IMPORTING a TYPE i.',
+    '    CLASS-METHODS: go, " note',
+    '      stop RETURNING VALUE(r) TYPE i.',
+    '    DATA methods TYPE i.',
+    '  PROTECTED SECTION.',
+    '    methods lif~run REDEFINITION.',
+    'ENDCLASS.',
+  ].join('\n');
+  const [definition] = abapOutline(EditorState.create({ doc: text, extensions: abap() }));
+  assert.deepEqual(
+    definition?.children.map((e) => `${e.kind} ${e.name} "${text.slice(e.from, e.to)}"`),
+    [
+      'method run "run IMPORTING a TYPE i."',
+      'method go "go,"',
+      'method stop "stop RETURNING VALUE(r) TYPE i."',
+      'method lif~run "lif~run REDEFINITION."',
+    ],
+  );
+});
+
 it('outlines an empty document as nothing', () => {
   assert.deepEqual(abapOutline(EditorState.create({ doc: '', extensions: abap() })), []);
 });
