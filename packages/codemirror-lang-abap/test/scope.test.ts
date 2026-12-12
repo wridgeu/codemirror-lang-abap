@@ -93,6 +93,38 @@ describe('occurrences', () => {
   });
 });
 
+describe('escaped names', () => {
+  it('reads !iv_a as iv_a: its declaration, occurrences and completion', () => {
+    const text = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING !iv_a TYPE i.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m.',
+      '    DATA(x) = iv_a.',
+      '    x = !iv_a.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const s = parsed(text);
+    const use = text.indexOf('= iv_a') + 2;
+    const node = nameAt(s, use);
+    assert.equal(node && s.doc.sliceString(node.from, node.to), 'iv_a');
+    const decl = node && declarationOf(s, node);
+    assert.equal(decl?.from, text.indexOf('!iv_a') + 1);
+    assert.deepEqual(
+      occurrences(s, node!).map((n) => n.from),
+      [text.indexOf('!iv_a') + 1, use, text.lastIndexOf('!iv_a') + 1],
+    );
+    const result = abapCompletion(new CompletionContext(s, use + 2, true)) as {
+      options: { label: string }[];
+    } | null;
+    const labels = result?.options.map((o) => o.label) ?? [];
+    assert.ok(labels.includes('iv_a') && !labels.includes('!iv_a'), labels.join(' '));
+  });
+});
+
 describe('declarationOf', () => {
   it('finds local and global variables, parameters, methods, forms and classes', () => {
     assert.equal(declared(at(10, 'lv_x')), 'DATA lv_x TYPE i.');

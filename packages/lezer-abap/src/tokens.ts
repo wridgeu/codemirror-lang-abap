@@ -1341,7 +1341,7 @@ function sectionStart(input: InputStream, stack: Stack, end: number) {
 /** A word: name, keyword, block keyword or one of the other word kinds. */
 function readWord(input: InputStream, stack: Stack) {
   const h = readName(input, 0);
-  if (afterSelector(input)) return input.acceptToken(terms.Identifier, nameEnd);
+  if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
   if (declaredName(input)) return input.acceptToken(terms.VariableDefinition, nameEnd);
   const { entry, end } =
     input.peek(nameEnd) === MINUS && hyphenPrefixes.has(h)
@@ -1395,11 +1395,10 @@ function readComment(input: InputStream) {
   input.acceptToken(terms.LineComment);
 }
 
-/** !name: an escaped name, never a keyword. */
-function readEscapedName(input: InputStream) {
-  if (!isStart(input.peek(1))) return;
-  readName(input, 1);
-  input.acceptToken(terms.Identifier, nameEnd);
+/** The `!` of an escaped name (!data): a skipped mark, the word after it is a name. */
+function readNameEscape(input: InputStream) {
+  // The word after it is a name: readWord asks nameOnlyAt.
+  if (isStart(input.peek(1))) input.acceptToken(terms.nameEscape, 1);
 }
 
 /** \_assoc: a CDS association in a path expression (zi_a\_b, BY \_child). */
@@ -1413,7 +1412,7 @@ function readSymbol(input: InputStream, ch: number) {
   else if (ch === MINUS || ch === EQUALS || ch === TILDE) readSelector(input, ch);
   else if (ch === BACKSLASH) readAssociation(input);
   else if (ch === AT_SIGN) readHost(input);
-  else if (ch === BANG) readEscapedName(input);
+  else if (ch === BANG) readNameEscape(input);
 }
 
 export const abapTokens: ExternalTokenizer = new ExternalTokenizer(

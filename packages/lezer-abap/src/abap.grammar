@@ -5,7 +5,8 @@
 
 @top Program { (Statement | block | EventBlock)* }
 
-@skip { space | LineComment | Pragma }
+// `!` in front of a word only marks it as a name (!data): no node of its own.
+@skip { space | LineComment | Pragma | nameEscape }
 
 @context blockContext from "./tokens.ts"
 
@@ -157,7 +158,7 @@ Interpolation { InterpolationStart groupToken* InterpolationEnd }
   Identifier, Keyword, TypeName, OperatorWord, BuiltinFunction, BuiltinConstant, Self,
   SystemVariable, DeclarationKeyword, VariableDefinition, HostVariable, HostMarker, LineComment,
   StructureSelector, InstanceSelector, StaticSelector, InterfaceSelector, Dereference,
-  AssociationSelector, EventKeyword, SectionKeyword,
+  AssociationSelector, EventKeyword, SectionKeyword, nameEscape,
   CLASS, ENDCLASS, INTERFACE, ENDINTERFACE, METHOD, ENDMETHOD, FORM, ENDFORM, FUNCTION, ENDFUNCTION,
   MODULE, ENDMODULE, IF, ELSEIF, ELSE, ENDIF, CASE, WHEN, ENDCASE, LOOP, ENDLOOP, AT, ENDAT, DO, ENDDO,
   WHILE, ENDWHILE, TRY, CATCH, CLEANUP, ENDTRY, SELECT, ENDSELECT, WITH, ENDWITH,

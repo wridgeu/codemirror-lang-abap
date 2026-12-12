@@ -355,3 +355,11 @@ d = CAST data( r ).
 ==>
 
 Program(Statement(Identifier,Operator,Keyword,LineComment,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."))
+
+# An escaped name is the word without its !
+
+METHODS m IMPORTING !type TYPE i !data( x ) TYPE string.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
