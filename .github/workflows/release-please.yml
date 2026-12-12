@@ -3,6 +3,13 @@ name: Release
 on:
   push:
     branches: [main]
+  # Recovery: publishes the packages of a release that are not on npm yet, after a run that
+  # published only some of them (a rerun of that run would see no release created any more).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A tag of the release, such as lezer-abap-v0.1.0
+        required: true
 
 permissions: {}
 
@@ -12,6 +19,7 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -20,15 +28,14 @@ jobs:
       pull-requests: write
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
-      lezer-abap: ${{ steps.release.outputs['packages/lezer-abap--release_created'] }}
-      codemirror-lang-abap: ${{ steps.release.outputs['packages/codemirror-lang-abap--release_created'] }}
     steps:
       - id: release
         uses: googleapis/release-please-action@v5
 
   publish:
     needs: release-please
-    if: needs.release-please.outputs.releases_created == 'true'
+    # !cancelled(): on workflow_dispatch the release-please job is skipped, which skips its dependants.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.releases_created == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -36,6 +43,9 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The release's tag on workflow_dispatch; empty on push, which checks out the pushed commit.
+          ref: ${{ inputs.tag }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -44,12 +54,17 @@ jobs:
       - run: npm run verify
       # Trusted publishing needs no token. NPM_TOKEN is only for a package that is not on npm yet,
       # since a trusted publisher can only be added to an existing package.
-      # lezer-abap first: codemirror-lang-abap depends on it.
-      - if: needs.release-please.outputs.lezer-abap == 'true'
-        run: npm publish --workspace lezer-abap --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - if: needs.release-please.outputs.codemirror-lang-abap == 'true'
-        run: npm publish --workspace codemirror-lang-abap --provenance --access public
+      # lezer-abap first: codemirror-lang-abap depends on it. A version already on npm is left
+      # alone, which publishes just the packages a release bumped, and on a recovery run just the
+      # ones still missing. (`npm view` prints nothing for a version or package not on npm.)
+      - run: |
+          for package in lezer-abap codemirror-lang-abap; do
+            version=$(node -p "require('./packages/$package/package.json').version")
+            if [ "$(npm view "$package@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "$package@$version is on npm already"
+            else
+              npm publish --workspace "$package" --provenance --access public
+            fi
+          done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
