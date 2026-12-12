@@ -262,8 +262,7 @@ const OPENER_ENDS = new Set(
 
 /** A `/namespace/` prefix length at `offset`, or 0. */
 function namespaceLength(input: InputStream, offset: number) {
-  let i = offset + 1;
-  while (isWord(input.peek(i))) i++;
+  const i = wordEnd(input, offset + 1);
   return i > offset + 1 && input.peek(i) === SLASH && isStart(input.peek(i + 1))
     ? i + 1 - offset
     : 0;
@@ -388,12 +387,33 @@ function nextWord(input: InputStream, offset: number) {
 const COMPOUND_ASSIGNMENT = new Set([PLUS, MINUS, STAR, SLASH, QUESTION, AMPERSAND]);
 
 /**
- * Whether the word ending at `offset` is assigned to or compared (assignmentAt after blanks), or
- * a table expression `[` follows it directly.
+ * Whether the word ending at `offset` is assigned to or compared (assignmentAt after blanks,
+ * past an offset / length selector), or a table expression `[` follows it directly.
  */
 function assignmentFollows(input: InputStream, offset: number) {
-  if (input.peek(offset) === LBRACKET) return true;
-  return assignmentAt(input, skipBlank(input, offset, offset + HEADER_LIMIT));
+  return input.peek(offset) === LBRACKET || assignmentAfter(input, offset);
+}
+
+/** Whether the word ending at `offset` is assigned to, also past an offset / length selector. */
+function assignmentAfter(input: InputStream, offset: number) {
+  const end = skipOffsetLength(input, offset);
+  return assignmentAt(input, skipBlank(input, end, end + HEADER_LIMIT));
+}
+
+/** The offset after an offset / length selector (`+1(2)`, `+off`, `(*)`) at `offset`. */
+function skipOffsetLength(input: InputStream, offset: number) {
+  let i = offset;
+  if (input.peek(i) === PLUS && isWord(input.peek(i + 1))) i = wordEnd(input, i + 1);
+  if (input.peek(i) !== LPAREN) return i;
+  const close = input.peek(i + 1) === STAR ? i + 2 : wordEnd(input, i + 1);
+  return close > i + 1 && input.peek(close) === RPAREN ? close + 1 : i;
+}
+
+/** The end of the word characters from `offset` (at most 64). */
+function wordEnd(input: InputStream, offset: number) {
+  let i = offset;
+  while (isWord(input.peek(i)) && i - offset < 64) i++;
+  return i;
 }
 
 /**
@@ -466,7 +486,7 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   if (lastOf(stack) === LAST_OPERATOR && !startsOperand(input, entry, end)) return true;
   const i = skipBlank(input, end, end + HEADER_LIMIT);
   const c = input.peek(i);
-  if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
+  if (assignmentAfter(input, end)) return !keywordBeforeEquals(input, stack, entry);
   if (endsOperand(c)) {
     if (awaitsOperand(input, stack) || listItem(input)) return true;
   } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
@@ -1071,7 +1091,7 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
       : -1,
 };
 
-/** Whether the items after GET make the report event `GET node [LATE | FIELDS ...]`. */
+/** Whether the items after GET make the report event `GET node [LATE] [FIELDS ...]`. */
 function isGetEvent(items: string[]) {
   const node = items[0];
   if (
@@ -1081,7 +1101,8 @@ function isGetEvent(items: string[]) {
   ) {
     return false;
   }
-  return items.length === 1 || (items[1] === 'late' && items.length === 2) || items[1] === 'fields';
+  const rest = items[1] === 'late' ? 2 : 1;
+  return items.length === rest || items[rest] === 'fields';
 }
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
@@ -1096,8 +1117,9 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
 
 /** The block term of a block word without a look ahead in CONDITIONS, or -1. */
 function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
-  // `method = 'GET'.` assigns to a variable named like a block word.
-  if (assignmentFollows(input, end)) return -1;
+  // `method = 'GET'.` assigns to a variable named like a block word; `:endexec` is a native SQL
+  // host variable.
+  if (assignmentFollows(input, end) || input.peek(-1) === COLON) return -1;
   const term = entry.term;
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
@@ -1161,8 +1183,49 @@ function byDatabase(input: InputStream, end: number) {
   return by.word === 'by' && nextWord(input, by.end).word === 'database';
 }
 
-// Words that end an AMDP method's SQLScript body when they start a line.
-const SQL_SCRIPT_END = ['endmethod', 'method', 'endclass', 'class'];
+/** Whether a period follows the offset `end` after blanks. */
+const periodAfter = (input: InputStream, end: number) =>
+  input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PERIOD;
+
+/** Whether ENDMETHOD / ENDCLASS ending at `end` is a statement: its period (or a comment) follows. */
+const closesHere = (input: InputStream, end: number) => {
+  const c = input.peek(skipBlank(input, end, end + HEADER_LIMIT));
+  return c === PERIOD || c === DQUOTE;
+};
+
+/**
+ * What ends an AMDP method's SQLScript body first on a line, by its first word: `ENDMETHOD.` /
+ * `ENDCLASS.`, or (when the ENDMETHOD is missing) `METHOD name.` / `METHOD name BY` / `CLASS name
+ * DEFINITION|IMPLEMENTATION`, not an SQLScript column or alias named like them (`method,`).
+ */
+const SQL_SCRIPT_ENDS: ReadonlyMap<string, (input: InputStream, end: number) => boolean> = new Map([
+  ['endmethod', closesHere],
+  ['endclass', closesHere],
+  [
+    'method',
+    (input, end) => {
+      const name = nextWord(input, end);
+      return (
+        name.word !== '' &&
+        (periodAfter(input, name.end) || nextWord(input, name.end).word === 'by')
+      );
+    },
+  ],
+  [
+    'class',
+    (input, end) => {
+      const name = nextWord(input, end);
+      const kind = nextWord(input, name.end).word;
+      return name.word !== '' && (kind === 'definition' || kind === 'implementation');
+    },
+  ],
+]);
+
+/** Whether the line from `i` ends an AMDP method's SQLScript body (SQL_SCRIPT_ENDS). */
+function endsSqlScript(input: InputStream, i: number) {
+  const { word, end } = nextWord(input, i);
+  return SQL_SCRIPT_ENDS.get(word)?.(input, end) === true;
+}
 
 /**
  * The SQLScript body of an AMDP method as one token, up to the line that starts with ENDMETHOD (or,
@@ -1173,7 +1236,7 @@ function readSqlScript(input: InputStream) {
   for (;;) {
     let i = line;
     while (isLineSpace(input.peek(i))) i++;
-    if (input.peek(i) === -1 || SQL_SCRIPT_END.some((word) => wordAt(input, i, word))) break;
+    if (input.peek(i) === -1 || endsSqlScript(input, i)) break;
     i = lineEnd(input, i, Number.MAX_SAFE_INTEGER);
     if (input.peek(i) === -1) {
       line = i;
@@ -1215,8 +1278,8 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   const { c, crossedLine } = precedingChar(input);
   const statementStart = atStatementStart(stack, entry, c, crossedLine);
   // A block word first on its line (statement start, or after a line without its period) that
-  // cannot continue the open statement or structure ends them, unless brackets are open (COND /
-  // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
+  // cannot continue the open statement or structure ends them, unless the line ends a chain item
+  // (`if TYPE i,`), it is a macro body or it goes on an expression (staysInLine).
   if (!statementStart && (!crossedLine || entry.cond)) return -1;
   if (
     continuesStatement(input, stack, c, end) ||
@@ -1225,7 +1288,7 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
     return -1;
   }
   const term = blockTerm(input, stack, entry, end);
-  if (term < 0 || (!statementStart && sqlCaseWord(input, term))) return -1;
+  if (term < 0 || (!statementStart && staysInLine(input, stack, term, end))) return -1;
   return endingToken(stack, term, statementStart);
 }
 
@@ -1296,8 +1359,19 @@ function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number)
   return usedAsName(input, stack, entry, end);
 }
 
+/**
+ * Whether a block word first on its line goes on the expression it is in: CASE / WHEN / ELSE of an
+ * SQL CASE, or one inside brackets (COND / SWITCH / FOR span lines) unless a period ends its line:
+ * a whole block statement (`foo( a = 1⏎ENDSELECT.`) ends the brackets left open.
+ */
+function staysInLine(input: InputStream, stack: Stack, term: number, end: number) {
+  if (stack.canShift(terms.MissingClose)) return !periodAfter(input, end);
+  return sqlCaseWord(input, term);
+}
+
 /** The zero-length token that ends what is open before the block word `term`, or its term / -1. */
 function endingToken(stack: Stack, term: number, statementStart: boolean) {
+  if (stack.canShift(terms.MissingClose)) return terms.MissingClose;
   if (stack.canShift(terms.structBreak)) return terms.structBreak;
   if (stack.canShift(terms.implicitPeriod)) return terms.implicitPeriod;
   if (!statementStart) return -1;
@@ -1584,11 +1658,16 @@ function readWord(input: InputStream, stack: Stack, prefix: number) {
       : { entry: lookup(h, bufLen), end: nameEnd };
   if (!entry) return input.acceptToken(terms.Identifier, end);
   const term = knownWordTerm(input, stack, entry, end);
-  // structBreak, implicitPeriod and blockEnd end what is open before the word: zero length.
-  const zero =
-    term === terms.structBreak || term === terms.implicitPeriod || term === terms.blockEnd;
-  input.acceptToken(term, zero ? 0 : end);
+  input.acceptToken(term, ENDING_TERMS.has(term) ? 0 : end);
 }
+
+// Tokens that end what is open before the word: zero length.
+const ENDING_TERMS: ReadonlySet<number> = new Set([
+  terms.structBreak,
+  terms.implicitPeriod,
+  terms.blockEnd,
+  terms.MissingClose,
+]);
 
 const SELECTOR_STARTS = new Set([MINUS, EQUALS, TILDE, PLUS]);
 

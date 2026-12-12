@@ -541,3 +541,54 @@ CASE x. WHEN 1. ENDCASE.
 ==>
 
 Program(Statement(Keyword,Identifier,",",Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,LineComment,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,".")),ENDCASE,"."))
+
+# Offset assignment to a variable named like a block word
+
+METHOD run.
+  method+1(2) = 'AB'.
+  if(2) = 'C'.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,OffsetSelector,Number,ParenGroup("(",Number,")"),Operator,String,"."),Statement(Identifier,ParenGroup("(",Number,")"),Operator,String,"."),ENDMETHOD,"."))
+
+# GET node LATE FIELDS starts an event
+
+GET spfli LATE FIELDS carrid.
+  WRITE spfli-carrid.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")))
+
+# Host variable named ENDEXEC in native SQL
+
+EXEC SQL.
+  SELECT id INTO :endexec FROM ztab
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,":",Keyword,Keyword,Identifier,ENDEXEC,"."))
+
+# Macro parameter in a template
+
+DEFINE show.
+  WRITE |{ &1 }|.
+END-OF-DEFINITION.
+
+==>
+
+Program(DefineBlock(BlockHeader(DEFINE,Identifier,"."),Keyword,StringTemplate(Interpolation(InterpolationStart,MacroParameter,InterpolationEnd)),".",END_OF_DEFINITION,"."))
+
+# AMDP column named like METHOD
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  lt = SELECT
+    method, id FROM zfoo;
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))

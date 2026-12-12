@@ -313,3 +313,13 @@ x = @DATA(y.
 ==>
 
 Program(Statement(InlineDeclaration(DeclarationKeyword,"(",MissingClose),"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,Identifier,")"),Operator,Number,"."),Statement(Identifier,Operator,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,MissingClose)),"."))
+
+# Unclosed call before ENDSELECT
+
+SELECT carrid FROM scarr INTO @DATA(row).
+  foo( a = 1
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,MissingClose)),ENDSELECT,"."))

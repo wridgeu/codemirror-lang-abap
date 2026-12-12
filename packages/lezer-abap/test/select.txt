@@ -272,3 +272,23 @@ ENDSELECT.
 ==>
 
 Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostExpression(HostMarker,ParenGroup("(",Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),")")),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# Aggregates in a UNION make a loop
+
+SELECT COUNT( * ) FROM scarr
+  UNION ALL SELECT COUNT( * ) FROM spfli
+  INTO @DATA(cnt).
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# A scalar target named table makes a loop
+
+SELECT carrid FROM scarr INTO table.
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,Keyword,"."),ENDSELECT,"."))

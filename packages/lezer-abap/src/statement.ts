@@ -223,6 +223,7 @@ const LIST_END: ReadonlySet<string | undefined> = new Set(
     ' ',
   ),
 );
+const SET_OPERATORS: ReadonlySet<string | undefined> = new Set(['union', 'intersect', 'except']);
 const OLD_LIST_END: ReadonlySet<string | undefined> = new Set(['from', 'into', 'appending']);
 
 /**
@@ -257,21 +258,24 @@ function selectClauses(items: Items) {
 function intoTable(items: Items, i: number) {
   const j =
     items[i] === 'corresponding' && items[i + 1] === 'fields' && items[i + 2] === 'of' ? i + 3 : i;
-  return items[j] === 'table';
+  // `INTO table.` / `INTO table WHERE ...` names a scalar target `table`.
+  const target = items[j + 1];
+  return items[j] === 'table' && target !== undefined && target !== 'from' && !LIST_END.has(target);
 }
 
 /**
  * Whether the SELECT whose items follow the `select` word opens a loop (needs ENDSELECT). It does
  * not when SINGLE is given, when the target is an internal table (INTO / APPENDING [CORRESPONDING
  * FIELDS OF] TABLE) without PACKAGE SIZE, or when the list holds an aggregate function and there
- * is no GROUP BY (one result row). Clauses inside brackets (subqueries) do not count, nor
- * does a statement without FROM (no SELECT statement at all).
+ * is no GROUP BY (one result row; a UNION, INTERSECT or EXCEPT of such queries has several).
+ * Clauses inside brackets (subqueries) do not count, nor does a statement without FROM (no
+ * SELECT statement at all).
  */
 export function isSelectLoop(items: Items) {
   if (items.truncated || !items.includes('from') || items[0] === 'single') return false;
   const { tableTarget, groupBy } = selectClauses(items);
   if (tableTarget) return false;
-  if (groupBy) return true;
+  if (groupBy || items.some((item) => SET_OPERATORS.has(item))) return true;
   const list = selectList(items, items[0] === 'distinct' ? 1 : 0);
   return !list || !hasAggregate(items, list[0], list[1]);
 }

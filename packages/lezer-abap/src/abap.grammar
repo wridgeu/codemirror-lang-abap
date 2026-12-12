@@ -113,7 +113,8 @@ StructBlock { BEGIN (token | ".")* (END | structBreak) }
 
 // Groups repeat their own term: an incremental parse must not reuse a run read inside brackets,
 // where line-start keywords never end the statement, as part of a statement run, or back.
-groupToken { token }
+// A macro body is opaque, but its templates are not: `|{ &1 }|` holds a MacroParameter.
+groupToken { token | MacroParameter }
 
 // A period ends its statement whatever is open: a group without its closing bracket ends before it
 // with a zero-length MissingClose (strayTokens in tokens.ts), so the next statement parses as usual.
