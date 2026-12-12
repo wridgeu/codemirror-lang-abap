@@ -15,6 +15,7 @@ import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
 
+import { abapCompletionSource } from '../src/complete.ts';
 import {
   abap,
   abapCompletion,
@@ -159,6 +160,20 @@ function reuseTest(doc: string): (typed: string) => boolean {
 }
 
 describe('codemirror-lang-abap', () => {
+  it("asks again when the keywords' case changes", () => {
+    // `I` offers IF: `If` would offer `if`, and deleting back to `I` IF again.
+    const upper = reuseTest('I');
+    assert.equal(upper('IF'), true);
+    assert.equal(upper('If'), false);
+    const lower = reuseTest('If');
+    assert.equal(lower('if'), true);
+    assert.equal(lower('I'), false);
+    // A configured case does not follow what is typed.
+    const result = abapCompletionSource('upper')(new CompletionContext(stateOf('I'), 1, true));
+    const validFor = result?.validFor as (typed: string) => boolean;
+    assert.equal(validFor('If'), true);
+  });
+
   it('asks again once a dash selects a component, not when it continues a keyword', () => {
     const doc = 'DATA ls TYPE t.\nls';
     assert.equal(reuseTest(doc)('ls'), true);

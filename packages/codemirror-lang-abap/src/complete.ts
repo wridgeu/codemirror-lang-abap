@@ -397,9 +397,12 @@ function completeWord(
   const from = context.pos - name.length;
   const names = namesAt(place).filter((option) => option.label !== name);
   const statementWord = statementWordAt(place.tree, from, place.doc);
-  const words = rankedWords(lowerCase(keywordCase, name), statementWord);
-  const offered = [...names, ...words];
-  return { from, options: offered, validFor: (text) => continues(text, offered, place) };
+  const lower = lowerCase(keywordCase, name);
+  const offered = [...names, ...rankedWords(lower, statementWord)];
+  // The keywords' case follows what is typed: `I` offers IF, `If` asks again for `if`.
+  const validFor = (text: string) =>
+    lowerCase(keywordCase, text) === lower && continues(text, offered, place);
+  return { from, options: offered, validFor };
 }
 
 /**
