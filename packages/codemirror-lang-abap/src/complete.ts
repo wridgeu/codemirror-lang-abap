@@ -37,7 +37,6 @@ import {
   methodAt,
   type Place,
   placeAt,
-  type Scope,
   seesLocal,
 } from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
@@ -313,43 +312,41 @@ function splitPath(text: string): AbapCompletionPath {
   return { path: parts, name };
 }
 
-// Name options per scope, made once.
-const optionsByScope = new WeakMap<Scope, [string, Completion][]>();
-
-/** Completion options of a scope's declared names, with their lower-cased names. */
-function nameOptions(scope: Scope): [string, Completion][] {
-  let list = optionsByScope.get(scope);
-  if (!list) {
-    list = [...scope.names].map(([key, { label, type }]) => [key, { label, type, boost: 1 }]);
-    optionsByScope.set(scope, list);
+/**
+ * Adds the members of the class around the place and those it inherits from that it sees to
+ * `names`. The names of all of them, lower case.
+ */
+function ownMembers(place: Place, names: Completion[]): Set<string> {
+  const own = new Set<string>();
+  for (const info of lineage(place, place.owner?.label.toLowerCase())) {
+    for (const member of declaredMembers(place, info)) {
+      own.add(member.option.label.toLowerCase());
+      if (sees(place, info, member)) names.push(member.option);
+    }
   }
-  return list;
+  return own;
 }
 
 /**
  * The names declared where the cursor is, nearest first, by the rules lookups follow: the
  * procedure's own declared before it, the method's parameters, the members of the class and the
- * classes it inherits from that it sees, then the global names. A nearer name hides a farther one
- * of the same name, in any case.
+ * classes it inherits from that it sees, then the global names, then the methods of the classes
+ * the document defines. A nearer name hides a farther one of the same name, in any case; a member
+ * of the class around the place that it does not see hides only the method suggestions.
  */
 function namesAt(place: Place): Completion[] {
-  const local = place.local ? nameOptions(place.local) : [];
-  const near = [
-    ...local.filter(([key]) => seesLocal(place, key)).map(([, option]) => option),
-    ...(methodAt(place)?.parameters.options ?? []),
-  ];
-  for (const info of lineage(place, place.owner?.label.toLowerCase())) {
-    const members = declaredMembers(place, info).filter((m) => sees(place, info, m));
-    near.push(...members.map((member) => member.option));
-  }
+  const near = place.local ? [...place.local.names].filter(([key]) => seesLocal(place, key)) : [];
+  const names = near.map(([, option]) => option);
+  names.push(...(methodAt(place)?.parameters.options ?? []));
+  const own = ownMembers(place, names);
   const seen = new Set<string>();
-  const names = near.filter((o) => {
-    const key = o.label.toLowerCase();
-    return !seen.has(key) && seen.add(key);
-  });
+  const unseen = (key: string) => !seen.has(key) && !!seen.add(key);
+  const nearest = names.filter((o) => unseen(o.label.toLowerCase()));
   // The global names are many: their keys are lower case already.
-  for (const [key, option] of nameOptions(place.global)) if (!seen.has(key)) names.push(option);
-  return names;
+  for (const [key, option] of place.global.names) if (unseen(key)) nearest.push(option);
+  for (const [key, option] of place.global.methods)
+    if (!own.has(key) && unseen(key)) nearest.push(option);
+  return nearest;
 }
 
 /**

@@ -94,16 +94,15 @@ export type Namespace = 'data' | 'type' | 'class' | 'procedure';
 
 export const NAMESPACES: readonly Namespace[] = ['data', 'type', 'class', 'procedure'];
 
-/** A declared name as completion offers it. */
-interface Name {
-  label: string;
-  type: string;
-}
-
 /** The declarations of a scope. */
 export interface Scope {
-  /** Declared names with their completion types, by lower-cased name: the first spelling. */
-  names: Map<string, Name>;
+  /** Declared names as completion offers them, by lower-cased name: the first spelling. */
+  names: Map<string, Completion>;
+  /**
+   * Global scope: the names of the methods classes and interfaces declare, by lower-cased name.
+   * Completion offers them, but they declare nothing outside their class.
+   */
+  methods: Map<string, Completion>;
   /**
    * The start of the first declaring name of each name, by namespace and lower-cased name (a
    * block's own name aside), relative to the scope's root node: scopes are kept with a block's
@@ -732,6 +731,7 @@ function visibilityOf(node: SyntaxNode, doc: Text): Visibility {
 /** An empty scope. */
 const emptyScope = (): Scope => ({
   names: new Map(),
+  methods: new Map(),
   declared: { data: new Map(), type: new Map(), class: new Map(), procedure: new Map() },
   visible: new Map(),
   forward: new Set(),
@@ -745,6 +745,13 @@ const emptyScope = (): Scope => ({
   aliases: new Map(),
   parameters: new Map(),
 });
+
+/** Adds a name's completion option unless one of the same name is there. Its lower-cased name. */
+function addOption(options: Map<string, Completion>, label: string, type: string): string {
+  const key = label.toLowerCase();
+  if (!options.has(key)) options.set(key, { label, type, boost: 1 });
+  return key;
+}
 
 /** Records what a walk visits into a scope. */
 class Recorder {
@@ -773,12 +780,17 @@ class Recorder {
   readonly visit: Visit = (node, type, keyword) => {
     const inside = this.owns(node);
     const enumeration = node.parent?.name === 'StructBlock' ? this.enumOf(node.parent) : null;
-    // A class or interface seen from outside: only its method names are global names.
-    if (this.named(node, keyword, enumeration) && (inside || METHODS.has(keyword))) {
+    const named = this.named(node, keyword, enumeration);
+    if (!inside) {
+      // A class or interface seen from outside: its method names are suggestions only.
+      if (named && METHODS.has(keyword)) addOption(this.scope.methods, this.label(node), type);
+      return;
+    }
+    if (named) {
       const value = enumeration && node.from !== enumeration.name.from;
       this.name(node, value ? 'constant' : type, keyword);
     }
-    if (inside) this.declaration(node, type, keyword, enumeration);
+    this.declaration(node, type, keyword, enumeration);
   };
 
   /** Whether a declaration belongs to this scope: not to a class or interface definition in it. */
@@ -817,8 +829,7 @@ class Recorder {
   /** Records a declared name in its namespace. */
   private name(node: SyntaxNode, type: string, keyword: string): void {
     const label = this.label(node);
-    const key = label.toLowerCase();
-    if (!this.scope.names.has(key)) this.scope.names.set(key, { label, type });
+    const key = addOption(this.scope.names, label, type);
     if (this.ownName(node)) return;
     const where = FORWARD.has(keyword) ? 'deferred' : namespaceOf(node, keyword);
     const at = node.from - this.base;
@@ -1051,7 +1062,9 @@ function globalScope(tree: Tree, doc: Text): Scope {
   const scope = emptyScope();
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
     const part = globalPart(node, doc);
-    for (const [key, name] of part.names) if (!scope.names.has(key)) scope.names.set(key, name);
+    for (const [key, option] of part.names) if (!scope.names.has(key)) scope.names.set(key, option);
+    for (const [key, option] of part.methods)
+      if (!scope.methods.has(key)) scope.methods.set(key, option);
     mergeDeclared(scope, part, node.from);
     mergeTypings(scope, scope.data, part.data, node.from);
     mergeTypings(scope, scope.types, part.types, node.from);

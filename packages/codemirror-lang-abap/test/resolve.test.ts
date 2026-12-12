@@ -699,6 +699,57 @@ describe('members by their name alone', () => {
     assert.equal(declared(put(source, 'me->mv_own§ = 1.')), null);
   });
 
+  it('declare no global name: a global declaration of the same name wins, in either order', () => {
+    const definition = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      '    CLASS-METHODS st.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '  ENDMETHOD.',
+      '  METHOD st.',
+      '    @s@',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ];
+    const use = ['START-OF-SELECTION.', '  WRITE run§.'];
+    const after = [...definition, 'DATA run TYPE i.', ...use].join('\n');
+    assert.equal(declared(after), '13: run TYPE i.');
+    assert.deepEqual(marks(after), ['13:5', '15:8']);
+    const before = ['DATA run TYPE i.', ...definition, ...use].join('\n');
+    assert.equal(declared(before), '1: run TYPE i.');
+    assert.deepEqual(marks(before), ['1:5', '15:8']);
+    // Completion still offers a method name outside its class, once.
+    const offered = names(put([...definition, 'START-OF-SELECTION.', '  §'].join('\n'), ''));
+    assert.deepEqual(
+      offered.filter((label) => label === 'run'),
+      ['run'],
+    );
+  });
+
+  it('leave an instance method a static method does not see to the global names', () => {
+    const source = [
+      '@g@',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      '    CLASS-METHODS st.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD st.',
+      '    WRITE run§.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(put(source, '')), null);
+    assert.ok(!names(put(source.replace('WRITE run§', '§'), '')).includes('run'));
+    const global = put(source, 'DATA run TYPE i.', '@g@');
+    assert.equal(declared(global), '1: run TYPE i.');
+    assert.ok(names(global.replace('WRITE run§', '§')).includes('run'));
+  });
+
   it('leave me and super out of the words a static method offers, not an instance one', () => {
     for (const [keyword, selves] of [
       ['CLASS-METHODS', []],
