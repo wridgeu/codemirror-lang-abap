@@ -98,6 +98,14 @@ function reindent(doc: string): string {
   return state.update({ changes: indentRange(state, 0, doc.length) }).state.doc.toString();
 }
 
+/** Milliseconds to compute the indentation of every line of `doc`. */
+function reindentTime(doc: string): number {
+  const state = stateOf(doc);
+  const start = performance.now();
+  indentRange(state, 0, doc.length);
+  return performance.now() - start;
+}
+
 /** Indentation of the line Enter opens at the `|` in `doc`. */
 function enterIndent(doc: string): number | null {
   const pos = doc.indexOf('|');
@@ -1043,6 +1051,19 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
     assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+  });
+
+  it('reindents a long macro body in time comparable to a method body', () => {
+    // Relative to the same lines in a METHOD, so slow machines pass too: counting each line's
+    // depth from the body's start measured about 100x for 4000 lines, a kept count about 2x.
+    const body = 'IF &1 = 1.\nx = 1.\ny = 2.\nENDIF.\n'.repeat(1000);
+    const method = `METHOD m.\n${body}ENDMETHOD.`;
+    const baseline = Math.max(
+      Math.min(reindentTime(method), reindentTime(method), reindentTime(method)),
+      5,
+    );
+    const ratio = reindentTime(`DEFINE m.\n${body}END-OF-DEFINITION.`) / baseline;
+    assert.ok(ratio < 20, `${ratio.toFixed(0)}x`);
   });
 
   it('adds the closer of a block left open on Enter after its opening statement', () => {

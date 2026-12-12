@@ -19,6 +19,7 @@ import {
   type Line,
   Prec,
   type SelectionRange,
+  type Text,
 } from '@codemirror/state';
 import { type Command, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode, type Tree } from '@lezer/common';
@@ -290,15 +291,37 @@ function macroWord(text: string): number | undefined {
   return word === undefined ? undefined : macroDepth.get(word.toLowerCase());
 }
 
+// The nesting depth before each line of a macro body, by document and the body's first line
+// number: only the text decides it, so a document keeps its depths (reindenting a body asks for
+// every line, which counting from the body's start each time made quadratic).
+const macroDepths = new WeakMap<Text, Map<number, number[]>>();
+
+/** The nesting depth before line `lineNo` of the macro body that starts at line `first`. */
+function depthBefore(doc: Text, first: number, lineNo: number): number {
+  let bodies = macroDepths.get(doc);
+  if (!bodies) macroDepths.set(doc, (bodies = new Map()));
+  let depths = bodies.get(first);
+  if (!depths) bodies.set(first, (depths = [0]));
+  for (let depth = depths.at(-1) ?? 0; depths.length <= lineNo - first;) {
+    depth = Math.max(0, depth + (macroWord(doc.line(first + depths.length - 1).text) ?? 0));
+    depths.push(depth);
+  }
+  return depths[lineNo - first] ?? 0;
+}
+
 // DEFINE: the body one level in, nested by the blocks its lines open; END-OF-DEFINITION under DEFINE.
 function macroIndent(cx: TreeIndentContext): number {
   const base = cx.baseIndent;
   if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) return base;
+  const { doc } = cx.state;
+  const first = doc.lineAt(cx.node.from).number + 1;
+  const line = doc.lineAt(cx.pos);
   let depth = 0;
-  for (let pos = cx.state.doc.lineAt(cx.node.from).to + 1; pos < cx.pos;) {
-    const line = cx.state.doc.lineAt(pos);
-    depth = Math.max(0, depth + (macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0));
-    pos = line.to + 1;
+  if (line.number >= first) {
+    depth = depthBefore(doc, first, line.number);
+    // Enter inside a line: the text before the break is a line of its own.
+    const before = macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0;
+    if (cx.pos > line.from) depth = Math.max(0, depth + before);
   }
   const own = macroWord(cx.textAfter);
   // A closer sits at its opener's level, a branch one level out.
