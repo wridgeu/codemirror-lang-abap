@@ -8,7 +8,7 @@ import { MessageChannel, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
 import { type Diagnostic, forceLinting, forEachDiagnostic, linter } from '@codemirror/lint';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   abapLinter,
@@ -249,24 +249,28 @@ after(() => window.happyDOM.close());
 
 type Source = ReturnType<typeof abapWorkerLinter>;
 
-/**
- * An editor on `doc` that lints with `source`, and the checks it ran, latest last. Lint runs only
- * on forceLinting: the timers that schedule them are mocked and never reach the delay.
- */
-function lintedEditor(doc: string, source: Source) {
+/** `source`, and the checks it ran, latest last. */
+function recording(source: Source) {
   const checks: Promise<unknown>[] = [];
   const recorded: Source = (view) => {
     const run = source(view);
     checks.push(run);
     return run;
   };
-  const view = new EditorView({
+  return { source: recorded, checks };
+}
+
+/**
+ * An editor on `doc` with `extensions`. Lint runs only on forceLinting: the tests mock the timers
+ * that schedule it, and never reach its delay.
+ */
+function editor(doc: string, extensions: Extension) {
+  return new EditorView({
     doc,
     // A rejected check is logged: keep that out of the test output.
-    extensions: [linter(recorded), EditorView.exceptionSink.of(() => {})],
+    extensions: [extensions, EditorView.exceptionSink.of(() => {})],
     parent: window.document.body as unknown as HTMLElement,
   });
-  return { view, checks };
 }
 
 /** The messages of the diagnostics the editor shows. */
@@ -283,8 +287,8 @@ describe('abapWorkerLinter in an editor', () => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
-    const source = abapWorkerLinter(channel.port2, { config, timeout: 50 });
-    const { view, checks } = lintedEditor('REPORT zfoo.\nWRITE first.\n', source);
+    const { source, checks } = recording(abapWorkerLinter(channel.port2, { config, timeout: 50 }));
+    const view = editor('REPORT zfoo.\nWRITE first.\n', linter(source));
     forceLinting(view);
     t.mock.timers.tick(50);
     await assert.rejects(checks[0] ?? Promise.resolve(), /no answer in 50 ms/u);
@@ -294,6 +298,59 @@ describe('abapWorkerLinter in an editor', () => {
     await checks[1];
     await tick();
     assert.deepEqual(shown(view), ['"second" not found, findTop']);
+    view.destroy();
+  });
+
+  it('drops the late answer of a source the editor no longer runs', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const [old, current] = [new MessageChannel(), new MessageChannel()];
+    t.after(() => {
+      old.port1.close();
+      current.port1.close();
+    });
+    const doc = 'REPORT zfoo.\nwrite lv_b.\n';
+    const oldSource = abapWorkerLinter(old.port2, { config });
+    const compartment = new Compartment();
+    const view = editor(doc, compartment.of(linter(oldSource)));
+    forceLinting(view); // the old worker does not serve yet
+    // Recovery: a new source on a new worker, swapped in for the old one.
+    const newConfig = { rules: { keyword_case: true } };
+    const fresh = recording(abapWorkerLinter(current.port2, { config: newConfig }));
+    view.dispatch({ effects: compartment.reconfigure(linter(fresh.source)) });
+    serveAbapLinter(abaplint, current.port1);
+    forceLinting(view);
+    await fresh.checks[0];
+    await tick();
+    const expected = abapLinter(abaplint, { config: newConfig })(view).map((d) => d.message);
+    assert.ok(expected.length > 0);
+    assert.deepEqual(shown(view), expected);
+    // The old worker answers late. Its source's next check goes out after that answer.
+    serveAbapLinter(abaplint, old.port1);
+    await oldSource({ state: report('other') });
+    await tick();
+    assert.deepEqual(shown(view), expected);
+    view.destroy();
+  });
+
+  it('shows the answers of every source the editor runs', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    serveAbapLinter(abaplint, channel.port1);
+    const syntax = recording(abapWorkerLinter(channel.port2, { config }));
+    const style = recording(
+      abapWorkerLinter(channel.port2, { config: { rules: { keyword_case: true } } }),
+    );
+    const view = editor('REPORT zfoo.\nwrite lv_b.\n', [
+      linter(syntax.source),
+      linter(style.source),
+    ]);
+    forceLinting(view);
+    await Promise.all([...syntax.checks, ...style.checks]);
+    await tick();
+    assert.deepEqual(shown(view).toSorted(), [
+      '"lv_b" not found, findTop',
+      'Keyword should be upper case: "write"',
+    ]);
     view.destroy();
   });
 });

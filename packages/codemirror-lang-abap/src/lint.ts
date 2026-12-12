@@ -235,6 +235,19 @@ function clientOf(worker: AbapLintEndpoint): Client {
   return client;
 }
 
+// The sources each editor called in its latest lint run. @codemirror/lint calls all of an editor's
+// sources with one state, and the state decides which sources there are, so the calls with one
+// state make up a run.
+const latestRuns = new WeakMap<object, { state: EditorState; sources: Set<object> }>();
+
+/** Counts `source` in the lint run of `view`'s current state. */
+function joinRun(view: { state: EditorState }, source: object): void {
+  let run = latestRuns.get(view);
+  if (run?.state !== view.state)
+    latestRuns.set(view, (run = { state: view.state, sources: new Set() }));
+  run.sources.add(source);
+}
+
 /** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
 export interface AbapWorkerLinterConfig extends AbapLinterConfig {
   /**
@@ -275,9 +288,10 @@ export function abapWorkerLinter(
     resume('run');
   }
 
-  return async (view) => {
+  const source = async (view: { state: EditorState }): Promise<AbapDiagnostic[]> => {
     // Capture the immutable document before waiting. The view may advance before its turn.
     const { doc } = view.state;
+    joinRun(view, source);
     if (busy) {
       const turn = await new Promise<Turn>((resume) => {
         waiting.get(view)?.('superseded');
@@ -291,8 +305,15 @@ export function abapWorkerLinter(
     // that asked meanwhile are checked as soon as a late worker answers.
     const answer = check(doc.toString(), filename, config);
     answer.then(handOn, handOn);
-    return diagnosticsOf(doc, await withTimeout(answer, timeout));
+    try {
+      return diagnosticsOf(doc, await withTimeout(answer, timeout));
+    } finally {
+      // An editor that has since run without this source (a Compartment swapped in a new one)
+      // gets nothing from it: @codemirror/lint would put this answer over the new source's.
+      if (!latestRuns.get(view)?.sources.has(source)) await new Promise(() => {});
+    }
   };
+  return source;
 }
 
 // The timers browsers, workers and Node share: the package compiles against the ES library only.

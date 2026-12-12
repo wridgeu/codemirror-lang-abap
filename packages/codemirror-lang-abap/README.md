@@ -216,8 +216,28 @@ Checks sent while the worker still loads wait until `serveAbapLinter` runs. The 
 of `abapLinter`, and `timeout`: the milliseconds a check may take (default 60 000) before it is
 rejected, so the editor does not wait on a worker that died or was terminated. Later checks are
 not sent before the worker answers: each editor's last waits, and is checked as soon as a late
-worker answers. A worker that terminated never answers: to check again, start a new worker and
-give the editor a new `abapWorkerLinter` for it (through a `Compartment`, say).
+worker answers. A worker that terminated never answers: to check again, terminate it, start a
+new worker and give the editor a new `abapWorkerLinter` for it, through a `Compartment`. An answer
+the old worker still sends is dropped, as the editor no longer runs its source.
+
+```js
+import { linter } from '@codemirror/lint';
+import { Compartment } from '@codemirror/state';
+import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
+
+const startWorker = () =>
+  new Worker(new URL('./abaplint.worker.js', import.meta.url), { type: 'module' });
+const lint = new Compartment();
+let worker = startWorker();
+const extensions = [lint.of(linter(abapWorkerLinter(worker)))];
+
+/** Replaces the editor's worker, for one that died or hangs. */
+function restartLinter(view) {
+  worker.terminate();
+  worker = startWorker();
+  view.dispatch({ effects: lint.reconfigure(linter(abapWorkerLinter(worker))) });
+}
+```
 
 ### Native SQL and AMDP bodies
 
