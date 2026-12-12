@@ -1,4 +1,11 @@
-import { ContextTracker, ExternalTokenizer, type InputStream, type Stack } from '@lezer/lr';
+import type { Tree } from '@lezer/common';
+import {
+  ContextTracker,
+  ExternalTokenizer,
+  type InputStream,
+  type LRParser,
+  type Stack,
+} from '@lezer/lr';
 
 import {
   AMPERSAND,
@@ -10,6 +17,7 @@ import {
   DQUOTE,
   EQUALS,
   GT,
+  HASH,
   HEADER_LIMIT,
   LBRACE,
   LBRACKET,
@@ -95,6 +103,7 @@ const SELF_KIND = 5;
 const SYSVAR = 6;
 const OPERATOR_WORD = 7;
 const BLOCK = 8;
+const PREFIX_OPERATOR = 9;
 
 /** The words of a space-separated `list`, as a set. */
 const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(' '));
@@ -176,7 +185,12 @@ define(TYPE_POSITION_TYPES, { kind: WEAK_TYPE });
 define(CONSTANTS, { kind: CONSTANT });
 define(SELF, { kind: SELF_KIND });
 define(SYSTEM_VARIABLES, { kind: SYSVAR });
-define(OPERATOR_WORDS, { kind: OPERATOR_WORD });
+// BIT-NOT comes before its operand (`y = BIT-NOT x`), the other operator words after one.
+define(['bit-not'], { kind: PREFIX_OPERATOR });
+define(
+  OPERATOR_WORDS.filter((w) => w !== 'bit-not'),
+  { kind: OPERATOR_WORD },
+);
 define(EVENTS, { kind: BLOCK, term: terms.EventKeyword });
 for (const [name, term] of Object.entries(terms)) {
   if (!/^[A-Z_]+$/u.test(name) || term === terms.CATCH_SYSTEM_EXCEPTIONS) continue;
@@ -340,12 +354,19 @@ function nextWord(input: InputStream, offset: number) {
 const COMPOUND_ASSIGNMENT = new Set([PLUS, MINUS, STAR, SLASH, QUESTION, AMPERSAND]);
 
 /**
- * Whether the word ending at `offset` is assigned to or compared: `=` (not `=>` / `==`), a
- * compound assignment, or a table expression `[` right after it.
+ * Whether the word ending at `offset` is assigned to or compared (assignmentAt after blanks), or
+ * a table expression `[` follows it directly.
  */
 function assignmentFollows(input: InputStream, offset: number) {
   if (input.peek(offset) === LBRACKET) return true;
-  let i = skipBlank(input, offset, offset + HEADER_LIMIT);
+  return assignmentAt(input, skipBlank(input, offset, offset + HEADER_LIMIT));
+}
+
+/**
+ * Whether an assignment or comparison starts at `i`: `=` (not `=>` / `==`) or a compound
+ * assignment (`+=`, `&&=`, ...).
+ */
+function assignmentAt(input: InputStream, i: number) {
   let c = input.peek(i);
   if (c === AMPERSAND && input.peek(i + 1) === AMPERSAND) i++;
   if (COMPOUND_ASSIGNMENT.has(c)) c = input.peek(++i);
@@ -377,36 +398,16 @@ function operatorAt(input: InputStream, i: number, end: number) {
   return (c === AMPERSAND && next === AMPERSAND) || (c === QUESTION && next === EQUALS);
 }
 
-const isOperatorChar = (c: number) =>
-  c === EQUALS ||
-  c === PLUS ||
-  c === MINUS ||
-  c === STAR ||
-  c === SLASH ||
-  c === GT ||
-  c === LT ||
-  c === AMPERSAND ||
-  c === QUESTION;
-
 /**
  * Whether the word at the input position is an operand an operator before it awaits, across
- * comments and line breaks: after a free-standing operator (`x = total`, `x =⏎ method`) or a
- * comparison word (`IF a EQ loop`); with `logical`, also after AND / OR (`a = 1 AND⏎ case = 2`),
- * which join additions too (`COMMIT WORK AND WAIT`), so a statement goes on after them but the
+ * comments and line breaks: after an operator (`x = total`, `x =⏎ method`, `IF a EQ loop`,
+ * `|{ text }|`), as the last token says; with `logical`, also after AND / OR (`a = 1 AND⏎ case =
+ * 2`), which join additions too (`COMMIT WORK AND WAIT`), so a statement goes on after them but the
  * word need not be a name.
  */
-function awaitsOperand(input: InputStream, logical = false) {
-  let i = precedingChar(input).at;
-  if (isOperatorChar(input.peek(i))) {
-    // A glued operator (`-total`, `->name`) selects or signs; it awaits no operand.
-    if (i === -1) return false;
-    while (isOperatorChar(input.peek(i))) i--;
-    return isSpace(input.peek(i));
-  }
-  const entry = entryEndingAt(input, i);
-  if (entry === undefined || entry === null) return false;
-  if (entry.kind === OPERATOR_WORD) return operandEndsBefore(input, entryStart - 1);
-  return logical && OPERAND_AFTER.has(entry.word);
+function awaitsOperand(input: InputStream, stack: Stack, logical = false) {
+  if (lastOf(stack) === LAST_OPERATOR) return true;
+  return logical && OPERAND_AFTER.has(previousEntry(input)?.word ?? '');
 }
 // Logical words a statement goes on after; not NOT and IS, which keywords follow (IS NOT INITIAL).
 const OPERAND_AFTER = wordSet('and or equiv between');
@@ -427,14 +428,107 @@ function wordAt(input: InputStream, i: number, word: string) {
  * after the word is read once and decides which test applies; most keywords need none of them.
  */
 function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  // Where an operator awaits an operand, any keyword is one unless it starts it (VALUE #( )).
+  if (lastOf(stack) === LAST_OPERATOR && !startsOperand(input, entry, end)) return true;
   const i = skipBlank(input, end, end + HEADER_LIMIT);
   const c = input.peek(i);
-  if (c === EQUALS) {
-    if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
-  } else if (endsOperand(c)) {
-    if (awaitsOperand(input) || listItem(input)) return true;
+  if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
+  if (endsOperand(c)) {
+    if (awaitsOperand(input, stack) || listItem(input)) return true;
   } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
+}
+/** Constructor operators: a type directly follows them. */
+const CONSTRUCTOR_OPERATORS = [
+  'new',
+  'value',
+  'conv',
+  'corresponding',
+  'cast',
+  'ref',
+  'exact',
+  'reduce',
+  'filter',
+  'cond',
+  'switch',
+];
+
+// Keywords that start an operand where an operator awaits one, as abaplint's expressions have them
+// (scripts/check-words.test.ts), by what must follow them: constructor operators a type and `(`
+// (constructorFollows), ALL / ANY / SOME a subquery, GROUP SIZE / INDEX in FOR GROUPS; an ABAP SQL
+// CASE expression anything.
+export const OPERAND_STARTS: ReadonlyMap<string, string> = new Map([
+  ...CONSTRUCTOR_OPERATORS.map((word): [string, string] => [word, 'type']),
+  ['all', '('],
+  ['any', '('],
+  ['some', '('],
+  ['group', 'size index'],
+  ['case', ''],
+]);
+
+/** Whether the keyword `entry`, ending at `end`, starts an operand (OPERAND_STARTS). */
+function startsOperand(input: InputStream, entry: Entry, end: number) {
+  const next = OPERAND_STARTS.get(entry.word);
+  if (next === 'type') return constructorFollows(input, end);
+  if (next === '(') return input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === LPAREN;
+  return next === '' || (next !== undefined && next.split(' ').includes(nextWord(input, end).word));
+}
+
+/**
+ * Whether `#` or a type directly before `(` follows the constructor operator ending at `end`
+ * (`VALUE #(`, `NEW zcl_a(`, `CONV /ns/t(`); not `value = 1`, `out = value name = 2`.
+ */
+function constructorFollows(input: InputStream, end: number) {
+  const start = skipBlank(input, end, end + HEADER_LIMIT);
+  if (input.peek(start) === HASH) return true;
+  let i = start;
+  for (let c = input.peek(i); isWord(c) || isTypeChar(c); c = input.peek(++i));
+  return i > start && input.peek(i) === LPAREN;
+}
+
+/** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
+const isTypeChar = (c: number) =>
+  c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
+
+/**
+ * Whether a binary operator word (EQ, CS, MOD, ...) with an operand after it starts at `i`, so
+ * the word before it is that operator's operand (`IF value CS 'x'`), not a keyword: the operator
+ * word then reads as one too, after the name (operatorWordTerm). One-letter ones (M, O, Z) are
+ * left out: they are common names (`TO m`).
+ */
+function binaryOperatorAt(input: InputStream, i: number) {
+  if (!isWord(input.peek(i + 1))) return false;
+  const entry = entryAt(input, i);
+  if (entry?.kind !== OPERATOR_WORD) return false;
+  const end = i + entry.word.length;
+  if (selectorAt(input, end) || input.peek(end) === LPAREN) return false;
+  return operandStartsAt(input, skipBlank(input, end, end + HEADER_LIMIT));
+}
+
+/**
+ * Whether an operand starts at `i`: a literal, a number, a sign, a field symbol, a host
+ * variable, a name, or a keyword that is one there (before a selector, the last of its operand)
+ * or that starts one (VALUE #( ), BIT-NOT).
+ */
+function operandStartsAt(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (isStart(c)) return wordStartsOperand(input, i);
+  // Not `(`: `BASE lt ( row )` puts a row after a name.
+  if (isQuote(c) || c === AT_SIGN || c === MINUS || c === PLUS) return true;
+  if (c === LT) return isWord(input.peek(i + 1));
+  if (c === SLASH) return namespaceLength(input, i) > 0;
+  return isWord(c);
+}
+
+/** operandStartsAt for the word at `i`. */
+function wordStartsOperand(input: InputStream, i: number) {
+  const entry = entryAt(input, i);
+  const kind = entry?.kind;
+  if (!entry || (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD)) return true;
+  const end = i + entry.word.length;
+  if (selectorAt(input, end) || (entry.func && input.peek(end) === LPAREN)) return true;
+  if (startsOperand(input, entry, end)) return true;
+  return endsOperand(input.peek(skipBlank(input, end, end + HEADER_LIMIT)));
 }
 
 /** Whether a list item stands alone before the input position: after `(`, `,` or `:`. */
@@ -471,6 +565,7 @@ function nameBefore(input: InputStream, i: number, end: number, word: string) {
   if (!isStart(first)) return operatorAt(input, i, end);
   const next = NEXT_WORDS.get(fold(first))?.find((w) => wordAt(input, i, w));
   if (next) return nameBeforeWord(input, i, word, next);
+  if (binaryOperatorAt(input, i)) return true;
   // A method name first in a chain item: `METHODS: create IMPORTING ...`.
   return (
     rawListItem(input) && METHOD_ADDITIONS.has(entryAt(input, i)?.word ?? '') && listItem(input)
@@ -495,7 +590,7 @@ function rawListItem(input: InputStream) {
 function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
   const after = skipBlank(input, i + next.length, i + HEADER_LIMIT);
   if (next === 'type' || next === 'like') {
-    return typeFollows(input, after) && !keptBeforeType(input, word);
+    return typeFollows(input, after, next) && !keptBeforeType(input, word);
   }
   return COMPARISONS.has(next) && !KEYWORDS_BEFORE_IN.has(word) && comparisonAt(input, next, after);
 }
@@ -506,22 +601,22 @@ function comparisonAt(input: InputStream, next: string, after: number) {
 }
 
 /**
- * Whether a type or a name follows TYPE / LIKE at `i`, so they are keywords: a name, a type or a
- * word that goes on a type (`TYPE REF TO`); not `type = 1`, `type CA 'E'`, `KEY type name`.
+ * Whether a type or a name follows TYPE / LIKE (`word`) at `i`, so they are keywords: a name, a
+ * type or a word that goes on a type (`TYPE REF TO`); not `type = 1`, `type CA 'E'`, `KEY type
+ * name`. LIKE takes a data object, whatever its name: `failed LIKE failed`.
  */
-function typeFollows(input: InputStream, i: number) {
+function typeFollows(input: InputStream, i: number, word: string) {
   const c = input.peek(i);
   if (c === SLASH || c === LPAREN) return true;
   if (c === LT) return isWord(input.peek(i + 1));
   if (!isStart(c)) return false;
   const entry = entryAt(input, i);
-  if (!entry) return true;
-  const word = entry.word;
+  if (!entry || word === 'like') return true;
   return (
     entry.kind === TYPE ||
     entry.kind === WEAK_TYPE ||
-    TYPE_WORDS.has(word) ||
-    GENERIC_TYPES.has(word)
+    TYPE_WORDS.has(entry.word) ||
+    GENERIC_TYPES.has(entry.word)
   );
 }
 
@@ -601,7 +696,7 @@ function inNameList(input: InputStream, entry: Entry, next: number) {
     !AFTER_NAMES.has(word) &&
     walkToHead(input, word, rawBefore) &&
     // `key TYPE string` declares; `WITH KEY type name` lists names.
-    !((word === 'type' || word === 'like') && typeFollows(input, next)) &&
+    !((word === 'type' || word === 'like') && typeFollows(input, next, word)) &&
     walkToHead(input, word, codeBefore)
   );
 }
@@ -631,7 +726,10 @@ function walkToHead(
     }
     const entry = entryEndingAt(input, i);
     if (entry === null) return false;
-    if (entry) return nameHead(input, entry.word, word, n === 0 ? 'direct' : commas);
+    // A keyword that names fields is one more name of the list (`BY vepname version function`).
+    if (entry && !(entry.name && !NAME_AFTER.has(entry.word))) {
+      return nameHead(input, entry.word, word, n === 0 ? 'direct' : commas);
+    }
     i = entryStart - 1;
   }
   return false;
@@ -660,12 +758,6 @@ function keywordBeforeEquals(input: InputStream, stack: Stack, entry: Entry) {
   return stack.canShift(terms.InterpolationEnd);
 }
 
-/** Whether the `=` at `i` assigns or compares (not `=>` / `==`). */
-function assignmentAt(input: InputStream, i: number) {
-  const next = input.peek(i + 1);
-  return next !== GT && next !== EQUALS;
-}
-
 /** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
 const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
 
@@ -682,21 +774,6 @@ function previousWordIn(input: InputStream, words: readonly string[], skip = 0, 
   }
   return words.includes(word) && !nameOnlyAt(input, i + 1);
 }
-
-/** Constructor operators: a type directly follows them. */
-const CONSTRUCTOR_OPERATORS = [
-  'new',
-  'value',
-  'conv',
-  'corresponding',
-  'cast',
-  'ref',
-  'exact',
-  'reduce',
-  'filter',
-  'cond',
-  'switch',
-];
 
 /**
  * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
@@ -749,17 +826,6 @@ function previousEntry(input: InputStream) {
   return entryEndingAt(input, precedingChar(input).at);
 }
 
-/** Whether an operand ends before the word at the input position, or at `from` (`a LT b`, not `AT lt`). */
-function operandEndsBefore(input: InputStream, from = -1) {
-  const { c, at } = precedingChar(input, from);
-  if (c === RPAREN || c === RBRACKET || c === GT || isQuote(c)) return true;
-  const entry = entryEndingAt(input, at);
-  if (entry === null) return false;
-  // A name or number (no table word starts with a digit) ends an operand; a keyword does not.
-  const kind = entry?.kind;
-  return kind !== KEYWORD && kind !== OPERATOR_WORD && kind !== BLOCK;
-}
-
 /**
  * Whether the word at the input position is the name a definition word declares (`CLASS load`),
  * or a module a flow logic statement calls (`FIELD a MODULE check`).
@@ -776,7 +842,7 @@ function nameAfterOpener(input: InputStream, stack?: Stack) {
 
 /** Whether the parse is inside dynpro flow logic (PROCESS BEFORE OUTPUT, ...). */
 function inFlowLogic(stack: Stack | undefined) {
-  return (((stack?.context as BlockContext | null)?.mask ?? 0) & IN_FLOW_LOGIC) !== 0;
+  return stack !== undefined && (contextOf(stack).mask & IN_FLOW_LOGIC) !== 0;
 }
 
 /** What precedingChar found before the position `pos`. */
@@ -854,13 +920,16 @@ function codeEnd(input: InputStream, start: number, end: number) {
   return end;
 }
 
+/** The open blocks at `stack` (blockContext). */
+const contextOf = (stack: Stack) => stack.context as BlockContext;
+
 /**
  * Whether the parser is in a macro body or native SQL, where block keywords are plain words. No
  * block opens inside one, so its DEFINE / EXEC is the innermost open block (blockContext): only
  * then is the parser asked, which costs a simulated parse for each closing keyword.
  */
 function opaque(stack: Stack) {
-  const opener = (stack.context as BlockContext | null)?.opener;
+  const opener = contextOf(stack).opener;
   if (opener === terms.DEFINE) return stack.canShift(terms.END_OF_DEFINITION);
   // Stryker disable next-line ConditionalExpression: asking the parser anyway finds the same.
   return opener === terms.EXEC && stack.canShift(terms.ENDEXEC);
@@ -918,7 +987,7 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     ) {
       return terms.EventKeyword;
     }
-    return (stack.context as BlockContext | null)?.loop === 'loop' ? term : -1;
+    return contextOf(stack).loop === 'loop' ? term : -1;
   },
   catch: (input: InputStream, _stack: Stack, term: number, end: number) =>
     nextWord(input, end).word === 'system-exceptions' ? terms.CATCH_SYSTEM_EXCEPTIONS : term,
@@ -959,8 +1028,8 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
     : plainBlockTerm(input, entry, end);
-  const context = stack.context as BlockContext | null;
-  if (term >= 0 && NODE_OF.has(term) && (context?.depth ?? 0) >= MAX_BLOCK_DEPTH) return -1;
+  const context = contextOf(stack);
+  if (term >= 0 && NODE_OF.has(term) && context.depth >= MAX_BLOCK_DEPTH) return -1;
   return term >= 0 && misplaced(context, term) ? -1 : term;
 }
 
@@ -1011,12 +1080,12 @@ const CONTROL_OPENERS: ReadonlySet<number> = new Set([
  * its block, a control block directly in a class or interface (it would end the class), or MODULE
  * in dynpro flow logic, where it calls a module.
  */
-function misplaced(context: BlockContext | null, term: number) {
-  const mask = context?.mask ?? 0;
+function misplaced(context: BlockContext, term: number) {
+  const mask = context.mask;
   const needs = BRANCH_NEEDS.get(term);
   if (needs !== undefined) return (mask & needs) === 0;
   if (term === terms.MODULE) return (mask & IN_FLOW_LOGIC) !== 0;
-  return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context?.opener ?? -1);
+  return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context.opener);
 }
 
 /** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */
@@ -1156,7 +1225,7 @@ export function endsStatementBefore(word: string): boolean {
  * read keywords as names (`x =⏎ method.`), or an operand after AND / OR (`a = 1 AND⏎ case = 2`).
  */
 function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  if (aloneOnLine(input, entry, end) || awaitsOperand(input, true)) return true;
+  if (aloneOnLine(input, entry, end) || awaitsOperand(input, stack, true)) return true;
   const before = TAKEN_BEFORE.get(entry.word);
   if (before !== undefined && nextWord(input, end).word === before) return true;
   if (TAKEN_AFTER.get(entry.word)?.has(previousEntry(input)?.word)) return true;
@@ -1190,10 +1259,10 @@ const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
  * one starts cleanly. Recovery would rather drop the word than end two or more blocks.
  */
 function endsBlocks(stack: Stack, term: number) {
-  const context = stack.context as BlockContext | null;
+  const context = contextOf(stack);
   const needs = PROCEDURE_WORDS.get(term) ?? 0;
   // A top-level procedure, or a method before METHOD, is the one left to error recovery.
-  if (!context?.parent || (context.mask & needs) === 0) return false;
+  if (context.depth < 2 || (context.mask & needs) === 0) return false;
   if (needs === IN_METHOD && ((MASK_OF.get(context.opener) ?? 0) & IN_METHOD) !== 0) return false;
   return stack.canShift(terms.blockEnd);
 }
@@ -1264,7 +1333,9 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (fixed >= 0) return fixed;
   const kind = entry.kind;
   if (kind === WEAK_TYPE) return typePosition(input, end) ? terms.TypeName : terms.Identifier;
-  if (kind === OPERATOR_WORD) return operatorWordTerm(input, end);
+  if (kind === OPERATOR_WORD || kind === PREFIX_OPERATOR) {
+    return operatorWordTerm(input, stack, entry, end);
+  }
   if (entry.section && sectionStart(input, stack, end)) return terms.SectionKeyword;
   if (kind === BLOCK) return blockWordTerm(input, stack, entry, end);
   return kind === KEYWORD ? keywordTerm(input, stack, entry, end) : terms.Identifier;
@@ -1285,14 +1356,14 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
     return terms.TypeName;
   }
   if (usedAsName(input, stack, entry, end)) return terms.Identifier;
-  return LOGICAL_OPERATORS.has(word) ? terms.OperatorWord : terms.Keyword;
+  return LOGICAL_OPERATORS.has(word) ? terms.LogicalOperator : terms.Keyword;
 }
 
 /** Whether TYPE / LIKE after a name spelled `type` is the keyword: `type TYPE string`. */
 function typeKeyword(input: InputStream, word: string, end: number) {
   return (
     (word === 'type' || word === 'like') &&
-    typeFollows(input, skipBlank(input, end, end + HEADER_LIMIT))
+    typeFollows(input, skipBlank(input, end, end + HEADER_LIMIT), word)
   );
 }
 
@@ -1315,11 +1386,14 @@ const TYPE_WORDS = wordSet(
   'ref table standard sorted hashed any index line range structure response request of handle',
 );
 
-/** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
-function operatorWordTerm(input: InputStream, end: number) {
-  return operandEndsBefore(input) && !assignmentFollows(input, end) && !nameAfterOpener(input)
-    ? terms.OperatorWord
-    : terms.Identifier;
+/**
+ * EQ, LT, MOD, ...: operators after an operand, as the last token says (`IF dref->* CS x`, `IF
+ * value CS x` when binaryOperatorAt made `value` a name), names otherwise; BIT-NOT before one.
+ */
+function operatorWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (assignmentFollows(input, end)) return terms.Identifier;
+  if (entry.kind === PREFIX_OPERATOR) return terms.OperatorWord;
+  return lastOf(stack) === LAST_OPERAND ? terms.OperatorWord : terms.Identifier;
 }
 
 /** A block word's token: its block term, a zero-length break, a keyword or a name. */
@@ -1344,7 +1418,9 @@ const SQL_CALL_KEYWORDS = new Set(['cast', 'over', 'hierarchy']);
  */
 function callsName(input: InputStream, entry: Entry, end: number) {
   const kind = entry.kind;
-  if (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD) return false;
+  if (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD && kind !== PREFIX_OPERATOR) {
+    return false;
+  }
   if (SQL_CALL_KEYWORDS.has(entry.word)) return false;
   const inside = input.peek(end + 1);
   return isSpace(inside) || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
@@ -1366,7 +1442,8 @@ function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
     const term = termBeforeParen(input, entry, end);
     if (term >= 0) return term;
   }
-  if (selectorAt(input, end)) {
+  // No keyword comes before a selector or a table expression `[`.
+  if (selectorAt(input, end) || input.peek(end) === LBRACKET) {
     // Self and system variables have kind terms.
     return kind === SELF_KIND || kind === SYSVAR ? KIND_TERMS[kind]! : terms.Identifier;
   }
@@ -1382,7 +1459,10 @@ function sectionStart(input: InputStream, stack: Stack, end: number) {
 function readWord(input: InputStream, stack: Stack) {
   const h = readName(input, 0);
   if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
-  if (declaredName(input)) return input.acceptToken(terms.VariableDefinition, nameEnd);
+  // Only `(` comes before a declared name: other words skip reading back past comments.
+  if (lastOf(stack) === LAST_PAREN && declaredName(input)) {
+    return input.acceptToken(terms.VariableDefinition, nameEnd);
+  }
   const { entry, end } =
     input.peek(nameEnd) === MINUS && hyphenPrefixes.has(h)
       ? hyphenated(input, h, nameEnd)
@@ -1460,8 +1540,8 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
     const ch = input.next;
     // Spaces (about 40% of all calls) are the grammar's own token.
     if (ch <= SPACE) return;
-    const block = stack.context as BlockContext | null;
-    if (block?.opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
+    lastByTerm ??= lastClasses(stack.parser);
+    if (contextOf(stack).opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
       if (readSqlScript(input)) return;
     }
     if (isStart(ch) || (ch === SLASH && namespaceLength(input, 0))) readWord(input, stack);
@@ -1508,7 +1588,9 @@ type Loop = 'loop' | 'sql' | null;
 
 /**
  * An open block or branch: the term that opened it, the innermost loop, the blocks open around it
- * (`mask`, the IN_* bits of the openers here and outside) and the one around it.
+ * (`mask`, the IN_* bits of the openers here and outside) and the one around it. The outermost
+ * context (ROOT) stands for the program itself. `last` says what the token before the input
+ * position was, so the word after it reads by the token the tokenizer gave, not by its spelling.
  */
 interface BlockContext {
   opener: number;
@@ -1518,6 +1600,118 @@ interface BlockContext {
   /** Open blocks and branches, this one included. */
   depth: number;
   parent: BlockContext | null;
+  /** The class of the last token (LAST_OPEN, ...). */
+  last: number;
+  /** This block's contexts by `last`, shared by all of them. */
+  lasts: BlockContext[];
+}
+
+// What the last token was. An operand ends (a name, literal or `)`); an operator awaits one (`=`,
+// `+` after an operand or as a sign, EQ, BIT-NOT, `{` in a template); a keyword (AND and IS too);
+// something else (`*` after SELECT, `#`, a selector); or a statement, list or bracket opens, `(`
+// apart (a declared name follows it).
+const LAST_OPEN = 0;
+const LAST_OPERAND = 1;
+const LAST_OPERATOR = 2;
+const LAST_KEYWORD = 3;
+const LAST_OTHER = 4;
+const LAST_PAREN = 5;
+// Tokens that leave `last` as it is: comments, pragmas, `!`, Invalid, spaces, template text.
+const LAST_KEPT = -1;
+// Operator: its class depends on the token before it.
+const LAST_BY_OPERATOR = -2;
+
+/** The class of the last token at `stack`. */
+const lastOf = (stack: Stack) => contextOf(stack).last;
+
+// Classes by term, built from the parser's term names on the first word (lastClasses).
+let lastByTerm: Int8Array | null = null;
+
+const OPERAND_TERMS = [
+  terms.Identifier,
+  terms.TypeName,
+  terms.BuiltinFunction,
+  terms.BuiltinConstant,
+  terms.Self,
+  terms.SystemVariable,
+  terms.VariableDefinition,
+  terms.HostVariable,
+  terms.FieldSymbol,
+  terms.Number,
+  terms.String,
+  terms.Dereference,
+  terms.InterpolationEnd,
+];
+const OTHER_TERMS = [
+  terms.StructureSelector,
+  terms.InstanceSelector,
+  terms.StaticSelector,
+  terms.InterfaceSelector,
+  terms.AssociationSelector,
+  terms.HostMarker,
+  terms.MacroParameter,
+];
+const KEPT_TERMS = [terms.LineComment, terms.Pragma, terms.nameEscape, terms.Invalid];
+const OPEN_TERMS = [terms.implicitPeriod, terms.structBreak, terms.blockEnd, terms.SqlScript];
+// Punctuation the terms file does not name, by its name in the parser.
+const OPEN_NAMES = new Set(['[', ',', ':', '.']);
+const OPERAND_NAMES = new Set([')', ']']);
+
+/**
+ * The class of each term (LAST_*): keywords are the remaining terms the parser names in its tree
+ * (block keywords, Keyword, DeclarationKeyword, ...); unnamed terms (spaces, template text) keep
+ * the class.
+ */
+function lastClasses(parser: LRParser) {
+  const classes = new Int8Array(512).fill(LAST_KEPT);
+  for (let term = 1; term < classes.length; term++) {
+    const name = parser.getName(term);
+    if (name === '(') classes[term] = LAST_PAREN;
+    else if (OPEN_NAMES.has(name)) classes[term] = LAST_OPEN;
+    else if (OPERAND_NAMES.has(name)) classes[term] = LAST_OPERAND;
+    else if (/^[A-Z]/u.test(name)) classes[term] = LAST_KEYWORD;
+  }
+  const set = (list: number[], value: number) => {
+    for (const term of list) classes[term] = value;
+  };
+  set(OPERAND_TERMS, LAST_OPERAND);
+  set(OTHER_TERMS, LAST_OTHER);
+  set(KEPT_TERMS, LAST_KEPT);
+  set(OPEN_TERMS, LAST_OPEN);
+  set([terms.OperatorWord, terms.InterpolationStart], LAST_OPERATOR);
+  set([terms.Operator], LAST_BY_OPERATOR);
+  return classes;
+}
+
+/**
+ * The class after an operator that follows a token of class `last`: a binary operator after an
+ * operand, a sign after an operator (`x = - total`). Elsewhere it is no expression operator:
+ * `SELECT *`, `VALUE #`, `DATE = ISO`, `WRITE: /`.
+ */
+function operatorClass(last: number) {
+  return last === LAST_OPERAND || last === LAST_OPERATOR ? LAST_OPERATOR : LAST_OTHER;
+}
+
+/** `context` with the last token's class `last`. */
+function withLast(context: BlockContext, last: number) {
+  if (context.last === last) return context;
+  return (context.lasts[last] ??= { ...context, last });
+}
+
+// Statements, headers, blocks and branches: nodes that end with their period.
+const STATEMENT_NODE = /^[A-Z]\w*(Block|Branch|Header)$|^Statement$/u;
+
+/**
+ * The class of the last token in `node`, a node an incremental parse reuses: down its last
+ * children, a statement (also one a repeat node ends with) or a template counts as a whole.
+ */
+function lastIn(node: Tree) {
+  const cursor = node.cursor();
+  for (;;) {
+    if (cursor.type.isTop || STATEMENT_NODE.test(cursor.type.name)) return LAST_OPEN;
+    if (cursor.type.id === terms.StringTemplate) return LAST_OPERAND;
+    if (!cursor.lastChild()) return lastByTerm?.[cursor.type.id] ?? LAST_KEPT;
+  }
 }
 
 /**
@@ -1569,42 +1763,77 @@ const NODES: ReadonlySet<number> = new Set(NODE_OF.values());
 const LOOP_CODE = { loop: 1, sql: 2 } as const;
 
 /** The innermost loop inside a block opened by `opener`. */
-function loopIn(parent: BlockContext | null, opener: number): Loop {
+function loopIn(parent: BlockContext, opener: number): Loop {
   if (opener === terms.LOOP) return 'loop';
   if (opener === terms.SELECT || opener === terms.WITH) return 'sql';
-  return parent?.loop ?? null;
+  return parent.loop;
 }
 
-function open(parent: BlockContext | null, opener: number): BlockContext {
+/** The context inside the block `opener` opens in `parent`; its keyword is the last token. */
+function open(parent: BlockContext, opener: number): BlockContext {
   const loop = loopIn(parent, opener);
-  const mask = (parent?.mask ?? 0) | (MASK_OF.get(opener) ?? 0);
+  const mask = parent.mask | (MASK_OF.get(opener) ?? 0);
   const hash = (opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask;
-  return { opener, loop, mask, hash, depth: (parent?.depth ?? 0) + 1, parent };
+  const lasts: BlockContext[] = [];
+  const depth = parent.depth + 1;
+  return (lasts[LAST_KEYWORD] = {
+    opener,
+    loop,
+    mask,
+    hash,
+    depth,
+    parent,
+    last: LAST_KEYWORD,
+    lasts,
+  });
 }
+
+const ROOT: BlockContext = {
+  opener: -1,
+  loop: null,
+  mask: 0,
+  hash: 0,
+  depth: 0,
+  parent: null,
+  last: LAST_OPEN,
+  lasts: [],
+};
+ROOT.lasts[LAST_OPEN] = ROOT;
 
 /**
- * The open blocks and branches, innermost first. How a statement start reads (WHEN, ELSE, CATCH,
- * AT, an implicit period) depends on them, so an incremental parse may reuse a node only under
- * the same innermost block: its hash. Every block pushes on its opening keyword and pops when its
- * node is reduced.
+ * The open blocks and branches, innermost first, and the class of the last token. How a statement
+ * start reads (WHEN, ELSE, CATCH, AT, an implicit period) depends on the blocks, so an incremental
+ * parse may reuse a node only under the same innermost block: its hash. Every block pushes on its
+ * opening keyword and pops when its node is reduced. The class of the last token stays out of the
+ * hash: reuse restarts only after a period (reuseStart in statement.ts), where it is the same.
  */
-export const blockContext: ContextTracker<BlockContext | null> =
-  new ContextTracker<BlockContext | null>({
-    start: null,
-    shift: (context, term) => (NODE_OF.has(term) ? open(context, term) : context),
-    reduce(context, term) {
-      if (!NODES.has(term)) return context;
-      // Error recovery can leave inner frames open: close up to the block that ends.
-      for (let c = context; c; c = c.parent) if (NODE_OF.get(c.opener) === term) return c.parent;
-      return context;
-    },
-    hash: (context) => context?.hash ?? 0,
-    // A reused block header skips the shift of its opening keyword: open the block here.
-    reuse(context, node) {
-      if (node.type.name !== 'BlockHeader') return context;
-      const cursor = node.cursor();
-      return cursor.firstChild() && NODE_OF.has(cursor.type.id)
-        ? open(context, cursor.type.id)
-        : context;
-    },
-  });
+export const blockContext: ContextTracker<BlockContext> = new ContextTracker<BlockContext>({
+  start: ROOT,
+  shift(context, term) {
+    if (NODE_OF.has(term)) return open(context, term);
+    const last = lastByTerm?.[term] ?? LAST_KEPT;
+    if (last === LAST_KEPT) return context;
+    return withLast(context, last === LAST_BY_OPERATOR ? operatorClass(context.last) : last);
+  },
+  reduce(context, term) {
+    // A template is an operand: its last token, `|` or a line end, is not named.
+    if (term === terms.StringTemplate) return withLast(context, LAST_OPERAND);
+    if (!NODES.has(term)) return context;
+    // Error recovery can leave inner frames open: close up to the block that ends.
+    for (let c = context; c.parent; c = c.parent) {
+      if (NODE_OF.get(c.opener) === term) return withLast(c.parent, context.last);
+    }
+    return context;
+  },
+  hash: (context) => context.hash,
+  // A reused block header skips the shift of its opening keyword: open the block here.
+  reuse(context, node) {
+    const last = lastIn(node);
+    if (node.type.name !== 'BlockHeader')
+      return last === LAST_KEPT ? context : withLast(context, last);
+    const cursor = node.cursor();
+    const opened =
+      cursor.firstChild() && NODE_OF.has(cursor.type.id) ? open(context, cursor.type.id) : context;
+    return withLast(opened, LAST_OPEN);
+  },
+});

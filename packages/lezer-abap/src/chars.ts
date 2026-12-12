@@ -28,6 +28,7 @@ export const SPACE = 32;
 export const BANG = 33;
 export const AMPERSAND = 38;
 export const DQUOTE = 34;
+export const HASH = 35;
 export const QUOTE = 39;
 export const LPAREN = 40;
 export const RPAREN = 41;

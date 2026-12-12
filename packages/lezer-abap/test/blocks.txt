@@ -297,7 +297,7 @@ x &&= y.
 
 ==>
 
-Program(Statement(Keyword,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Keyword,BracketGroup("[",Number,"]"),Operator,Number,"."),Statement(Keyword,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."))
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,BracketGroup("[",Number,"]"),Operator,Number,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."))
 
 # IF FOUND and CASE as additions on a line of their own
 

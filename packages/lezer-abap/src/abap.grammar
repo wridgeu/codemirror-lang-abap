@@ -129,22 +129,24 @@ InlineDeclaration { DeclarationKeyword "(" VariableDefinition? groupToken* (")" 
 // @lv (HostVariable), @( expression ) and @DATA( ... ).
 HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration) }
 
+// AND, OR, NOT, IS, ... (LogicalOperator) look like EQ / LT (OperatorWord), but a condition or a
+// keyword follows them, not an operand: the token says which, for the word after it (tokens.ts).
 // Words and selectors are listed in `token` itself rather than through nested rules: every rule
 // level costs one reduction per token, and tokens are most of the parse.
 token {
-  Identifier | Keyword | TypeName | OperatorWord | BuiltinFunction | BuiltinConstant | Self |
-  SystemVariable | StructureSelector | InstanceSelector | StaticSelector | InterfaceSelector |
-  Dereference | AssociationSelector | FieldSymbol | HostVariable | Number | String | Operator | ":" |
-  "," | ParenGroup | OpenParenGroup | BracketGroup | OpenBracketGroup | StructBlock |
-  InlineDeclaration | HostExpression | StringTemplate
+  Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
+  BuiltinConstant | Self | SystemVariable | StructureSelector | InstanceSelector | StaticSelector |
+  InterfaceSelector | Dereference | AssociationSelector | FieldSymbol | HostVariable | Number |
+  String | Operator | ":" | "," | ParenGroup | OpenParenGroup | BracketGroup | OpenBracketGroup |
+  StructBlock | InlineDeclaration | HostExpression | StringTemplate
 }
 
 opaqueToken {
-  Identifier | Keyword | TypeName | OperatorWord | BuiltinFunction | BuiltinConstant | Self |
-  SystemVariable | StructureSelector | InstanceSelector | StaticSelector | InterfaceSelector |
-  Dereference | AssociationSelector | FieldSymbol | HostVariable | Number | String | Operator | ":" |
-  "," | MacroParameter | StringTemplate | DeclarationKeyword | VariableDefinition | HostMarker | "(" |
-  ")" | "[" | "]"
+  Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
+  BuiltinConstant | Self | SystemVariable | StructureSelector | InstanceSelector | StaticSelector |
+  InterfaceSelector | Dereference | AssociationSelector | FieldSymbol | HostVariable | Number |
+  String | Operator | ":" | "," | MacroParameter | StringTemplate | DeclarationKeyword |
+  VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
 }
 
 // An embedded expression a period ends (OpenInterpolation) ends its template too.
@@ -178,7 +180,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
   implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript,
-  FlowEvent[@name=EventKeyword]
+  FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord]
 }
 
 @external propSource abapHighlighting from "./highlight.ts"
