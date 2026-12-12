@@ -53,8 +53,8 @@ function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower') {
 }
 
 /**
- * The changes that reindent every line, but for the lines inside `sql` (whose whitespace may sit
- * in a string literal): a line inside starts after a range's start and ends before its end.
+ * The changes that reindent every line, but for the lines whose text starts inside `sql`: their
+ * indentation is SQL text (it may sit in a string literal), even on a line that ENDEXEC closes.
  */
 function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] {
   const changes: ChangeSpec[] = [];
@@ -64,8 +64,9 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
   let index = 0;
   indent.iterChanges((from, to, ...[, , insert]) => {
     let body = sql[index];
-    while (body && from >= body.to) body = sql[++index];
-    if (body && from > body.from && state.doc.lineAt(from).to < body.to) return;
+    // A change replaces a line's indentation: `to` is where the line's text starts.
+    while (body && to >= body.to) body = sql[++index];
+    if (body && to >= body.from) return;
     changes.push({ from, to, insert });
   });
   return changes;

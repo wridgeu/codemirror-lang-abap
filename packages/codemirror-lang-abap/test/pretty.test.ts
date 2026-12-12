@@ -62,6 +62,33 @@ describe('prettyPrint', () => {
     assert.equal(pretty(amdp, {}, abapWithSql(sql({ dialect: PLSQL }))), expected);
   });
 
+  it('keeps the indentation of the first AMDP body line', () => {
+    const amdp = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '       SELECT x FROM t;',
+      '       SELECT y FROM t;',
+      'ENDMETHOD.',
+    ].join('\n');
+    assert.equal(pretty(amdp), amdp);
+    assert.equal(pretty(amdp, {}, abapWithSql(sql({ dialect: PLSQL }))), amdp);
+  });
+
+  it('keeps native SQL text on the last body line, beside ENDEXEC and in unfinished blocks', () => {
+    for (const doc of [
+      'EXEC SQL.\n   SELECT x FROM t ENDEXEC.',
+      'EXEC SQL.\n   SELECT x\n     FROM t ENDEXEC.',
+      "EXEC SQL.\nSELECT 'abc\n   def",
+      'EXEC SQL.\n   SELECT x FROM t',
+    ]) {
+      assert.equal(pretty(doc), doc, doc);
+    }
+    // ENDEXEC on a line of its own is ABAP and gets the block's indentation.
+    assert.equal(
+      pretty('IF a.\nEXEC SQL.\n   SELECT x FROM t\n      ENDEXEC.\nENDIF.'),
+      'IF a.\n  EXEC SQL.\n   SELECT x FROM t\n  ENDEXEC.\nENDIF.',
+    );
+  });
+
   it('upper-cases keywords and reindents, keeping names, literals and comments', () => {
     assert.equal(
       pretty(source),
