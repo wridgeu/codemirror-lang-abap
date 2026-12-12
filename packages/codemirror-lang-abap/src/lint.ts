@@ -204,8 +204,6 @@ const relint = StateEffect.define<null>();
 class Installed {
   readonly #view: EditorView;
   readonly #client: LintClient;
-  #gone = false;
-  #stale = false;
 
   constructor(view: EditorView, client: LintClient) {
     this.#view = view;
@@ -214,17 +212,11 @@ class Installed {
 
   /** Lints the editor again once the worker serves, after a check timed out unsent. */
   missed(): void {
-    if (this.#stale) return;
-    this.#stale = true;
-    void this.#client.whenServing().then(() => {
-      this.#stale = false;
-      if (!this.#gone) this.#view.dispatch({ effects: relint.of(null) });
-    });
+    this.#client.whenServing(this, () => this.#view.dispatch({ effects: relint.of(null) }));
   }
 
   /** The extension left the editor, or the editor is destroyed: its checks resolve empty now. */
   destroy(): void {
-    this.#gone = true;
     this.#client.cancel(this);
   }
 }

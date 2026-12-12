@@ -82,9 +82,13 @@ export class LintClient {
   #ready = false;
   /** The checks to send, each slot's latest, in the order the slots first asked. */
   readonly #queue = new Map<object, Pending>();
-  /** The check the worker has and has not answered: it is held also when its callers are gone. */
-  #sent: (Pending & { id: number }) | undefined;
-  #serving: (() => void)[] = [];
+  /**
+   * The check the worker has and has not answered, held until it answers. Its slot and document go
+   * when the slot is cancelled: a worker that never answers keeps no editor alive.
+   */
+  #sent: { id: number; pending: Pending | undefined } | undefined;
+  /** What each slot runs once the worker serves again. */
+  readonly #serving = new Map<object, () => void>();
 
   constructor(endpoint: AbapLintEndpoint) {
     this.#endpoint = endpoint;
@@ -112,14 +116,20 @@ export class LintClient {
   cancel(slot: object): void {
     const queued = this.#queue.get(slot);
     this.#queue.delete(slot);
-    for (const pending of [queued, this.#sent?.slot === slot ? this.#sent : undefined]) {
-      if (pending) settle(pending, (caller) => caller.resolve(undefined));
-    }
+    this.#serving.delete(slot);
+    if (queued) settle(queued, (caller) => caller.resolve(undefined));
+    const sent = this.#sent;
+    if (sent?.pending?.slot !== slot) return;
+    settle(sent.pending, (caller) => caller.resolve(undefined));
+    sent.pending = undefined;
   }
 
-  /** Settles when the worker is ready for the next check: a late answer, or a late handshake. */
-  whenServing(): Promise<void> {
-    return new Promise((resolve) => this.#serving.push(resolve));
+  /**
+   * Runs `then` once the worker is ready for the next check: a late answer, or a late handshake.
+   * A slot waits once, for its latest `then`; cancelling the slot drops it.
+   */
+  whenServing(slot: object, then: () => void): void {
+    this.#serving.set(slot, then);
   }
 
   #expire(pending: Pending, caller: Caller, ms: number): void {
@@ -159,21 +169,27 @@ export class LintClient {
     const sent = this.#sent;
     if (!sent) return;
     this.#sent = undefined;
-    settle(sent, (caller) =>
-      result instanceof Error ? caller.reject(result) : caller.resolve(result),
-    );
+    if (sent.pending) {
+      settle(sent.pending, (caller) =>
+        result instanceof Error ? caller.reject(result) : caller.resolve(result),
+      );
+    }
     this.#pump();
   }
 
   #pump(): void {
     if (!this.#ready || this.#sent) return;
-    for (const resolve of this.#serving.splice(0)) resolve();
     const [next] = this.#queue.values();
-    if (!next) return;
-    this.#queue.delete(next.slot);
-    this.#sent = { ...next, id: this.#next++ };
-    const { text, filename, config } = next.document;
-    this.#post(check({ client: this.#id, id: this.#sent.id }, text, filename, config));
+    if (next) {
+      this.#queue.delete(next.slot);
+      this.#sent = { id: this.#next++, pending: next };
+      const { text, filename, config } = next.document;
+      this.#post(check({ client: this.#id, id: this.#sent.id }, text, filename, config));
+    }
+    // After the send: what these run may ask again, and finds the check out.
+    const waiting = [...this.#serving.values()];
+    this.#serving.clear();
+    for (const run of waiting) run();
   }
 
   /** Posts `message`. An endpoint that throws is broken: every caller gets the error. */
@@ -182,7 +198,7 @@ export class LintClient {
       this.#endpoint.postMessage(message);
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
-      const failed = [this.#sent, ...this.#queue.values()];
+      const failed = [this.#sent?.pending, ...this.#queue.values()];
       this.#sent = undefined;
       this.#queue.clear();
       // The next check tries the handshake again.

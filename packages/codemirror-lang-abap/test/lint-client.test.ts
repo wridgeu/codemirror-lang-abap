@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 import { type AbapLintEndpoint, LintClient, NoAnswer } from '../src/lint-client.ts';
 import { type Check, readAnswer, readCheck } from '../src/lint-protocol.ts';
@@ -68,6 +70,18 @@ function ready() {
     endpoint.send('abap-lint:ready');
   };
   return { endpoint, client, serve };
+}
+
+setFlagsFromString('--expose-gc');
+const gc = runInNewContext('gc') as () => void;
+
+/** A slot that asked, waits for the worker to serve and was cancelled; held weakly. */
+function cancelled(client: LintClient): WeakRef<object> {
+  const slot = {};
+  void ask(client, slot, 'a');
+  client.whenServing(slot, () => assert.fail(`${String(slot)} was cancelled`));
+  client.cancel(slot);
+  return new WeakRef(slot);
 }
 
 const issue = {
@@ -202,7 +216,7 @@ describe('the lint client', () => {
     const late = ask(client, {}, 'a', 50);
     t.mock.timers.tick(50);
     assert.ok((await late) instanceof NoAnswer);
-    const serving = client.whenServing();
+    const serving = new Promise<void>((resolve) => client.whenServing({}, resolve));
     const next = ask(client, {}, 'b', 50);
     endpoint.answer(endpoint.checks[0]);
     await serving;
@@ -228,6 +242,22 @@ describe('the lint client', () => {
       endpoint.checks.map((c) => c.text),
       ['a', 'c'],
     );
+    assert.deepEqual(await next, []);
+  });
+
+  it('holds nothing of a cancelled slot while its check is out to a dead worker', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const slot = cancelled(client);
+    assert.equal(endpoint.checks.length, 1);
+    // A WeakRef holds its target until the job that made it ends.
+    await tick();
+    gc();
+    assert.equal(slot.deref(), undefined);
+    // The worker answers at last: the next check goes, and the cancelled slot's wait is gone.
+    const next = ask(client, {}, 'b');
+    endpoint.answer(endpoint.checks[0]);
+    endpoint.answer(endpoint.checks[1]);
     assert.deepEqual(await next, []);
   });
 
