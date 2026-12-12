@@ -647,40 +647,6 @@ ENDMETHOD.
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
 
-# A block word a keyword awaits as its operand on the next line is a name
-
-CLEAR
-  method.
-CLEAR
-  form.
-CLEAR
-  if.
-CLEAR
-  do.
-CLEAR
-  loop.
-CLEAR
-  case.
-CLEAR
-  while.
-CLEAR
-  try.
-FREE
-  module.
-WRITE
-  if.
-MOVE a TO
-  form.
-APPEND x TO
-  loop.
-CLEAR
-  method,
-  form.
-
-==>
-
-Program(Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Keyword,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,",",Identifier,"."))
-
 # A chained CALL takes METHOD on lines of their own
 
 CALL:

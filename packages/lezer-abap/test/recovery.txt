@@ -324,7 +324,7 @@ ENDSELECT.
 
 Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,MissingClose)),ENDSELECT,"."))
 
-# A block word after a statement that has its operand, or can end, starts the next statement
+# A block word after a statement without its period starts the next statement
 
 CLEAR x
 METHOD foo.
@@ -340,3 +340,115 @@ ENDIF.
 ==>
 
 Program(Statement(Keyword,Identifier),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),Statement(Keyword,Identifier),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+
+# A line-start block word after an unfinished statement opens a block: recovery while typing outranks ABAP words used as names
+
+CLEAR
+  method.
+
+==>
+
+Program(Statement(Keyword),MethodBlock(BlockHeader(METHOD,"."),⚠))
+
+# A line-start block word after an unfinished statement opens a block: recovery while typing outranks ABAP words used as names (MOVE a TO)
+
+MOVE a TO
+  form.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword),FormBlock(BlockHeader(FORM,"."),⚠))
+
+# A line-start block word after an unfinished statement opens a block: recovery while typing outranks ABAP words used as names (CLEAR, IF)
+
+CLEAR
+  if.
+
+==>
+
+Program(Statement(Keyword),IfBlock(BlockHeader(IF,"."),⚠))
+
+# ELSE after WRITE / and an operand without its period
+
+IF a = b.
+  WRITE / text
+ELSE.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,"."),Statement(Keyword,Operator,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+
+# ELSE after WRITE AT and an operand without its period
+
+IF a = b.
+  WRITE AT 10 currency
+ELSE.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,"."),Statement(Keyword,Keyword,Number,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+
+# DO after WRITE / and an operand without its period
+
+WRITE / value
+DO.
+ENDDO.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+
+# DO after WRITE /10 and an operand without its period
+
+WRITE /10 value
+DO.
+ENDDO.
+
+==>
+
+Program(Statement(Keyword,Operator,Number,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+
+# DO after WRITE (10) and an operand without its period
+
+WRITE (10) ref
+DO.
+ENDDO.
+
+==>
+
+Program(Statement(Keyword,ParenGroup("(",Number,")"),Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+
+# DO with a pragma after WRITE AT and an operand without its period
+
+WRITE AT 10 value
+DO ##NEEDED.
+ENDDO.
+
+==>
+
+Program(Statement(Keyword,Keyword,Number,Keyword),DoBlock(BlockHeader(DO,Pragma,"."),ENDDO,"."))
+
+# DO inside an IF header without its period, after CLEAR x
+
+CLEAR x
+IF a IS INITIAL
+DO.
+ENDDO.
+ENDIF.
+
+==>
+
+Program(Statement(Keyword,Identifier),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."),ENDIF,"."))
+
+# CATCH after WRITE x without its period is read as an addition of WRITE
+
+TRY.
+  WRITE x
+CATCH cx_root.
+ENDTRY.
+
+==>
+
+Program(TryBlock(BlockHeader(TRY,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),ENDTRY,"."))

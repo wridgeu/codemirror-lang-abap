@@ -1,9 +1,9 @@
 // Derives KEYWORD_FOLLOWERS (packages/lezer-abap/src/followers.ts) from abaplint's statement
-// matchers: for each keyword a name can follow, the keywords that can follow it and whether a
-// statement can end after it. `npm run generate:followers` writes the file (write-followers.ts);
-// check-followers.test.ts keeps it in step with abaplint.
+// matchers: for each keyword a name can follow, the keywords that can follow it. `npm run
+// generate:followers` writes the file (write-followers.ts); check-followers.test.ts keeps it in
+// step with abaplint.
 import { readsAsKeyword } from '../packages/lezer-abap/src/keywords.ts';
-import { END, NAME, wordPlaces } from './abaplint-grammar.ts';
+import { NAME, wordPlaces } from './abaplint-grammar.ts';
 
 export const FOLLOWERS_FILE = new URL('../packages/lezer-abap/src/followers.ts', import.meta.url);
 
@@ -14,8 +14,6 @@ const PAREN = /^\(W?ParenLeftW?\)$/u;
 // elsewhere the second word is a name (`SELECTION-SCREEN BEGIN OF LINE`, `TYPES BEGIN OF line`).
 const MAX_STATEMENTS = 3;
 const PLAIN_WORD = /^[a-z][a-z\d_]*$/u;
-// The follower that marks where a statement can end after the keyword.
-const PERIOD = '.';
 
 /**
  * For each keyword a name can follow, sorted: the keywords that can follow it, each with the
@@ -30,29 +28,17 @@ function keywordFollowers(): Map<string, Map<string, string>> {
       if (!after.every((w) => PAREN.test(w))) addFollower(followers, { before, word, first });
     }
   }
-  // Where a statement can end after the keyword, outside brackets and with operands' own words.
-  for (const { first, places } of wordPlaces({ brackets: false, operands: false })) {
-    for (const { word, after } of places) {
-      if (after.includes(END)) addFollower(followers, { before: [word], word: PERIOD, first });
-    }
-  }
   const keywords = [...takesName].filter(readsAsKeyword).toSorted();
   return new Map(keywords.map((w) => [w, statementsOf(followers.get(w))]));
 }
 
-/**
- * The keywords (and PERIOD) in `pairs` with their statements: '' for more than MAX_STATEMENTS
- * (PERIOD keeps any number of them), or a name.
- */
+/** The keywords in `pairs` with their statements: '' for more than MAX_STATEMENTS, or a name. */
 function statementsOf(pairs: Map<string, Set<string>> | undefined) {
-  const words = [...(pairs?.keys() ?? [])]
-    .filter((w) => w === PERIOD || readsAsKeyword(w))
-    .toSorted();
+  const words = [...(pairs?.keys() ?? [])].filter(readsAsKeyword).toSorted();
   return new Map(
     words.map((w) => {
       const first = [...pairs!.get(w)!];
-      const kept =
-        (w === PERIOD || first.length <= MAX_STATEMENTS) && first.every((f) => PLAIN_WORD.test(f));
+      const kept = first.length <= MAX_STATEMENTS && first.every((f) => PLAIN_WORD.test(f));
       return [w, kept ? first.toSorted().join(',') : ''];
     }),
   );
@@ -112,8 +98,7 @@ export function followersSource() {
  * Each line: a keyword a name can follow, then the keywords that can follow it in a statement (a
  * line goes on indented). Another keyword after it is a name: \`INTO error\`, \`LOOP AT keys\`.
  * The words after \`@first,...\` follow it only in statements starting with one of those words
- * (before a hyphen: \`selection\` for SELECTION-SCREEN). A \`.\` among them: the statement can end
- * after the keyword (\`SORT lt ASCENDING\`), unlike after \`CLEAR\` or \`MOVE a TO\`.
+ * (before a hyphen: \`selection\` for SELECTION-SCREEN).
  * Operands are left out: the tokenizer reads the words they start with (VALUE #( ), DATA( )) by
  * what follows them.
  */

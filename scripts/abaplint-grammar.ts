@@ -33,7 +33,7 @@ interface Sets {
 
 // Marks in the word sets: a statement start and end, a name or literal.
 export const START = '<start>';
-export const END = '<end>';
+const END = '<end>';
 export const NAME = '<name>';
 
 const kind = (c: Combi) => c.constructor.name;
