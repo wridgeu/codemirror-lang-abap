@@ -7,7 +7,7 @@ import { EditorState } from '@codemirror/state';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
-import { abap, abapHover, abapOccurrences } from '../src/index.ts';
+import { abap } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
 const doc = [
@@ -104,10 +104,6 @@ describe('occurrences', () => {
     );
     assert.deepEqual(occurrences(state, node, [{ from: first + 1, to: first + 1 }]), []);
   });
-
-  it('is an editor extension', () => {
-    assert.ok(abapOccurrences());
-  });
 });
 
 describe('escaped names', () => {
@@ -202,10 +198,6 @@ describe('abapHover', () => {
     assert.equal(declarationHover(state, at(9, 'lv_x')), null);
     assert.equal(declarationHover(state, at(9, 'DATA') + 1), null);
     assert.equal(declarationHover(state, at(0, 'zdemo')), null);
-  });
-
-  it('is an editor extension', () => {
-    assert.ok(abapHover());
   });
 });
 

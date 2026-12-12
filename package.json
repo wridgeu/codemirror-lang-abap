@@ -46,6 +46,7 @@
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.0.2",
     "fast-check": "^4.11.0",
+    "happy-dom": "^21.0.4",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "patch-package": "^8.0.1",

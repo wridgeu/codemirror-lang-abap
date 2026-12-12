@@ -1,5 +1,5 @@
 import type { EditorState, Extension } from '@codemirror/state';
-import { EditorView, hoverTooltip } from '@codemirror/view';
+import { EditorView, hoverTooltip, type Tooltip } from '@codemirror/view';
 
 import { nameFrom } from './nodes.ts';
 import { declarationOf, nameAt } from './resolve.ts';
@@ -27,23 +27,23 @@ const theme = EditorView.baseTheme({
  * abapOccurrences. The tooltip has the class `cm-abap-hover`.
  */
 export function abapHover(): Extension {
-  return [
-    hoverTooltip((view, pos) => {
-      const hover = declarationHover(view.state, pos);
-      if (!hover) return null;
-      return {
-        pos: hover.from,
-        end: hover.to,
-        above: true,
-        create(tooltipView) {
-          const dom = tooltipView.dom.ownerDocument.createElement('div');
-          dom.className = 'cm-abap-hover';
-          dom.textContent = hover.text;
-          dom.title = `Line ${hover.line}`;
-          return { dom };
-        },
-      };
-    }),
-    theme,
-  ];
+  return [hoverTooltip(declarationTooltip), theme];
+}
+
+/** The tooltip abapHover shows at `pos`: the declaration line, or null. */
+export function declarationTooltip(view: EditorView, pos: number): Tooltip | null {
+  const hover = declarationHover(view.state, pos);
+  if (!hover) return null;
+  return {
+    pos: hover.from,
+    end: hover.to,
+    above: true,
+    create(tooltipView) {
+      const dom = tooltipView.dom.ownerDocument.createElement('div');
+      dom.className = 'cm-abap-hover';
+      dom.textContent = hover.text;
+      dom.title = `Line ${hover.line}`;
+      return { dom };
+    },
+  };
 }
