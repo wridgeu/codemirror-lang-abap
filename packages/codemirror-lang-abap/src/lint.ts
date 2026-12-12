@@ -1,4 +1,5 @@
 import type { EditorState, Text } from '@codemirror/state';
+import { type Endpoint, expose, wrap } from 'comlink';
 
 // The parts of @abaplint/core the linter uses. The caller passes the module in (as
 // @codemirror/lang-javascript's esLint takes eslint), so it is no dependency of this package.
@@ -55,34 +56,117 @@ export interface AbapDiagnostic {
 
 const SEVERITY = { Error: 'error', Warning: 'warning', Info: 'info' } as const;
 
-/** The document offset of an abaplint position, kept inside the document. */
-function offset(doc: Text, pos: AbaplintPosition): number {
-  const line = doc.line(Math.min(Math.max(pos.getRow(), 1), doc.lines));
-  return Math.min(line.from + Math.max(pos.getCol() - 1, 0), line.to);
+/** An abaplint issue as plain data, which a worker can post: 1-based rows and columns. */
+interface Issue {
+  key: string;
+  message: string;
+  severity: string;
+  start: [number, number];
+  end: [number, number];
 }
+
+/** The issues abaplint finds in `text`, read as `filename` with the configuration `json`. */
+function issuesOf(abaplint: Abaplint, text: string, filename: string, json: string): Issue[] {
+  const registry = new abaplint.Registry(new abaplint.Config(json) as never);
+  registry.addFile(new abaplint.MemoryFile(filename, text) as never);
+  registry.parse();
+  return registry.findIssues().map((issue) => ({
+    key: issue.getKey(),
+    message: issue.getMessage(),
+    severity: issue.getSeverity(),
+    start: [issue.getStart().getRow(), issue.getStart().getCol()],
+    end: [issue.getEnd().getRow(), issue.getEnd().getCol()],
+  }));
+}
+
+/** The document offset of an abaplint row and column, kept inside the document. */
+function offset(doc: Text, [row, col]: [number, number]): number {
+  const line = doc.line(Math.min(Math.max(row, 1), doc.lines));
+  return Math.min(line.from + Math.max(col - 1, 0), line.to);
+}
+
+function diagnosticsOf(doc: Text, issues: readonly Issue[]): AbapDiagnostic[] {
+  return issues.map((issue) => {
+    const from = offset(doc, issue.start);
+    return {
+      from,
+      to: Math.max(from, offset(doc, issue.end)),
+      severity: SEVERITY[issue.severity as keyof typeof SEVERITY] ?? 'error',
+      message: issue.message,
+      source: `abaplint:${issue.key}`,
+    };
+  });
+}
+
+/** The abaplint configuration of `config` over abaplint's defaults, as JSON. */
+const configJson = (abaplint: Abaplint, config: object) =>
+  JSON.stringify({ ...abaplint.Config.getDefault().get(), ...config });
 
 /**
  * A lint source that checks the document with abaplint. Pass it to @codemirror/lint's `linter`:
- * `linter(abapLinter(abaplint))`, with `import * as abaplint from '@abaplint/core'`.
+ * `linter(abapLinter(abaplint))`, with `import * as abaplint from '@abaplint/core'`. It runs on
+ * the editor's thread; for large documents use abapWorkerLinter.
  */
 export function abapLinter(
   abaplint: Abaplint,
   { filename = 'zcode.prog.abap', config = {} }: AbapLinterConfig = {},
 ): (view: { state: EditorState }) => AbapDiagnostic[] {
-  const json = JSON.stringify({ ...abaplint.Config.getDefault().get(), ...config });
-  return ({ state }) => {
-    const registry = new abaplint.Registry(new abaplint.Config(json) as never);
-    registry.addFile(new abaplint.MemoryFile(filename, state.doc.toString()) as never);
-    registry.parse();
-    return registry.findIssues().map((issue) => {
-      const from = offset(state.doc, issue.getStart());
-      return {
-        from,
-        to: Math.max(from, offset(state.doc, issue.getEnd())),
-        severity: SEVERITY[issue.getSeverity() as keyof typeof SEVERITY] ?? 'error',
-        message: issue.getMessage(),
-        source: `abaplint:${issue.getKey()}`,
-      };
-    });
+  const json = configJson(abaplint, config);
+  return ({ state }) =>
+    diagnosticsOf(state.doc, issuesOf(abaplint, state.doc.toString(), filename, json));
+}
+
+/** What a lint worker offers through Comlink. */
+interface LintService {
+  issues(text: string, filename: string, config: object): Issue[];
+}
+
+/**
+ * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
+ * `serveAbapLinter(abaplint)` with `import * as abaplint from '@abaplint/core'`. `endpoint` is
+ * the worker's global scope unless given (a MessagePort, say).
+ */
+export function serveAbapLinter(abaplint: Abaplint, endpoint?: Endpoint): void {
+  const service: LintService = {
+    issues: (text, filename, config) =>
+      issuesOf(abaplint, text, filename, configJson(abaplint, config)),
   };
+  expose(service, endpoint);
+}
+
+/**
+ * A lint source that checks the document with abaplint in a worker that runs serveAbapLinter, so
+ * the editor does not wait: `linter(abapWorkerLinter(new Worker(url, { type: 'module' })))`. One
+ * check runs at a time; of the documents that come meanwhile only the last is checked next (the
+ * others get no diagnostics, which @codemirror/lint drops for a changed document anyway).
+ */
+export function abapWorkerLinter(
+  worker: Endpoint,
+  { filename = 'zcode.prog.abap', config = {} }: AbapLinterConfig = {},
+): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
+  const service = wrap<LintService>(worker);
+  // Whether a check runs; it hands this on to the document waiting, if any.
+  let busy = false;
+  // The document waiting for the running check to end: settled with [] when a later one replaces
+  // it, with null when it is its turn.
+  let waiting: { settle(issues: Issue[] | null): void } | null = null;
+  const check = async (state: EditorState): Promise<AbapDiagnostic[]> => {
+    if (busy) {
+      const skipped = await new Promise<Issue[] | null>((settle) => {
+        waiting?.settle([]);
+        waiting = { settle };
+      });
+      if (skipped) return [];
+    }
+    busy = true;
+    try {
+      return diagnosticsOf(state.doc, await service.issues(state.doc.toString(), filename, config));
+    } finally {
+      const next = waiting;
+      waiting = null;
+      if (next) next.settle(null);
+      else busy = false;
+    }
+  };
+  return ({ state }) => check(state);
 }

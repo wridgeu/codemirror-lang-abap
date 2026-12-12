@@ -145,6 +145,35 @@ const extensions = [
 `@abaplint/core` is large; load it with a dynamic `import()` if the editor should
 start without it.
 
+#### In a worker
+
+`abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
+15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
+instead, through [Comlink](https://github.com/GoogleChromeLabs/comlink), and the worker runs
+`serveAbapLinter(abaplint)`. One check runs at a time; of the documents that come while it runs,
+only the last is checked next.
+
+```js
+// abaplint.worker.js
+import * as abaplint from '@abaplint/core';
+import { serveAbapLinter } from 'codemirror-lang-abap/lint';
+
+serveAbapLinter(abaplint);
+```
+
+```js
+import { linter } from '@codemirror/lint';
+import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
+
+const worker = new Worker(new URL('./abaplint.worker.js', import.meta.url), { type: 'module' });
+const extensions = [
+  abap(),
+  linter(abapWorkerLinter(worker, { config: { rules: { check_syntax: true } } })),
+];
+```
+
+`@abaplint/core` then loads in the worker only. The options are those of `abapLinter`.
+
 ### Native SQL and AMDP bodies
 
 `codemirror-lang-abap/sql` exports `abapWithSql(sql)`: `abap()` with the native SQL between

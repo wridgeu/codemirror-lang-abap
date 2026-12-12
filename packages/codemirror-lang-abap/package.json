@@ -95,6 +95,7 @@
     "@codemirror/view": "^6.44.3",
     "@lezer/common": "^1.5.7",
     "@lezer/lr": "^1.4.13",
+    "comlink": "^4.4.2",
     "lezer-abap": "^0.1.0"
   }
 }

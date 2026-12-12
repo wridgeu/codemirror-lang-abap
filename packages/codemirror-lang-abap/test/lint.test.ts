@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
+import { MessageChannel, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
 import { type Diagnostic, linter } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
-import { abapLinter, type AbapLinterConfig } from 'codemirror-lang-abap/lint';
+import {
+  abapLinter,
+  type AbapLinterConfig,
+  abapWorkerLinter,
+  serveAbapLinter,
+} from 'codemirror-lang-abap/lint';
 
 const check = (doc: string, config?: AbapLinterConfig) =>
   abapLinter(abaplint, config)({ state: EditorState.create({ doc }) });
@@ -60,5 +66,50 @@ describe('abapLinter', () => {
     const diagnostics: readonly Diagnostic[] = check('IF a = 1.');
     assert.ok(linter(abapLinter(abaplint)));
     assert.ok(diagnostics.length > 0);
+  });
+});
+
+/** A MemoryFile that cannot be made: called with new, a function that throws. */
+function brokenFile(): never {
+  throw new Error('no file');
+}
+
+describe('abapWorkerLinter', () => {
+  const config = { rules: { check_syntax: true } };
+  const doc = 'REPORT zfoo.\nSTART-OF-SELECTION.\n  WRITE lv_b.\n';
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(new URL('lint-worker.ts', import.meta.url), {
+    execArgv: ['--conditions=abap-source', '--no-warnings'],
+    workerData: { port: port2 },
+    transferList: [port2],
+  });
+  after(async () => {
+    port1.close();
+    await worker.terminate();
+  });
+  const lint = abapWorkerLinter(port1, { config });
+
+  it('checks in a worker what abapLinter checks on the editor thread', async () => {
+    const state = EditorState.create({ doc });
+    assert.deepEqual(await lint({ state }), abapLinter(abaplint, { config })({ state }));
+  });
+
+  it('checks only the last of the documents that come while a check runs', async () => {
+    const states = ['WRITE a.', 'WRITE b.', 'WRITE c.', 'WRITE d.'].map((text) =>
+      EditorState.create({ doc: `REPORT zfoo.\n${text}\n` }),
+    );
+    const results = await Promise.all(states.map((state) => lint({ state })));
+    const names = results.map((r) => r.map((d) => d.message));
+    assert.deepEqual(names, [['"a" not found, findTop'], [], [], ['"d" not found, findTop']]);
+  });
+
+  it("rejects with the worker's error and goes on checking", async () => {
+    const channel = new MessageChannel();
+    serveAbapLinter({ ...abaplint, MemoryFile: brokenFile } as never, channel.port1);
+    const broken = abapWorkerLinter(channel.port2);
+    const state = EditorState.create({ doc });
+    await assert.rejects(broken({ state }), /no file/u);
+    await assert.rejects(broken({ state }), /no file/u);
+    channel.port1.close();
   });
 });
