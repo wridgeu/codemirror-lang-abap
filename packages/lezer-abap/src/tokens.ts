@@ -1176,15 +1176,28 @@ const periodAfter = (input: InputStream, end: number) =>
 
 /** Whether ENDMETHOD / ENDCLASS ending at `end` is a statement: its period (or a comment) follows. */
 const closesHere = (input: InputStream, end: number) => {
-  let i = skipBlank(input, end, end + HEADER_LIMIT);
-  // Pragmas may stand before the period: `ENDMETHOD ##NEEDED.`
-  while (input.peek(i) === HASH && input.peek(i + 1) === HASH && i < end + HEADER_LIMIT) {
-    const after = wordEnd(input, i + 2);
+  const limit = end + HEADER_LIMIT;
+  let i = skipBlank(input, end, limit);
+  // Pragmas may stand before the period: `ENDMETHOD ##NEEDED.`, `ENDMETHOD ##NEEDED[x].`
+  while (input.peek(i) === HASH && input.peek(i + 1) === HASH && i < limit) {
+    const after = pragmaEnd(input, i + 2, limit);
     i = skipBlank(input, after, after + HEADER_LIMIT);
   }
   const c = input.peek(i);
   return c === PERIOD || c === DQUOTE;
 };
+
+/** Offset after the pragma name at `offset` and its `[argument]`s (Pragma in abap.grammar). */
+function pragmaEnd(input: InputStream, offset: number, limit: number) {
+  let i = wordEnd(input, offset);
+  while (input.peek(i) === LBRACKET) {
+    let j = i + 1;
+    while (j < limit && ![RBRACKET, NEWLINE, -1].includes(input.peek(j))) j++;
+    if (input.peek(j) !== RBRACKET) break;
+    i = j + 1;
+  }
+  return i;
+}
 
 /**
  * What ends an AMDP method's SQLScript body first on a line, by its first word: `ENDMETHOD.` /

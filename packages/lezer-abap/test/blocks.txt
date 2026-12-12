@@ -603,6 +603,16 @@ ENDMETHOD ##NEEDED.
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,Pragma,"."))
 
+# AMDP closer with pragma arguments
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  x = 1;
+ENDMETHOD ##NEEDED[x] ##SHADOW[a][b].
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,Pragma,Pragma,"."))
+
 # Quoted SQLScript name at a line start
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
