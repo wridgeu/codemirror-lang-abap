@@ -28,9 +28,11 @@ describe('packaging', () => {
       }
     });
 
-    // The build (npm run build, part of verify) writes dist/; without it there is nothing to load.
-    const built = existsSync(new URL(`${name}/dist/cjs/package.json`, root));
-    it(`${name} loads every entry with require`, { skip: !built && 'not built' }, () => {
+    it(`${name} loads every entry with require`, () => {
+      // The build (npm run build, part of verify) writes dist/: a test run without it fails here
+      // rather than skip what CommonJS consumers load.
+      const built = existsSync(new URL(`${name}/dist/cjs/package.json`, root));
+      assert.ok(built, `${name} has no CommonJS build: run npm run build first`);
       for (const [path] of entries(name)) {
         const id = path === '.' ? name : `${name}${path.slice(1)}`;
         // A plain Node without the abap-source condition, as a CommonJS consumer would load it.

@@ -22,7 +22,7 @@
     "pretest": "npm run generate",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
     "pretest:words": "npm run generate",
-    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts",
+    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts scripts/pack-files.test.ts",
     "pregenerate:followers": "npm run generate",
     "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",
     "pretest:mutation": "npm run generate",
@@ -31,7 +31,7 @@
     "compare:parse": "node --conditions=abap-source scripts/compare-parse.ts",
     "precompare:tokens": "npm run generate",
     "compare:tokens": "node --conditions=abap-source scripts/compare-tokens.ts",
-    "pack:check": "npm pack --dry-run --ignore-scripts --workspaces",
+    "pack:check": "node scripts/check-pack.ts",
     "precheck:consumers": "npm run build",
     "check:consumers": "node scripts/check-consumers.ts",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
