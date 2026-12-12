@@ -22,7 +22,13 @@ import {
 } from 'lezer-abap/words';
 
 import { CHAIN, SELECTORS } from './nodes.ts';
-import { declaredMembers, membersAfter, SELECTOR_PATTERN, sees } from './resolve.ts';
+import {
+  declaredMembers,
+  inStaticMethod,
+  membersAfter,
+  SELECTOR_PATTERN,
+  sees,
+} from './resolve.ts';
 import {
   chainOf,
   chainStart,
@@ -137,6 +143,8 @@ const OTHER_OPTIONS = [
   ...options(CONSTANTS, 'constant'),
   ...options([...SELF, ...SYSTEM_VARIABLES], 'variable'),
 ];
+// The options `me` and `super`, which a static method leaves out.
+const SELF_OPTIONS = new Set(OTHER_OPTIONS.filter((o) => SELF.includes(o.label)));
 // Word options with keywords in upper and in lower case.
 const UPPER_OPTIONS = [...options(KEYWORD_WORDS, 'keyword'), ...OTHER_OPTIONS, ...abapSnippets];
 const LOWER_OPTIONS = [
@@ -428,7 +436,10 @@ function completeWord(
   const names = namesAt(place).filter((option) => option.label !== name);
   const statementWord = statementWordAt(place.tree, from, place.doc);
   const lower = lowerCase(keywordCase, name);
-  const offered = [...names, ...rankedWords(lower, statementWord)];
+  const words = rankedWords(lower, statementWord);
+  // A static method runs without an instance: no `me`, no `super`.
+  const own = inStaticMethod(place) ? words.filter((o) => !SELF_OPTIONS.has(o)) : words;
+  const offered = [...names, ...own];
   // The keywords' case follows what is typed: `I` offers IF, `If` asks again for `if`.
   const validFor = (text: string) =>
     lowerCase(keywordCase, text) === lower && continues(text, offered, place);

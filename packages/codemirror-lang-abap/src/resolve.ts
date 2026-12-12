@@ -393,7 +393,7 @@ export function sees(place: Place, info: ClassInfo, member: Member): boolean {
 const staticMethods = new WeakMap<Place, boolean>();
 
 /** Whether the method around the place is declared with CLASS-METHODS. */
-function inStaticMethod(place: Place): boolean {
+export function inStaticMethod(place: Place): boolean {
   let found = staticMethods.get(place);
   if (found === undefined)
     staticMethods.set(place, (found = methodMember(place)?.isStatic === true));

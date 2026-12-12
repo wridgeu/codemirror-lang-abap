@@ -698,6 +698,26 @@ describe('members by their name alone', () => {
     assert.equal(labels(put(source, 'me->§')), null);
     assert.equal(declared(put(source, 'me->mv_own§ = 1.')), null);
   });
+
+  it('leave me and super out of the words a static method offers, not an instance one', () => {
+    for (const [keyword, selves] of [
+      ['CLASS-METHODS', []],
+      ['METHODS', ['me', 'super']],
+    ] as const) {
+      const source = [
+        'CLASS c DEFINITION.',
+        `  ${keyword} m.`,
+        'ENDCLASS.',
+        'CLASS c IMPLEMENTATION.',
+      ];
+      source.push('  METHOD m.', '    §', '  ENDMETHOD.', 'ENDCLASS.');
+      const offered = labels(source.join('\n')) ?? [];
+      assert.deepEqual(
+        offered.filter((label) => label === 'me' || label === 'super'),
+        selves,
+      );
+    }
+  });
 });
 
 describe('members by selector', () => {
