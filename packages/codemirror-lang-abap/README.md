@@ -173,6 +173,7 @@ source; of the documents an editor sends while a check runs, only its last is ch
 ```js
 // abaplint.worker.js
 import { Buffer } from 'buffer';
+
 import { serveAbapLinter } from 'codemirror-lang-abap/lint';
 
 globalThis.Buffer = Buffer;
