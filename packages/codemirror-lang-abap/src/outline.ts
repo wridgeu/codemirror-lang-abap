@@ -51,11 +51,16 @@ function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
   return out;
 }
 
+// How long abapOutline parses on (ms): enough for most documents, short enough for a keystroke.
+const PARSE_BUDGET = 20;
+
 /**
  * The document's outline: its classes (with their methods), interfaces, forms, function modules,
- * dialog modules and report events, in document order, for an outline panel or breadcrumbs.
+ * dialog modules and report events, in document order, for an outline panel or breadcrumbs. A
+ * document that takes longer to parse than a few milliseconds gets the outline of the tree
+ * parsed so far, which the editor's background parse extends: ask again when the tree changes.
  */
 export function abapOutline(state: EditorState): AbapOutlineEntry[] {
-  const tree = ensureSyntaxTree(state, state.doc.length, 1000) ?? syntaxTree(state);
+  const tree = ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET) ?? syntaxTree(state);
   return entries(state, tree.topNode);
 }

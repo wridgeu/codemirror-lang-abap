@@ -226,6 +226,9 @@ document order, for an outline panel or breadcrumbs. Each entry has `kind` (`cla
 `interface`, `method`, `form`, `function`, `module` or `event`), `name` as written (`lcl_app`,
 `zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`.
 
+The outline parses for at most 20 ms. In a large document whose parse is not done yet, it lists
+what that parse reached, and later calls list more as the editor's background parse continues.
+
 ```js
 import { abapOutline } from 'codemirror-lang-abap';
 
