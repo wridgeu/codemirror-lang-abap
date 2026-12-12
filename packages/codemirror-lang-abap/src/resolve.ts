@@ -8,7 +8,7 @@
 import type { Completion } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState, StateCommand, Text } from '@codemirror/state';
-import type { SyntaxNode, Tree } from '@lezer/common';
+import { IterMode, type SyntaxNode, type Tree } from '@lezer/common';
 
 import { DEFINITIONS, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
 import {
@@ -528,14 +528,28 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
 const nameText = (node: SyntaxNode, doc: Text): string =>
   doc.sliceString(nameFrom(node), node.to).toLowerCase();
 
-/** The name token at `pos` (before or after it), if any. */
+/**
+ * The name token at `pos` (before or after it), if any, in the ABAP tree: native SQL that
+ * abapWithSql parses as SQL is read as ABAP reads it.
+ */
 export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   const tree = syntaxTree(state);
   for (const side of [-1, 1] as const) {
-    const node = tree.resolveInner(pos, side);
-    if (NAME_TOKENS.has(node.name)) return node;
+    const node = tree.resolve(pos, side);
+    if (isName(node)) return node;
   }
   return null;
+}
+
+/**
+ * Whether a token names what the document declares: in native SQL (EXEC SQL) only a host
+ * variable (`:lv`, `:ls-comp`), the other names there are the database's.
+ */
+function isName(node: SyntaxNode): boolean {
+  if (!NAME_TOKENS.has(node.name)) return false;
+  let block = node.parent;
+  while (block?.name === 'ParenGroup') block = block.parent;
+  return block?.name !== 'ExecSqlBlock' || chainStart(node).prevSibling?.name === ':';
 }
 
 /** The procedure around `pos`, if any. */
@@ -856,6 +870,8 @@ function find(
     tree.iterate({
       from,
       to,
+      // The ABAP tree, also where abapWithSql mounts SQL trees.
+      mode: IterMode.IgnoreMounts,
       enter: (ref) => {
         // A name both ranges touch belongs to the first; the length check spares reading text.
         if (
@@ -863,6 +879,7 @@ function find(
           ref.from >= from &&
           ref.to - nameFrom(ref) === key.length &&
           nameText(ref.node, state.doc) === key &&
+          isName(ref.node) &&
           keep(ref.node)
         ) {
           found.push(ref.node);

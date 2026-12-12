@@ -7,7 +7,8 @@ import { EditorState } from '@codemirror/state';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
-import { abapCompletion } from '../src/index.ts';
+import { abap, abapCompletion } from '../src/index.ts';
+import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
 function stateOf(doc: string, support = abapWithSql(sql({ dialect: PLSQL }))): EditorState {
   const state = EditorState.create({ doc, extensions: support });
@@ -71,6 +72,18 @@ describe('abapWithSql', () => {
     assert.deepEqual(state.languageDataAt('autocomplete', exec.indexOf('IF')), [abapCompletion]);
     const inside = state.languageDataAt('autocomplete', exec.indexOf('INTO'));
     assert.ok(inside.length > 0 && !inside.includes(abapCompletion));
+  });
+
+  it('reads only host variables in EXEC SQL as names, mounted or not', () => {
+    const doc = 'DATA foo TYPE i.\nEXEC SQL.\n  SELECT foo INTO :foo FROM t\nENDEXEC.';
+    for (const state of [stateOf(doc), stateOf(doc, abap())]) {
+      const host = nameAt(state, doc.indexOf(':foo') + 2);
+      assert.equal(host && declarationOf(state, host)?.from, 5);
+      assert.equal(nameAt(state, doc.indexOf('SELECT foo') + 8), null);
+      const declaration = nameAt(state, 6);
+      const found = declaration ? occurrences(state, declaration).map((n) => n.from) : [];
+      assert.deepEqual(found, [5, doc.indexOf(':foo') + 1]);
+    }
   });
 
   it('leaves unclosed EXEC SQL to the end of the block', () => {
