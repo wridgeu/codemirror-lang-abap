@@ -88,6 +88,23 @@ describe('occurrences', () => {
     assert.deepEqual(marks(at(10, "'lv_x'") + 1), []);
   });
 
+  it('finds only what lies in the given ranges, a name the ranges both touch once', () => {
+    const node = nameAt(state, at(1, 'gv_count'))!;
+    const all = occurrences(state, node).map((n) => n.from);
+    const first = all[1]!;
+    const last = all[3]!;
+    const ranges = [
+      { from: 0, to: first + 2 },
+      { from: first + 2, to: state.doc.line(21).from },
+      { from: last, to: last + 3 },
+    ];
+    assert.deepEqual(
+      occurrences(state, node, ranges).map((n) => n.from),
+      [all[0], first, all[2], last],
+    );
+    assert.deepEqual(occurrences(state, node, [{ from: first + 1, to: first + 1 }]), []);
+  });
+
   it('is an editor extension', () => {
     assert.ok(abapOccurrences());
   });

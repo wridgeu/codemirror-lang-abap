@@ -787,31 +787,65 @@ function localDeclaration(state: EditorState, pos: number, key: string): number 
   return proc && at !== undefined ? proc.from + at : undefined;
 }
 
-/** The name nodes in `scope` named `key` (lower case) that `keep` accepts, in document order. */
+/** A stretch of the document: the editor's visible ranges, say. */
+export interface Range {
+  from: number;
+  to: number;
+}
+
+/** The parts of `ranges` (sorted, not overlapping; all of `scope` if none) inside `scope`. */
+function within(scope: SyntaxNode, ranges: readonly Range[] = [scope]): Range[] {
+  return ranges
+    .map((r) => ({ from: Math.max(r.from, scope.from), to: Math.min(r.to, scope.to) }))
+    .filter((r) => r.from <= r.to);
+}
+
+/** The name nodes in `ranges` named `key` (lower case) that `keep` accepts, in document order. */
 function find(
   state: EditorState,
-  scope: SyntaxNode,
+  ranges: readonly Range[],
   key: string,
   keep: (n: SyntaxNode) => boolean,
 ) {
   const found: SyntaxNode[] = [];
-  scope.cursor().iterate((ref) => {
-    if (NAME_TOKENS.has(ref.name) && lowerText(ref.node, state.doc) === key && keep(ref.node)) {
-      found.push(ref.node);
-    }
-  });
+  const tree = syntaxTree(state);
+  for (const { from, to } of ranges) {
+    tree.iterate({
+      from,
+      to,
+      enter: (ref) => {
+        // A name both ranges touch belongs to the first; the length check spares reading text.
+        if (
+          NAME_TOKENS.has(ref.name) &&
+          ref.from >= from &&
+          ref.to - ref.from === key.length &&
+          lowerText(ref.node, state.doc) === key &&
+          keep(ref.node)
+        ) {
+          found.push(ref.node);
+        }
+      },
+    });
+  }
   return found;
 }
 
-/** Every occurrence of the name `node` refers to, in its scope (including `node`). */
-export function occurrences(state: EditorState, node: SyntaxNode): SyntaxNode[] {
+/**
+ * Every occurrence of the name `node` refers to, in its scope (including `node`): in `ranges`
+ * only, if given, as the editor marks only what it shows.
+ */
+export function occurrences(
+  state: EditorState,
+  node: SyntaxNode,
+  ranges?: readonly Range[],
+): SyntaxNode[] {
   const key = lowerText(node, state.doc);
   const proc = procedureAt(syntaxTree(state), node.to);
   if (proc && localDeclaration(state, node.to, key) !== undefined)
-    return find(state, proc, key, () => true);
+    return find(state, within(proc, ranges), key, () => true);
   // A global name: not in procedures that declare their own (memoized per procedure).
   const hidden = new Map<number, boolean>();
-  return find(state, syntaxTree(state).topNode, key, (n) => {
+  return find(state, within(syntaxTree(state).topNode, ranges), key, (n) => {
     const around = procedureAt(syntaxTree(state), n.to);
     if (!around) return true;
     let own = hidden.get(around.from);

@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import type { EditorState, Extension } from '@codemirror/state';
+import type { Extension } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -12,24 +12,29 @@ import { nameAt, occurrences } from './scope.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
 
-/** Marks of the occurrences of the name at the cursor, none for a selection or no name. */
-function occurrenceMarks(state: EditorState): DecorationSet {
+/**
+ * Marks of the occurrences of the name at the cursor in what the editor shows, none for a
+ * selection or no name: a name used across a large document costs only its visible part.
+ */
+function occurrenceMarks(view: EditorView): DecorationSet {
+  const { state } = view;
   const { main } = state.selection;
   const node = main.empty ? nameAt(state, main.head) : null;
   if (!node) return Decoration.none;
-  return Decoration.set(occurrences(state, node).map((n) => mark.range(n.from, n.to)));
+  const found = occurrences(state, node, view.visibleRanges);
+  return Decoration.set(found.map((n) => mark.range(n.from, n.to)));
 }
 
 const plugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     constructor(view: EditorView) {
-      this.decorations = occurrenceMarks(view.state);
+      this.decorations = occurrenceMarks(view);
     }
     update(update: ViewUpdate) {
       const reparsed = syntaxTree(update.state) !== syntaxTree(update.startState);
-      if (update.docChanged || update.selectionSet || reparsed) {
-        this.decorations = occurrenceMarks(update.state);
+      if (update.docChanged || update.selectionSet || update.viewportChanged || reparsed) {
+        this.decorations = occurrenceMarks(update.view);
       }
     }
   },
