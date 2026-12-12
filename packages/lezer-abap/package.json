@@ -64,14 +64,13 @@
   "scripts": {
     "generate": "lezer-generator --typeScript src/abap.grammar -o src/parser.ts",
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run generate && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node ../../scripts/build-cjs.ts",
-    "prepare": "npm run generate",
     "prepack": "npm run build",
     "test": "node --conditions=abap-source --test \"test/*.test.ts\""
   },
   "dependencies": {
-    "@lezer/common": "^1.5.7",
-    "@lezer/highlight": "^1.2.5",
-    "@lezer/lr": "^1.4.13"
+    "@lezer/common": "^1.2.0",
+    "@lezer/highlight": "^1.2.0",
+    "@lezer/lr": "^1.4.0"
   },
   "devDependencies": {
     "@lezer/generator": "^1.8.1"

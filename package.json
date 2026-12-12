@@ -9,7 +9,7 @@
   ],
   "type": "module",
   "scripts": {
-    "prepare": "node scripts/install-hooks.ts",
+    "prepare": "node scripts/install-hooks.ts && npm run generate",
     "postinstall": "patch-package --error-on-fail",
     "generate": "npm run generate --workspace lezer-abap",
     "build": "npm run build --workspaces",
