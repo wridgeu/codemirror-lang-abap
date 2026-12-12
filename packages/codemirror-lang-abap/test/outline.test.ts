@@ -68,7 +68,9 @@ it('lists classes with their methods, procedures and events with their ranges', 
 
 it('starts each entry at its keyword', () => {
   const state = parsed(doc);
-  for (const entry of abapOutline(state).flatMap((e) => [e].concat(e.children))) {
+  const entries = abapOutline(state).flatMap((e) => [e].concat(e.children));
+  assert.equal(entries.length, 10);
+  for (const entry of entries) {
     assert.match(
       doc.slice(entry.from),
       /^(?:CLASS|INTERFACE|METHOD|method|FORM|FUNCTION|MODULE|AT|START)/u,

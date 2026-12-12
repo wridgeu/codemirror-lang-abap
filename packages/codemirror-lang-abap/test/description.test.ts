@@ -6,7 +6,7 @@ import { abapDescription } from 'codemirror-lang-abap/description';
 
 import { abapLanguage } from '../src/index.ts';
 
-it('finds ABAP by name, alias and file name', () => {
+it('finds ABAP by name and file name', () => {
   const list = [abapDescription];
   assert.equal(LanguageDescription.matchLanguageName(list, 'ABAP'), abapDescription);
   // Markdown code fences: ```abap

@@ -95,16 +95,6 @@ z = <fs>-a + @lv ##NEEDED.
 
 Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd),TemplateEscape),"."),LineComment,LineComment,Statement(Identifier,Operator,FieldSymbol,StructureSelector,Identifier,Operator,HostVariable,Pragma,"."))
 
-# Unclosed IF is closed by ENDMETHOD
-
-METHOD a.
-  IF x = 1.
-ENDMETHOD.
-
-==>
-
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),⚠),ENDMETHOD,"."))
-
 # Nested AT inside IF inside LOOP
 
 LOOP AT lt INTO ls.

@@ -18,6 +18,7 @@ const types = new Set(parser.nodeSet.types.map((type) => type.name));
 describe('node categories', () => {
   it('name node types the parser has', () => {
     for (const set of [NAMES, SELECTORS, CHAIN, NAME_TOKENS, PROCEDURES, DEFINITIONS]) {
+      assert.ok(set.size > 0);
       for (const name of set) assert.ok(types.has(name), name);
     }
   });

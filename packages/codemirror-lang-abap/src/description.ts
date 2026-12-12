@@ -7,7 +7,6 @@ import { LanguageDescription } from '@codemirror/language';
  */
 export const abapDescription: LanguageDescription = LanguageDescription.of({
   name: 'ABAP',
-  alias: ['abap'],
   extensions: ['abap'],
   load: async () => (await import('./index.ts')).abap(),
 });

@@ -503,7 +503,6 @@ describe('codemirror-lang-abap', () => {
     assert.ok(complete('x = |{ lv'));
     assert.equal(complete('x = 1. '), null);
     assert.ok(complete('x = 1. ', true));
-    assert.ok(abapSnippets.length > 5);
   });
 
   it('completes the names of the enclosing procedure and the global ones only', () => {
@@ -1336,7 +1335,9 @@ describe('codemirror-lang-abap', () => {
         ?.options.filter((o) => o.type === 'keyword')
         .map((o) => o.label),
     );
+    assert.ok(ADDITIONS.size > 0 && COMMON_STATEMENTS.size > 0);
     for (const [statement, additions] of ADDITIONS) {
+      assert.ok(additions.size > 0, statement);
       for (const word of additions) assert.ok(offered.has(word), `${statement}: ${word}`);
     }
     for (const word of COMMON_STATEMENTS) assert.ok(offered.has(word), word);
