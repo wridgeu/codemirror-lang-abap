@@ -162,7 +162,10 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
   return i;
 }
 
-/** The item of a word outside a subquery or host expression: the word at depth 0, or null. */
+/**
+ * The item of a word outside a subquery or host expression: the word at depth 0, what nestedItem
+ * makes of it deeper, or null. `@(` starts a host expression, which the scan then skips.
+ */
 function itemOf(input: Chars, word: string, end: number, scan: Scan) {
   // `@(` opens a host expression: ABAP, no item comes from it.
   if (word === '@' && input.peek(end) === LPAREN) scan.query = scan.depth + 1;

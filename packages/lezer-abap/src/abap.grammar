@@ -90,7 +90,8 @@ TryBlock { BlockHeader<TRY> body CatchBranch* CleanupBranch? end<ENDTRY> }
 CatchBranch { BlockHeader<CATCH> body }
 CleanupBranch { BlockHeader<CLEANUP> body }
 
-// Only SELECT / WITH statements that open a loop (tokens.ts, isSelectLoop) start these blocks.
+// Only SELECT / WITH statements that open a loop (statement.ts, isSelectLoop / isWithLoop) start
+// these blocks.
 SelectBlock { BlockHeader<SELECT> body end<ENDSELECT> }
 WithBlock { BlockHeader<WITH> body end<ENDWITH> }
 

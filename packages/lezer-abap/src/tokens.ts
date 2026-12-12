@@ -1862,7 +1862,8 @@ function actionFor(term: number): LastAction {
 /** The class of the last token at `stack`. */
 const lastOf = (stack: Stack) => contextOf(stack).last;
 
-// Classes by term, built from the parser's term names on the first word (lastClasses).
+// Classes by term, built from the parser's term names when the first token is read (readToken,
+// lastClasses).
 let lastByTerm: Int8Array | null = null;
 
 const OPERAND_TERMS = [
