@@ -332,6 +332,14 @@ describe('incremental reuse', () => {
     }
   });
 
+  it('reuses no block under pasted blocks that read it otherwise at the depth cap', () => {
+    const before = `DO.\nx.\n${'x.\n'.repeat(12)}IF a.\n${' '.repeat(1024)}ENDIF.\nENDDO.\nx.`;
+    // Fresh, IF at depth 1000 is a keyword; the old tree has its block at depth 1 (reparse compares).
+    for (const bufferLength of [8, 128, 1024]) {
+      reparse(before, 0, 'DO.\n'.repeat(999), { p: parser.configure({ bufferLength }) });
+    }
+  });
+
   it('reads each stretch between many changes once', () => {
     // A change in every line of a comment run: the scans for each fragment read only its own lines.
     const text = `*${'c'.repeat(158)}\n`.repeat(256);

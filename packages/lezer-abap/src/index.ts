@@ -118,9 +118,9 @@ function depthOf(tree: Tree): number {
 
 /**
  * Whether `tree` nests deep enough that a block word in it may have read as a plain word (tokens.ts
- * caps how deep blocks open): its nodes read otherwise at another depth, which Lezer does not check.
- * A block takes at least one tree level. shortcut: one paste of hundreds of nested blocks into a
- * shallow tree is not caught; check the new tree too if that ever matters.
+ * caps how deep blocks open): its nodes read otherwise at another depth. A block takes at least
+ * one tree level. Nodes of shallower trees reused deeper, under hundreds of pasted blocks, are
+ * left to the context hash (deepAt in tokens.ts).
  */
 const tooDeep = (tree: Tree) => depthOf(tree) > MAX_BLOCK_DEPTH / 2;
 

@@ -1966,6 +1966,14 @@ function previousLeaf(cursor: TreeCursor) {
  */
 export const MAX_BLOCK_DEPTH = 1000;
 
+/**
+ * The depth, for the context hash, where blocks in a reused node could reach MAX_BLOCK_DEPTH, else
+ * 0. index.ts reuses no node of a tree that nests blocks MAX_BLOCK_DEPTH / 2 deep, so a node reused
+ * no deeper than that stays under the cap, as it did where it was built; deeper, only a node built
+ * at that same depth is reused, not one that blocks pasted above it pushed down.
+ */
+const deepAt = (depth: number) => (depth > MAX_BLOCK_DEPTH / 2 ? depth : 0);
+
 // Block and branch nodes by the term that opens them (shifted once, reduced once).
 const NODE_OF: ReadonlyMap<number, number> = new Map([
   [terms.CLASS, terms.ClassBlock],
@@ -2017,9 +2025,9 @@ function loopIn(parent: BlockContext, opener: number): Loop {
 function open(parent: BlockContext, opener: number): BlockContext {
   const loop = loopIn(parent, opener);
   const mask = parent.mask | (MASK_OF.get(opener) ?? 0);
-  const hash = (opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask;
-  const lasts: BlockContext[] = [];
   const depth = parent.depth + 1;
+  const hash = ((opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask) * 1024 + deepAt(depth);
+  const lasts: BlockContext[] = [];
   return (lasts[LAST_KEYWORD] = {
     opener,
     loop,
