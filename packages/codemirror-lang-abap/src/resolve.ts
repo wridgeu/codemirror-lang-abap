@@ -908,8 +908,9 @@ export function occurrences(
   const local = proc && typeof target === 'number' && proc.from <= target && target < proc.to;
   const area = local ? proc : tree.topNode;
   const key = nameText(node, state.doc);
-  // A method's parameter occurs only in its declaration and the method's implementations.
-  const method = typeof target === 'number' ? parameterOwner(state, target, key) : null;
+  // A method's parameter occurs only in its declaration and the method's implementations; a
+  // procedure's own name is none, and the class needs no reading for it.
+  const method = typeof target === 'number' && !local ? parameterOwner(state, target, key) : null;
   const implementing = method === null ? null : implementations(state, method);
   const keep = (n: SyntaxNode) =>
     (!implementing || n.from === target || implementing(n) || callOf(n, state.doc) !== null) &&

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { ensureSyntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
 
@@ -10,6 +10,7 @@ import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+import { scopeKept } from '../src/scope.ts';
 
 /** A state of `text` with its finished parse tree (an update moves it into the state). */
 function parsed(text: string): EditorState {
@@ -121,6 +122,34 @@ describe('method parameters', () => {
       'ENDCLASS.',
     ].join('\n');
     assert.deepEqual(marks(mark(source, 'p', 1)), ['3:24', '8:10']);
+  });
+
+  it('are not looked for when the name is a procedure’s own', () => {
+    const source = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING p TYPE i.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m.',
+      '    DATA lv TYPE i.',
+      '    lv = p.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const read = (word: string) => {
+      const { state, pos } = at(mark(source, word));
+      const node = nameAt(state, pos);
+      assert.ok(node);
+      occurrences(state, node);
+      const tree = syntaxTree(state);
+      const blocks = [tree.topNode.firstChild, tree.topNode.lastChild];
+      return blocks.map((block) => block !== null && scopeKept(tree, block));
+    };
+    // For a parameter the definition's scope is read, for a local name neither the definition's
+    // nor the implementation's, whose scope would index all its methods.
+    assert.deepEqual(read('lv = p'), [true, false]);
+    assert.deepEqual(read('DATA lv'), [false, false]);
   });
 
   it('are those of the redefined method in a redefinition', () => {

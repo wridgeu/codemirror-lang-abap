@@ -1060,6 +1060,10 @@ export function scopeOf(tree: Tree, root: SyntaxNode | null, doc: Text): Scope {
   return scope;
 }
 
+/** Whether the scope of `root` is kept for `tree`: tests read what a lookup computed with it. */
+export const scopeKept = (tree: Tree, root: SyntaxNode): boolean =>
+  scopesByTree.get(tree)?.has(root.from) === true;
+
 /** Where a name is looked up: the scopes around a position and the class it is in. */
 export interface Place {
   tree: Tree;
