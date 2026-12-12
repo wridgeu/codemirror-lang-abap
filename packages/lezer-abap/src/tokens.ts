@@ -655,13 +655,12 @@ function assignmentAt(input: InputStream, i: number) {
 /** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
 const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
 
-/** Whether the word before the input position (after spaces) is in `words`, case-insensitively. */
-function previousWordIn(input: InputStream, words: readonly string[], skip = 0) {
-  let i = -1;
-  while (isSpace(input.peek(i))) i--;
+/** Whether the word before `from` (after blanks and comments) is in `words`, case-insensitively. */
+function previousWordIn(input: InputStream, words: readonly string[], skip = 0, from = -1) {
+  let i = precedingChar(input, from).at;
   for (let n = 0; n < skip; n++) {
     while (isWord(input.peek(i)) || input.peek(i) === MINUS) i--;
-    while (isSpace(input.peek(i))) i--;
+    i = codeBefore(input, i);
   }
   let word = '';
   for (let c = input.peek(i); isWord(c) && word.length < 16; c = input.peek(--i)) {
@@ -1176,7 +1175,12 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 function declaredName(input: InputStream) {
   let i = -1;
   while (input.peek(i) === SPACE) i--;
-  return input.peek(i) === LPAREN && entryEndingAt(input, i - 1)?.declaration === true;
+  return (
+    input.peek(i) === LPAREN &&
+    entryEndingAt(input, i - 1)?.declaration === true &&
+    // CAST data( r ) names the generic type.
+    !previousWordIn(input, CONSTRUCTOR_OPERATORS, 0, entryStart - 1)
+  );
 }
 
 /**
@@ -1232,7 +1236,9 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
 function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const word = entry.word;
   if (
-    GENERIC_TYPES.has(word) ? typePosition(input, end) : afterType(input) && !TYPE_WORDS.has(word)
+    GENERIC_TYPES.has(word)
+      ? typePosition(input, end)
+      : afterType(input) && !TYPE_WORDS.has(word) && !typeKeyword(input, word, end)
   ) {
     return terms.TypeName;
   }
@@ -1240,28 +1246,25 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
   return LOGICAL_OPERATORS.has(word) ? terms.OperatorWord : terms.Keyword;
 }
 
+/** Whether TYPE / LIKE after a name spelled `type` is the keyword: `type TYPE string`. */
+function typeKeyword(input: InputStream, word: string, end: number) {
+  return (
+    (word === 'type' || word === 'like') &&
+    typeFollows(input, skipBlank(input, end, end + HEADER_LIMIT))
+  );
+}
+
 // Logical operators and comparison words, highlighted like EQ / LT: `a = 1 AND b IS INITIAL`.
 const LOGICAL_OPERATORS = wordSet('and or not equiv is between');
 
 /**
- * Whether the word before the input position is the keyword TYPE (`TYPE timestamp`), read back
- * cheaply; not a name in a list (`WITH KEY type name`).
+ * Whether the word before the input position is the keyword TYPE (`TYPE timestamp`); not a name
+ * in a list (`WITH KEY type name`).
  */
 function afterType(input: InputStream) {
-  let i = -1;
-  while (input.peek(i) === SPACE) i--;
-  // e, p, y, t: TYPE backwards.
-  return (
-    i < -1 &&
-    fold(input.peek(i)) === 101 &&
-    fold(input.peek(i - 1)) === 112 &&
-    fold(input.peek(i - 2)) === 121 &&
-    fold(input.peek(i - 3)) === 116 &&
-    !isWord(input.peek(i - 4)) &&
-    input.peek(i - 4) !== MINUS &&
-    !previousWordIn(input, LIST_HEAD_WORDS, 1)
-  );
+  return previousWordIn(input, TYPE_WORD) && !previousWordIn(input, LIST_HEAD_WORDS, 1);
 }
+const TYPE_WORD = ['type'];
 
 // Keywords that are also the generic types `TYPE data`, `TYPE REF TO object`.
 const GENERIC_TYPES = new Set(['data', 'object']);
@@ -1305,13 +1308,21 @@ function callsName(input: InputStream, entry: Entry, end: number) {
   return inside === SPACE || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
 }
 
+/** The term of a word directly before `(`, else -1. */
+function termBeforeParen(input: InputStream, entry: Entry, end: number) {
+  // CAST data( r ): the generic types are types in type position, even before (.
+  if (GENERIC_TYPES.has(entry.word) && typePosition(input, end)) return terms.TypeName;
+  if (entry.declaration) return terms.DeclarationKeyword;
+  if (entry.func) return terms.BuiltinFunction;
+  return callsName(input, entry, end) ? terms.Identifier : -1;
+}
+
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
   const kind = entry.kind;
   if (input.peek(end) === LPAREN) {
-    if (entry.declaration) return terms.DeclarationKeyword;
-    if (entry.func) return terms.BuiltinFunction;
-    if (callsName(input, entry, end)) return terms.Identifier;
+    const term = termBeforeParen(input, entry, end);
+    if (term >= 0) return term;
   }
   if (selectorAt(input, end)) {
     // Self and system variables have kind terms.

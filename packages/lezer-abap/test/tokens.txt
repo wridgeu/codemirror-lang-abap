@@ -342,3 +342,16 @@ x = VALUE d( ).
 ==>
 
 Program(Statement(Identifier,ParenGroup("(",")"),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,InterfaceSelector,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",")"),"."))
+
+# Type positions across comments and line breaks, and names spelled like TYPE
+
+x = CONV "c
+  i( y ).
+DATA type TYPE string.
+DATA x TYPE
+  timestamp.
+d = CAST data( r ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,LineComment,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."))
