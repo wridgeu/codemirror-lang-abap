@@ -155,30 +155,33 @@ export function abapWorkerLinter(
   { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
   const service = wrap<LintService>(worker);
-  // Whether a check runs; it hands this on to the document waiting first, if any.
+  // Replacing a pending check keeps its editor's place in the queue.
+  type Turn = 'run' | 'superseded';
+  const waiting = new Map<object, (turn: Turn) => void>();
   let busy = false;
-  // By editor, the document waiting for the running check to end: settled with true when a later
-  // one of the same editor replaces it, with false when it is its turn. Replacing keeps the turn.
-  const waiting = new Map<object, (skipped: boolean) => void>();
-  const handOn = () => {
+
+  function handOn() {
     const [first] = waiting;
     if (!first) {
       busy = false;
       return;
     }
-    waiting.delete(first[0]);
-    first[1](false);
-  };
+    const [editor, resume] = first;
+    waiting.delete(editor);
+    resume('run');
+  }
+
   return async (view) => {
+    // Capture the immutable document before waiting. The view may advance before its turn.
+    const { doc } = view.state;
     if (busy) {
-      const skipped = await new Promise<boolean>((settle) => {
-        waiting.get(view)?.(true);
-        waiting.set(view, settle);
+      const turn = await new Promise<Turn>((resume) => {
+        waiting.get(view)?.('superseded');
+        waiting.set(view, resume);
       });
-      if (skipped) return [];
+      if (turn === 'superseded') return [];
     }
     busy = true;
-    const { doc } = view.state;
     try {
       return diagnosticsOf(
         doc,

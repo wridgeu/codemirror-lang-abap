@@ -113,6 +113,18 @@ describe('abapWorkerLinter', () => {
     ]);
   });
 
+  it('checks the document submitted even if the editor changes before its turn', async () => {
+    const view = { state: report('first') };
+    const first = lint(view);
+    view.state = report('queued');
+    const queued = lint(view);
+    view.state = report('later');
+    assert.deepEqual(messages(await Promise.all([first, queued])), [
+      ['"first" not found, findTop'],
+      ['"queued" not found, findTop'],
+    ]);
+  });
+
   it('checks the document of every editor that shares the source', async () => {
     const [x, y] = [{ state: report('x') }, { state: report('y') }];
     const first = lint(x);
