@@ -22,7 +22,7 @@
     "pretest": "npm run generate",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
     "pretest:words": "npm run generate",
-    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts",
+    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts",
     "pregenerate:followers": "npm run generate",
     "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",
     "pretest:mutation": "npm run generate",
