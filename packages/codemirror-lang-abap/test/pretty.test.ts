@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { EditorState, type Transaction } from '@codemirror/state';
+import { PLSQL, sql } from '@codemirror/lang-sql';
+import { EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, prettyPrint, type PrettyPrintOptions } from '../src/index.ts';
 
 /** The document after running prettyPrint on `doc`. */
-function pretty(doc: string, options?: PrettyPrintOptions): string {
-  let state = EditorState.create({ doc, extensions: abap() });
+function pretty(doc: string, options?: PrettyPrintOptions, extensions: Extension = abap()): string {
+  let state = EditorState.create({ doc, extensions });
   const ran = prettyPrint(options)({
     state,
     dispatch: (tr: Transaction) => {
@@ -36,6 +38,30 @@ const source = [
 ].join('\n');
 
 describe('prettyPrint', () => {
+  it('never moves a line that starts with * to column 1, where it would be a comment', () => {
+    assert.equal(
+      pretty(
+        'REPORT z.\n   x = 2\n   * 3\n   + 1.\n  SELECT\n  *\n  FROM t INTO TABLE @DATA(r).\n',
+      ),
+      'REPORT z.\nx = 2\n  * 3\n+ 1.\nSELECT\n  *\nFROM t INTO TABLE @DATA(r).\n',
+    );
+  });
+
+  it('keeps the text and the line starts of native SQL and AMDP bodies', () => {
+    const exec = "EXEC SQL.\n  select 'a\n     b' from dual\nENDEXEC.\n";
+    assert.equal(pretty(exec.replace('EXEC SQL', 'exec sql')), exec);
+    const amdp = [
+      'CLASS c IMPLEMENTATION.',
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      "    select 'x\n       y' from dummy;",
+      'ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const expected = amdp.replace('METHOD m', '  METHOD m').replace('ENDMETHOD', '  ENDMETHOD');
+    assert.equal(pretty(amdp), expected);
+    assert.equal(pretty(amdp, {}, abapWithSql(sql({ dialect: PLSQL }))), expected);
+  });
+
   it('upper-cases keywords and reindents, keeping names, literals and comments', () => {
     assert.equal(
       pretty(source),

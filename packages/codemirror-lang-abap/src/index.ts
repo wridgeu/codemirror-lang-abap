@@ -316,8 +316,24 @@ const groupIndent = new Map<string, IndentRule>([
   ['Interpolation', delimitedIndent({ closing: '}' })],
 ]);
 
+/**
+ * `rule`, but never column 1 for a line that starts with `*`: there the `*` would start a comment
+ * (`x = 2` / `* 3.` would lose its factor). Lines that are star comments never get here.
+ */
+const starSafe =
+  (rule: IndentRule): IndentRule =>
+  (cx) => {
+    const indent = rule(cx);
+    return indent === 0 && /^\s*\*/u.test(cx.textAfter) ? cx.unit : indent;
+  };
+
 /** Indentation function of a node type. */
 function indentFor(type: NodeType): IndentRule | undefined {
+  const rule = baseIndentFor(type);
+  return rule && starSafe(rule);
+}
+
+function baseIndentFor(type: NodeType): IndentRule | undefined {
   const name = type.name;
   const group = groupIndent.get(name);
   if (group) return keepingOffset(group);
