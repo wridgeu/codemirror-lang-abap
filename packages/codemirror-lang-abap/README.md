@@ -28,6 +28,12 @@ copy of each. The `codemirror` package brings all four:
 npm install codemirror codemirror-lang-abap
 ```
 
+Upgrade the CodeMirror packages together, so that they agree on one `@codemirror/state`:
+`npm ls @codemirror/state` lists one version. Each `@codemirror/view` depends on a minimum
+`@codemirror/state` of its own, which this package's ranges cannot narrow: an app that pins an
+older state and gets a newer view (one npm installs as a missing peer, say) ends up with two
+copies, and the editor fails with `Unrecognized extension value in extension set`.
+
 ## Usage
 
 ```js

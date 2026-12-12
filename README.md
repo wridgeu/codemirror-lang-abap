@@ -117,8 +117,10 @@ last count, so the number can only go down.
 
 `npm run check:consumers` packs both packages and installs them into a temporary app with the
 lowest versions their dependency and peer ranges allow, and TypeScript 5.0. It checks that the
-app keeps one copy of `@codemirror/state`, loads both module formats, and type-checks strict
-CommonJS (`.cts`) and ES module (`.mts`) code with `node16` resolution. It needs the network, so
+app keeps one copy of `@codemirror/state`, builds an `EditorView` (on happy-dom) from both module
+formats, and type-checks strict CommonJS (`.cts`) and ES module (`.mts`) code with `node16`
+resolution. A second app pins only `@codemirror/state`, at its lowest, so npm adds the newest
+`@codemirror/view` with a second state; the check must report that copy. It needs the network, so
 it is not part of `verify`: run it when you change a dependency or peer range.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
