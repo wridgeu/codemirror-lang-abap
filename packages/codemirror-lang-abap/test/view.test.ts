@@ -5,7 +5,7 @@ import { after, describe, it } from 'node:test';
 
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { activateHover, EditorView, hasHoverTooltips } from '@codemirror/view';
 import { Window } from 'happy-dom';
 
 import { declarationTooltip } from '../src/hover.ts';
@@ -102,6 +102,15 @@ describe('abapHover in an editor', () => {
     assert.equal(dom?.textContent, 'DATA lv TYPE i. " the counter');
     assert.equal(dom?.title, 'Line 1');
     assert.equal(declarationTooltip(view, 1), null);
+    view.destroy();
+  });
+
+  it('registers the tooltip as the hover source', () => {
+    const view = editor(doc, 0, [abap(), abapHover()]);
+    activateHover(view, doc.lastIndexOf('lv') + 1, 1);
+    assert.ok(hasHoverTooltips(view.state));
+    const shown = view.dom.querySelector('.cm-abap-hover');
+    assert.equal(shown?.textContent, 'DATA lv TYPE i. " the counter');
     view.destroy();
   });
 });

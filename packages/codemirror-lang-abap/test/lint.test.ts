@@ -179,6 +179,16 @@ describe('abapWorkerLinter', () => {
     assert.deepEqual(messages([await first]), [['"a" not found, findTop']]);
   });
 
+  it('asks a worker that started serving before the editor listened', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    serveAbapLinter(abaplint, channel.port1);
+    // The worker's first READY reaches nobody: the editor is not listening yet.
+    assert.deepEqual(await once(channel.port2, 'message'), ['abap-lint:ready']);
+    const late = abapWorkerLinter(channel.port2, { config, timeout: 10_000 });
+    assert.deepEqual(messages([await late({ state: report('a') })]), [['"a" not found, findTop']]);
+  });
+
   it('checks again once a worker that timed out answers', async (t) => {
     // Mocked timers: the first check times out when the test says, and no later one does.
     t.mock.timers.enable({ apis: ['setTimeout'] });
