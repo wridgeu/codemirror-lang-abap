@@ -696,7 +696,10 @@ function typePosition(input: InputStream, end: number) {
     (previousWordIn(input, ['as']) &&
       input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === RPAREN) ||
     (previousWordIn(input, ['of']) && previousWordIn(input, ['table', 'range'], 1)) ||
-    (previousWordIn(input, ['to']) && previousWordIn(input, ['ref'], 1))
+    (previousWordIn(input, ['to']) &&
+      previousWordIn(input, ['ref'], 1) &&
+      // TYPE REF TO i, TABLE OF REF TO i; not MOVE ref TO i.
+      previousWordIn(input, ['type', 'like', 'of'], 2))
   );
 }
 

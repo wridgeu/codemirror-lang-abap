@@ -363,3 +363,13 @@ METHODS m IMPORTING !type TYPE i !data( x ) TYPE string.
 ==>
 
 Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
+# REF TO is a type position only after TYPE, LIKE or OF
+
+MOVE ref TO i.
+DATA r TYPE REF TO i.
+DATA t TYPE STANDARD TABLE OF REF TO i.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,TypeName,"."))
