@@ -9,6 +9,7 @@ import {
   IndentContext,
   indentRange,
   matchBrackets,
+  syntaxTree,
 } from '@codemirror/language';
 import { EditorState, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
@@ -992,6 +993,26 @@ describe('codemirror-lang-abap', () => {
     }
     assert.ok(labelsAt('x = zdata(').has('DATA'));
     assert.ok(labelsAt('DATA(lv) = 1.\nx = l').has('lv'));
+  });
+
+  it('reads an inline declaration from the tree, in any spacing, but no method named data', () => {
+    for (const doc of [
+      'DATA( na',
+      'DATA(\nna',
+      'x = 1.\nFINAL( lv',
+      'SELECT * FROM t INTO @DATA( lt',
+    ]) {
+      assert.equal(complete(doc, true), null, doc);
+    }
+    const method = 'DATA lv_name TYPE i.\nx = lo->data( lv';
+    assert.ok(labelsAt(method).has('lv_name'));
+    assert.ok(labelsAt(method.replace('( lv', '(lv')).has('lv_name'));
+    assert.ok(labelsAt('DATA lv_name TYPE i.\nDATA( na ) = lv').has('lv_name'));
+    // Past what the editor has parsed, the text before the cursor tells.
+    const doc = `${'x = 1.\n'.repeat(50_000)}DATA( na`;
+    const state = EditorState.create({ doc, extensions: abap() });
+    assert.ok(syntaxTree(state).length < doc.length);
+    assert.equal(abapCompletion(new CompletionContext(state, doc.length, true)), null);
   });
 
   it('matches END OF back to its BEGIN OF', () => {

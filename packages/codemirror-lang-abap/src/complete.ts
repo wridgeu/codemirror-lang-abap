@@ -212,8 +212,9 @@ const NO_COMPLETION = new Set([
   'TemplateEscape',
   'Pragma',
 ]);
-// The name of an inline declaration being typed: `DATA(na`, `@DATA(na`, `FIELD-SYMBOL(<na`.
-const NEW_NAME = /(?<![\w-])(?:data|final|field-symbol)\(<?[\w%$/]*/iu;
+// The name of an inline declaration being typed, where the tree does not reach the cursor yet:
+// `DATA( na`, `@DATA(na`, `FIELD-SYMBOL(<na`, but not a method `lo->data(`.
+const NEW_NAME = /(?<![\w>~-])(?:data|final|field-symbol)\(\s*<?[\w%$/]*/iu;
 // Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `lr->*-`, `name`.
 const PATH = /(?:<?[\w%$/]+>?(?:->\*)?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
 // A selector or `>` right before a path: it follows a call or table expression (`get( )->`).
@@ -383,6 +384,18 @@ function continues(text: string, offered: readonly Completion[], place: Place): 
   return !membersAfter(place, splitPath(text).path)?.length;
 }
 
+/** Whether the cursor is in the name of an inline declaration, between its parentheses. */
+function inNewName(context: CompletionContext, tree: Tree): boolean {
+  if (tree.length < context.pos) return !!context.matchBefore(NEW_NAME);
+  for (let node: SyntaxNode | null = tree.resolveInner(context.pos, -1); node; node = node.parent) {
+    if (node.name !== 'InlineDeclaration') continue;
+    const open = node.getChild('(');
+    const close = node.getChild(')');
+    return !!open && open.to <= context.pos && (!close || context.pos <= close.from);
+  }
+  return false;
+}
+
 // One source per keyword case, so abap() registers the same function each time.
 const SOURCES = new Map<KeywordCase, AbapCompletionSource>();
 
@@ -392,7 +405,7 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     const tree = syntaxTree(context.state);
     if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
     // A new name: nothing to complete it from.
-    if (context.matchBefore(NEW_NAME)) return null;
+    if (inNewName(context, tree)) return null;
     const place = placeAt(tree, context.pos, context.state.doc);
     const path = pathAt(context, place);
     if (!path) return null;
