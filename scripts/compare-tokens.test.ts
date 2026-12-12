@@ -7,24 +7,15 @@ import { join } from 'node:path';
 import { after, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const script = fileURLToPath(new URL('compare-tokens.ts', import.meta.url));
-const folder = mkdtempSync(join(tmpdir(), 'compare-tokens-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
-const file = join(folder, 'z.prog.abap');
-writeFileSync(file, 'REPORT z.\nWRITE 1.\n');
+import { compareTokensArgs } from './compare-tokens-args.ts';
 
-/** The exit status and error output of compare:tokens with `args` on the file. */
-function run(...args: string[]) {
-  const { status, stderr } = spawnSync(
-    process.execPath,
-    ['--conditions=abap-source', script, ...args, file],
-    { encoding: 'utf8' },
-  );
-  return { status, stderr };
-}
-
-it('compares with valid options', () => {
-  assert.equal(run('--max=0', '--top=5').status, 0);
+it('reads the options and paths', () => {
+  assert.deepEqual(compareTokensArgs(['--max=0', '--top=5', 'a.abap', 'src']), {
+    top: 5,
+    max: 0,
+    paths: ['a.abap', 'src'],
+  });
+  assert.deepEqual(compareTokensArgs(['a.abap']), { top: 80, max: Infinity, paths: ['a.abap'] });
 });
 
 it('rejects an option given twice, whichever value comes last', () => {
@@ -33,13 +24,28 @@ it('rejects an option given twice, whichever value comes last', () => {
     ['--max=0', '--max=nope'],
     ['--top=1', '--top=2'],
   ]) {
-    const { status, stderr } = run(...args);
-    assert.equal(status, 2, args.join(' '));
-    assert.match(stderr, /is given more than once/u);
+    assert.throws(() => compareTokensArgs(args), /is given more than once/u, args.join(' '));
   }
 });
 
-it('rejects a count that is no whole number', () => {
-  assert.equal(run('--max=nope').status, 2);
-  assert.equal(run('--top=-1').status, 2);
+it('rejects a count that is no whole number, and an unknown option', () => {
+  assert.throws(() => compareTokensArgs(['--max=nope']), /--max takes a whole number/u);
+  assert.throws(() => compareTokensArgs(['--top=-1']), /--top takes a whole number/u);
+  assert.throws(() => compareTokensArgs(['--nope']), /Unknown option/u);
+});
+
+it('exits 2 with the usage on a bad option, and compares with valid ones', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'compare-tokens-'));
+  after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'z.prog.abap');
+  writeFileSync(file, 'REPORT z.\nWRITE 1.\n');
+  const script = fileURLToPath(new URL('compare-tokens.ts', import.meta.url));
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ['--conditions=abap-source', script, ...args, file], {
+      encoding: 'utf8',
+    });
+  assert.equal(run('--max=0', '--top=5').status, 0);
+  const bad = run('--top=1', '--top=2');
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /is given more than once\.\nusage: compare:tokens/u);
 });

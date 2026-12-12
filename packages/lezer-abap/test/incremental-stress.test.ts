@@ -168,14 +168,18 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
 const PARSERS = [parser, parser.configure({ bufferLength: 128 })];
 const TINY = parser.configure({ bufferLength: 8 });
 
-it('reparses chained random edits into the same trees as fresh parses', () => {
-  let bad = 0;
-  for (const p of [...PARSERS, TINY]) {
-    for (const doc of DOCS)
-      for (let seed = 1; seed <= 4; seed++) bad += mismatches(p, doc, seed, 40);
+// One test per buffer length and seed, so each runs and reports on its own (--test-name-pattern).
+for (const [buffer, p] of [
+  ['default', PARSERS[0]!],
+  ['128', PARSERS[1]!],
+  ['8', TINY],
+] as const) {
+  for (let seed = 1; seed <= 4; seed++) {
+    it(`reparses chained random edits into the same trees as fresh parses (buffer ${buffer}, seed ${seed})`, () => {
+      for (const doc of DOCS) assert.equal(mismatches(p, doc, seed, 40), 0);
+    });
   }
-  assert.equal(bad, 0);
-});
+}
 
 /** Asserts that `edit` of `doc` reparses incrementally as a fresh parse does. */
 function assertEditMatches(p: typeof parser, doc: string, edit: Edit) {

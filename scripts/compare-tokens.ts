@@ -6,10 +6,11 @@
 // [--top <n>] <file or folder>... (folders: their .abap files, in subfolders too).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { parseArgs } from 'node:util';
 
 import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
+
+import { compareTokensArgs } from './compare-tokens-args.ts';
 
 // Our token names that read as names; the others are keywords or symbols.
 const NAMES = new Set([
@@ -134,34 +135,16 @@ function usage(problem: string): never {
   process.exit(2);
 }
 
-/** The count an option gives. `Number('nope')` is NaN, which would pass every gate. */
-function countOption(option: string, value: string): number {
-  if (/^\d+$/u.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
-  return usage(`--${option} takes a whole number, not ${value}.`);
-}
-
 function parse() {
   try {
-    return parseArgs({
-      options: { max: { type: 'string', multiple: true }, top: { type: 'string', multiple: true } },
-      allowPositionals: true,
-    });
+    return compareTokensArgs(process.argv.slice(2));
   } catch (error) {
     return usage((error as Error).message);
   }
 }
 
-/** The one value given for `option`: parseArgs would take the last of several unchecked. */
-function single(option: string, given: string[] | undefined): string | undefined {
-  if (given && given.length > 1) usage(`--${option} is given more than once.`);
-  return given?.[0];
-}
-
-const { values, positionals } = parse();
-const top = countOption('top', single('top', values.top) ?? '80');
-const maxValue = single('max', values.max);
-const max = maxValue === undefined ? Infinity : countOption('max', maxValue);
-const files = positionals.flatMap(abapFiles);
+const { top, max, paths } = parse();
+const files = paths.flatMap(abapFiles);
 // Comparing nothing would report 0 mismatches.
 if (!files.length) usage('give the .abap files or folders to compare.');
 for (const path of files) compare(path);
