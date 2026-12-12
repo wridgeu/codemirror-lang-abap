@@ -138,7 +138,7 @@ function reusable(
     let from = f.from;
     if (f.openStart) from = text ? reuseStart(text, f.from, f.to) : f.to;
     let to = f.to;
-    if (f.openEnd) to = text ? Math.max(from, reuseEnd(text, f.to)) : from;
+    if (f.openEnd) to = text ? reuseEnd(text, f.to, from) : from;
     splitAtErrors(f, { from, to }, result);
   }
   return result;

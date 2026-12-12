@@ -335,14 +335,20 @@ interface Tally {
 }
 
 /**
- * Per parse (an input stream holds one text): statement starts found from line breaks, and the
- * tally of the last statement. Each line-start CASE / WHEN / ELSE of a long statement then scans
- * only the text since the previous one, instead of the whole statement again. Both give exactly
- * what a scan without them gives, so results never depend on which positions were asked before.
+ * Per parse (an input stream holds one text): statement starts found from line breaks, the read of
+ * the line asked last, the first word of the statement asked last, and the tally of the last
+ * statement. Each line-start CASE / WHEN / ELSE of a long statement then scans only the text since
+ * the previous one, and each keyword of a long line only the text since the one before, instead of
+ * the whole statement or line again. They give exactly what a scan without them gives, so results
+ * never depend on which positions were asked before.
  */
 interface Memo {
   /** Absolute line break offset: the start of the open statement in the lines before it. */
   starts: Map<number, number>;
+  /** Absolute offsets: the line's start and how far it has been read (readLine). */
+  line: (LineRead & { start: number }) | null;
+  /** Absolute offsets: a statement's start, its first word and where reading it stopped. */
+  word: { start: number; word: string; end: number } | null;
   tally: Tally | null;
 }
 
@@ -350,56 +356,119 @@ const memos = new WeakMap<StatementInput, Memo>();
 
 function memoOf(input: StatementInput): Memo {
   let memo = memos.get(input);
-  if (!memo) memos.set(input, (memo = { starts: new Map(), tally: null }));
+  if (!memo) memos.set(input, (memo = { starts: new Map(), line: null, word: null, tally: null }));
   return memo;
 }
 
 /**
  * Offset (negative or 0) where the open statement before the input position starts: after the
- * last period outside literals and comments, or the input start.
+ * last period outside literals and comments (lastPeriod), or the input start.
  */
 function openStatementStart(input: StatementInput): number {
-  const starts = memoOf(input).starts;
-  const base = input.pos;
-  let key: number | null = null;
-  let end = 0;
-  for (;;) {
-    const brk = lineBreakBefore(input, end, -base - 1);
-    const start = lineStatementStart(input, brk, end) ?? starts.get(base + brk);
-    if (start !== undefined) {
-      if (key !== null) starts.set(key, start);
-      return start - base;
-    }
-    key ??= base + brk;
-    end = brk;
-  }
+  const memo = memoOf(input);
+  const line = currentLine(input, memo);
+  const start = line.period === null ? startAt(input, memo, line.start - 1) : line.period + 1;
+  return start - input.pos;
 }
 
-/** The statement start (absolute) in the line after `brk` up to `end`, if it holds one. */
-function lineStatementStart(input: StatementInput, brk: number, end: number): number | undefined {
-  const lineStart = brk + 1;
-  const period = input.peek(lineStart) === STAR ? null : lastPeriod(input, lineStart, end);
-  if (period !== null) return input.pos + period + 1;
-  return input.peek(brk) === -1 ? input.pos + lineStart : undefined;
+/** The input position's line read up to it, going on from the last read when it is the same line. */
+function currentLine(input: StatementInput, memo: Memo): LineRead & { start: number } {
+  const base = input.pos;
+  let line = memo.line;
+  if (!line || line.i > base || breakBetween(input, line.i - base)) {
+    const start = base + lineBreakBefore(input, 0, -base - 1) + 1;
+    line = memo.line = { start, i: start, period: null };
+  }
+  shift(line, -base);
+  readLine(input, line, 0);
+  shift(line, base);
+  return line;
+}
+
+/** Moves the offsets of `read` by `by` (between absolute and relative to the input position). */
+function shift(read: LineRead, by: number) {
+  read.i += by;
+  if (read.period !== null) read.period += by;
+}
+
+/** Whether a line break lies from `from` (relative) to the input position. */
+function breakBetween(input: Chars, from: number) {
+  for (let i = from; i < 0; i++) if (input.peek(i) === NEWLINE) return true;
+  return false;
 }
 
 /**
- * Offset of the last period in the code (not literals or a comment) from `from` to `to`, or null.
- * The offsets are negative (before the input position), so -1 cannot mean "none". A line may
- * start inside a template's embedded expression, which goes on across lines: a `}` without its
- * `{` ends it, and template text follows, up to the template's `|`.
+ * The start (absolute) of the statement open at the line break `brk` (absolute; -1 before the
+ * input start), read back a line at a time.
  */
-function lastPeriod(input: Chars, from: number, to: number): number | null {
-  let found = null;
-  let i = from;
+function startAt(input: StatementInput, memo: Memo, brk: number): number {
+  const base = input.pos;
+  let end = brk - base;
+  let start = memo.starts.get(brk);
+  while (start === undefined) {
+    if (input.peek(end) === -1) start = base + end + 1;
+    else {
+      const lineBreak = lineBreakBefore(input, end, -base - 1);
+      const period = lastPeriod(input, lineBreak + 1, end);
+      end = lineBreak;
+      start = period === null ? memo.starts.get(base + end) : base + period + 1;
+    }
+  }
+  memo.starts.set(brk, start);
+  return start;
+}
+
+/**
+ * A line read for the periods that end statements: it stands at `i`; `period` is the last period
+ * before, and `braced` the last one before the first `}` without its `{` (undefined before one).
+ */
+interface LineRead {
+  i: number;
+  period: number | null;
+  braced?: number | null;
+}
+
+/**
+ * Reads the line on from `read.i` up to `to`, outside literals and comments. A line may start
+ * inside a template's embedded expression, which goes on across lines: a `}` without its `{` ends
+ * it, and template text follows, up to the template's `|`. Text the read skips past `to` is read
+ * again when it goes on: going on reads what one read up to the new end reads.
+ */
+function readLine(input: Chars, read: LineRead, to: number): void {
+  let i = read.i;
   while (i < to) {
     const c = input.peek(i);
+    if (c === RBRACE && read.braced === undefined) read.braced = read.period;
     const next = c === RBRACE ? skipTemplate(input, i, to) : skipOpaque(input, c, i, to);
-    if (next !== i) i = next;
-    else if (c === PERIOD) found = i++;
-    else i++;
+    if (next === i) {
+      if (c === PERIOD) read.period = i;
+      i++;
+    } else if (next < to) i = next;
+    else break;
   }
-  return found;
+  read.i = i;
+}
+
+/**
+ * Offset of the last period in the code from `from` to `to` (readLine), or null. The offsets are
+ * negative (before the input position), so -1 cannot mean "none".
+ */
+function lastPeriod(input: Chars, from: number, to: number): number | null {
+  const read: LineRead = { i: from, period: null };
+  readLine(input, read, to);
+  return read.period;
+}
+
+/**
+ * Offset of the last period from `from` to `to` (readLine) that ends a statement however the line
+ * starts, in code or in an embedded expression (where a period ends the statement too), or null:
+ * one before the first `}` without its `{`, the only character the two read differently. Reuse
+ * stops and restarts only there, so the text before the line never decides where.
+ */
+function boundaryPeriod(text: Chars, from: number, to: number): number | null {
+  const read: LineRead = { i: from, period: null };
+  readLine(text, read, to);
+  return read.braced === undefined ? read.period : read.braced;
 }
 
 /** Counts items up to the input position, including a word crossing it. */
@@ -458,89 +527,73 @@ function count(tally: Tally, item: string): void {
 
 /**
  * Where an incremental parse may reuse nodes again after a change that ends at `from` (absolute
- * offsets in `text`, up to `to`): after the last period of the first line after the change's that
- * holds one. A token after it looks behind at most to the start of the line of the last period
- * before it (the statement scan above stops there; the other look behinds end at the previous
- * code character), so it reads only text the change left alone. Brackets the change left open do
- * not reach past that period either: it ends them (MissingClose in abap.grammar). The scan starts
- * at the statement the change is in, to know the literals and comments it passes.
+ * offsets in `text`, up to `to`): after the last boundary period (boundaryPeriod) of the first line
+ * after the change's that holds one. A token after it looks behind at most to the start of that
+ * line (the statement scans above stop there; the other look behinds end at the previous code
+ * character), so it reads only text the change left alone. Brackets the change left open do not
+ * reach past that period either: it ends them (MissingClose in abap.grammar). Literals, comments
+ * and template text end at their line's end, so the line reads the same whatever the change did
+ * before it, and the scan reads only from the change on: one scan per change, however many.
  */
 export function reuseStart(text: Chars, from: number, to: number): number {
   // Skip the line the change ends in, even when it ends at the line start: the change may have
   // turned a `*` comment line into code, which the old tokens behind it did not look past.
-  const next = lineEnd(text, from, to) + 1;
-  let found = -1;
-  for (let i = reuseEnd(text, from); i < to;) {
-    const c = text.peek(i);
-    if (c === NEWLINE && found >= 0) return found + 1;
-    const skipped = skipOpaque(text, c, i, to);
-    if (skipped > i) {
-      i = skipped;
-      continue;
-    }
-    if (c === PERIOD && i >= next) found = i;
-    i++;
+  for (let line = lineEnd(text, from, to) + 1; line < to;) {
+    const end = lineEnd(text, line, to);
+    const period = boundaryPeriod(text, line, end);
+    if (period !== null) return period + 1;
+    line = end + 1;
   }
-  return found >= 0 ? found + 1 : to;
+  return to;
 }
 
 /**
  * Where an incremental parse must stop reusing nodes before a change that starts at `to`: after
- * the last period before it, so the statement the change is in parses anew. Its tokens look ahead
- * across the change (a block word reads the words after it, SELECT its whole statement), and
- * Lezer records that on the nodes before them only when no comment lies between: a node reduced
- * at a token behind a comment keeps the look-ahead the parse had before that token (Stack.storeNode
+ * the last boundary period (boundaryPeriod) before it, so the statement the change is in parses
+ * anew, but not before `min`, reading no line that starts before it. Its tokens look ahead across
+ * the change (a block word reads the words after it, SELECT its whole statement), and Lezer
+ * records that on the nodes before them only when no comment lies between: a node reduced at a
+ * token behind a comment keeps the look-ahead the parse had before that token (Stack.storeNode
  * moves the look-ahead record behind the node with the comment). Reused nodes lose theirs too
  * (Stack.useNode does not raise the parse's look-ahead to theirs).
  */
-export function reuseEnd(text: Chars, to: number): number {
+export function reuseEnd(text: Chars, to: number, min = 0): number {
   let end = to;
   for (;;) {
     let line = end;
-    while (line > 0 && text.peek(line - 1) !== NEWLINE) line--;
-    const period = text.peek(line) === STAR ? null : lastPeriod(text, line, end);
+    while (line > 0 && text.peek(line - 1) !== NEWLINE) {
+      if (line <= min) return min;
+      line--;
+    }
+    const period = boundaryPeriod(text, line, end);
     if (period !== null) return period + 1;
-    if (line === 0) return 0;
+    if (line <= min) return min;
     end = line - 1;
   }
 }
 
-// The last statementWord answer per parse, and the (absolute) code offset it was asked at.
-const words = new WeakMap<StatementInput, { at: number; word: string }>();
-
 /**
  * The open statement's first word, lower case, up to a hyphen (`selection` for SELECTION-SCREEN),
- * or ''. Asked again later on the same line, it reads only the text since: a long line of keywords
+ * or ''. Asked again in the same statement, it reads only the text since: a long line of keywords
  * would otherwise be read from its start for each.
  */
 export function statementWord(input: StatementInput): string {
-  const last = words.get(input);
+  const memo = memoOf(input);
   const base = input.pos;
-  if (last && last.at <= base && sameStatementLine(input, last.at - base)) {
-    last.at = base;
-    return last.word;
-  }
-  const word = firstWord(input, openStatementStart(input));
-  words.set(input, { at: base, word });
+  const start = base + openStatementStart(input);
+  const known = memo.word;
+  if (known?.start === start && known.end < base) return known.word;
+  const { word, end } = firstWord(input, start - base);
+  // A word read up to the input position may go on after it: no memo.
+  memo.word = { start, word, end: end < 0 ? base + end : Infinity };
   return word;
 }
 
-/** Whether the code from `from` (relative) to the input position holds no line break or period. */
-function sameStatementLine(input: Chars, from: number) {
-  for (let i = from; i < 0;) {
-    const c = input.peek(i);
-    if (c === NEWLINE || c === PERIOD) return false;
-    const next = c === RBRACE ? skipTemplate(input, i, 0) : skipOpaque(input, c, i, 0);
-    i = next === i ? i + 1 : next;
-  }
-  return true;
-}
-
-/** The word at `start` (relative) after blanks and comments, up to a hyphen, or ''. */
+/** The word at `start` (relative) after blanks and comments, up to a hyphen, or '', and its end. */
 function firstWord(input: Chars, start: number) {
   let i = start;
   for (;;) {
-    if (i >= 0) return '';
+    if (i >= 0) return { word: '', end: i };
     if (isSpace(input.peek(i))) i++;
     else if (commentAt(input, i)) i = lineEnd(input, i, 0);
     else break;
@@ -549,7 +602,7 @@ function firstWord(input: Chars, start: number) {
   for (let c = input.peek(i); i < 0 && isWord(c); c = input.peek(++i)) {
     word += String.fromCharCode(fold(c));
   }
-  return word;
+  return { word, end: i };
 }
 
 export function inSqlCase(input: StatementInput): boolean {

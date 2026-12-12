@@ -39,6 +39,13 @@ describe('reuseStart', () => {
     assert.equal(restart('f(\na.\nb.\n', 0), 5);
   });
 
+  it('restarts only at a period before any `}` without its `{` on its line', () => {
+    // In code the period after `}` ends a statement; in an embedded expression the change opened,
+    // it is template text: no line read alone tells, so reuse restarts after neither.
+    assert.equal(restart('x\n}. a\nb.\n', 0), 9);
+    assert.equal(restart('x\na. }. b\n', 0), 4);
+  });
+
   it('gives the end of the range when no line holds a period', () => {
     assert.equal(restart('abc\ndef', 0), 7);
     assert.equal(restart('a\nb.\n', 0, 2), 2);
@@ -58,9 +65,16 @@ describe('reuseEnd', () => {
     assert.equal(stop("a. b = '.'\nX", 'X'), 2);
   });
 
-  it('skips periods in template text after an embedded expression across lines', () => {
+  it('skips periods after a `}` without its `{`: the text before the line decides how they read', () => {
     assert.equal(stop('a. b = |{ c\n}d. e|\nX', 'X'), 2);
-    assert.equal(stop('a. b = |{ c\n}d|. e\nX', 'X'), 16);
+    assert.equal(stop('a. b = |{ c\n}d|. e\nX', 'X'), 2);
+    assert.equal(stop('a. b = |{ c\nd. }e|. f\nX', 'X'), 14);
+  });
+
+  it('reads no line that starts before its lower bound', () => {
+    const text = 'a.\nb = c d e\nf X';
+    assert.equal(reuseEnd(chars(text), text.indexOf('X'), 6), 6);
+    assert.equal(reuseEnd(chars(text), text.indexOf('X'), 14), 14);
   });
 
   it('stops at the text start', () => {
@@ -297,6 +311,47 @@ describe('incremental reuse', () => {
     const change = { fromA: from, toA: to, fromB: from, toB: from };
     const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(before)), [change]);
     assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)));
+  });
+
+  it('restarts reuse after a `}` line as a fresh parse reads it', () => {
+    // `}` may end an embedded expression of a line before: the period after it is template text
+    // to the statement scan, which reads back to the text start for INITIAL's statement word.
+    for (const b of [8, 128, 1024]) {
+      const p = parser.configure({ bufferLength: b });
+      for (const before of [
+        `APPEND\n}.${' '.repeat(18)}APPEND INITIAL LINE`,
+        `APPEND\n}.${' '.repeat(18)}APPEND INITIAL LINE TO ${'a'.repeat(b)}\n.${' '.repeat(3 * b)}`,
+      ]) {
+        const next = `X${before.slice(1)}`;
+        const change = { fromA: 0, toA: 1, fromB: 0, toB: 1 };
+        const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(before)), [
+          change,
+        ]);
+        assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)), `buffer ${b}`);
+      }
+    }
+  });
+
+  it('reads each stretch between many changes once', () => {
+    // A change in every line of a comment run: the scans for each fragment read only its own lines.
+    const text = `*${'c'.repeat(158)}\n`.repeat(256);
+    const changes = Array.from({ length: 256 }, (_, i) => {
+      const at = i * 160 + 1;
+      return { fromA: at, toA: at + 1, fromB: at, toB: at + 1 };
+    });
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(text)), changes);
+    const next = text.replaceAll('*c', '*d');
+    let read = 0;
+    const input = {
+      ...lineInput(next),
+      read(from: number, to: number) {
+        read += to - from;
+        return next.slice(from, to);
+      },
+    };
+    assert.equal(shape(parser.parse(input, fragments)), shape(parser.parse(next)));
+    // Each fragment read back to the text start: 760 characters per character of the text.
+    assert.ok(read < 4 * text.length, `${(read / text.length).toFixed(1)} per character`);
   });
 
   it('reads the text around a change a window at a time, also across long comments', () => {
