@@ -261,7 +261,7 @@ function restartLinter(view) {
 
 ### Native SQL and AMDP bodies
 
-`codemirror-lang-abap/sql` exports `abapWithSql(sql)`: `abap()` with the native SQL between
+`codemirror-lang-abap/sql` exports `abapWithSql(sql, config?)`: `abap(config)` with the native SQL between
 `EXEC SQL.` and `ENDEXEC` and the SQLScript body of AMDP methods (`METHOD m BY DATABASE
 PROCEDURE ...`) parsed by an SQL language you pass in, so they get SQL highlighting, comment
 tokens and completion. ABAP comment lines inside EXEC SQL stay ABAP comments.
