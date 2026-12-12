@@ -45,8 +45,7 @@ jobs:
         run: npm run pack:check
 
   commitlint:
-    # Dependabot's commit bodies carry lines over commitlint's 100-character limit.
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
