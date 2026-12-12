@@ -120,6 +120,16 @@ describe('prettyPrint', () => {
     );
   });
 
+  it('resumes formatting between SQL blocks and after the last block', () => {
+    const body = "       select 'a\n  b' from dual";
+    const block = `exec sql.\n${body}\nendexec.`;
+    const expected = `  EXEC SQL.\n${body}\n  ENDEXEC.`;
+    assert.equal(
+      pretty(`if x.\n${block}\nwrite x.\n${block}\nwrite y.\nendif.`),
+      `IF x.\n${expected}\n  WRITE x.\n${expected}\n  WRITE y.\nENDIF.`,
+    );
+  });
+
   it('changes nothing in formatted code', () => {
     let dispatched = false;
     const state = EditorState.create({ doc: 'IF a = 1.\n  b = 2.\nENDIF.', extensions: abap() });

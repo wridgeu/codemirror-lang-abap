@@ -1,6 +1,6 @@
 import { ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
 import type { ChangeSpec, EditorState, StateCommand } from '@codemirror/state';
-import { IterMode } from '@lezer/common';
+import { IterMode, type SyntaxNode } from '@lezer/common';
 
 /** Options of prettyPrint. */
 export interface PrettyPrintOptions {
@@ -18,49 +18,41 @@ interface Range {
   to: number;
 }
 
-/**
- * The SQL in the document, which is not ABAP: the native SQL of each EXEC SQL block (from the end
- * of `EXEC SQL.` to ENDEXEC) and each AMDP body, mounted as SQL by abapWithSql or not.
- */
-function sqlRanges(state: EditorState): Range[] {
-  const ranges: Range[] = [];
-  syntaxTree(state).iterate({
-    // The ABAP tree: abapWithSql mounts SQL trees on the bodies.
-    mode: IterMode.IgnoreMounts,
-    enter(node) {
-      if (node.name === 'SqlScript') ranges.push({ from: node.from, to: node.to });
-      else if (node.name === 'ExecSqlBlock') {
-        const block = node.node;
-        const end = block.getChild('ENDEXEC');
-        ranges.push({ from: block.firstChild?.to ?? block.to, to: end?.from ?? block.to });
-      } else return undefined;
-      return false;
-    },
-  });
-  return ranges;
+/** The body of EXEC SQL, excluding the opening and closing statements. */
+function execBody(block: SyntaxNode): Range {
+  return {
+    from: block.firstChild?.to ?? block.to,
+    to: block.getChild('ENDEXEC')?.from ?? block.to,
+  };
 }
 
-const inside = (ranges: readonly Range[], from: number, to: number) =>
-  ranges.some((r) => from >= r.from && to <= r.to);
-
-/** The changes that put the document's keywords outside `sql` in `keywordCase`. */
-function keywordChanges(
-  state: EditorState,
-  keywordCase: 'upper' | 'lower',
-  sql: readonly Range[],
-): ChangeSpec[] {
+/** Collect keyword edits and the native SQL ranges to exclude from indentation in one walk. */
+function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower') {
   const changes: ChangeSpec[] = [];
+  const sql: Range[] = [];
   syntaxTree(state).iterate({
+    // Read the ABAP tree even when abapWithSql mounts SQL trees on the bodies.
     mode: IterMode.IgnoreMounts,
     enter(node) {
-      if (!KEYWORD.test(node.name) || inside(sql, node.from, node.to)) return undefined;
+      if (node.name === 'SqlScript') {
+        sql.push({ from: node.from, to: node.to });
+        return false;
+      }
+      if (node.name === 'ExecSqlBlock') {
+        // Visit the header and ENDEXEC, but leave the SQL between them alone.
+        sql.push(execBody(node.node));
+        return undefined;
+      }
+      if (!KEYWORD.test(node.name)) return undefined;
+      const body = sql.at(-1);
+      if (body && node.from >= body.from && node.to <= body.to) return false;
       const text = state.doc.sliceString(node.from, node.to);
       const cased = keywordCase === 'upper' ? text.toUpperCase() : text.toLowerCase();
       if (cased !== text) changes.push({ from: node.from, to: node.to, insert: cased });
       return false;
     },
   });
-  return changes;
+  return { changes, sql };
 }
 
 /**
@@ -71,12 +63,13 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
   const changes: ChangeSpec[] = [];
   // One pass over all lines, so that each line sees the new indentation of the lines above.
   const indent = indentRange(state, 0, state.doc.length);
-  const indented = indent.apply(state.doc);
-  indent.iterChangedRanges((from, to, fromB, toB) => {
-    const line = state.doc.lineAt(from);
-    if (!sql.some((r) => line.from > r.from && line.to < r.to)) {
-      changes.push({ from, to, insert: indented.sliceString(fromB, toB) });
-    }
+  // Changes and SQL bodies are both ordered, so each body is passed only once.
+  let index = 0;
+  indent.iterChanges((from, to, ...[, , insert]) => {
+    let body = sql[index];
+    while (body && from >= body.to) body = sql[++index];
+    if (body && from > body.from && state.doc.lineAt(from).to < body.to) return;
+    changes.push({ from, to, insert });
   });
   return changes;
 }
@@ -94,13 +87,10 @@ export function prettyPrint({ keywordCase = 'upper' }: PrettyPrintOptions = {}):
     // tree, which otherwise is what the parse had reached when the state was made.
     if (!ensureSyntaxTree(state, state.doc.length, 1000)) return false;
     const parsed = state.update({}).state;
-    const sql = sqlRanges(parsed);
+    const { changes: keywords, sql } = keywordChanges(parsed, keywordCase);
     // Both change sets apply to the original document: one rewrites words, the other only the
     // whitespace at line starts, so they never overlap.
-    const changes = state.changes([
-      ...keywordChanges(parsed, keywordCase, sql),
-      ...indentChanges(parsed, sql),
-    ]);
+    const changes = state.changes([...keywords, ...indentChanges(parsed, sql)]);
     if (!changes.empty) dispatch(state.update({ changes, userEvent: 'format' }));
     return true;
   };
