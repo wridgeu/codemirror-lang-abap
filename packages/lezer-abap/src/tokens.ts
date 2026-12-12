@@ -45,6 +45,7 @@ import {
   isWord,
   lineBreakBefore,
   lineEnd,
+  skipBlank,
 } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
 import { BLOCK_TERMS } from './keywords.ts';
@@ -349,17 +350,6 @@ function selectorAt(input: InputStream, offset: number) {
 const minusSelects = (next: number) =>
   next === GT || isWord(next) || next === SLASH || next === LPAREN;
 
-/** Offset of the next character after spaces and comments, from `offset`, at most to `limit`. */
-function skipBlank(input: InputStream, offset: number, limit: number) {
-  let i = offset;
-  while (i < limit) {
-    if (isSpace(input.peek(i))) i++;
-    else if (commentAt(input, i)) i = lineEnd(input, i, limit);
-    else break;
-  }
-  return i;
-}
-
 /** The lower-case word (with hyphens) after blanks from `offset`, and the offset after it. */
 function nextWord(input: InputStream, offset: number) {
   const start = skipBlank(input, offset, offset + HEADER_LIMIT);
@@ -531,7 +521,7 @@ const CONSTRUCTOR_OPERATORS = [
 // (scripts/check-words.test.ts), by what must follow them: constructor operators a type and `(`
 // (constructorFollows), ALL / ANY / SOME a subquery, GROUP SIZE / INDEX in FOR GROUPS; an ABAP SQL
 // CASE expression anything.
-export const OPERAND_STARTS: ReadonlyMap<string, string> = new Map([
+const OPERAND_STARTS: ReadonlyMap<string, string> = new Map([
   ...CONSTRUCTOR_OPERATORS.map((word): [string, string] => [word, 'type']),
   ['all', '('],
   ['any', '('],
@@ -718,7 +708,6 @@ function entryAt(input: InputStream, i: number) {
     prevBuf[length++] = c;
     if (length === 64) return undefined;
   }
-  entryStart = i;
   return lookup(h, length, prevBuf);
 }
 
@@ -909,7 +898,7 @@ function previousEntry(input: InputStream) {
  * Whether the word at the input position is the name a definition word declares (`CLASS load`),
  * or a module a flow logic statement calls (`FIELD a MODULE check`).
  */
-function nameAfterOpener(input: InputStream, stack?: Stack) {
+function nameAfterOpener(input: InputStream, stack: Stack) {
   if (!isSpace(input.peek(-1))) return false;
   const { at } = precedingChar(input);
   // Most words follow no opener: test the last letter before looking the word up.
@@ -920,8 +909,8 @@ function nameAfterOpener(input: InputStream, stack?: Stack) {
 }
 
 /** Whether the parse is inside dynpro flow logic (PROCESS BEFORE OUTPUT, ...). */
-function inFlowLogic(stack: Stack | undefined) {
-  return stack !== undefined && (contextOf(stack).mask & IN_FLOW_LOGIC) !== 0;
+function inFlowLogic(stack: Stack) {
+  return (contextOf(stack).mask & IN_FLOW_LOGIC) !== 0;
 }
 
 /** What precedingChar found before the position `pos`. */

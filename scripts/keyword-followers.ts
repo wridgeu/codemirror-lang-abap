@@ -20,7 +20,7 @@ const PLAIN_WORD = /^[a-z][a-z\d_]*$/u;
  * For each keyword a name can follow, sorted: the keywords that can follow it, each with the
  * first words (before a hyphen) of the statements that have the pair, or '' for any statement.
  */
-export function keywordFollowers(): Map<string, Map<string, string>> {
+function keywordFollowers(): Map<string, Map<string, string>> {
   const followers = new Map<string, Map<string, Set<string>>>();
   const takesName = new Set<string>();
   for (const { first, places } of wordPlaces({ brackets: true, operands: true })) {

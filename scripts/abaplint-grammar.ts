@@ -4,7 +4,7 @@
 import abaplint from '@abaplint/core';
 
 /** How a walk reads the matchers. */
-export interface Walk {
+interface Walk {
   /** Also the words in brackets and string templates. */
   brackets: boolean;
   /** An operand (Source, Target, ...) as a name, not as the words it can start with. */
@@ -12,7 +12,7 @@ export interface Walk {
 }
 
 /** abaplint's combinators, as far as this walk reads them (not part of its public API). */
-export interface Combi {
+interface Combi {
   list?: Combi[];
   optional?: Combi;
   sta?: Combi;

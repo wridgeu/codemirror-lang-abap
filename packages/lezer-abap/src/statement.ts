@@ -21,16 +21,16 @@ import {
   type Chars,
   commentAt,
   fold,
-  isSpace,
   isWord,
   lineBreakBefore,
   lineEnd,
+  skipBlank,
 } from './chars.ts';
 
 /**
  * Depth-0 items of a statement; `truncated` when it is longer than the look-ahead bound.
  */
-export type Items = string[] & { truncated?: boolean };
+type Items = string[] & { truncated?: boolean };
 
 // A tally follows a single stream as its input position changes.
 type StatementInput = Pick<InputStream, 'pos' | 'peek'>;
@@ -374,8 +374,7 @@ export const CASE_ADDITION: ReadonlySet<string | undefined> = new Set([
 
 /** The running count of a statement's items up to `at` (absolute), for line-start CASE words. */
 interface Tally {
-  /** Absolute offsets: the statement's start, and where its scan stands. */
-  start: number;
+  /** Absolute offset where the scan stands, from the statement's start on. */
   at: number;
   depth: number;
   query: number;
@@ -569,7 +568,7 @@ function currentTally(input: StatementInput): Tally {
   const base = input.pos;
   const prior = memo.tally;
   let tally =
-    prior && prior.state !== 'cut' && prior.start <= base && prior.at <= base
+    prior && prior.state !== 'cut' && prior.at <= base
       ? prior
       : newTally(base + openStatementStart(input));
   for (;;) {
@@ -600,7 +599,6 @@ function advance(input: StatementInput, tally: Tally): void {
 }
 
 const newTally = (start: number): Tally => ({
-  start,
   at: start,
   depth: 0,
   query: 0,
@@ -684,13 +682,8 @@ export function statementWord(input: StatementInput): string {
 
 /** The word at `start` (relative) after blanks and comments, up to a hyphen, or '', and its end. */
 function firstWord(input: Chars, start: number) {
-  let i = start;
-  for (;;) {
-    if (i >= 0) return { word: '', end: i };
-    if (isSpace(input.peek(i))) i++;
-    else if (commentAt(input, i)) i = lineEnd(input, i, 0);
-    else break;
-  }
+  let i = skipBlank(input, start, 0);
+  if (i >= 0) return { word: '', end: i };
   let word = '';
   for (let c = input.peek(i); i < 0 && isWord(c); c = input.peek(++i)) {
     word += String.fromCharCode(fold(c));

@@ -94,6 +94,17 @@ export function lineBreakBefore(input: Chars, offset: number, min: number) {
   return min;
 }
 
+/** Offset of the next character after spaces and comments, from `offset`, at most to `limit`. */
+export function skipBlank(input: Chars, offset: number, limit: number) {
+  let i = offset;
+  while (i < limit) {
+    if (isSpace(input.peek(i))) i++;
+    else if (commentAt(input, i)) i = lineEnd(input, i, limit);
+    else break;
+  }
+  return i;
+}
+
 /** Offset of the line break (or input end) from `offset`, at most `limit`. */
 export function lineEnd(input: Chars, offset: number, limit: number) {
   let i = offset;
