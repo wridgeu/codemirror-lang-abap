@@ -443,18 +443,25 @@ export function declaredMembers(place: Place, info: ClassInfo): Member[] {
   });
 }
 
+/** A request for the members of a class or interface: see classMembers. */
+interface Expansion {
+  place: Place;
+  /** Only static members: after `=>`. */
+  statics: boolean;
+  /** The classes and interfaces whose members are being read: `INTERFACES lif` in lif ends there. */
+  open: Set<string>;
+  /** The members of those read already, by lower-cased name: composed interfaces share them. */
+  done: Map<string, Completion[]>;
+}
+
 /**
  * The members a class or interface declares that the place sees, with those of its interfaces as
  * `zif~name` (in the section that lists the interface), those of an interface's component
  * interfaces (`INTERFACES lif_a` in zif) as their own `lif_a~name`, as ABAP names them; none of
- * the interfaces in `open` (those whose members are being read: `INTERFACES lif` in lif).
+ * the interfaces being read (`open`).
  */
-function ownMembers(
-  place: Place,
-  info: ClassInfo,
-  statics: boolean,
-  open: Set<string>,
-): Completion[] {
+function ownMembers(request: Expansion, info: ClassInfo): Completion[] {
+  const { place, statics } = request;
   const scope = classScope(place, info);
   const own = declaredMembers(place, info)
     .filter((m) => (m.isStatic || !statics) && visible(place, info, m))
@@ -462,7 +469,7 @@ function ownMembers(
   const seen = scope.interfaces.filter((entry) => visible(place, info, entry));
   const implemented = seen.flatMap(({ name }) => {
     const prefix = place.global.classes.get(name)?.label ?? name;
-    const members = classMembers(place, name, statics, open) ?? [];
+    const members = classMembers(request, name) ?? [];
     return members.map((option) =>
       option.label.includes('~')
         ? option
@@ -475,22 +482,22 @@ function ownMembers(
 /**
  * The members of a class or interface the place sees (and those it inherits; implemented
  * interfaces' as `zif~name`), only static ones for `=>`. Null if the document does not define it.
+ * Each is read once per request: interfaces that include others twice would double the work.
  */
-function classMembers(
-  place: Place,
-  key: string,
-  statics: boolean,
-  open = new Set<string>(),
-): Completion[] | null {
-  const chain = lineage(place, key);
+function classMembers(request: Expansion, key: string): Completion[] | null {
+  const { open, done } = request;
+  const known = done.get(key);
+  if (known) return known;
+  const chain = lineage(request.place, key);
   if (!chain.length) return null;
   if (open.has(key)) return [];
   open.add(key);
   const seen = new Set<string>();
   const members = chain
-    .flatMap((info) => ownMembers(place, info, statics, open))
+    .flatMap((info) => ownMembers(request, info))
     .filter((o) => !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase()));
   open.delete(key);
+  done.set(key, members);
   return members;
 }
 
@@ -515,7 +522,13 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   let structure: Resolved | undefined = selector === '-' ? left : undefined;
   if (left.typing.ref !== undefined && selector !== '-') {
     if (ref !== undefined) {
-      const members = classMembers(place, ref, selector === '=>');
+      const request = {
+        place,
+        statics: selector === '=>',
+        open: new Set<string>(),
+        done: new Map(),
+      };
+      const members = classMembers(request, ref);
       return members && members.filter((option) => selectable(option, selector));
     }
     if (selector === '->') structure = resolve(dereference(left));

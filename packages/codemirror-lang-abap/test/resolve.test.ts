@@ -9,8 +9,8 @@ import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
-import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
-import { scopeKept } from '../src/scope.ts';
+import { declarationOf, membersAfter, nameAt, occurrences } from '../src/resolve.ts';
+import { placeAt, scopeKept } from '../src/scope.ts';
 
 /** A state of `text` with its finished parse tree (an update moves it into the state). */
 function parsed(text: string): EditorState {
@@ -967,6 +967,31 @@ describe('arguments of RAISE EVENT', () => {
     const cleared = 'RAISE EVENT cleared EXPORTING ev_by§ = `x`.';
     assert.equal(declared(put(source, cleared, '@m@')), '4: ev_by) TYPE string.');
     assert.deepEqual(marks(put(source, raise, '@m@')), ['3:35', '13:34']);
+  });
+});
+
+describe('composed interfaces', () => {
+  it('are read once per completion, however many interfaces include them', () => {
+    // A diamond on each level: lifN includes lif(N-1) and lif(N-2).
+    const levels = 24;
+    const lines = ['INTERFACE lif0.', '  METHODS m0.', 'ENDINTERFACE.', 'INTERFACE lif1.'];
+    lines.push('  INTERFACES lif0.', 'ENDINTERFACE.');
+    for (let n = 2; n <= levels; n++)
+      lines.push(`INTERFACE lif${n}.`, `  INTERFACES: lif${n - 1}, lif${n - 2}.`, 'ENDINTERFACE.');
+    lines.push(`DATA obj TYPE REF TO lif${levels}.`, 'START-OF-SELECTION.', '  obj->');
+    const { state } = at(`${lines.join('\n')}§`);
+    const place = placeAt(syntaxTree(state), state.doc.length, state.doc);
+    // Count the lookups of the interface every level includes.
+    let reads = 0;
+    const classes = new Map(place.global.classes);
+    classes.get = (key) => {
+      if (key === 'lif0') reads++;
+      return Map.prototype.get.call(classes, key);
+    };
+    const counted = { ...place, global: { ...place.global, classes } };
+    const members = membersAfter(counted, ['obj', '->'])?.map((o) => o.label);
+    assert.ok(members?.includes('lif0~m0'), members?.join());
+    assert.ok(reads <= 3, `${reads}`);
   });
 });
 
