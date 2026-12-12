@@ -171,6 +171,13 @@ import shajs from 'sha.js';
 export const createHash = (algorithm) => shajs(algorithm);
 ```
 
+A minifier must keep class and function names in the bundle that holds `@abaplint/core`:
+abaplint looks up its statement handlers by class name, and with minified names it fails on
+loading with `duplicate statement syntax handler`. Use esbuild's `keepNames` (Vite up to 7:
+`esbuild: { keepNames: true }`), Rolldown's `output.keepNames` (Vite 8:
+`build.rolldownOptions.output.keepNames`, and `worker.rolldownOptions.output.keepNames` for a
+worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default minifier).
+
 #### In a worker
 
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
@@ -181,12 +188,14 @@ source; of the documents an editor sends while a check runs, only its last is ch
 
 ```js
 // abaplint.worker.js
+
 import { Buffer } from 'buffer';
 
+import * as abaplint from '@abaplint/core';
 import { serveAbapLinter } from 'codemirror-lang-abap/lint';
 
 globalThis.Buffer = Buffer;
-serveAbapLinter(await import('@abaplint/core'));
+serveAbapLinter(abaplint);
 ```
 
 ```js
@@ -200,7 +209,9 @@ const extensions = [
 ];
 ```
 
-`@abaplint/core` then loads in the worker only. Checks sent while the worker still loads wait until `serveAbapLinter` runs. The options are those
+`@abaplint/core` then loads in the worker only. Import it statically: bundlers build workers as
+classic scripts by default (Vite's `worker.format` is `iife`), which allow no top-level `await`.
+Checks sent while the worker still loads wait until `serveAbapLinter` runs. The options are those
 of `abapLinter`, and `timeout`: the milliseconds a check may take (default 60 000) before it is
 rejected, so a worker that died or was terminated does not hold up the checks after it. Until the
 worker answers that check, later checks are rejected without being sent. A worker that
