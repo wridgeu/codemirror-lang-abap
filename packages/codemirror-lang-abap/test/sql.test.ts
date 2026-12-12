@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { PLSQL, sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { EditorState, type Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
@@ -11,7 +11,22 @@ import { abapWithSql } from 'codemirror-lang-abap/sql';
 import { abap, abapCompletion } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
-function stateOf(doc: string, support = abapWithSql(sql({ dialect: PLSQL }))): EditorState {
+/** The document after Mod-/ with `selection`, or null when the binding declines. */
+function toggle(state: EditorState, selection: EditorSelection): string | null {
+  const view = {
+    state: state.update({ selection }).state,
+    dispatch(tr: Transaction) {
+      this.state = tr.state;
+    },
+  };
+  const binding = state
+    .facet(keymap)
+    .flat()
+    .find((b) => b.key === 'Mod-/');
+  return binding?.run?.(view as unknown as EditorView) ? view.state.doc.toString() : null;
+}
+
+function stateOf(doc: string, support: Extension = abapWithSql(sql({ dialect: PLSQL }))) {
   const state = EditorState.create({ doc, extensions: support });
   ensureSyntaxTree(state, doc.length, 5000);
   return state.update({}).state;
@@ -78,17 +93,27 @@ describe('abapWithSql', () => {
     }
     assert.deepEqual(state.languageDataAt('commentTokens', 0), [{ line: '"' }]);
     // So Mod-/ leaves the line to SQL's toggleComment instead of putting a `*` before it.
-    const view = {
-      state: state.update({ selection: { anchor: doc.indexOf('x FROM') + 1 } }).state,
-      dispatch(tr: Transaction) {
-        this.state = tr.state;
-      },
-    };
-    const toggle = state
-      .facet(keymap)
-      .flat()
-      .find((b) => b.key === 'Mod-/');
-    assert.equal(toggle?.run?.(view as unknown as EditorView), false);
+    assert.equal(toggle(state, EditorSelection.single(doc.indexOf('x FROM') + 1)), null);
+  });
+
+  it('leaves a selection with ABAP and SQL lines to toggleComment', () => {
+    const multiple = EditorState.allowMultipleSelections.of(true);
+    const state = stateOf(amdp, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    const body = amdp.indexOf('lt =');
+    const end = amdp.indexOf('ENDMETHOD');
+    // The header line and a body line, in one range or in two.
+    assert.equal(toggle(state, EditorSelection.single(0, body + 2)), null);
+    const both = EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(body)]);
+    assert.equal(toggle(state, both), null);
+    // Ranges on ABAP lines alone get their `*`.
+    const abapOnly = EditorSelection.create([
+      EditorSelection.cursor(1),
+      EditorSelection.cursor(end),
+    ]);
+    assert.equal(
+      toggle(state, abapOnly),
+      amdp.replace('METHOD', '*METHOD').replace('ENDM', '*ENDM'),
+    );
   });
 
   it('takes a language as well as a language support', () => {

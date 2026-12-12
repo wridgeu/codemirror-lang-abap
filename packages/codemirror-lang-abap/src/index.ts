@@ -552,13 +552,15 @@ function selectedLines(state: EditorState): Line[] {
 
 /**
  * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
- * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment.
+ * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment, and
+ * so is a selection with a line of another language (SQL in abapWithSql), where a `*` is none.
  */
 const toggleStarComment: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
   const lines = selectedLines(state);
-  if (!lines[0] || !abapLanguage.isActiveAt(state, lines[0].from, 1)) return false;
+  const abapOnly = lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
+  if (!lines.length || !abapOnly) return false;
   const starred = lines.every((line) => line.text.startsWith('*'));
   if (!starred && lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
   const changes = lines.map((line) =>
