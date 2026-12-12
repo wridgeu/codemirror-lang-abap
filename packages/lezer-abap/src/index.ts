@@ -53,10 +53,22 @@ function addErrors(node: Tree | TreeBuffer, pos: number, out: number[], held: Se
 /** Lezer reuses no node within this many characters of an open fragment end (its `Margin`). */
 const MARGIN = 25;
 
-/** The fragment's part from `from` to `to`, if any, starting open when it starts after a cut. */
-function part(f: TreeFragment, from: number, to: number, out: TreeFragment[]) {
-  const openStart = from > f.from || f.openStart;
-  const openEnd = to < f.to || f.openEnd;
+/** A stretch of a fragment, and whether an error node bounds it at its start / end. */
+interface Part {
+  from: number;
+  to: number;
+  errorStart: boolean;
+  errorEnd: boolean;
+}
+
+/**
+ * The fragment's part `p`, if any, open at an end that cuts the fragment or meets an error node:
+ * also a zero-length one at the fragment's own end (an unfinished statement at the end of the text).
+ */
+function part(f: TreeFragment, p: Part, out: TreeFragment[]) {
+  const { from, to } = p;
+  const openStart = p.errorStart || from > f.from || f.openStart;
+  const openEnd = p.errorEnd || to < f.to || f.openEnd;
   // A part no longer than its margins has no node to reuse, but costs Lezer two tree lookups:
   // between dense errors (block closers without openers) that made a reparse slower than a parse.
   if (to - from > MARGIN * (Number(openStart) + Number(openEnd))) {
@@ -76,11 +88,17 @@ function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out
   // A tree without errors is one stretch.
   if (!errors.length) held.add(0);
   let from = range.from;
+  let errorStart = false;
   for (let i = 0; i < errors.length; i += 2) {
-    if (held.has(i)) part(f, from, Math.min(errors[i]! - f.offset, range.to), out);
+    const start = errors[i]! - f.offset;
+    if (held.has(i)) {
+      const to = Math.min(start, range.to);
+      part(f, { from, to, errorStart, errorEnd: start <= range.to }, out);
+    }
     from = Math.max(from, errors[i + 1]! - f.offset);
+    errorStart = true;
   }
-  if (held.has(errors.length)) part(f, from, range.to, out);
+  if (held.has(errors.length)) part(f, { from, to: range.to, errorStart, errorEnd: false }, out);
 }
 
 // The scans read a few lines around a change, character by character: one `read` fetches them.

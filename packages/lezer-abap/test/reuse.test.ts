@@ -332,6 +332,18 @@ describe('incremental reuse', () => {
     }
   });
 
+  it('reuses no statement that ends in a zero-length error at the end of the text', () => {
+    // The error ends the old tree: the part before it must still end open there.
+    const before = `LOOP.DEFINE\nEND-OF-DEFINITION\nENDSELECT.M\nEND-OF-DEFINITION\nENDTRY.\n1\n""END${'a'.repeat(20_000)}`;
+    const next = before.slice(0, 18) + before.slice(20);
+    for (const b of [8, 128, 1024]) {
+      const p = parser.configure({ bufferLength: b });
+      const change = { fromA: 18, toA: 20, fromB: 18, toB: 18 };
+      const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(before)), [change]);
+      assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)), `buffer ${b}`);
+    }
+  });
+
   it('reuses no block under pasted blocks that read it otherwise at the depth cap', () => {
     const before = `DO.\nx.\n${'x.\n'.repeat(12)}IF a.\n${' '.repeat(1024)}ENDIF.\nENDDO.\nx.`;
     // Fresh, IF at depth 1000 is a keyword; the old tree has its block at depth 1 (reparse compares).
