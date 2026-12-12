@@ -309,6 +309,16 @@ function structName(node: SyntaxNode): boolean {
   return of?.name === 'Keyword' && prevOf(of)?.name === 'BEGIN';
 }
 
+/** The name a structure's `END OF name` closes: the one after its BEGIN OF. */
+export function openingName(node: SyntaxNode): SyntaxNode | null {
+  const of = prevOf(node);
+  const block = of && prevOf(of);
+  if (block?.name !== 'StructBlock' || block.lastChild?.name !== 'END') return null;
+  const opening = nextOf(block.firstChild as SyntaxNode);
+  const name = opening && nextOf(opening);
+  return name && structName(name) ? name : null;
+}
+
 /** Whether a name is a component of a structure, between its BEGIN OF and END OF (one inside too). */
 function isComponent(node: SyntaxNode): boolean {
   const block = node.parent;
@@ -705,12 +715,13 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
 
 /**
  * Where the item of a declaring statement that declares `node` ends, at its `,` or `.`: `DATA x
- * LIKE x` reads another x, `DATA: a TYPE i, b LIKE a` the a before.
+ * LIKE x` reads another x, `DATA: a TYPE i, b LIKE a` the a before. A structure's item is all of
+ * BEGIN OF ... END OF: its components read a farther name of its own.
  */
 function itemEnd(node: SyntaxNode): number | undefined {
   const around = statementOf(node);
   if (!around) return undefined;
-  let end = nextOf(node);
+  let end = nextOf(structName(node) ? (node.parent as SyntaxNode) : node);
   while (end && end.name !== ',' && end.name !== '.') end = nextOf(end);
   return end ? end.from : around.to;
 }

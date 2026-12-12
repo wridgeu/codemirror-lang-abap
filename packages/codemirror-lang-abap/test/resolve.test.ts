@@ -353,6 +353,32 @@ describe('procedure names', () => {
     assert.match(declared(mark(own, 'baz-aa')) ?? '', /^1: aa TYPE i/u);
   });
 
+  it('count a structure from its END OF, which names it all the same', () => {
+    const nested = [
+      'DATA foo TYPE i.',
+      'TYPES ty TYPE i.',
+      'FORM run.',
+      '  DATA: BEGIN OF foo,',
+      '          a LIKE foo,',
+      '        END OF foo,',
+      '        bar LIKE foo.',
+      '  TYPES: BEGIN OF ty,',
+      '           b TYPE ty,',
+      '         END OF ty.',
+      '  WRITE: foo-a, bar-a.',
+      'ENDFORM.',
+    ].join('\n');
+    // Its components read the global names, as abaplint does.
+    assert.equal(declared(mark(nested, 'foo', 2)), '1: foo TYPE i.');
+    assert.deepEqual(marks(mark(nested, 'foo', 2)), ['1:5', '5:17']);
+    assert.equal(declared(mark(nested, 'ty', 2)), '2: ty TYPE i.');
+    // A later item reads the finished structure, and END OF names it.
+    assert.deepEqual(marks(mark(nested, 'foo', 4)), ['4:17', '6:15', '7:17', '11:9']);
+    assert.deepEqual(marks(mark(nested, 'foo', 3)), ['4:17', '6:15', '7:17', '11:9']);
+    assert.match(declared(mark(nested, 'bar-a')) ?? '', /^5: a LIKE foo/u);
+    assert.deepEqual(marks(mark(nested, 'ty', 3)), ['8:18', '10:16']);
+  });
+
   it('are offered from their declaration on', () => {
     const offered = names(put(source, 'DATA m TYPE i.\n  §'));
     assert.deepEqual(

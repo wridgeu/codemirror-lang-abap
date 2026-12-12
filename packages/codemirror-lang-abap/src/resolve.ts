@@ -31,6 +31,7 @@ import {
   methodName,
   NAMESPACES,
   type Namespace,
+  openingName,
   type Place,
   placeAt,
   type Include,
@@ -843,6 +844,9 @@ class Resolver {
    * for a name the document does not declare a key it shares with the names that resolve alike.
    */
   identity(node: SyntaxNode): Identity {
+    // `END OF s` names the structure it closes, which its own components do not see.
+    const opening = openingName(node);
+    if (opening) return this.identity(opening);
     const home = this.home(node);
     if (home.scope.declaring.has(node.from - home.node.from)) return node.from;
     const call = callOf(node, this.doc);
