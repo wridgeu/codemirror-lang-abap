@@ -22,11 +22,13 @@ import {
   headerNamespace,
   isWord,
   lineage,
+  localDeclared,
   lowerText,
   type Member,
   type MethodAt,
   methodAt,
   methodIn,
+  NAMESPACES,
   type Namespace,
   type Place,
   placeAt,
@@ -189,7 +191,7 @@ function lookup(place: Place, key: string, kind: Kind): Found | undefined {
 function lookupIn(place: Place, key: string, kind: Kind, namespace: Namespace) {
   const { local } = place;
   // A call names a method: no local name hides it.
-  if (local && kind !== 'call' && local.declared[namespace].has(key)) {
+  if (local && kind !== 'call' && localDeclared(place, key, namespace) !== undefined) {
     const level = { scope: local, site: place, base: place.localFrom ?? 0 };
     return foundIn(level, key, kind, namespace);
   }
@@ -685,6 +687,12 @@ function typedAfter(last: SyntaxNode, doc: Text): boolean {
 /** What a name stands for: its declaration's start, or a key that undeclared names share. */
 type Identity = number | string;
 
+/** The innermost procedure or definition around a name (else its top-level node), with its names. */
+interface Home {
+  node: SyntaxNode;
+  scope: Scope;
+}
+
 /** Resolves the names of a document, remembering what a scope's names resolve to. */
 class Resolver {
   private readonly tree: Tree;
@@ -706,14 +714,29 @@ class Resolver {
     const call = callOf(node, this.doc);
     if (call) {
       const callee = `${call.operator} ${call.callee.join('')}( ${lowerText(node, this.doc)}`;
-      return this.remember(`${home.node.from}:${callee}`, () => this.argument(node, call));
+      const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
+      return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
     }
     const chain = chainAt(node, this.doc);
     if (!chain) return '?';
     const after = selectorAfter(node, this.doc);
     const kind = kindAt(chainStart(node), this.doc);
-    const key = `${home.node.from}:${kind}:${chain.join('')}${after}`;
+    const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
+    const key = `${scope}:${kind}:${chain.join('')}${after}`;
     return this.remember(key, () => this.resolve(node, chain, [after, kind]));
+  }
+
+  /**
+   * '<' where `node` comes before the procedure `home` declares the name `first` (lower case),
+   * which it then does not see yet (localDeclared): names alike resolve alike on either side.
+   */
+  private early(home: Home, first: string | undefined, node: SyntaxNode): string {
+    if (first === undefined || !PROCEDURES.has(home.node.name)) return '';
+    const later = NAMESPACES.some((namespace) => {
+      const at = home.scope.declared[namespace].get(first);
+      return at !== undefined && home.node.from + at >= node.to;
+    });
+    return later ? '<' : '';
   }
 
   /** What `key` stands for: remembered, else `compute`d. */
@@ -744,7 +767,7 @@ class Resolver {
    * The innermost procedure or class or interface definition around `node`, else its top-level
    * node, with the names declared there.
    */
-  private home(node: SyntaxNode): { node: SyntaxNode; scope: Scope } {
+  private home(node: SyntaxNode): Home {
     let top = node;
     for (let n = node.parent; n?.parent; n = n.parent) {
       if (PROCEDURES.has(n.name) || (DEFINITIONS.has(n.name) && !this.implementation(n)))

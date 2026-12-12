@@ -32,6 +32,7 @@ import {
   type Place,
   placeAt,
   type Scope,
+  seesLocal,
 } from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
@@ -300,13 +301,15 @@ function nameOptions(scope: Scope): [string, Completion][] {
 }
 
 /**
- * The names declared where the cursor is, nearest first: the procedure's own, the method's
- * parameters, the members of the class and the classes it inherits from that it sees, then the
- * global names. A nearer name hides a farther one of the same name, in any case.
+ * The names declared where the cursor is, nearest first, by the rules lookups follow: the
+ * procedure's own declared before it, the method's parameters, the members of the class and the
+ * classes it inherits from that it sees, then the global names. A nearer name hides a farther one
+ * of the same name, in any case.
  */
 function namesAt(place: Place): Completion[] {
+  const local = place.local ? nameOptions(place.local) : [];
   const near = [
-    ...(place.local ? nameOptions(place.local).map(([, option]) => option) : []),
+    ...local.filter(([key]) => seesLocal(place, key)).map(([, option]) => option),
     ...(methodAt(place)?.parameters.options ?? []),
   ];
   for (const info of lineage(place, place.owner?.label.toLowerCase())) {

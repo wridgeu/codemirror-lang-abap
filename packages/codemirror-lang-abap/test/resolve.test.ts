@@ -198,6 +198,33 @@ describe('namespaces', () => {
   });
 });
 
+describe('procedure names', () => {
+  const source = [
+    'DATA n TYPE i.',
+    'FORM test.',
+    '  WRITE n.',
+    '  @@',
+    '  DATA n TYPE i.',
+    '  WRITE n.',
+    'ENDFORM.',
+  ].join('\n');
+
+  it('count from their declaration on: before it a global name of theirs counts', () => {
+    assert.equal(declared(mark(source, 'n', 1)), '1: n TYPE i.');
+    assert.deepEqual(marks(mark(put(source, ''), 'n', 1)), ['1:5', '3:8']);
+    assert.deepEqual(marks(mark(put(source, ''), 'n', 3)), ['5:7', '6:8']);
+  });
+
+  it('are offered from their declaration on', () => {
+    const offered = names(put(source, 'DATA m TYPE i.\n  §'));
+    assert.deepEqual(
+      offered.filter((label) => label === 'm' || label === 'n'),
+      ['m', 'n'],
+    );
+    assert.ok(!names(put(source.replace('  DATA n', '  DATA o'), '§')).includes('o'));
+  });
+});
+
 describe('names after a selector', () => {
   it('are looked up in what the chain before them gives', () => {
     const source = [

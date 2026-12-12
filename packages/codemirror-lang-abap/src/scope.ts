@@ -1057,6 +1057,33 @@ export interface Place {
   method?: string | undefined;
   /** The enclosing class or interface. */
   owner?: ClassInfo | undefined;
+  /** Where names are looked up from: a procedure's own names count from their declaration on. */
+  pos?: number | undefined;
+}
+
+/**
+ * Where the procedure around the place declares `key` in `namespace`, if code at the place sees
+ * that declaration: ABAP reads a procedure from the top, so its own name is known from its
+ * declaration on, and before it a farther one of the same name counts.
+ */
+export function localDeclared(place: Place, key: string, namespace: Namespace): number | undefined {
+  const at = place.local?.declared[namespace].get(key);
+  if (at === undefined) return undefined;
+  const from = (place.localFrom ?? 0) + at;
+  return place.pos === undefined || from < place.pos ? from : undefined;
+}
+
+/**
+ * Whether code at the place sees the procedure's own name `key` (lower case) in any namespace;
+ * also the procedure's name itself, which it declares outside.
+ */
+export function seesLocal(place: Place, key: string): boolean {
+  let declared = false;
+  for (const namespace of NAMESPACES) {
+    if (localDeclared(place, key, namespace) !== undefined) return true;
+    declared ||= place.local?.declared[namespace].has(key) === true;
+  }
+  return !declared;
 }
 
 /** The text of the name after a block's opening keyword: `METHOD zif~m` gives `zif~m`. */
@@ -1070,7 +1097,7 @@ function blockName(block: SyntaxNode, doc: Text): string {
 
 /** The scopes and class around `pos`. */
 export function placeAt(tree: Tree, pos: number, doc: Text): Place {
-  const place: Place = { tree, doc, global: scopeOf(tree, null, doc) };
+  const place: Place = { tree, doc, global: scopeOf(tree, null, doc), pos };
   for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
     const inside = node.from < pos && pos <= node.to;
     if (inside && PROCEDURES.has(node.name) && !place.local) {
