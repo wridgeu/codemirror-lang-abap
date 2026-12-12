@@ -158,9 +158,18 @@ In a browser, `@abaplint/core` needs two of Node's built-ins:
 - `Buffer` while it checks: set `globalThis.Buffer` from the
   [`buffer`](https://www.npmjs.com/package/buffer) package before the first check (otherwise each
   check fails with `ReferenceError: Buffer is not defined`).
-- `crypto` when bundled: map it to an empty module in your bundler (Vite's `resolve.alias`,
-  esbuild's `alias`, webpack's `resolve.fallback: { crypto: false }`). abaplint hashes with it
-  only in its renaming API and in fixes of the `downport` rule.
+- `crypto` when bundled: abaplint takes only `createHash('sha1')` from it (its renaming API and
+  the `downport` rule's fixes). Point `crypto` at a module that gives it, with
+  [`sha.js`](https://www.npmjs.com/package/sha.js) (which uses `Buffer` too), through your
+  bundler's alias (Vite's `resolve.alias`, esbuild's `alias`, webpack's `resolve.alias`).
+  `crypto-browserify` would also need `stream` and `events`.
+
+```js
+// crypto-shim.js: alias `crypto` to this file
+import shajs from 'sha.js';
+
+export const createHash = (algorithm) => shajs(algorithm);
+```
 
 #### In a worker
 
