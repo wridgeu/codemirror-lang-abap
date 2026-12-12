@@ -193,12 +193,11 @@ export default defineConfig({
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities as described in
-[SECURITY.md](SECURITY.md). Changes are listed in each package's `CHANGELOG.md`.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in each package's `CHANGELOG.md`.
 
 ## License and credits
 
-[MIT](LICENSE) © Marco Beyer ([wridgeu](https://github.com/wridgeu)).
+[MIT](LICENSE) © [wridgeu](https://github.com/wridgeu).
 
 The keyword lists derive from the Monaco Editor's ABAP grammar (MIT, Microsoft); see
 [NOTICE](packages/lezer-abap/NOTICE).

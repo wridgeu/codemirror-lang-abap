@@ -78,6 +78,7 @@
     "**/src/parser.terms.ts",
     "**/dist/**",
     "reports/**",
-    ".stryker-tmp/**"
+    ".stryker-tmp/**",
+    ".claude/**"
   ]
 }

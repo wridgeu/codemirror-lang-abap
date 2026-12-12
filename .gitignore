@@ -9,3 +9,5 @@ packages/lezer-abap/src/parser.terms.ts
 reports/
 .stryker-tmp/
 coverage/
+# Claude Code agent worktrees and local settings
+.claude/
