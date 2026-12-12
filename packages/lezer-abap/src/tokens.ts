@@ -1123,13 +1123,16 @@ function misplaced(context: BlockContext, term: number) {
   return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(context.opener);
 }
 
-/** Whether the METHOD header from `end` holds BY DATABASE: an AMDP method, with an SQLScript body. */
+/**
+ * Whether BY DATABASE follows the name (`intf~meth` too) in the METHOD header from `end`: an AMDP
+ * method, with an SQLScript body. Reads only those words: a header without its period would
+ * otherwise scan on into the methods after it.
+ */
 function byDatabase(input: InputStream, end: number) {
-  const items = statementItems(input, end, end + HEADER_LIMIT);
-  for (let i = 0; i < items.length; i++) {
-    if (items[i] === 'by' && items[i + 1] === 'database') return true;
-  }
-  return false;
+  let name = nextWord(input, end);
+  if (input.peek(name.end) === TILDE) name = nextWord(input, name.end + 1);
+  const by = nextWord(input, name.end);
+  return by.word === 'by' && nextWord(input, by.end).word === 'database';
 }
 
 // Words that end an AMDP method's SQLScript body when they start a line.
@@ -1289,16 +1292,16 @@ const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
 
 /**
  * Whether a procedure word starting a statement in a block of an open procedure ends that block
- * (blockEnd, one each): the control blocks, and for a word other than METHOD the method too.
- * Error recovery then ends only the procedure or class that lacks its END keyword, and the next
- * one starts cleanly. Recovery would rather drop the word than end two or more blocks.
+ * (blockEnd, one each): the control blocks, and the method. METHOD then starts the next method of
+ * the class (a method lacks only its ENDMETHOD); another word leaves the outermost procedure or
+ * class that lacks its END keyword to error recovery, and the next one starts cleanly. Recovery
+ * would rather drop the word than end two or more blocks, and costs a simulated parse per stack.
  */
 function endsBlocks(stack: Stack, term: number) {
   const context = contextOf(stack);
   const needs = PROCEDURE_WORDS.get(term) ?? 0;
-  // A top-level procedure, or a method before METHOD, is the one left to error recovery.
-  if (context.depth < 2 || (context.mask & needs) === 0) return false;
-  if (needs === IN_METHOD && ((MASK_OF.get(context.opener) ?? 0) & IN_METHOD) !== 0) return false;
+  if ((context.mask & needs) === 0) return false;
+  if (context.depth < 2 && needs !== IN_METHOD) return false;
   return stack.canShift(terms.blockEnd);
 }
 

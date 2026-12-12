@@ -83,6 +83,8 @@ it('parses pathological input in time comparable to ordinary code', () => {
     `x = ${Array.from({ length: 20000 }, () => 'a').join(' + ')}.`,
     `x = ${'( '.repeat(5000)}1${' )'.repeat(5000)}.`,
     'IF a = 1.\n'.repeat(2000),
+    // Methods without their period or ENDMETHOD: error recovery for each one measured 30x.
+    'METHOD m\n'.repeat(2000),
     `|${'a{ '.repeat(5000)}`,
     // Text that is no ABAP: Lezer's error recovery tried dozens of parses for each such token
     // (measured 50x for the closing brackets, 15x for the unclosed ones).

@@ -372,7 +372,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,⚠),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # Dynpro flow logic: PROCESS events and MODULE calls
 
@@ -516,3 +516,16 @@ FROM t INTO TABLE @r.
 ==>
 
 Program(Statement(Keyword,Identifier,",",StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),Keyword,Identifier,",",Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# An AMDP method of an interface, BY DATABASE after a comment
+
+CLASS c IMPLEMENTATION.
+  METHOD zif~m "x
+    BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+    select 1 from dummy;
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,InterfaceSelector,Identifier,LineComment,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))

@@ -126,7 +126,8 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 - Block keywords count only where the parser can use them. A block word first on its line ends a
   half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
   FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
-  class that lacks its END keyword ends with the error, and the next one starts cleanly.
+  class that lacks its END keyword ends with the error, and the next one starts cleanly. A METHOD
+  also ends the method before it, without an error: the class goes on with the next method.
 - A period ends its statement whatever is open: brackets, embedded expressions and their string
   template end before it (`MissingClose`), so a missing `)` never reaches the next statement. Text
   that fits nowhere is skipped as `Invalid`. Neither starts Lezer's error recovery, which costs
