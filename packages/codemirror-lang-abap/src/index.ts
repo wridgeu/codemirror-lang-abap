@@ -49,6 +49,7 @@ export interface AbapConfig {
   closeBlocks?: boolean;
 }
 export { abapOutline, type AbapOutlineEntry } from './outline.ts';
+export { goToAbapDeclaration } from './resolve.ts';
 export { abapHover } from './hover.ts';
 export { abapOccurrences } from './occurrences.ts';
 export { prettyPrint, type PrettyPrintOptions } from './pretty.ts';

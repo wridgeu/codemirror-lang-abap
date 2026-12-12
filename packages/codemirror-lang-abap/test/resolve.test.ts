@@ -4,10 +4,10 @@ import { describe, it } from 'node:test';
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
+import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
-import { abap } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
 /** A state of `text` with its finished parse tree (an update moves it into the state). */
@@ -652,5 +652,42 @@ describe('aliases', () => {
     // `METHOD go` implements lif~run: its parameters are lif~run's.
     assert.deepEqual(marks(put(source, 'lo->go( iv§ = 1 ).')), ['3:24', '19:10', '25:10']);
     assert.deepEqual(marks(put(source, 'lo->go§( iv = 1 ).')), ['11:12', '18:9', '25:6']);
+  });
+});
+
+describe('goToAbapDeclaration', () => {
+  it('selects the local declaration and scrolls it into view', () => {
+    const { state, pos } = at(
+      'DATA x TYPE i.\nFORM f.\n  DATA x TYPE string.\n  WRITE X§.\nENDFORM.',
+    );
+    const start = state.update({ selection: { anchor: pos } }).state;
+    const target = state.doc.toString().indexOf('x TYPE string');
+    let selected = start.selection.main;
+    assert.ok(
+      goToAbapDeclaration({
+        state: start,
+        dispatch(tr) {
+          assert.ok(tr.scrollIntoView);
+          assert.equal(tr.docChanged, false);
+          selected = tr.state.selection.main;
+        },
+      }),
+    );
+    assert.deepEqual([selected.from, selected.to], [target, target + 1]);
+  });
+
+  it('leaves declarations, unknown names and keywords alone', () => {
+    for (const source of ['DATA x§ TYPE i.', 'WRITE unknown§.', 'WR§ITE x.']) {
+      const { state, pos } = at(source);
+      assert.equal(
+        goToAbapDeclaration({
+          state: state.update({ selection: { anchor: pos } }).state,
+          dispatch() {
+            assert.fail('unexpected navigation');
+          },
+        }),
+        false,
+      );
+    }
   });
 });

@@ -64,6 +64,7 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `prettyPrint(options?)` | `StateCommand`                            | Formats the document as SAP's pretty printer; see below.           |
 | `abapOutline(state)`    | `AbapOutlineEntry[]`                      | The document's classes, methods, procedures and events; see below. |
 | `abapOccurrences()`     | `Extension`                               | Highlights the occurrences of the name at the cursor in its scope. |
+| `goToAbapDeclaration`   | `StateCommand`                            | Selects the declaration of the name at the cursor.                 |
 | `abapHover()`           | `Extension`                               | Shows the declaration line of the name under the pointer.          |
 
 `abap()` takes an optional `AbapConfig`:
@@ -276,6 +277,18 @@ other declaring statements (chains and untyped `DATA x.` included), inline decla
 (`DATA(name)`, `FIELD-SYMBOL(<name>)`), FORM and method parameters (event handlers' too),
 structure components (INCLUDE TYPE and INCLUDE STRUCTURE included), enumerations and macros
 (DEFINE). A class or interface is declared by its definition, not by `DEFINITION DEFERRED`.
+
+### Go to declaration
+
+Bind `goToAbapDeclaration` to jump to a declaration in the current document. It uses the
+same resolution as hover and returns false on the declaration itself or an unresolved name.
+
+```js
+import { keymap } from '@codemirror/view';
+import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
+
+const extensions = [abap(), keymap.of([{ key: 'F3', run: goToAbapDeclaration }])];
+```
 
 ### Declaration on hover
 

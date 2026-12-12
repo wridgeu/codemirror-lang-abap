@@ -1263,6 +1263,7 @@ describe('codemirror-lang-abap', () => {
       'abapOccurrences',
       'abapOutline',
       'abapSnippets',
+      'goToAbapDeclaration',
       'prettyPrint',
     ]);
     assert.equal(entry.abapLanguage, abapLanguage);

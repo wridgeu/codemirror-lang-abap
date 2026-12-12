@@ -7,7 +7,7 @@
 // occurrence highlighting and hover read names through it.
 import type { Completion } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
-import type { EditorState, Text } from '@codemirror/state';
+import type { EditorState, StateCommand, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import {
@@ -792,3 +792,21 @@ export function declarationOf(state: EditorState, node: SyntaxNode): SyntaxNode 
   const identity = new Resolver(state).identity(node);
   return typeof identity === 'number' ? syntaxTree(state).resolve(identity, 1) : null;
 }
+
+/**
+ * Select the declaration of the name at the main cursor and scroll it into view.
+ * Returns false on the declaration itself or when the document has no known declaration.
+ */
+export const goToAbapDeclaration: StateCommand = ({ state, dispatch }) => {
+  const node = nameAt(state, state.selection.main.head);
+  const target = node && declarationOf(state, node);
+  if (!target || target.from === node?.from) return false;
+  dispatch(
+    state.update({
+      selection: { anchor: target.from, head: target.to },
+      scrollIntoView: true,
+      userEvent: 'select',
+    }),
+  );
+  return true;
+};
