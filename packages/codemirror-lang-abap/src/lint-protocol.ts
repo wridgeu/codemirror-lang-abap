@@ -65,8 +65,13 @@ type Fields = Record<string, unknown>;
 
 const isObject = (data: unknown): data is Fields => typeof data === 'object' && data !== null;
 
+// Indices are checked one by one, and lists with for...of: every and friends skip the holes of a
+// sparse array, which CodeMirror would then read as diagnostics.
 const isPosition = (value: unknown): value is [number, number] =>
-  Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger);
+  Array.isArray(value) &&
+  value.length === 2 &&
+  Number.isSafeInteger(value[0]) &&
+  Number.isSafeInteger(value[1]);
 
 function isIssue(value: unknown): value is Issue {
   if (!isObject(value)) return false;
@@ -78,6 +83,12 @@ function isIssue(value: unknown): value is Issue {
     isPosition(start) &&
     isPosition(end)
   );
+}
+
+function isIssues(value: unknown): value is Issue[] {
+  if (!Array.isArray(value)) return false;
+  for (const issue of value) if (!isIssue(issue)) return false;
+  return true;
 }
 
 /** The address of `data` when it is a message of `type` with a well-formed one. */
@@ -113,6 +124,6 @@ export function readAnswer(
   if (address?.client !== client) return undefined;
   const { id, issues, error } = address;
   if (typeof error === 'string') return { id, result: new Error(error) };
-  if (Array.isArray(issues) && issues.every(isIssue)) return { id, result: issues };
+  if (isIssues(issues)) return { id, result: issues };
   return { id, result: new Error('the abaplint worker sent a malformed answer') };
 }

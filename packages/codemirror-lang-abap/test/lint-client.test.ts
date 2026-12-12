@@ -110,6 +110,10 @@ describe('the lint protocol', () => {
       { issues: [{ ...issue, severity: 'Fatal' }] },
       { issues: [{ ...issue, start: [1, Number.NaN] }] },
       { issues: [{ ...issue, end: [1] }] },
+      // Sparse: holes that every() skips.
+      { issues: Object.assign([], { length: 1 }) },
+      { issues: [{ ...issue, start: Object.assign([1], { length: 2 }) }] },
+      { issues: [{ ...issue, end: Object.assign([], { length: 2, 1: 2 }) }] },
       { issues: [{ ...issue, message: undefined }] },
       { error: 1 },
     ]) {
