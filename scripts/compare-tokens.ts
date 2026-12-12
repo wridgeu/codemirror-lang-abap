@@ -143,7 +143,7 @@ function countOption(option: string, value: string): number {
 function parse() {
   try {
     return parseArgs({
-      options: { max: { type: 'string' }, top: { type: 'string', default: '80' } },
+      options: { max: { type: 'string', multiple: true }, top: { type: 'string', multiple: true } },
       allowPositionals: true,
     });
   } catch (error) {
@@ -151,9 +151,16 @@ function parse() {
   }
 }
 
+/** The one value given for `option`: parseArgs would take the last of several unchecked. */
+function single(option: string, given: string[] | undefined): string | undefined {
+  if (given && given.length > 1) usage(`--${option} is given more than once.`);
+  return given?.[0];
+}
+
 const { values, positionals } = parse();
-const top = countOption('top', values.top);
-const max = values.max === undefined ? Infinity : countOption('max', values.max);
+const top = countOption('top', single('top', values.top) ?? '80');
+const maxValue = single('max', values.max);
+const max = maxValue === undefined ? Infinity : countOption('max', maxValue);
 const files = positionals.flatMap(abapFiles);
 // Comparing nothing would report 0 mismatches.
 if (!files.length) usage('give the .abap files or folders to compare.');
