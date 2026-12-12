@@ -323,7 +323,7 @@ METHODS:
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,OperatorWord,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,OperatorWord,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,OperatorWord,Identifier,OperatorWord,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
 
 # Words in comments start no list of names
 
@@ -346,7 +346,7 @@ ENDIF.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,Identifier,OperatorWord,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,OperatorWord,Identifier,Keyword,Identifier,"."),ENDIF,"."))
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,Identifier,OperatorWord,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
 
 # Methods named like keywords or types
 
@@ -468,7 +468,7 @@ SELECT * FROM t WHERE type CA 'EA' INTO TABLE @DATA(r).
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,String,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Dereference,OperatorWord,String,"."),ENDIF,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,String,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,OperatorWord,Identifier,OperatorWord,Identifier,Dereference,OperatorWord,String,"."),ENDIF,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
 # BIT-NOT before its operand
 
@@ -521,3 +521,18 @@ SELECTION-SCREEN END OF LINE.
 ==>
 
 Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Keyword,".",Keyword,END),Keyword,Keyword,"."))
+
+# Offsets, dynamic components, format option values, SUBSTRING and comparison IN
+
+ASSIGN date+0(4) TO <year>.
+x = text+off(len) && a + 1.
+structure-('COL1') = 123.
+x = |{ a SIGN = LEFTPLUS }{ d DATE = RAW }|.
+FIND SUBSTRING 'a' IN text IN BYTE MODE.
+IF a IN r AND b NOT IN r.
+ENDIF.
+x = VALUE #( FOR w IN keys WHERE ( id IN r ) ( w ) ).
+
+==>
+
+Program(Statement(Keyword,Identifier,OffsetSelector,Number,ParenGroup("(",Number,")"),Keyword,FieldSymbol,"."),Statement(Identifier,Operator,Identifier,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,ParenGroup("(",String,")"),Operator,Number,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd)),"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,Keyword,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),ParenGroup("(",Identifier,")"),")"),"."))

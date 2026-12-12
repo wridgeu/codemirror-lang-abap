@@ -328,6 +328,7 @@ function operandEndsAt(input: InputStream, offset: number) {
 function afterSelector(input: InputStream, at = 0) {
   const c = input.peek(at - 1);
   if (c === TILDE || c === BACKSLASH) return true;
+  if (c === PLUS) return operandEndsAt(input, at - 2);
   if (c === GT) return input.peek(at - 2) === MINUS || input.peek(at - 2) === EQUALS;
   return c === MINUS && operandEndsAt(input, at - 2);
 }
@@ -345,7 +346,7 @@ function nameOnlyAt(input: InputStream, start: number) {
 function selectorAt(input: InputStream, offset: number) {
   const c = input.peek(offset);
   const next = input.peek(offset + 1);
-  if (c === MINUS) return next === GT || isWord(next) || next === SLASH;
+  if (c === MINUS) return minusSelects(next);
   if (c === EQUALS) {
     // `=>(name)` calls a dynamic method: (lv_class)=>(lv_method).
     const after = input.peek(offset + 2);
@@ -353,6 +354,13 @@ function selectorAt(input: InputStream, offset: number) {
   }
   return c === TILDE && (isStart(next) || next === SLASH);
 }
+
+/**
+ * Whether `-` before `next` selects: `->`, a component, or a dynamic one (`-(name)`); arithmetic
+ * `-` stands between blanks.
+ */
+const minusSelects = (next: number) =>
+  next === GT || isWord(next) || next === SLASH || next === LPAREN;
 
 /** Offset of the next character after spaces and comments, from `offset`, at most to `limit`. */
 function skipBlank(input: InputStream, offset: number, limit: number) {
@@ -1381,12 +1389,35 @@ function hyphenated(input: InputStream, h: number, end: number) {
   return { entry, end: found };
 }
 
+// Template format options whose values are keywords (`DATE = RAW`, `STYLE = SIMPLE`).
+const FORMAT_OPTIONS = wordSet('align case sign zero xsd style number date time timestamp alpha');
+
+/**
+ * Whether the word at the input position is the value of a format option in a template's `{ }`:
+ * a keyword, also where it spells a type or a constant (`RAW`, `SIMPLE`, `SPACE`).
+ */
+function formatValue(input: InputStream, stack: Stack) {
+  // `=` after a keyword is no expression operator (operatorClass): skip the read back elsewhere.
+  if (lastOf(stack) !== LAST_OTHER) return false;
+  const { c, at } = precedingChar(input);
+  if (c !== EQUALS) return false;
+  const option = entryEndingAt(input, codeBefore(input, at - 1))?.word;
+  return (
+    option !== undefined && FORMAT_OPTIONS.has(option) && stack.canShift(terms.InterpolationEnd)
+  );
+}
+
 // Terms of the kinds that do not depend on the context.
 const KIND_TERMS: number[] = [];
 KIND_TERMS[TYPE] = terms.TypeName;
 KIND_TERMS[CONSTANT] = terms.BuiltinConstant;
 KIND_TERMS[SELF_KIND] = terms.Self;
 KIND_TERMS[SYSVAR] = terms.SystemVariable;
+
+/** The token of a known word: a format option's value is a keyword, whatever it spells. */
+function knownWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  return formatValue(input, stack) ? terms.Keyword : wordTerm(input, stack, entry, end);
+}
 
 /** The token of a known word (table entry) at the input position that ends at `end`. */
 function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
@@ -1417,8 +1448,36 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
     return terms.TypeName;
   }
   if (readAsName(input, stack, entry, end)) return terms.Identifier;
-  return LOGICAL_OPERATORS.has(word) ? terms.LogicalOperator : terms.Keyword;
+  if (LOGICAL_OPERATORS.has(word)) return terms.LogicalOperator;
+  return word === 'in' && comparisonIn(input, stack) ? terms.OperatorWord : terms.Keyword;
 }
+
+// Words a condition starts after: `IF a IN r`, `WHERE a NOT IN @r`, `AND b IN r`.
+const CONDITION_WORDS = wordSet(
+  'if elseif while check assert where and or equiv not until having on when',
+);
+
+/**
+ * Whether IN compares an operand with a range table, like EQ: after NOT (`a NOT IN r`) or after an
+ * operand right after a condition word or `(`. Elsewhere it is a keyword: `FOR x IN itab`, `FIND x
+ * IN text`, `IN BYTE MODE`.
+ */
+function comparisonIn(input: InputStream, stack: Stack) {
+  if (previousEntry(input)?.word === 'not') return true;
+  if (lastOf(stack) !== LAST_OPERAND) return false;
+  // Back over the operand, a name with selectors (`ls-a`, `<fs>`, `t~f`, `@r`).
+  const end = precedingChar(input).at;
+  let i = end;
+  while (operandChar(input.peek(i))) i--;
+  if (i === end) return false;
+  const { c, at } = precedingChar(input, i);
+  if (c === LPAREN) return true;
+  const word = entryEndingAt(input, at)?.word;
+  return word !== undefined && CONDITION_WORDS.has(word);
+}
+
+const operandChar = (c: number) =>
+  isWord(c) || c === MINUS || c === LT || c === GT || c === TILDE || c === AT_SIGN || c === STAR;
 
 /** Whether TYPE / LIKE after a name spelled `type` is the keyword: `type TYPE string`. */
 function typeKeyword(input: InputStream, word: string, end: number) {
@@ -1529,17 +1588,20 @@ function readWord(input: InputStream, stack: Stack) {
       ? hyphenated(input, h, nameEnd)
       : { entry: lookup(h, bufLen), end: nameEnd };
   if (!entry) return input.acceptToken(terms.Identifier, end);
-  const term = wordTerm(input, stack, entry, end);
+  const term = knownWordTerm(input, stack, entry, end);
   // structBreak, implicitPeriod and blockEnd end what is open before the word: zero length.
   const zero =
     term === terms.structBreak || term === terms.implicitPeriod || term === terms.blockEnd;
   input.acceptToken(term, zero ? 0 : end);
 }
 
-/** `-`, `->`, `->*`, `=>` and `~` directly after an operand select a component. */
+const SELECTOR_STARTS = new Set([MINUS, EQUALS, TILDE, PLUS]);
+
+/** `-`, `->`, `->*`, `=>`, `~` and `+` directly after an operand select a component or offset. */
 function readSelector(input: InputStream, ch: number) {
   const afterOperand = operandEndsAt(input, -1);
-  if (ch === MINUS) readMinus(input, afterOperand);
+  if (ch === PLUS) readOffset(input, afterOperand);
+  else if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (input.peek(1) === GT && afterOperand && selectorAt(input, 0)) {
       input.acceptToken(terms.StaticSelector, 2);
@@ -1554,8 +1616,18 @@ function readMinus(input: InputStream, afterOperand: boolean) {
   if (input.peek(1) === GT) {
     const deref = input.peek(2) === STAR;
     input.acceptToken(deref ? terms.Dereference : terms.InstanceSelector, deref ? 3 : 2);
-  } else if (afterOperand && (isWord(input.peek(1)) || input.peek(1) === SLASH)) {
+  } else if (afterOperand && selectorAt(input, 0)) {
     input.acceptToken(terms.StructureSelector, 1);
+  }
+}
+
+/**
+ * `+` directly between an operand and an offset (`text+2(3)`, `date+off`): arithmetic `+` stands
+ * between blanks.
+ */
+function readOffset(input: InputStream, afterOperand: boolean) {
+  if (afterOperand && isWord(input.peek(1))) {
+    input.acceptToken(terms.OffsetSelector, 1);
   }
 }
 
@@ -1590,7 +1662,7 @@ function readAssociation(input: InputStream) {
 /** Comments, selectors and the other tokens starting with a symbol. */
 function readSymbol(input: InputStream, ch: number) {
   if (ch === DQUOTE || (ch === STAR && commentAt(input, 0))) readComment(input);
-  else if (ch === MINUS || ch === EQUALS || ch === TILDE) readSelector(input, ch);
+  else if (SELECTOR_STARTS.has(ch)) readSelector(input, ch);
   else if (ch === BACKSLASH) readAssociation(input);
   else if (ch === AT_SIGN) readHost(input);
   else if (ch === BANG) readNameEscape(input);
@@ -1705,6 +1777,7 @@ const OPERAND_TERMS = [
 ];
 const OTHER_TERMS = [
   terms.StructureSelector,
+  terms.OffsetSelector,
   terms.InstanceSelector,
   terms.StaticSelector,
   terms.InterfaceSelector,

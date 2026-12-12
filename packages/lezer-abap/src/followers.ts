@@ -61,7 +61,7 @@ calling
 case length when @parameter,parameters as decimals for like radiobutton user-command value
   @parameter,parameters,select default matchcode memory modif no-display obligatory visible @find
   from ignoring match of respecting submatches to @find,replace in results @replace into replacement
-  with @select no no-extension option @case,parameter,parameters type
+  with @select no no-extension option sign @case,parameter,parameters type
 cast
 catch @catch before system-exceptions
 change @on of
@@ -177,7 +177,7 @@ fields case distinct of @read assigning binary casting comparing index into refe
 filter
 filter-table
 filters
-find @find all first pcre regex
+find @find all first pcre regex substring
 first-line
 font
 for action all authorization change columns create delete determination event failed features
@@ -219,8 +219,8 @@ immediately @set excluding of
 import @import dynpro nametab
 importing @class,methods request value
 in align base byte case character country currency date decimals exponent for group init next number
-  pad style time timestamp timezone when width xsd zero @call background update @open binary legacy
-  text @import char-to-hex @modify,read local @perform program @find,replace section table
+  pad sign style time timestamp timezone when width xsd zero @call background update @open binary
+  legacy text @import char-to-hex @modify,read local @perform program @find,replace section table
   @new,submit spool
 incl
 include @selection blocks comment parameters pushbutton select-options @enhancement bound @scan into
@@ -313,13 +313,13 @@ nulls first last
 number @describe of
 object @class,methods options
 objects
-occurrence all @find,replace of @replace pcre regex
-occurrences @find,replace of @replace pcre regex
+occurrence all @find,replace of @replace pcre regex substring
+occurrences @find,replace of @replace pcre regex substring
 occurs
 of initial new ref table with @selection block tabbed version @class,data,types boxed @class,data
   common read-only @modify,read current page @types enum mesh @set file @selection,transfer line
   @describe lines pages @assign main structure @class,methods mode @find,replace pcre regex
-  @set,submit program @call task work
+  substring @set,submit program @call task work
 offset @scan into
 on case exists generate input load not @new archive copies cover department destination immediately
   keep layout line-count line-size list new new-section no no-heading no-title no-topofpage
@@ -382,7 +382,7 @@ ref to
 refresh @refresh control
 regex
 reject
-replace @replace all first in of pcre regex section
+replace @replace all first in of pcre regex section substring
 replacing
 report @report line-count line-size message-id no using
 reported late
@@ -415,6 +415,7 @@ set @set bit blank country cursor dataset extended handler language left locale 
 shift
 shortdump @raise type
 shortdump-id
+sign
 single bypassing case for from into
 size
 skip @call,leave first @skip to
@@ -439,6 +440,7 @@ subkey
 submatches
 submit
 subscreen @selection nesting no title
+substring
 subtract
 subtract-corresponding
 suffix
@@ -491,7 +493,7 @@ until not
 unwind
 update bypassing case from into @merge all @open at code encoding filter ignoring in message
   replacement skipping type with @modify fields @merge,modify set @call,set task
-user align alpha case country currency date decimals exponent number pad style time timestamp
+user align alpha case country currency date decimals exponent number pad sign style time timestamp
   timezone width xsd zero
 user-command
 using all client clients control key @report database @write edit no @raise message @submit

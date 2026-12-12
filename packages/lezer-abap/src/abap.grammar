@@ -136,18 +136,18 @@ HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration) }
 // level costs one reduction per token, and tokens are most of the parse.
 token {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
-  BuiltinConstant | Self | SystemVariable | StructureSelector | InstanceSelector | StaticSelector |
-  InterfaceSelector | Dereference | AssociationSelector | FieldSymbol | HostVariable | Number |
-  String | Operator | ":" | "," | ParenGroup | OpenParenGroup | BracketGroup | OpenBracketGroup |
-  StructBlock | InlineDeclaration | HostExpression | StringTemplate
+  BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
+  StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
+  HostVariable | Number | String | Operator | ":" | "," | ParenGroup | OpenParenGroup |
+  BracketGroup | OpenBracketGroup | StructBlock | InlineDeclaration | HostExpression | StringTemplate
 }
 
 opaqueToken {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
-  BuiltinConstant | Self | SystemVariable | StructureSelector | InstanceSelector | StaticSelector |
-  InterfaceSelector | Dereference | AssociationSelector | FieldSymbol | HostVariable | Number |
-  String | Operator | ":" | "," | MacroParameter | StringTemplate | DeclarationKeyword |
-  VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
+  BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
+  StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
+  HostVariable | Number | String | Operator | ":" | "," | MacroParameter | StringTemplate |
+  DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
 }
 
 // An embedded expression a period ends (OpenInterpolation) ends its template too.
@@ -172,8 +172,8 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
 @external tokens abapTokens from "./tokens.ts" {
   Identifier, Keyword, TypeName, OperatorWord, BuiltinFunction, BuiltinConstant, Self,
   SystemVariable, DeclarationKeyword, VariableDefinition, HostVariable, HostMarker, LineComment,
-  StructureSelector, InstanceSelector, StaticSelector, InterfaceSelector, Dereference,
-  AssociationSelector, EventKeyword, SectionKeyword, nameEscape,
+  StructureSelector, OffsetSelector, InstanceSelector, StaticSelector, InterfaceSelector,
+  Dereference, AssociationSelector, EventKeyword, SectionKeyword, nameEscape,
   CLASS, ENDCLASS, INTERFACE, ENDINTERFACE, METHOD, ENDMETHOD, FORM, ENDFORM, FUNCTION, ENDFUNCTION,
   MODULE, ENDMODULE, IF, ELSEIF, ELSE, ENDIF, CASE, WHEN, ENDCASE, LOOP, ENDLOOP, AT, ENDAT, DO, ENDDO,
   WHILE, ENDWHILE, TRY, CATCH, CLEANUP, ENDTRY, SELECT, ENDSELECT, WITH, ENDWITH,

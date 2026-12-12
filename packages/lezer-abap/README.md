@@ -72,11 +72,13 @@ The root is `Program`.
 - `InlineDeclaration` (`DATA(x)`, `FINAL(x)`, `FIELD-SYMBOL(<fs>)`): `DeclarationKeyword` plus
   `VariableDefinition` or `FieldSymbol`. `HostExpression` (`@DATA(x)`, `@( expr )`),
   `HostVariable`.
-- Selectors: `StructureSelector` (`-` directly after an operand; `a - b` is a minus),
-  `InstanceSelector` (`->`), `StaticSelector` (`=>`), `InterfaceSelector` (`~`), `Dereference`
-  (`->*`), `AssociationSelector` (`\` in CDS paths: `zi_a\_b`, `BY \_child`).
+- Selectors: `StructureSelector` (`-` directly after an operand, also before a dynamic component
+  `-('COL1')`; `a - b` is a minus), `OffsetSelector` (`+` directly between an operand and its
+  offset: `text+2(3)`; `a + 1` is a plus), `InstanceSelector` (`->`), `StaticSelector` (`=>`),
+  `InterfaceSelector` (`~`), `Dereference` (`->*`), `AssociationSelector` (`\` in CDS paths:
+  `zi_a\_b`, `BY \_child`).
 - Words: `Keyword`, `OperatorWord` (`EQ`, `LT`, ... after an operand; `AND`, `OR`, `NOT`, `IS`,
-  `BETWEEN`, `EQUIV`), `TypeName` (built-in types; one-letter and DDIC types, and the generic
+  `BETWEEN`, `EQUIV`, and `IN` comparing with a range table), `TypeName` (built-in types; one-letter and DDIC types, and the generic
   `data` and `object`, only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
   Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).

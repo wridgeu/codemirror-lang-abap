@@ -83,7 +83,7 @@ over parent parents partition pcre period pfcg_mapping preceding privileged proj
 reported response responses root row save schema session sets shortdump siblings spantree start
 subtotal sybase total trace-entry unbounded uuid verbatim find replace sum length upper lower match
 count left right lines escape authorization permissions features determine determination validate
-validation precheck numbering
+validation precheck numbering substring sign
 `);
 
 // Keywords of rare statements that are everyday names (`flag`, `val`, `depth`): completion offers

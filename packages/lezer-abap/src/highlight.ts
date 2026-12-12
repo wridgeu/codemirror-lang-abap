@@ -31,7 +31,7 @@ export const abapHighlighting = styleTags({
   LineComment: t.lineComment,
   Pragma: t.meta,
   Operator: t.operator,
-  'StructureSelector InterfaceSelector': t.derefOperator,
+  'StructureSelector OffsetSelector InterfaceSelector': t.derefOperator,
   'InstanceSelector StaticSelector Dereference AssociationSelector': t.derefOperator,
   '( )': t.paren,
   '[ ]': t.squareBracket,
