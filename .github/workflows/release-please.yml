@@ -59,14 +59,18 @@ jobs:
       # since a trusted publisher can only be added to an existing package.
       # lezer-abap first: codemirror-lang-abap depends on it. A version already on npm is left
       # alone, which publishes just the packages a release bumped, and on a recovery run just the
-      # ones still missing. (`npm view` prints nothing for a version or package not on npm.)
+      # ones still missing. A version is missing only when npm says E404 for it (version or package
+      # not on npm); any other registry error fails the run.
       - run: |
           for package in lezer-abap codemirror-lang-abap; do
             version=$(node -p "require('./packages/$package/package.json').version")
-            if [ "$(npm view "$package@$version" version 2>/dev/null)" = "$version" ]; then
-              echo "$package@$version is on npm already"
-            else
+            if found=$(npm view "$package@$version" version --json 2>/dev/null); then
+              echo "$package@$version is on npm already: $found"
+            elif [ "$(echo "$found" | node -p 'JSON.parse(require("fs").readFileSync(0)).error.code' 2>/dev/null)" = E404 ]; then
               npm publish --workspace "$package" --provenance --access public
+            else
+              echo "npm view $package@$version failed: $found" >&2
+              exit 1
             fi
           done
         env:
