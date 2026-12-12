@@ -177,7 +177,7 @@ const report = (name: string) => `REPORT zfoo.\nWRITE ${name}.\n`;
 describe('abapWorkerLinter', () => {
   const config = { rules: { check_syntax: true } };
 
-  it('checks in a worker what abapLinter checks on the editor thread', async () => {
+  it('checks in a worker what abapLinter checks on the editor thread', async (t) => {
     const { port1, port2 } = new MessageChannel();
     const worker = new Worker(new URL('lint-worker.ts', import.meta.url), {
       execArgv: ['--conditions=abap-source', '--no-warnings'],
@@ -186,13 +186,17 @@ describe('abapWorkerLinter', () => {
     });
     const doc = 'REPORT zfoo.\nSTART-OF-SELECTION.\n  WRITE lv_b.\n';
     const view = editor(doc, abapWorkerLinter(port1, { config }));
+    // A failed assertion must not leave the worker running: the test process would never exit.
+    t.after(async () => {
+      view.destroy();
+      port1.close();
+      await worker.terminate();
+    });
     forceLinting(view);
-    await until(() => shown(view).length > 0);
+    // A worker loads abaplint first, which takes seconds on a loaded machine.
+    await until(() => shown(view).length > 0, performance.now() + 30_000);
     const expected = abapLinter(abaplint, { config })(view).map((d) => d.message);
     assert.deepEqual(shown(view), expected);
-    view.destroy();
-    port1.close();
-    await worker.terminate();
   });
 
   it('posts nothing until it lints, so an endpoint that throws harms no one', async () => {
