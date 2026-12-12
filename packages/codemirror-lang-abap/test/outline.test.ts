@@ -92,5 +92,8 @@ it('outlines a large document from what a short parse gives, then all of it', ()
   let outline = first;
   for (let i = 0; i < 1000 && outline.length < 40_000; i++) outline = abapOutline(state);
   assert.equal(outline.length, 40_000);
-  assert.deepEqual(outline.slice(0, first.length), first);
+  // The last entry may be a block the short parse stopped in, which ends later in the whole tree.
+  const done = first.length - 1;
+  assert.deepEqual(outline.slice(0, done), first.slice(0, done));
+  assert.equal(outline[done]?.from, first[done]?.from);
 });
