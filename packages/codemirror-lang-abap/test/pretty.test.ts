@@ -119,9 +119,15 @@ describe('prettyPrint', () => {
     );
   });
 
-  it('formats past the part of a long document the editor had parsed', () => {
+  it('formats past the part of a long document the editor had parsed', (t) => {
     const block = 'if a = 1.\nb = 2.\nendif.\n';
+    // A clock that ticks 0.001 ms each time the parse reads it: the command's parse budget then
+    // counts parse steps, which a busy machine cannot cut short. A new state parses only the
+    // document's start whatever the clock says.
+    let now = 0;
+    t.mock.method(Date, 'now', () => (now += 0.001));
     const lines = pretty(block.repeat(2000)).split('\n');
+    t.mock.restoreAll();
     assert.equal(lines.at(-3), '  b = 2.');
     assert.equal(lines.at(-2), 'ENDIF.');
   });
