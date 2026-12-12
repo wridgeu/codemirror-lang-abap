@@ -760,6 +760,27 @@ describe('interfaces in a protected or private section', () => {
     const friend = put(source, 'DATA o TYPE REF TO lcl.\n o->§', '@f@');
     assert.deepEqual(labels(friend), ['pub', 'lif~run', 'lpriv~hide']);
   });
+
+  it('name a component interface’s members by that interface', () => {
+    const composed = [
+      'INTERFACE lif_a.',
+      '  METHODS run.',
+      'ENDINTERFACE.',
+      'INTERFACE lif_b.',
+      '  INTERFACES lif_a.',
+      '  METHODS go.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif_b.',
+      'ENDCLASS.',
+      'DATA lo TYPE REF TO lcl.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.deepEqual(labels(put(composed, 'lo->§')), ['lif_b~go', 'lif_a~run']);
+    assert.equal(declared(put(composed, 'lo->lif_a~run§( ).')), '2: run.');
+  });
 });
 
 describe('aliases', () => {

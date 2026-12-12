@@ -442,8 +442,9 @@ export function declaredMembers(place: Place, info: ClassInfo): Member[] {
 
 /**
  * The members a class or interface declares that the place sees, with those of its interfaces as
- * `zif~name` (in the section that lists the interface); none of the interfaces in `open` (those
- * whose members are being read: `INTERFACES lif` in lif).
+ * `zif~name` (in the section that lists the interface), those of an interface's component
+ * interfaces (`INTERFACES lif_a` in zif) as their own `lif_a~name`, as ABAP names them; none of
+ * the interfaces in `open` (those whose members are being read: `INTERFACES lif` in lif).
  */
 function ownMembers(
   place: Place,
@@ -460,7 +461,9 @@ function ownMembers(
     const prefix = place.global.classes.get(name)?.label ?? name;
     const members = classMembers(place, name, statics, open) ?? [];
     return members.map((option) =>
-      Object.assign({}, option, { label: `${prefix}~${option.label}` }),
+      option.label.includes('~')
+        ? option
+        : Object.assign({}, option, { label: `${prefix}~${option.label}` }),
     );
   });
   return [...own, ...implemented];
