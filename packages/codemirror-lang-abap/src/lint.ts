@@ -234,7 +234,11 @@ class Installed {
  * resolve with no diagnostics (their document changed, so @codemirror/lint drops them). Every
  * check settles: it is rejected after `timeout`, and a check still waiting when the extension
  * leaves an editor (a Compartment reconfigured, the view destroyed) resolves with no diagnostics
- * at once, so it can never show over its successor's. After a timeout the next check goes out once
+ * at once, so it can never show over its successor's. An answer that came before stays with the
+ * lint run that asked: @codemirror/lint shows a run's results once all its sources settled, or 200
+ * ms after the last that did, checking only that the document is unchanged. So while a sibling
+ * source of that run is still pending, or after one failed, the old run's results can replace
+ * newer ones; once all of them settled, they cannot. After a timeout the next check goes out once
  * the worker answers, and the editors whose checks timed out lint again then. A document the worker
  * answered for a source is not sent again for it: its answer, in time or late, is kept, so each
  * source gets its turn and a worker slower than `timeout` checks each document once. The endpoint

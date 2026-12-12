@@ -354,6 +354,27 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     view.destroy();
   });
 
+  it("never shows an answered source's run over its replacement's once the run settled", async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const compartment = new Compartment();
+    const sibling = linter(() => [{ from: 0, to: 1, severity: 'info', message: 'OLD sibling' }]);
+    const lint = [abapWorkerLinter(channel.port2, { config }), sibling];
+    const view = editor(report('old'), compartment.of(lint));
+    forceLinting(view);
+    const worker = scripted(channel.port1, channel.port2);
+    await worker.answer(0, 'OLD worker');
+    await until(() => shown(view).length === 2);
+    const replacement = linter(() => [{ from: 0, to: 6, severity: 'info', message: 'NEW' }]);
+    view.dispatch({ effects: compartment.reconfigure(replacement) });
+    forceLinting(view);
+    await until(() => shown(view)[0] === 'NEW');
+    // Past @codemirror/lint's 200 ms for a partial run: nothing of the old run comes back.
+    await sleep(250);
+    assert.deepEqual(shown(view), ['NEW']);
+    view.destroy();
+  });
+
   it('shows nothing of a source removed with its linter', async (t) => {
     const { view, compartment, errors, worker } = await waiting(t);
     view.dispatch({ effects: compartment.reconfigure([]) });

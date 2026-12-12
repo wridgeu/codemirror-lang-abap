@@ -238,7 +238,12 @@ the delay go in a `linter(null, { delay })` of their own.
   checks each document once.
 - Cancellation: when the extension leaves an editor (a `Compartment` reconfigured) or the editor is
   destroyed, its waiting checks resolve with no diagnostics at once, and an answer the worker still
-  sends is dropped, so it never shows over the diagnostics of what replaced the extension.
+  sends is dropped, so it never shows over the diagnostics of what replaced the extension. An
+  answer that came before belongs to the lint run that asked for it, and `@codemirror/lint`
+  shows a run's results once all its sources settled, or 200 ms after the last one that did,
+  checking only that the document is unchanged. So while another source of that run is still
+  pending, or after one failed (a timeout, say), the old run's results can still replace newer
+  ones, until the next lint run. Once all sources of the run settled, they cannot.
 
 A worker that terminated never answers. To check again, terminate it, start a new worker and give
 the editor a new `abapWorkerLinter` for it, through a `Compartment`:
