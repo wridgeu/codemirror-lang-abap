@@ -89,6 +89,7 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
  */
 export function prettyPrint({ keywordCase = 'upper' }: PrettyPrintOptions = {}): StateCommand {
   return ({ state, dispatch }) => {
+    if (state.readOnly) return false;
     // Finish the parse, then move the finished tree into a state: indentRange reads the state's
     // tree, which otherwise is what the parse had reached when the state was made.
     if (!ensureSyntaxTree(state, state.doc.length, 1000)) return false;

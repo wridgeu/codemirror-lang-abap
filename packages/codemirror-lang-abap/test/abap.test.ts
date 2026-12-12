@@ -1074,6 +1074,29 @@ describe('codemirror-lang-abap', () => {
     assert.ok(ratio < 20, `${ratio.toFixed(0)}x`);
   });
 
+  it('leaves read-only documents unchanged on Enter, comment toggling and formatting', () => {
+    const doc = 'if x.';
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: doc.length },
+      extensions: [abap(), EditorState.readOnly.of(true)],
+    });
+    const view = {
+      state,
+      dispatch() {
+        assert.fail('unexpected edit');
+      },
+    };
+    for (const key of ['Enter', 'Mod-/']) {
+      const binding = state
+        .facet(keymap)
+        .flat()
+        .find((b) => b.key === key);
+      assert.equal(binding?.run?.(view as unknown as EditorView), false);
+    }
+    assert.equal(entry.prettyPrint()(view), false);
+  });
+
   it('adds the closer of a block left open on Enter after its opening statement', () => {
     const cases: [string, string][] = [
       ['IF x.|', 'IF x.\n  |\nENDIF.'],

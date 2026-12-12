@@ -469,9 +469,7 @@ function unclosedBlock(tree: Tree, pos: number): { header: SyntaxNode; close: st
 }
 
 /** End of the code before `pos` on its line: past blanks, and comments and pragmas after code. */
-function codeEndBefore(state: EditorState, tree: Tree, pos: number): number {
-  const line = state.doc.lineAt(pos);
-  let end = line.from + state.sliceDoc(line.from, pos).trimEnd().length;
+function codeEndBefore(state: EditorState, tree: Tree, line: Line, end: number): number {
   for (
     let node = tree.resolveInner(end, -1);
     node.from > line.from;
@@ -489,7 +487,7 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   // A comment or pragma after the opening statement stays on its line.
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
-  const end = codeEndBefore(state, tree, pos);
+  const end = codeEndBefore(state, tree, line, pos);
   const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
   if (!block) return null;
   const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
@@ -516,6 +514,7 @@ const CLOSE_PARSE_BUDGET = 50;
  */
 const insertNewlineCloseBlock: Command = (view) => {
   const { state } = view;
+  if (state.readOnly) return false;
   // Only the whole document's tree tells that nothing closes the block: the closer may lie past
   // what the editor has parsed. Without it in time, Enter only breaks the line.
   const tree = ensureSyntaxTree(state, state.doc.length, CLOSE_PARSE_BUDGET);
@@ -533,18 +532,17 @@ const insertNewlineCloseBlock: Command = (view) => {
 
 /** The lines the selection covers, blank ones aside. */
 function selectedLines(state: EditorState): Line[] {
-  const lines = new Map<number, Line>();
+  const lines: Line[] = [];
   for (const range of state.selection.ranges) {
     // A selection ending at a line start leaves that line out.
-    const end =
-      range.empty || state.doc.lineAt(range.to).from !== range.to ? range.to : range.to - 1;
+    const end = range.empty ? range.to : range.to - 1;
     for (let pos = range.from; pos <= end;) {
       const line = state.doc.lineAt(pos);
-      if (/\S/u.test(line.text)) lines.set(line.from, line);
+      if (lines.at(-1)?.from !== line.from && /\S/u.test(line.text)) lines.push(line);
       pos = line.to + 1;
     }
   }
-  return [...lines.values()];
+  return lines;
 }
 
 /**
@@ -553,6 +551,7 @@ function selectedLines(state: EditorState): Line[] {
  */
 const toggleStarComment: Command = (view) => {
   const { state } = view;
+  if (state.readOnly) return false;
   const lines = selectedLines(state);
   if (!lines[0] || !abapLanguage.isActiveAt(state, lines[0].from, 1)) return false;
   const starred = lines.every((line) => line.text.startsWith('*'));
