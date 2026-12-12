@@ -126,26 +126,46 @@ function abapFiles(path: string): string[] {
     .map((file) => join(path, file));
 }
 
-const { values, positionals } = parseArgs({
-  options: { max: { type: 'string' }, top: { type: 'string', default: '80' } },
-  allowPositionals: true,
-});
-const files = positionals.flatMap(abapFiles);
-if (!files.length) {
-  // Comparing nothing would report 0 mismatches.
-  process.stderr.write('compare:tokens: give the .abap files or folders to compare.\n');
+/** Exits 2 with `problem` and the usage. */
+function usage(problem: string): never {
+  process.stderr.write(
+    `compare:tokens: ${problem}\nusage: compare:tokens [--max <n>] [--top <n>] <file or folder>...\n`,
+  );
   process.exit(2);
 }
+
+/** The count an option gives. `Number('nope')` is NaN, which would pass every gate. */
+function countOption(option: string, value: string): number {
+  if (/^\d+$/u.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
+  return usage(`--${option} takes a whole number, not ${value}.`);
+}
+
+function parse() {
+  try {
+    return parseArgs({
+      options: { max: { type: 'string' }, top: { type: 'string', default: '80' } },
+      allowPositionals: true,
+    });
+  } catch (error) {
+    return usage((error as Error).message);
+  }
+}
+
+const { values, positionals } = parse();
+const top = countOption('top', values.top);
+const max = values.max === undefined ? Infinity : countOption('max', values.max);
+const files = positionals.flatMap(abapFiles);
+// Comparing nothing would report 0 mismatches.
+if (!files.length) usage('give the .abap files or folders to compare.');
 for (const path of files) compare(path);
 const sorted = [...tally].toSorted((a, b) => b[1].count - a[1].count);
 const mismatches = sorted.reduce((sum, [, entry]) => sum + entry.count, 0);
-for (const [key, { count, example }] of sorted.slice(0, Number(values.top))) {
+for (const [key, { count, example }] of sorted.slice(0, top)) {
   process.stdout.write(`${count} ${key} | ${example}\n`);
 }
 process.stdout.write(
   `${files.length} files, ${compared} words compared, ${mismatches} mismatches\n`,
 );
-const max = values.max === undefined ? Infinity : Number(values.max);
 if (mismatches > max) {
   process.stdout.write(`more than the ${max} allowed (--max)\n`);
   process.exitCode = 1;
