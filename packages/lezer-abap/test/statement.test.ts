@@ -113,6 +113,10 @@ it('keeps CALL and METHOD on the next line one statement, reading the line befor
     'x = y ##P[}]. CALL "note\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
     'x = y ##P[}]. CALL "note\r\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
     'x = y ##P[|]. CALL "note\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
+    // Pragmas ending the line stand between CALL and METHOD as comments do.
+    'CALL ##NEEDED\nMETHOD foo.': 'Program(Statement(Keyword,Pragma,Keyword,Identifier,"."))',
+    'CALL ##A[x] ##B\r\n##C\nMETHOD foo.':
+      'Program(Statement(Keyword,Pragma,Pragma,Pragma,Keyword,Identifier,"."))',
   };
   for (const [text, tree] of Object.entries(cases))
     assert.equal(parser.parse(text).toString(), tree);

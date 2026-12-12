@@ -20,6 +20,7 @@ import {
   type Chars,
   commentAt,
   fold,
+  isLineSpace,
   isWord,
   lineBreakBefore,
   lineEnd,
@@ -458,6 +459,7 @@ function shift(read: LineRead, by: number) {
   read.i += by;
   if (read.template) read.template.i += by;
   if (read.period !== null) read.period += by;
+  if (read.trail !== undefined) read.trail += by;
 }
 
 /** Whether a line break lies from `from` (relative) to the input position. */
@@ -497,6 +499,8 @@ interface LineRead {
   braced?: number | null;
   /** The template the last read stopped in: going on reads on in it, not again from its start. */
   template?: TemplateRead | undefined;
+  /** Where the pragmas (and blanks) that end the code read so far start (codeEnd), or undefined. */
+  trail?: number | undefined;
 }
 
 /**
@@ -513,6 +517,7 @@ function readLine(input: Chars, read: LineRead, to: number): void {
     const next = read.template ? i : skipCode(input, c, i, to);
     if (next !== i) {
       if (next >= to) return;
+      read.trail = c === HASH ? (read.trail ?? i) : undefined;
       read.i = next;
       continue;
     }
@@ -521,9 +526,15 @@ function readLine(input: Chars, read: LineRead, to: number): void {
       if (!templateRead(input, read, template, to)) return;
       continue;
     }
-    if (c === PERIOD) read.period = i;
-    read.i = i + 1;
+    readChar(read, c, i);
   }
+}
+
+/** Reads the code character `c` at `i` (readLine): a period, or code that ends a pragma run. */
+function readChar(read: LineRead, c: number, i: number) {
+  if (c === PERIOD) read.period = i;
+  if (!isLineSpace(c)) read.trail = undefined;
+  read.i = i + 1;
 }
 
 /**
@@ -545,6 +556,7 @@ function templateRead(input: Chars, read: LineRead, template: TemplateRead, to: 
     return false;
   }
   read.template = undefined;
+  read.trail = undefined;
   read.i = end;
   return true;
 }
@@ -560,13 +572,17 @@ function lastPeriod(input: Chars, from: number, to: number): number | null {
 }
 
 /**
- * Offset where the line from `start` to its line break `end` turns into a comment (a `"` one, or
- * all of a `*` line), read as readLine reads it, past literals and templates; or `end`.
+ * Offset where the line from `start` to its line break `end` turns into pragmas, a comment (a `"`
+ * one, or all of a `*` line) or both, read as readLine reads it, past literals and templates; or
+ * `end`. The pragmas at the end of a line stand between its code and the next line, as comments do.
  */
 export function codeEnd(input: Chars, start: number, end: number): number {
   const read: LineRead = { i: start, period: null };
   readLine(input, read, end);
-  return read.i < end && commentAt(input, read.i) ? read.i : end;
+  // The read stops before what it would skip up to `end`: a comment, or a pragma ending the line.
+  const i = read.i;
+  if (i < end && !commentAt(input, i) && pragmaEnd(input, i, end + 1) !== end) return end;
+  return read.trail ?? i;
 }
 
 /**

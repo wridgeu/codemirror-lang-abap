@@ -323,3 +323,13 @@ ENDSELECT.
 ==>
 
 Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,MissingClose)),ENDSELECT,"."))
+
+# Chained CALL: METHOD on lines of their own is not followed: each METHOD opens a method block
+
+CALL:
+METHOD foo,
+METHOD bar.
+
+==>
+
+Program(Statement(Keyword,":"),MethodBlock(BlockHeader(METHOD,Identifier,",")),MethodBlock(BlockHeader(METHOD,Identifier,"."),⚠))
