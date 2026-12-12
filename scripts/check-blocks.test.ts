@@ -15,9 +15,13 @@ import {
 } from '../packages/lezer-abap/src/tokens.ts';
 import { type Place as WordPlace, START, wordPlaces } from './abaplint-grammar.ts';
 
-// Places no word before or after tells, by statement: FUNCTION after an operand in the obsolete
-// PRINT-CONTROL; MODULE in dynpro flow logic, where it never opens a block (misplaced).
-const KNOWN_GAPS = new Set(['PrintControl function', 'Field module']);
+// Places no word before or after tells, by statement and block word, with the words before it
+// they excuse: FUNCTION after an operand (no keyword) in the obsolete PRINT-CONTROL; MODULE in
+// dynpro flow logic after any word, as it never opens a block there (misplaced).
+const KNOWN_GAPS: ReadonlyMap<string, (before: string) => boolean> = new Map([
+  ['PrintControl function', (w: string) => !/^[a-z]/u.test(w)],
+  ['Field module', () => true],
+]);
 
 /** A block word in a statement, with the words that can come before and after it. */
 interface Place extends WordPlace {
@@ -37,28 +41,41 @@ function blockPlaces(): Place[] {
 // CASE / WHEN / ELSE in an SQL statement: inSqlCase's.
 const SQL_CASE = new Set(['case', 'when', 'else']);
 
-/** Whether the tokenizer keeps the block word at `place` in its statement. */
-function kept({ word, before, after }: Place) {
-  const inside = before.filter((w) => w !== START);
-  if (inside.every((w) => TAKEN_AFTER.get(word)?.has(w))) return true;
+/**
+ * The words before the block word at `place` after which the tokenizer does not keep it in its
+ * statement: none when it does, by those words or the word after it.
+ */
+function untold({ word, before, after }: Place) {
   const next = TAKEN_BEFORE.get(word);
-  return next !== undefined && after.every((w) => w === next);
+  if (next !== undefined && after.every((w) => w === next)) return [];
+  return before.filter((w) => w !== START && !TAKEN_AFTER.get(word)?.has(w));
 }
 
 const places = blockPlaces();
+const gapOf = (place: Place) => KNOWN_GAPS.get(`${place.statement} ${place.word}`);
 
 it('keeps every block word that goes on an abaplint statement in it', () => {
   const missing = places
-    .filter((place) => !kept(place) && !KNOWN_GAPS.has(`${place.statement} ${place.word}`))
-    .map((p) => `${p.statement}: ${p.before.join('|')} ${p.word} ${p.after.join('|')}`)
+    .map((p) => {
+      const gap = gapOf(p);
+      const words = untold(p).filter((w) => !gap?.(w));
+      return words.length
+        ? `${p.statement}: ${words.join('|')} ${p.word} ${p.after.join('|')}`
+        : '';
+    })
+    .filter(Boolean)
     .toSorted();
   assert.deepEqual(missing, [], 'add the word before or after it to TAKEN_AFTER / TAKEN_BEFORE');
 });
 
 it('keeps the known gaps to places abaplint still has', () => {
-  const found = new Set(places.map((p) => `${p.statement} ${p.word}`));
+  const used = new Set(
+    places
+      .filter((p) => untold(p).some((w) => gapOf(p)?.(w)))
+      .map((p) => `${p.statement} ${p.word}`),
+  );
   assert.deepEqual(
-    [...KNOWN_GAPS].filter((gap) => !found.has(gap)),
+    [...KNOWN_GAPS.keys()].filter((gap) => !used.has(gap)),
     [],
   );
 });
