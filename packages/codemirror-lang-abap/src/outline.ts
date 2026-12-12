@@ -2,7 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
-import { chainEnd } from './scope.ts';
+import { blockName, chainEnd } from './scope.ts';
 import { meaningful, nextOf } from './siblings.ts';
 
 /** An entry of abapOutline: a class, interface, procedure or report event. */
@@ -30,16 +30,14 @@ const KINDS: Record<string, AbapOutlineEntry['kind']> = {
   EventBlock: 'event',
 };
 
-/** The name of an outline block: the word after its keyword, or an event's whole header. */
+/** The name of an outline block: the name after its keyword, or an event's whole header. */
 function nameOf(state: EditorState, block: SyntaxNode): string {
+  if (block.name !== 'EventBlock') return blockName(block, state.doc);
   const header = block.firstChild;
   // Stryker disable next-line ConditionalExpression: blocks always start with their header.
   if (!header) return '';
-  const text = (from: number) => state.doc.sliceString(from, header.to).replace(/\.$/u, '').trim();
-  if (block.name === 'EventBlock') return text(header.from).replaceAll(/\s+/gu, ' ');
-  // The name starts at the node after the keyword, past comments (`FORM " note` / `f.`).
-  const name = header.firstChild && nextOf(header.firstChild);
-  return text(name?.from ?? header.from).split(/[\s"]/u)[0] ?? '';
+  const text = state.doc.sliceString(header.from, header.to).replace(/\.$/u, '').trim();
+  return text.replaceAll(/\s+/gu, ' ');
 }
 
 // The statements that declare methods in a class definition.

@@ -1176,13 +1176,16 @@ export function seesLocal(place: Place, key: string): boolean {
   return !declared;
 }
 
-/** The text of the name after a block's opening keyword: `METHOD zif~m` gives `zif~m`. */
-function blockName(block: SyntaxNode, doc: Text): string {
+/**
+ * The name after a block's opening keyword as written, '' if none: `METHOD zif~m` gives `zif~m`.
+ * The outline shows it; lookups lower-case it.
+ */
+export function blockName(block: SyntaxNode, doc: Text): string {
   const name = headerName(block.firstChild);
   if (!name) return '';
   const selector = nextOf(name);
   const end = selector?.name === 'InterfaceSelector' ? (nextOf(selector) ?? selector) : name;
-  return doc.sliceString(name.from, end.to).toLowerCase();
+  return doc.sliceString(name.from, end.to);
 }
 
 /** The scopes and class around `pos`. */
@@ -1193,10 +1196,10 @@ export function placeAt(tree: Tree, pos: number, doc: Text): Place {
     if (inside && PROCEDURES.has(node.name) && !place.local) {
       place.local = scopeOf(tree, node, doc);
       place.localFrom = node.from;
-      if (node.name === 'MethodBlock') place.method = blockName(node, doc);
+      if (node.name === 'MethodBlock') place.method = blockName(node, doc).toLowerCase();
     }
     if (inside && DEFINITIONS.has(node.name)) {
-      place.owner = place.global.classes.get(blockName(node, doc));
+      place.owner = place.global.classes.get(blockName(node, doc).toLowerCase());
       return place;
     }
   }
