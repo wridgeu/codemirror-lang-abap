@@ -830,16 +830,17 @@ class Resolver {
   }
 
   /**
-   * '<' where `node` comes before the procedure `home` declares the name `first` (lower case),
-   * which it then does not see yet (localDeclared): names alike resolve alike on either side.
+   * Per namespace, '<' where `node` comes before the procedure `home` declares the name `first`
+   * (lower case) in it, which it then does not see yet (localDeclared), else '-': names alike
+   * resolve alike where they see the same of the procedure's declarations of the name.
    */
   private early(home: Home, first: string | undefined, node: SyntaxNode): string {
     if (first === undefined || !PROCEDURES.has(home.node.name)) return '';
-    const later = NAMESPACES.some((namespace) => {
+    const marks = NAMESPACES.map((namespace) => {
       const at = home.scope.declared[namespace].get(first);
-      return at !== undefined && home.node.from + at >= node.to;
+      return at !== undefined && home.node.from + at >= node.to ? '<' : '-';
     });
-    return later ? '<' : '';
+    return marks.join('');
   }
 
   /** What `key` stands for: remembered, else `compute`d. */

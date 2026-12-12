@@ -277,6 +277,21 @@ describe('procedure names', () => {
     assert.deepEqual(marks(mark(put(source, ''), 'n', 3)), ['5:7', '6:8']);
   });
 
+  it('occur alike only where the same of their declarations in each namespace come before', () => {
+    const typed = [
+      'DATA xx TYPE i.',
+      'FORM foo.',
+      '  WRITE xx.',
+      '  DATA xx TYPE i.',
+      '  WRITE xx.',
+      '  TYPES xx TYPE string.',
+      '  WRITE xx.',
+      'ENDFORM.',
+    ].join('\n');
+    assert.deepEqual(marks(mark(typed, 'xx', 1)), ['1:5', '3:8']);
+    assert.deepEqual(marks(mark(typed, 'xx', 3)), ['4:7', '5:8', '7:8']);
+  });
+
   it('are offered from their declaration on', () => {
     const offered = names(put(source, 'DATA m TYPE i.\n  §'));
     assert.deepEqual(
