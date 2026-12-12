@@ -103,15 +103,25 @@ describe('abapWithSql', () => {
     assert.equal(toggle(state, EditorSelection.single(doc.indexOf('x FROM') + 1)), null);
   });
 
-  it('leaves a selection with ABAP and SQL lines to toggleComment', () => {
+  it('stars every line of a selection with ABAP and SQL lines, and takes the stars off again', () => {
     const multiple = EditorState.allowMultipleSelections.of(true);
     const state = stateOf(amdp, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
     const body = amdp.indexOf('lt =');
     const end = amdp.indexOf('ENDMETHOD');
+    const mixed = amdp.replace('METHOD m', '*METHOD m').replace('  lt', '*  lt');
     // The header line and a body line, in one range or in two.
-    assert.equal(toggle(state, EditorSelection.single(0, body + 2)), null);
+    assert.equal(toggle(state, EditorSelection.single(0, body + 2)), mixed);
     const both = EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(body)]);
-    assert.equal(toggle(state, both), null);
+    assert.equal(toggle(state, both), mixed);
+    // Both commented: the toggle takes both comments away again.
+    const done = stateOf(mixed, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    const range = EditorSelection.single(0, mixed.indexOf('*  lt') + 4);
+    assert.equal(toggle(done, range), amdp);
+    // The same with the body line and ENDMETHOD, which keeps the body SQL until a later closer.
+    const closer = amdp.replace('  lt', '*  lt').replace('ENDM', '*ENDM');
+    assert.equal(toggle(state, EditorSelection.single(body, end + 2)), closer);
+    const closed = stateOf(closer, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    assert.equal(toggle(closed, EditorSelection.single(body, closer.length)), amdp);
     // Ranges on ABAP lines alone get their `*`.
     const abapOnly = EditorSelection.create([
       EditorSelection.cursor(1),

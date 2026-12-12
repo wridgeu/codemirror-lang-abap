@@ -553,15 +553,17 @@ function selectedLines(state: EditorState): Line[] {
 /**
  * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
  * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment, and
- * so is a selection with a line of another language (SQL in abapWithSql), where a `*` is none.
+ * so are lines all of another language (SQL in abapWithSql). A selection with ABAP and SQL lines
+ * gets the `*` on every line, and lines that all have one lose it whatever their language:
+ * commenting the AMDP header or ENDMETHOD changes what the lines between are, and the next Mod-/
+ * must still take off what this one put on.
  */
 const toggleStarComment: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
   const lines = selectedLines(state);
-  const abapOnly = lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
-  if (!lines.length || !abapOnly) return false;
-  const starred = lines.every((line) => line.text.startsWith('*'));
+  const starred = lines.length > 0 && lines.every((line) => line.text.startsWith('*'));
+  if (!starred && !lines.some((line) => abapLanguage.isActiveAt(state, line.from, 1))) return false;
   if (!starred && lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
   const changes = lines.map((line) =>
     starred ? { from: line.from, to: line.from + 1 } : { from: line.from, insert: '*' },
