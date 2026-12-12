@@ -37,12 +37,8 @@ export interface Caller {
 
 /** The rejection of a check the worker did not answer in time. */
 export class NoAnswer extends Error {
-  /** Whether the check went out: a worker that answers it late has checked its document. */
-  readonly sent: boolean;
-
-  constructor(ms: number, sent: boolean) {
+  constructor(ms: number) {
     super(`the abaplint worker gave no answer in ${ms} ms`);
-    this.sent = sent;
   }
 }
 
@@ -62,6 +58,12 @@ interface Pending {
 
 const same = (a: Document, b: Document) =>
   a.text === b.text && a.filename === b.filename && a.config === b.config;
+
+/** What the worker said of a check: its issues, or an error. */
+type Result = Issue[] | Error;
+
+const deliver = (result: Result) => (caller: Caller) =>
+  result instanceof Error ? caller.reject(result) : caller.resolve(result);
 
 function settle(pending: Pending, done: (caller: Caller) => void): void {
   for (const [caller, timer] of pending.callers) {
@@ -87,6 +89,11 @@ export class LintClient {
    * when the slot is cancelled: a worker that never answers keeps no editor alive.
    */
   #sent: { id: number; pending: Pending | undefined } | undefined;
+  /**
+   * Each slot's last answered check. The same document again gets its result unsent, so a slot
+   * the worker served (in time or late) never takes the endpoint again for that document.
+   */
+  readonly #results = new WeakMap<object, { document: Document; result: Result }>();
   /** What each slot runs once the worker serves again. */
   readonly #serving = new Map<object, () => void>();
 
@@ -98,8 +105,15 @@ export class LintClient {
    * Checks `document` for `caller` in `ms` milliseconds at most, counted from now. A slot (an
    * editor, say) has one check waiting at most: a newer document replaces the one it waits with,
    * whose callers get undefined, and keeps its place in the queue; the same document again joins.
+   * A document the worker answered for the slot last settles at once with that answer.
    */
   request(slot: object, document: Document, caller: Caller, ms: number): void {
+    const known = this.#results.get(slot);
+    if (known && same(known.document, document)) {
+      this.#unqueue(slot);
+      deliver(known.result)(caller);
+      return;
+    }
     let pending = this.#queue.get(slot);
     if (pending && !same(pending.document, document)) {
       settle(pending, (waiting) => waiting.resolve(undefined));
@@ -114,10 +128,9 @@ export class LintClient {
 
   /** Settles the callers of `slot` with undefined; an answer the worker still sends is dropped. */
   cancel(slot: object): void {
-    const queued = this.#queue.get(slot);
-    this.#queue.delete(slot);
+    this.#unqueue(slot);
     this.#serving.delete(slot);
-    if (queued) settle(queued, (caller) => caller.resolve(undefined));
+    this.#results.delete(slot);
     const sent = this.#sent;
     if (sent?.pending?.slot !== slot) return;
     settle(sent.pending, (caller) => caller.resolve(undefined));
@@ -132,11 +145,18 @@ export class LintClient {
     this.#serving.set(slot, then);
   }
 
+  /** Drops the check `slot` has queued: its callers get undefined. */
+  #unqueue(slot: object): void {
+    const queued = this.#queue.get(slot);
+    this.#queue.delete(slot);
+    if (queued) settle(queued, (caller) => caller.resolve(undefined));
+  }
+
   #expire(pending: Pending, caller: Caller, ms: number): void {
     pending.callers.delete(caller);
     const queued = this.#queue.get(pending.slot) === pending;
     if (queued && !pending.callers.size) this.#queue.delete(pending.slot);
-    caller.reject(new NoAnswer(ms, !queued));
+    caller.reject(new NoAnswer(ms));
   }
 
   /** Starts the handshake on the first check, so a client that never checks never posts. */
@@ -164,15 +184,14 @@ export class LintClient {
     if (answer && answer.id === this.#sent?.id) this.#answered(answer.result);
   }
 
-  /** Hands the check that is out its result, and sends the next. */
-  #answered(result: Issue[] | Error): void {
+  /** Hands the check that is out its result, keeps it for its slot, and sends the next. */
+  #answered(result: Result): void {
     const sent = this.#sent;
     if (!sent) return;
     this.#sent = undefined;
     if (sent.pending) {
-      settle(sent.pending, (caller) =>
-        result instanceof Error ? caller.reject(result) : caller.resolve(result),
-      );
+      this.#results.set(sent.pending.slot, { document: sent.pending.document, result });
+      settle(sent.pending, deliver(result));
     }
     this.#pump();
   }

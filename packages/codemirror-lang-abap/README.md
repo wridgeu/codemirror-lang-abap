@@ -232,8 +232,10 @@ the delay go in a `linter(null, { delay })` of their own.
 - Timeout: every check settles within `timeout` milliseconds (default 60 000), counted from the
   lint run that asked, the wait for its turn included; then it is rejected, and `@codemirror/lint`
   reports the error (to `EditorView.exceptionSink`, or the console). No new check goes to a worker
-  that has not answered its last one; once it answers, editors whose checks timed out before they
-  were sent lint again.
+  that has not answered its last one; once it answers, editors whose checks timed out lint again.
+  A document the worker answered for a source is not sent again for it: the answer, in time or
+  late, is kept and shown then. So each source gets its turn, and a worker slower than `timeout`
+  checks each document once.
 - Cancellation: when the extension leaves an editor (a `Compartment` reconfigured) or the editor is
   destroyed, its waiting checks resolve with no diagnostics at once, and an answer the worker still
   sends is dropped, so it never shows over the diagnostics of what replaced the extension.

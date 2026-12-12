@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { getEventListeners, once } from 'node:events';
 import { describe, it, type TestContext } from 'node:test';
-import { setImmediate as tick } from 'node:timers/promises';
+import { setTimeout as sleep, setImmediate as tick } from 'node:timers/promises';
 import { MessageChannel, type MessagePort, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
@@ -455,6 +455,40 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     await worker.answer(0, 'late');
     await turns(10, () => t.mock.timers.tick(1000));
     assert.equal(worker.checks.length, 1);
+    view.destroy();
+  });
+
+  it('checks each source of an editor once when the worker always answers late', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    // A worker that answers every check after 80 ms, twice the time a check may take.
+    const checks: { client: string; id: number; config: string }[] = [];
+    channel.port1.on('message', (data: unknown) => {
+      if (data === 'abap-lint:hello') channel.port1.postMessage('abap-lint:ready');
+      if (!isCheck(data)) return;
+      const { client, id, config: json } = data as (typeof checks)[number];
+      checks.push({ client, id, config: json });
+      const issue = { key: 'k', message: json, severity: 'Error', start: [1, 1], end: [1, 2] };
+      setTimeout(() => {
+        channel.port1.postMessage({ type: 'abap-lint:answer', client, id, issues: [issue] });
+      }, 80);
+    });
+    const errors: unknown[] = [];
+    const view = editor(
+      report('a'),
+      [
+        abapWorkerLinter(channel.port2, { config: { one: 1 }, timeout: 40 }),
+        abapWorkerLinter(channel.port2, { config: { two: 2 }, timeout: 40 }),
+        linter(null, { delay: 10 }),
+      ],
+      errors,
+    );
+    forceLinting(view);
+    // Both late answers show: each source got its turn, and no check went twice. (The display may
+    // fall back to one of them after: the earlier run's partial batch, see the README.)
+    await until(() => shown(view).length === 2);
+    await sleep(300);
+    assert.equal(checks.length, 2);
     view.destroy();
   });
 });
