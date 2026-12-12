@@ -626,7 +626,7 @@ const CREATING = new Set([
 function callOf(node: SyntaxNode, doc: Text): Call | null {
   const operator = nextOf(node);
   if (operator?.name !== 'Operator' || lowerText(operator, doc) !== '=') return null;
-  return node.parent?.name === 'Statement' ? statementCall(node.parent, doc) : groupCall(node, doc);
+  return node.parent?.name === 'Statement' ? statementCall(node, doc) : groupCall(node, doc);
 }
 
 /** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`. */
@@ -648,19 +648,39 @@ function calleeName(node: SyntaxNode): SyntaxNode | null {
 }
 
 /**
- * The call a statement makes whose formal parameters stand outside parentheses: `CALL METHOD
- * lo->m EXPORTING p = 1`, `CREATE OBJECT lo [TYPE c] EXPORTING p = 1`, `RAISE EXCEPTION TYPE c
- * EXPORTING p = 1`. Not CALL FUNCTION: the document does not declare function modules' parameters.
+ * The call a statement makes whose formal parameters (`node` one) stand outside parentheses:
+ * `CALL METHOD lo->m EXPORTING p = 1`, `CREATE OBJECT lo [TYPE c] EXPORTING p = 1`, `RAISE
+ * EXCEPTION TYPE c EXPORTING p = 1`. Not CALL FUNCTION: the document does not declare function
+ * modules' parameters.
  */
-function statementCall(statement: SyntaxNode, doc: Text): Call | null {
-  const first = statement.firstChild;
+function statementCall(node: SyntaxNode, doc: Text): Call | null {
+  const head = headOf(node.parent, doc);
+  if (!head) return null;
+  const [words, second] = head;
+  if (CALLING.has(words)) return callAt(targetOf(node, second), '', doc);
+  const target = nextOf(second);
+  return target && CREATING.has(words) ? creation(target, words === 'create object', doc) : null;
+}
+
+/** The first two words of a statement, lower-cased and separated by a space, and its second word. */
+function headOf(statement: SyntaxNode | null, doc: Text): [string, SyntaxNode] | null {
+  const first = statement?.name === 'Statement' ? statement.firstChild : null;
   const second = first && nextOf(first);
   if (first?.name !== 'Keyword' || second?.name !== 'Keyword') return null;
-  const words = `${lowerText(first, doc)} ${lowerText(second, doc)}`;
-  const target = nextOf(second);
-  if (!target) return null;
-  if (CALLING.has(words)) return callAt(target, '', doc);
-  return CREATING.has(words) ? creation(target, words === 'create object', doc) : null;
+  return [`${lowerText(first, doc)} ${lowerText(second, doc)}`, second];
+}
+
+/**
+ * The start of the target of the part of a statement `node` is in, after its `second` word or a
+ * chain's `:` or `,`: `a` and `lo` of `CALL METHOD: a, lo->b EXPORTING p = 1.`
+ */
+function targetOf(node: SyntaxNode, second: SyntaxNode): SyntaxNode {
+  let target = node;
+  for (let n = prevOf(node); n && n.from !== second.from; n = prevOf(n)) {
+    if (n.name === ':' || n.name === ',') break;
+    target = n;
+  }
+  return target;
 }
 
 /** The constructor call of `CREATE OBJECT target` (`object`) or `RAISE EXCEPTION`, from TYPE. */
@@ -829,13 +849,14 @@ function listHead(node: SyntaxNode, doc: Text): SyntaxNode | null {
 }
 
 /**
- * Whether a name is called as a method: `m( )`, `lo->m( x )`, `CALL METHOD lo->m`. Not offset and
- * length (`lv(2)`), whose parentheses hold no blank after `(`.
+ * Whether a name is called as a method: `m( )`, `lo->m( x )`, `CALL METHOD lo->m`, each target
+ * of `CALL METHOD: a, b`. Not offset and length (`lv(2)`), whose parentheses hold no blank after
+ * `(`, nor `CALL METHOD (name)`.
  */
 function callsMethod(node: SyntaxNode, doc: Text): boolean {
   if (calls(node)) return /^\(\s|^\(\)/u.test(doc.sliceString(node.to, node.to + 2));
-  const method = chainEnd(node) === node ? prevOf(chainStart(node)) : null;
-  return isWord(method, 'method', doc) && isWord(method && prevOf(method), 'call', doc);
+  const head = chainEnd(node) === node ? headOf(node.parent, doc) : null;
+  return head?.[0] === 'call method' && targetOf(node, head[1]).from === chainStart(node).from;
 }
 
 /** Whether a call's parentheses follow the name: `t( ` of `VALUE t( )`, not `VALUE c`. */

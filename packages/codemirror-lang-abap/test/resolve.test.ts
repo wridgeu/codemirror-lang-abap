@@ -876,6 +876,26 @@ describe('members by their name alone', () => {
     assert.equal(declared(mark(source, 'run', 6)), '7: run TYPE c LENGTH 4.');
   });
 
+  it('are called by each target of a chained CALL METHOD, not by a dynamic one', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA run TYPE string.',
+      '    CALL METHOD: run, me->run.',
+      '    CALL METHOD (run).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(mark(source, 'run', 3)), '3: run.');
+    assert.equal(declared(mark(source, 'run', 4)), '3: run.');
+    assert.deepEqual(marks(mark(source, 'run', 3)), ['3:12', '6:9', '8:17', '8:26']);
+    assert.equal(declared(mark(source, 'run', 5)), '7: run TYPE string.');
+  });
+
   it('leave me and super out of the words a static method offers, not an instance one', () => {
     for (const [keyword, selves] of [
       ['CLASS-METHODS', []],
@@ -1013,6 +1033,13 @@ describe('arguments of calls without parentheses', () => {
     assert.equal(declared(put(source, typed)), constructor);
     const raise = 'RAISE EXCEPTION TYPE lcx EXPORTING textid§ = 1.';
     assert.equal(declared(put(source, raise)), '3: textid TYPE i.');
+  });
+
+  it('are the parameters of each target of a chained CALL METHOD', () => {
+    const chained = 'CALL METHOD: lo->m EXPORTING iv_m = 1, lo->m EXPORTING iv_m = 2.';
+    const parameter = '8: iv_m TYPE i EXPORTING ev_m TYPE i.';
+    assert.equal(declared(put(source, mark(chained, 'iv_m'))), parameter);
+    assert.equal(declared(put(source, mark(chained, 'iv_m', 1))), parameter);
   });
 
   it('leave PERFORM ... USING, which passes by position, to the names passed', () => {
