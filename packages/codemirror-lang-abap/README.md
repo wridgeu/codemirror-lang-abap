@@ -20,8 +20,8 @@ structured like `@codemirror/lang-javascript`. Part of the
 ES modules and CommonJS (`require`), each with TypeScript declarations. TypeScript declarations need TypeScript 5.0 or later with `moduleResolution` `bundler`, `node16` or
 `nodenext`.
 
-`@codemirror/state` (6.1 or later), `@codemirror/view` (6.7), `@codemirror/language` (6.9) and
-`@codemirror/autocomplete` (6.4) are peer dependencies, so the editor and this package share one
+`@codemirror/state` (6.3 or later), `@codemirror/view` (6.13), `@codemirror/language` (6.9) and
+`@codemirror/autocomplete` (6.8) are peer dependencies, so the editor and this package share one
 copy of each. The `codemirror` package brings all four:
 
 ```sh
