@@ -1,14 +1,13 @@
 // Cross-feature regression fixtures: each source runs through the public go-to command, the
 // occurrence marks and the hover of an editor, and completion, which must all agree on what a
-// name refers to. On happy-dom's document, as in view.test.ts.
+// name refers to. On happy-dom's document (dom.ts).
 import assert from 'node:assert/strict';
-import { after, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 
 import { CompletionContext } from '@codemirror/autocomplete';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { activateHover, EditorView } from '@codemirror/view';
-import { Window } from 'happy-dom';
 
 import {
   abap,
@@ -17,14 +16,7 @@ import {
   abapOccurrences,
   goToAbapDeclaration,
 } from '../src/index.ts';
-
-const window = new Window();
-Object.assign(globalThis, {
-  window,
-  document: window.document,
-  MutationObserver: window.MutationObserver,
-});
-after(() => window.happyDOM.close());
+import { parent } from './dom.ts';
 
 interface Fixture {
   name: string;
@@ -193,7 +185,7 @@ function editor(doc: string, cursor: number): EditorView {
   ensureSyntaxTree(created, doc.length, 5000);
   return new EditorView({
     state: created.update({}).state,
-    parent: window.document.body as unknown as HTMLElement,
+    parent,
   });
 }
 
