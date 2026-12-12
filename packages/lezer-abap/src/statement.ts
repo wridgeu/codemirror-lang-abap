@@ -294,7 +294,7 @@ export function isWithLoop(items: Items) {
 
 // CASE / WHEN / ELSE starting a line: in an SQL statement or an open CASE expression they go on
 // the statement, elsewhere they start a new one (a missing period before them).
-const SQL_STATEMENTS: ReadonlySet<string | undefined> = new Set([
+export const SQL_STATEMENTS: ReadonlySet<string | undefined> = new Set([
   'select',
   'with',
   'open',
@@ -302,6 +302,7 @@ const SQL_STATEMENTS: ReadonlySet<string | undefined> = new Set([
   'modify',
   'insert',
   'delete',
+  'merge',
 ]);
 // Words before CASE that make it an addition (IGNORING CASE), not a CASE expression.
 export const CASE_ADDITION: ReadonlySet<string | undefined> = new Set([

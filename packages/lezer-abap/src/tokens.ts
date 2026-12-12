@@ -744,6 +744,11 @@ function entryEndingAt(input: InputStream, end: number) {
   return lookup(h, length, prevBuf, 64 - length);
 }
 
+/** The table entry of the word before the input position, past blanks and comments (entryEndingAt). */
+function previousEntry(input: InputStream) {
+  return entryEndingAt(input, precedingChar(input).at);
+}
+
 /** Whether an operand ends before the word at the input position, or at `from` (`a LT b`, not `AT lt`). */
 function operandEndsBefore(input: InputStream, from = -1) {
   const { c, at } = precedingChar(input, from);
@@ -965,10 +970,10 @@ function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   if (assignmentFollows(input, end)) return -1;
   const term = entry.term;
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
-  // FORM ... DEFINITION declares a subroutine; SCAN ... ENHANCEMENT OPTIONS INTO is an addition.
+  // FORM ... DEFINITION declares a subroutine.
   if (term === terms.FORM)
     return nextWord(input, nextWord(input, end).end).word === 'definition' ? -1 : term;
-  return term === terms.ENHANCEMENT && nextWord(input, end).word === 'options' ? -1 : term;
+  return term;
 }
 
 // Branches start only inside their block: elsewhere (`CAS y.` mistyped) WHEN is a plain word.
@@ -1079,8 +1084,11 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   // A block word first on its line (statement start, or after a line without its period) that
   // cannot continue the open statement or structure ends them, unless brackets are open (COND /
   // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
-  if (!statementStart && (!crossedLine || entry.cond || awaitsOperand(input, true))) return -1;
-  if (continuesStatement(input, stack, c, end) || isAddition(input, entry, end, statementStart)) {
+  if (!statementStart && (!crossedLine || entry.cond)) return -1;
+  if (
+    continuesStatement(input, stack, c, end) ||
+    (!statementStart && isAddition(input, stack, entry, end))
+  ) {
     return -1;
   }
   const term = blockTerm(input, stack, entry, end);
@@ -1115,25 +1123,44 @@ function aloneOnLine(input: InputStream, entry: Entry, end: number) {
   return c === NEWLINE || c === DQUOTE || c === -1;
 }
 
-// Block words a statement goes on with, by the words they follow there (as abaplint's statements
-// spell them): `CALL⏎ METHOD`, `RECEIVE RESULTS FROM⏎ FUNCTION`, `BY KERNEL⏎ MODULE`, `UPPER⏎ CASE`.
-const TAKEN_AFTER: ReadonlyMap<number, ReadonlySet<string | undefined>> = new Map([
-  [terms.METHOD, wordSet('call')],
-  [terms.FUNCTION, wordSet('call from for table scalar database print-control')],
-  [terms.MODULE, wordSet('kernel')],
-  [terms.CASE, CASE_ADDITION],
+// Where a block word goes on a statement, as abaplint's statements spell them (scripts/check-blocks
+// derives the pairs from them and fails on one missing here). By the word before it: `CALL⏎ METHOD`,
+// `RECEIVE RESULTS FROM⏎ FUNCTION`, `BY KERNEL⏎ MODULE`, `UPPER⏎ CASE`. SQL CASE / WHEN / ELSE
+// are left to inSqlCase, and MODULE in flow logic to misplaced.
+export const TAKEN_AFTER: ReadonlyMap<string, ReadonlySet<string | undefined>> = new Map([
+  ['method', wordSet('call')],
+  ['function', wordSet('call from for table scalar database print-control selection-screen')],
+  ['module', wordSet('kernel')],
+  ['case', CASE_ADDITION],
+]);
+// By the word after it, where a name or operand comes before: `PERFORM x⏎ IF FOUND`, `ASSIGN a TO
+// <fs>⏎ ELSE UNASSIGN`, `SCAN ... ENHANCEMENT OPTIONS INTO`.
+export const TAKEN_BEFORE: ReadonlyMap<string, string> = new Map([
+  ['if', 'found'],
+  ['else', 'unassign'],
+  ['enhancement', 'options'],
 ]);
 
 /**
- * A block word that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, after a word
- * that takes it (TAKEN_AFTER, comments between), or a name in a list.
+ * Whether the block word `word` ends an open statement when it starts a line (breakBefore): one
+ * without a look ahead deciding whether it opens its block (CONDITIONS).
  */
-function isAddition(input: InputStream, entry: Entry, end: number, statementStart: boolean) {
-  if (statementStart) return false;
-  if (aloneOnLine(input, entry, end)) return true;
-  if (entry.term === terms.IF) return nextWord(input, end).word === 'found';
-  const after = TAKEN_AFTER.get(entry.term);
-  return after !== undefined && after.has(entryEndingAt(input, precedingChar(input).at)?.word);
+export function endsStatementBefore(word: string): boolean {
+  const entry = table.get(hashOf(word))?.find((e) => e.word === word);
+  return entry?.kind === BLOCK && !entry.cond;
+}
+
+/**
+ * A block word that continues the statement on its own line: next to a word that takes it
+ * (TAKEN_AFTER / TAKEN_BEFORE, comments between), a name in a list, or a name by the rules that
+ * read keywords as names (`x =⏎ method.`), or an operand after AND / OR (`a = 1 AND⏎ case = 2`).
+ */
+function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (aloneOnLine(input, entry, end) || awaitsOperand(input, true)) return true;
+  const before = TAKEN_BEFORE.get(entry.word);
+  if (before !== undefined && nextWord(input, end).word === before) return true;
+  if (TAKEN_AFTER.get(entry.word)?.has(previousEntry(input)?.word)) return true;
+  return usedAsName(input, stack, entry, end);
 }
 
 /** The zero-length token that ends what is open before the block word `term`, or its term / -1. */

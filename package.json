@@ -22,7 +22,7 @@
     "pretest": "npm run generate",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
     "pretest:words": "npm run generate",
-    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts",
+    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts",
     "pretest:mutation": "npm run generate",
     "test:mutation": "stryker run",
     "precompare:parse": "npm run generate",

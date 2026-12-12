@@ -472,3 +472,35 @@ ENDIF.
 ==>
 
 Program(Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,LineComment,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# Block words a statement takes on a line of their own: ELSE UNASSIGN, SELECTION-SCREEN FUNCTION, ENHANCEMENT OPTIONS
+
+FORM f.
+  IF a = 1.
+    ASSIGN lr->* TO <fs>
+      ELSE UNASSIGN.
+  ELSE.
+    b = 2.
+  ENDIF.
+ENDFORM.
+SELECTION-SCREEN
+  FUNCTION KEY 1.
+SCAN ABAP-SOURCE lt TOKENS INTO lt_t STATEMENTS INTO lt_s
+  ENHANCEMENT OPTIONS INTO lt_e.
+
+==>
+
+Program(FormBlock(BlockHeader(FORM,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Dereference,Keyword,FieldSymbol,Keyword,Keyword,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,".")),ENDIF,"."),ENDFORM,"."),Statement(Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."))
+
+# A block word first on its line that reads as a name stays in its statement
+
+METHOD m.
+  x =
+    method.
+  DATA "a comment
+    method TYPE i.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Keyword,LineComment,Identifier,Keyword,TypeName,"."),ENDMETHOD,"."))
