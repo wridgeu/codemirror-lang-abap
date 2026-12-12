@@ -67,11 +67,24 @@ function splitAtErrors(
   part(f, from, range.to, out);
 }
 
-/** Reads the input at absolute positions (the scans read a few lines per change). */
-const charsOf = (input: Input) => ({
-  peek: (pos: number) =>
-    pos < 0 || pos >= input.length ? -1 : input.read(pos, pos + 1).charCodeAt(0),
-});
+// The scans read a few lines around a change, character by character: one `read` fetches them.
+const WINDOW = 512;
+
+/** Reads the input at absolute positions, from a window of text around the last one read. */
+function charsOf(input: Input) {
+  let start = 0;
+  let text = '';
+  return {
+    peek(pos: number) {
+      if (pos < 0 || pos >= input.length) return -1;
+      if (pos < start || pos >= start + text.length) {
+        start = Math.max(0, pos - WINDOW / 2);
+        text = input.read(start, Math.min(input.length, start + WINDOW));
+      }
+      return text.charCodeAt(pos - start);
+    },
+  };
+}
 
 /** The fragments an incremental parse may reuse nodes from. */
 function reusable(

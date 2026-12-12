@@ -202,4 +202,26 @@ describe('incremental reuse', () => {
     assert.ok(ranges.some(([from, to]) => to < codeEnd && from < at));
     assert.ok(ranges.every(([from, to]) => to < codeEnd || from > at));
   });
+
+  it('reads the text around a change a window at a time, also across long comments', () => {
+    const comments = `* ${'c'.repeat(60)}\n`.repeat(20);
+    const commented = doc.replace('  METHOD m40.', `${comments}  METHOD m40.\n${comments}`);
+    const at = commented.indexOf('METHOD m40') + 2;
+    let reads = 0;
+    const input = (t: string): Input => ({
+      ...lineInput(t),
+      read(from, to) {
+        reads++;
+        return t.slice(from, to);
+      },
+    });
+    const p = parser.configure({ bufferLength: 8 });
+    const { ranges } = reparse(commented, at, 'x', { input, p });
+    const codeEnd = commented.lastIndexOf('ENDMETHOD.', at) + 'ENDMETHOD.'.length;
+    assert.ok(ranges.some(([from, to]) => to < codeEnd && from < at));
+    assert.ok(ranges.some(([from]) => from > at));
+    assert.ok(ranges.every(([from, to]) => to < codeEnd || from > at));
+    // The scans pass 1300 characters of comments on either side: not one read for each.
+    assert.ok(reads < 20, `${reads} reads`);
+  });
 });
