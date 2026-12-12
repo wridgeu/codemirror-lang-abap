@@ -314,6 +314,23 @@ ENDIF.
 
 Program(Statement(Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
 
+# METHOD and FUNCTION after CALL on a line of their own, comments between
+
+METHOD m.
+  CALL
+    METHOD me->m.
+  CALL "a comment
+    METHOD me->m.
+ENDMETHOD.
+CALL
+  FUNCTION 'Z_X'.
+RECEIVE RESULTS FROM
+  FUNCTION 'Z_X'.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Keyword,Self,InstanceSelector,Identifier,"."),Statement(Keyword,LineComment,Keyword,Self,InstanceSelector,Identifier,"."),ENDMETHOD,"."),Statement(Keyword,Keyword,String,"."),Statement(Keyword,Keyword,Keyword,Keyword,String,"."))
+
 # ON CHANGE OF with ELSE
 
 ON CHANGE OF a.

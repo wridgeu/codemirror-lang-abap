@@ -790,12 +790,10 @@ const precedingMemo = new WeakMap<InputStream, Preceding>();
 function openerStarts(input: InputStream, end: number) {
   let start = end;
   while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
-  let i = start - 1;
-  while (isSpace(input.peek(i))) i--;
-  const word = entryEndingAt(input, i)?.word;
-  if (word === 'call' || word === 'create') return true;
-  const { c } = precedingChar(input, start - 1);
-  return c === PERIOD || c === -1;
+  const { c, at } = precedingChar(input, start - 1);
+  if (c === PERIOD || c === -1) return true;
+  const word = entryEndingAt(input, at)?.word;
+  return word === 'call' || word === 'create';
 }
 
 /**
@@ -1114,15 +1112,25 @@ function aloneOnLine(input: InputStream, entry: Entry, end: number) {
   return c === NEWLINE || c === DQUOTE || c === -1;
 }
 
+// Block words a statement goes on with, by the words they follow there (as abaplint's statements
+// spell them): `CALL⏎ METHOD`, `RECEIVE RESULTS FROM⏎ FUNCTION`, `BY KERNEL⏎ MODULE`, `UPPER⏎ CASE`.
+const TAKEN_AFTER: ReadonlyMap<number, ReadonlySet<string | undefined>> = new Map([
+  [terms.METHOD, wordSet('call')],
+  [terms.FUNCTION, wordSet('call from for table scalar database print-control')],
+  [terms.MODULE, wordSet('kernel')],
+  [terms.CASE, CASE_ADDITION],
+]);
+
 /**
- * A block word that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, `UPPER⏎ CASE`,
- * or a name in a list.
+ * A block word that continues the statement on its own line: `PERFORM x⏎ IF FOUND.`, after a word
+ * that takes it (TAKEN_AFTER, comments between), or a name in a list.
  */
 function isAddition(input: InputStream, entry: Entry, end: number, statementStart: boolean) {
   if (statementStart) return false;
   if (aloneOnLine(input, entry, end)) return true;
   if (entry.term === terms.IF) return nextWord(input, end).word === 'found';
-  return entry.term === terms.CASE && CASE_ADDITION.has(previousEntry(input)?.word);
+  const after = TAKEN_AFTER.get(entry.term);
+  return after !== undefined && after.has(entryEndingAt(input, precedingChar(input).at)?.word);
 }
 
 /** The zero-length token that ends what is open before the block word `term`, or its term / -1. */
