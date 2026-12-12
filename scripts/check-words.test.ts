@@ -37,6 +37,21 @@ open-abap v700 v702 v740sp02 v740sp05 v740sp08 v750 v751 v752 v753 v754 v755 v75
 Cloud
 `;
 
+// The words lezer-abap lists that abaplint's keywords, built-ins and types lack, kept by hand: a
+// new word abaplint does not know, or one it has learned, fails the test below until listed here.
+const ONLY_LEZER = `
+abap_bool abbreviated adjust_numbers appendage applicationuser aspect b backup big black blue bt
+catch-system-exceptions cds_client check_before_save ci_ class-coding class-pool coding connect
+customer cycles decimal_shift defining disconnect divide-corresponding dynamic end-lines
+end-of-editing end-of-file expand extend finalize fkeq fkge fltp_to_dec functionality gaps gkeq gkge
+grant green head-lines implementations indicator inout interface-pool little llang locale_sap mail
+major-id me minimum minor-id multiply-corresponding nb node nodetype ole orphans pattern person
+pfcg_mapping pink projection red reduced remote responsible returns rmc_communication_failure
+rmc_invalid_status rmc_system_failure role s schema start-of-editing strict summing super
+switchstates syncpoints syntax-trace system-exit table_line title-lines trace-entry verbatim view
+yellow
+`;
+
 const split = (list: string) => list.trim().split(/\s+/u);
 const allowed = new Set([...split(NOT_ABAP), ...split(KNOWN_GAPS)]);
 
@@ -135,7 +150,7 @@ it('knows every ABAP version abaplint parses', () => {
   assert.deepEqual(added, [], 'new ABAP release: review its keyword documentation');
 });
 
-it('reports the words abaplint does not know', (t) => {
+it('lists by hand the words abaplint does not know', () => {
   const onlyOurs = [...ours].filter((word) => !theirs.has(word)).toSorted();
-  t.diagnostic(`${onlyOurs.length} words only in lezer-abap: ${onlyOurs.join(' ')}`);
+  assert.deepEqual(onlyOurs, split(ONLY_LEZER), 'update ONLY_LEZER: review the words that changed');
 });

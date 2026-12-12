@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-const packages = ['lezer-abap', 'codemirror-lang-abap'];
+// The subpath exports each package must have, listed by hand: the tests below check each of them.
+const subpaths = {
+  'lezer-abap': ['.', './words'],
+  'codemirror-lang-abap': ['.', './description', './lint', './sql'],
+};
+const packages = Object.keys(subpaths) as (keyof typeof subpaths)[];
 const root = new URL('../../', import.meta.url);
 
 interface Entry {
@@ -11,10 +16,15 @@ interface Entry {
   require: { types: string; default: string };
 }
 
-/** The package's subpath exports with their entries, package.json left out. */
-function entries(name: string): [string, Entry][] {
+/** The package's subpath exports with their entries, package.json left out; exactly `subpaths`. */
+function entries(name: keyof typeof subpaths): [string, Entry][] {
   const json = JSON.parse(readFileSync(new URL(`${name}/package.json`, root), 'utf8'));
-  return Object.entries<Entry>(json.exports).filter(([path]) => path !== './package.json');
+  const found = Object.entries<Entry>(json.exports).filter(([path]) => path !== './package.json');
+  assert.deepEqual(
+    found.map(([path]) => path),
+    subpaths[name],
+  );
+  return found;
 }
 
 describe('packaging', () => {

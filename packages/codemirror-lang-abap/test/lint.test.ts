@@ -61,16 +61,25 @@ describe('abapLinter', () => {
   });
 
   it('keeps ranges inside the document', () => {
-    for (const d of check('IF a = 1.')) {
+    const diagnostics = check('IF a = 1.');
+    assert.ok(diagnostics.length > 0);
+    for (const d of diagnostics) {
       assert.ok(0 <= d.from && d.from <= d.to && d.to <= 9, JSON.stringify(d));
     }
   });
 
-  it('is a lint source for @codemirror/lint', () => {
+  it('is a lint source for @codemirror/lint', async () => {
     // Type-checked: the diagnostics are @codemirror/lint's and the module fits `Abaplint`.
-    const diagnostics: readonly Diagnostic[] = check('IF a = 1.');
-    assert.ok(linter(abapLinter(abaplint)));
-    assert.ok(diagnostics.length > 0);
+    const expected: readonly Diagnostic[] = check('IF a = 1.\n');
+    assert.ok(expected.length > 0);
+    const view = editor('IF a = 1.\n', linter(abapLinter(abaplint)));
+    forceLinting(view);
+    await until(() => shown(view).length > 0);
+    assert.deepEqual(
+      shown(view),
+      expected.map((d) => d.message),
+    );
+    view.destroy();
   });
 });
 
