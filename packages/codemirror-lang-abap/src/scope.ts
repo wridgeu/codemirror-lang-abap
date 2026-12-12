@@ -31,8 +31,8 @@ export interface Member {
 /** A class or interface definition. */
 export interface ClassInfo {
   label: string;
-  /** The ClassBlock or InterfaceBlock: its scope holds the members. */
-  block: SyntaxNode;
+  /** The start of the ClassBlock or InterfaceBlock, whose scope holds the members. */
+  from: number;
   /** INHERITING FROM, lower-cased. */
   parent?: string | undefined;
 }
@@ -41,8 +41,12 @@ export interface ClassInfo {
 export interface Scope {
   /** Declared names with their completion types. */
   names: Map<string, string>;
-  /** The first declaring node of each name, by lower-cased name (a procedure's own name aside). */
-  declared: Map<string, SyntaxNode>;
+  /**
+   * The start of the first declaring name of each name, by lower-cased name (a procedure's own
+   * name aside), relative to the scope's root node: scopes are kept with a block's tree, which an
+   * edit before the block moves.
+   */
+  declared: Map<string, number>;
   /** Typings of data: variables, parameters, attributes, field symbols. */
   data: Map<string, Typing>;
   /** Typings of TYPES. */
@@ -232,13 +236,13 @@ function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean):
 
 /**
  * Visits the names declared under `root`: those of declaring statements (DATA, TYPES, METHODS,
- * ...), block headers (CLASS, FORM, ...), inline declarations and field symbols. The global scope
- * (no root) leaves procedure bodies out but visits their names.
+ * ...), block headers (CLASS, FORM, ...), inline declarations and field symbols. Unless `local`
+ * (for the global scope) it leaves procedure bodies out but visits their names.
  */
-function walk(tree: Tree, root: SyntaxNode | null, doc: Text, visit: Visit): void {
-  const cursor = (root ?? tree.topNode).cursor();
+function walk(root: SyntaxNode, local: boolean, doc: Text, visit: Visit): void {
+  const cursor = root.cursor();
   for (let depth = 0; ; depth++) {
-    if (!enter(cursor, root !== null, doc, visit) || !cursor.firstChild()) {
+    if (!enter(cursor, local, doc, visit) || !cursor.firstChild()) {
       // Next node: a sibling, or that of a parent; never beyond the root node.
       while (depth > 0 && !cursor.nextSibling()) {
         cursor.parent();
@@ -408,12 +412,15 @@ class Recorder {
 
   private readonly root: SyntaxNode | null;
   private readonly doc: Text;
+  // Where positions are counted from: the root's start, or the global part's.
+  private readonly base: number;
   // Whether the scope is a class or interface definition: its declarations are members.
   private readonly definition: boolean;
 
-  constructor(root: SyntaxNode | null, doc: Text) {
+  constructor(root: SyntaxNode | null, doc: Text, base: number) {
     this.root = root;
     this.doc = doc;
+    this.base = base;
     this.definition = root !== null && DEFINITIONS.has(root.name);
   }
 
@@ -425,7 +432,8 @@ class Recorder {
     if (inside || METHODS.has(keyword)) {
       if (!this.scope.names.has(label)) this.scope.names.set(label, type);
       const key = label.toLowerCase();
-      if (!this.scope.declared.has(key) && !this.ownName(node)) this.scope.declared.set(key, node);
+      if (!this.scope.declared.has(key) && !this.ownName(node))
+        this.scope.declared.set(key, node.from - this.base);
     }
     if (inside) this.record(node, label, type, keyword);
   };
@@ -480,7 +488,7 @@ class Recorder {
     const parent = nameAfter(node, 'from', this.doc);
     this.scope.classes.set(label.toLowerCase(), {
       label,
-      block,
+      from: block.from - this.base,
       parent: parent ? lowerText(parent, this.doc) : undefined,
     });
   }
@@ -512,11 +520,47 @@ class Recorder {
 
 // Scopes per syntax tree, by the start of their root node (-1: the global scope).
 const scopesByTree = new WeakMap<Tree, Map<number, Scope>>();
+// The scopes of blocks, and what top-level nodes give the global scope, by the node's own tree:
+// an incremental parse keeps the trees of the blocks an edit does not touch, with the same text.
+// Their positions are relative to the node, so a block an edit moves keeps them too.
+const scopesByBlock = new WeakMap<Tree, Scope>();
+const globalsByBlock = new WeakMap<Tree, Scope>();
+
+/** The declarations under `node`, as scopeOf gives them, kept by its tree if it has its own. */
+function blockScope(cache: WeakMap<Tree, Scope>, node: SyntaxNode, local: boolean, doc: Text) {
+  // Nodes in a leaf buffer have no tree of their own: small ones, read again each time.
+  const own = node.tree;
+  const kept = own && cache.get(own);
+  // Stryker disable next-line ConditionalExpression: a cache, reading again gives the same.
+  if (kept) return kept;
+  const recorder = new Recorder(local ? node : null, doc, node.from);
+  walk(node, local, doc, recorder.visit);
+  // Stryker disable next-line all: a cache, see above.
+  if (own) cache.set(own, recorder.scope);
+  return recorder.scope;
+}
+
+/** The global scope: the parts of the top-level nodes, in document order. */
+function globalScope(tree: Tree, doc: Text): Scope {
+  const scope = new Recorder(null, doc, 0).scope;
+  for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
+    const part = blockScope(globalsByBlock, node, false, doc);
+    for (const [label, type] of part.names)
+      if (!scope.names.has(label)) scope.names.set(label, type);
+    for (const [key, at] of part.declared)
+      if (!scope.declared.has(key)) scope.declared.set(key, node.from + at);
+    for (const [key, typing] of part.data) scope.data.set(key, typing);
+    for (const [key, typing] of part.types) scope.types.set(key, typing);
+    for (const [key, info] of part.classes)
+      scope.classes.set(key, { ...info, from: node.from + info.from });
+  }
+  return scope;
+}
 
 /**
  * The declarations under `root` (a procedure body or a class or interface definition), or the
  * global ones: those outside procedures, with only the method names of classes and interfaces.
- * Computed once per syntax tree and root.
+ * Computed once per syntax tree and root, and kept with the trees of blocks an edit leaves.
  */
 export function scopeOf(tree: Tree, root: SyntaxNode | null, doc: Text): Scope {
   let cache = scopesByTree.get(tree);
@@ -525,11 +569,10 @@ export function scopeOf(tree: Tree, root: SyntaxNode | null, doc: Text): Scope {
   const cached = cache.get(key);
   // Stryker disable next-line ConditionalExpression: a cache, computing again gives the same.
   if (cached) return cached;
-  const recorder = new Recorder(root, doc);
-  walk(tree, root, doc, recorder.visit);
+  const scope = root ? blockScope(scopesByBlock, root, true, doc) : globalScope(tree, doc);
   // Stryker disable next-line all: a cache, see above.
-  cache.set(key, recorder.scope);
-  return recorder.scope;
+  cache.set(key, scope);
+  return scope;
 }
 
 /** Where completion runs: the scopes around it and the class it is in. */
@@ -582,9 +625,22 @@ export function lineage(place: Place, key: string | undefined): ClassInfo[] {
   return chain;
 }
 
+/** The block of a class or interface definition, from its start. */
+function definitionAt(tree: Tree, from: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = tree.resolve(from, 1); node; node = node.parent) {
+    if (node.from === from && DEFINITIONS.has(node.name)) return node;
+  }
+  return null;
+}
+
 /** The scope of a class or interface definition. */
-export const classScope = (place: Place, info: ClassInfo): Scope =>
-  scopeOf(place.tree, info.block, place.doc);
+export function classScope(place: Place, info: ClassInfo): Scope {
+  const kept = scopesByTree.get(place.tree)?.get(info.from);
+  if (kept) return kept;
+  // The global scope of the same tree recorded the class there; an info from another tree finds none.
+  const block = definitionAt(place.tree, info.from);
+  return block ? scopeOf(place.tree, block, place.doc) : new Recorder(block, place.doc, 0).scope;
+}
 
 /** The typing of a data name at the place: local, then the class's (inherited too), then global. */
 function dataTyping(place: Place, key: string): Typing | undefined {
@@ -723,11 +779,12 @@ function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
   return null;
 }
 
-/** The declaration of `key` local to the procedure around `pos`, if it declares one. */
-function localDeclaration(state: EditorState, pos: number, key: string): SyntaxNode | undefined {
+/** The start of the declaration of `key` local to the procedure around `pos`, if it has one. */
+function localDeclaration(state: EditorState, pos: number, key: string): number | undefined {
   const tree = syntaxTree(state);
   const proc = procedureAt(tree, pos);
-  return proc ? scopeOf(tree, proc, state.doc).declared.get(key) : undefined;
+  const at = proc ? scopeOf(tree, proc, state.doc).declared.get(key) : undefined;
+  return proc && at !== undefined ? proc.from + at : undefined;
 }
 
 /** The name nodes in `scope` named `key` (lower case) that `keep` accepts, in document order. */
@@ -750,14 +807,16 @@ function find(
 export function occurrences(state: EditorState, node: SyntaxNode): SyntaxNode[] {
   const key = lowerText(node, state.doc);
   const proc = procedureAt(syntaxTree(state), node.to);
-  if (proc && localDeclaration(state, node.to, key)) return find(state, proc, key, () => true);
+  if (proc && localDeclaration(state, node.to, key) !== undefined)
+    return find(state, proc, key, () => true);
   // A global name: not in procedures that declare their own (memoized per procedure).
   const hidden = new Map<number, boolean>();
   return find(state, syntaxTree(state).topNode, key, (n) => {
     const around = procedureAt(syntaxTree(state), n.to);
     if (!around) return true;
     let own = hidden.get(around.from);
-    if (own === undefined) hidden.set(around.from, (own = !!localDeclaration(state, n.to, key)));
+    if (own === undefined)
+      hidden.set(around.from, (own = localDeclaration(state, n.to, key) !== undefined));
     return !own;
   });
 }
@@ -768,15 +827,17 @@ export function occurrences(state: EditorState, node: SyntaxNode): SyntaxNode[] 
  */
 export function declarationOf(state: EditorState, node: SyntaxNode): SyntaxNode | null {
   const key = lowerText(node, state.doc);
+  const tree = syntaxTree(state);
+  // Scopes keep where declarations start: the name there is a leaf of the current tree.
   const local = localDeclaration(state, node.to, key);
-  if (local) return local;
-  const place = placeAt(syntaxTree(state), node.to, state.doc);
+  if (local !== undefined) return tree.resolve(local, 1);
+  const place = placeAt(tree, node.to, state.doc);
   const global = place.global.declared.get(key);
-  if (global) return global;
+  if (global !== undefined) return tree.resolve(global, 1);
   const owner = lineage(place, place.owner?.label.toLowerCase());
   for (const info of [...owner, ...place.global.classes.values()]) {
     const found = classScope(place, info).declared.get(key);
-    if (found) return found;
+    if (found !== undefined) return tree.resolve(info.from + found, 1);
   }
   return null;
 }

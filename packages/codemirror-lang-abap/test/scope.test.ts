@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { ensureSyntaxTree } from '@codemirror/language';
+import { CompletionContext } from '@codemirror/autocomplete';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 
+import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/scope.ts';
@@ -156,4 +158,87 @@ describe('abapHover', () => {
   it('is an editor extension', () => {
     assert.ok(abapHover());
   });
+});
+
+// Classes large enough to be trees of their own, which an incremental parse keeps.
+const block = (name: string) =>
+  [
+    `CLASS ${name} DEFINITION.`,
+    '  PUBLIC SECTION.',
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => `    DATA mv_${name}_${i} TYPE i.`),
+    `    METHODS run_${name} IMPORTING iv_${name} TYPE i.`,
+    'ENDCLASS.',
+    `CLASS ${name} IMPLEMENTATION.`,
+    `  METHOD run_${name}.`,
+    `    DATA lv_${name} TYPE i.`,
+    ...[1, 2, 3, 4, 5, 6].map((i) => `    lv_${name} = iv_${name} + gv_top + mv_${name}_${i}.`),
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+  ].join('\n');
+
+/** All a state says of its names: declarations, occurrences and completions. */
+function answers(s: EditorState) {
+  const names: string[] = [];
+  syntaxTree(s).iterate({
+    enter(ref) {
+      const node = nameAt(s, ref.from);
+      if (!node || node.from !== ref.from || ref.name !== node.name) return;
+      const decl = declarationOf(s, node);
+      const occ = occurrences(s, node).map((n) => n.from);
+      names.push(`${node.from} ${node.name} -> ${decl?.from} ${decl?.name} [${occ.join()}]`);
+    },
+  });
+  const labels = (pos: number) =>
+    abapCompletion(new CompletionContext(s, pos, true))?.options.map((o) => o.label);
+  const method = s.doc.toString().indexOf('lv_three = ') + 3;
+  return { names, inMethod: labels(method), members: labels(s.doc.length) };
+}
+
+describe('scopes after an edit', () => {
+  const text = [
+    'REPORT zdemo.',
+    'DATA gv_top TYPE i.',
+    ...['one', 'two', 'three'].map(block),
+    'START-OF-SELECTION.',
+    '  DATA(lo) = NEW two( ).',
+    '  gv_top = lo->mv_two_1.',
+    '  lo->',
+  ].join('\n');
+
+  const before = parsed(text);
+  const reused = (after: EditorState) => {
+    const trees = new Set(
+      syntaxTree(before)
+        .topNode.getChildren('ClassBlock')
+        .map((n) => n.tree),
+    );
+    return syntaxTree(after)
+      .topNode.getChildren('ClassBlock')
+      .some((n) => trees.has(n.tree));
+  };
+  const edits: [string, (t: string) => { from: number; to?: number; insert?: string }][] = [
+    ['inserts a line before every block', () => ({ from: 14, insert: '* moved\n' })],
+    [
+      'declares a member in one class',
+      (t) => ({ from: t.indexOf('    METHODS run_two'), insert: '    DATA mv_new TYPE i.\n' }),
+    ],
+    [
+      'removes a global declaration',
+      (t) => ({ from: t.indexOf('DATA gv_top'), to: t.indexOf('CLASS one') }),
+    ],
+    [
+      'renames a local name inside a method',
+      (t) => ({ from: t.indexOf('lv_three'), to: t.indexOf('lv_three') + 8, insert: 'lv_3' }),
+    ],
+  ];
+  for (const [what, edit] of edits) {
+    it(`answers as a fresh parse after an edit that ${what}`, () => {
+      answers(before); // fill the caches of the trees the edit keeps
+      const changed = before.update({ changes: edit(text) }).state;
+      ensureSyntaxTree(changed, changed.doc.length, 5000);
+      const after = changed.update({}).state;
+      assert.ok(reused(after), 'the edit keeps the tree of a class');
+      assert.deepEqual(answers(after), answers(parsed(after.doc.toString())));
+    });
+  }
 });
