@@ -1,0 +1,232 @@
+// Cross-feature regression fixtures: each source runs through the public go-to command, the
+// occurrence marks and the hover of an editor, and completion, which must all agree on what a
+// name refers to. On happy-dom's document, as in view.test.ts.
+import assert from 'node:assert/strict';
+import { after, describe, it } from 'node:test';
+
+import { CompletionContext } from '@codemirror/autocomplete';
+import { ensureSyntaxTree } from '@codemirror/language';
+import { EditorState } from '@codemirror/state';
+import { activateHover, EditorView } from '@codemirror/view';
+import { Window } from 'happy-dom';
+
+import {
+  abap,
+  abapCompletion,
+  abapHover,
+  abapOccurrences,
+  goToAbapDeclaration,
+} from '../src/index.ts';
+
+const window = new Window();
+Object.assign(globalThis, {
+  window,
+  document: window.document,
+  MutationObserver: window.MutationObserver,
+});
+after(() => window.happyDOM.close());
+
+interface Fixture {
+  name: string;
+  /** The source, with the cursor marked `§`. */
+  source: string;
+  /** Where the declaration of the name at the cursor starts, as `line:column`; null for none. */
+  declaration: string | null;
+  /** Where the occurrences of the name at the cursor start, as `line:column`. */
+  occurrences: string[];
+  /** Names completion offers at the cursor, and names it does not (keywords aside). */
+  offers?: string[];
+  lacks?: string[];
+}
+
+const fixtures: Fixture[] = [
+  {
+    name: 'a global DATA after a class wins over a method of its name',
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'DATA run TYPE i.',
+      'START-OF-SELECTION.',
+      '  WRITE run§.',
+    ].join('\n'),
+    declaration: '9:5',
+    occurrences: ['9:5', '11:8'],
+  },
+  {
+    name: 'a global DATA before a class wins over a method of its name',
+    source: [
+      'DATA run TYPE i.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  WRITE run§.',
+    ].join('\n'),
+    declaration: '1:5',
+    occurrences: ['1:5', '7:8'],
+  },
+  {
+    name: 'a static method does not see an instance method by its name alone',
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      '    CLASS-METHODS st.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD st.',
+      '    WRITE r§',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n'),
+    declaration: null,
+    occurrences: ['8:10'],
+    offers: ['st'],
+    lacks: ['run'],
+  },
+  {
+    name: 'a bare call names the method, not a variable of its name',
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA run TYPE i.',
+      '    run = 2.',
+      '    run§( ).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n'),
+    declaration: '3:12',
+    occurrences: ['3:12', '6:9', '9:4'],
+  },
+  {
+    name: 'a variable is not the method of its name',
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA run TYPE i.',
+      '    run§ = 2.',
+      '    run( ).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n'),
+    declaration: '7:9',
+    occurrences: ['7:9', '8:4'],
+  },
+  {
+    name: 'a declaration types itself with a farther name of its own',
+    source: [
+      'DATA foo TYPE i.',
+      'FORM run.',
+      '  DATA foo LIKE foo§.',
+      '  WRITE foo.',
+      'ENDFORM.',
+    ].join('\n'),
+    declaration: '1:5',
+    occurrences: ['1:5', '3:16'],
+  },
+  {
+    name: 'a selector does not reach a private attribute from outside',
+    source: [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA pub TYPE i.',
+      '  PRIVATE SECTION.',
+      '    DATA secret TYPE i.',
+      'ENDCLASS.',
+      'DATA obj TYPE REF TO lcl.',
+      'START-OF-SELECTION.',
+      '  WRITE obj->secret§.',
+    ].join('\n'),
+    declaration: null,
+    occurrences: ['9:13'],
+    offers: ['pub'],
+    lacks: ['secret'],
+  },
+  {
+    name: 'a REF constructor gives a data reference',
+    source: [
+      'TYPES: BEGIN OF ty, a TYPE i, END OF ty.',
+      'DATA gs TYPE ty.',
+      'START-OF-SELECTION.',
+      '  DATA(lr) = REF ty( gs ).',
+      '  WRITE lr->a§.',
+    ].join('\n'),
+    declaration: '1:20',
+    occurrences: ['1:20', '5:12'],
+    offers: ['a'],
+  },
+];
+
+/** An editor on `doc` with the cursor at `cursor`, its document parsed. */
+function editor(doc: string, cursor: number): EditorView {
+  const extensions = [abap(), abapOccurrences(), abapHover()];
+  const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
+  ensureSyntaxTree(created, doc.length, 5000);
+  return new EditorView({
+    state: created.update({}).state,
+    parent: window.document.body as unknown as HTMLElement,
+  });
+}
+
+/** A position as `line:column`. */
+function lineColumn(view: EditorView, pos: number): string {
+  const line = view.state.doc.lineAt(pos);
+  return `${line.number}:${pos - line.from}`;
+}
+
+/** Where go-to puts the selection from the cursor, null when it declines. */
+function goTo(view: EditorView): string | null {
+  const before = view.state.selection.main.head;
+  if (!goToAbapDeclaration(view)) return null;
+  const { from } = view.state.selection.main;
+  view.dispatch({ selection: { anchor: before } });
+  return lineColumn(view, from);
+}
+
+/** The text of the hover tooltip at `pos`, null for none. */
+function hover(view: EditorView, pos: number): string | null {
+  activateHover(view, pos, 1);
+  return view.dom.querySelector('.cm-abap-hover')?.textContent ?? null;
+}
+
+/** The labels completion offers at `pos`, keywords aside. */
+function offered(view: EditorView, pos: number): string[] {
+  const result = abapCompletion(new CompletionContext(view.state, pos, true));
+  return result?.options.filter((o) => o.type !== 'keyword').map((o) => o.label) ?? [];
+}
+
+describe('cross-feature fixtures', () => {
+  for (const fixture of fixtures) {
+    it(fixture.name, () => {
+      const pos = fixture.source.indexOf('§');
+      const doc = fixture.source.replace('§', '');
+      const view = editor(doc, pos);
+      assert.equal(goTo(view), fixture.declaration, 'go-to');
+      const marks = [...view.dom.querySelectorAll('.cm-abap-occurrence')];
+      const at = marks.map((el) => lineColumn(view, view.posAtDOM(el)));
+      assert.deepEqual(at, fixture.occurrences, 'occurrences');
+      const line = fixture.declaration?.split(':')[0];
+      const expected = line ? view.state.doc.line(Number(line)).text.trim() : null;
+      assert.equal(hover(view, pos - 1), expected, 'hover');
+      const labels = offered(view, pos);
+      for (const label of fixture.offers ?? []) assert.ok(labels.includes(label), label);
+      for (const label of fixture.lacks ?? []) assert.ok(!labels.includes(label), label);
+      view.destroy();
+    });
+  }
+});
