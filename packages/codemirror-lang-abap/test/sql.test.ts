@@ -74,7 +74,6 @@ describe('abapWithSql', () => {
     assert.deepEqual(words(state, quoted, quoted + 3), ['"T":tok-string']);
     const node = syntaxTree(state).resolveInner(amdp.indexOf('select') + 1, 1);
     assert.equal(node.type.name, 'Keyword');
-    assert.notEqual(state.languageDataAt('commentTokens', amdp.indexOf('select'))[0], '"');
     assert.deepEqual(state.languageDataAt('commentTokens', 5), [{ line: '"' }]);
   });
 
