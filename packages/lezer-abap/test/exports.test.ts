@@ -81,6 +81,15 @@ it('opens a block context frame on each opener and closes it with its node', () 
     nodes.filter((name) => !met.has(name)),
     [],
   );
+  // `tracked` picks both what is checked and what is expected: names fixed here keep a predicate
+  // that matches nothing from passing.
+  const representative =
+    'IfBlock ElseIfBranch ElseBranch CaseBlock WhenBranch TryBlock CatchBranch LoopBlock ClassBlock MethodBlock FormBlock EventBlock';
+  assert.deepEqual(
+    representative.split(' ').filter((name) => !met.has(name)),
+    [],
+  );
+  assert.ok(met.size >= 30, `${met.size} blocks and branches checked`);
 });
 
 it('exports the word lists as lezer-abap/words', async () => {
