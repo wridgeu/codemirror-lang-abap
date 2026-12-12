@@ -744,6 +744,18 @@ function inFlowLogic(stack: Stack | undefined) {
   return (((stack?.context as BlockContext | null)?.mask ?? 0) & IN_FLOW_LOGIC) !== 0;
 }
 
+/** What precedingChar found before the position `pos`. */
+interface Preceding {
+  pos: number;
+  c: number;
+  at: number;
+  crossedLine: boolean;
+}
+
+// The last answer per input stream: error recovery reads the word at one position once for every
+// stack it tries (dozens of times for a stray ENDIF), and the text before it stays the same.
+const precedingMemo = new WeakMap<InputStream, Preceding>();
+
 /**
  * Whether the opener ending at `end` starts its statement or follows CALL / CREATE (`CALL METHOD
  * x`), so it is a keyword: `DATA method TYPE string` and `TYPE REF TO data` use it as a name.
@@ -764,7 +776,18 @@ function openerStarts(input: InputStream, end: number) {
  * comments (-1 at the start of the input or after 8 lines of comments), its offset `at`, and
  * whether a line break came between.
  */
-function precedingChar(input: InputStream, from = -1) {
+function precedingChar(input: InputStream, from = -1): Omit<Preceding, 'pos'> {
+  if (from !== -1) return scanPreceding(input, from);
+  let memo = precedingMemo.get(input);
+  // Stryker disable next-line ConditionalExpression: a memo, a new scan finds the same.
+  if (memo?.pos !== input.pos) {
+    precedingMemo.set(input, (memo = { pos: input.pos, ...scanPreceding(input, from) }));
+  }
+  return memo;
+}
+
+/** Reads what precedingChar answers, back from `from`. */
+function scanPreceding(input: InputStream, from: number) {
   let i = from;
   let crossedLine = false;
   for (let lines = 0; lines < 8; lines++) {
