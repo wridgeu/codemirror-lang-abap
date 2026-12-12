@@ -386,13 +386,28 @@ const isOperatorChar = (c: number) =>
   c === AMPERSAND ||
   c === QUESTION;
 
-/** Whether a free-standing operator comes before the word at the input position (`x = total`). */
-function operatorBefore(input: InputStream) {
+/**
+ * Whether the word at the input position is an operand an operator before it awaits, across
+ * comments and line breaks: after a free-standing operator (`x = total`, `x =⏎ method`) or a
+ * comparison word (`IF a EQ loop`); with `logical`, also after AND / OR (`a = 1 AND⏎ case = 2`),
+ * which join additions too (`COMMIT WORK AND WAIT`), so a statement goes on after them but the
+ * word need not be a name.
+ */
+function awaitsOperand(input: InputStream, logical = false) {
   let i = precedingChar(input).at;
-  if (i === -1 || !isOperatorChar(input.peek(i))) return false;
-  while (isOperatorChar(input.peek(i))) i--;
-  return isSpace(input.peek(i));
+  if (isOperatorChar(input.peek(i))) {
+    // A glued operator (`-total`, `->name`) selects or signs; it awaits no operand.
+    if (i === -1) return false;
+    while (isOperatorChar(input.peek(i))) i--;
+    return isSpace(input.peek(i));
+  }
+  const entry = entryEndingAt(input, i);
+  if (entry === undefined || entry === null) return false;
+  if (entry.kind === OPERATOR_WORD) return operandEndsBefore(input, entryStart - 1);
+  return logical && OPERAND_AFTER.has(entry.word);
 }
+// Logical words a statement goes on after; not NOT and IS, which keywords follow (IS NOT INITIAL).
+const OPERAND_AFTER = wordSet('and or equiv between');
 
 /** Whether the lower-case `word` is at `i`, as a whole word. */
 function wordAt(input: InputStream, i: number, word: string) {
@@ -415,7 +430,7 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   if (c === EQUALS) {
     if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
   } else if (endsOperand(c)) {
-    if (operatorBefore(input) || listItem(input)) return true;
+    if (awaitsOperand(input) || listItem(input)) return true;
   } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
 }
@@ -727,20 +742,16 @@ function entryEndingAt(input: InputStream, end: number) {
   return lookup(h, length, prevBuf, 64 - length);
 }
 
-/** The table entry of the word before the input position after spaces (see entryEndingAt). */
+/** The table entry of the code word before the input position (see entryEndingAt). */
 function previousEntry(input: InputStream) {
-  let i = -1;
-  while (isSpace(input.peek(i))) i--;
-  return entryEndingAt(input, i);
+  return entryEndingAt(input, precedingChar(input).at);
 }
 
-/** Whether an operand ends before the word at the input position (`a LT b`, not `AT lt`). */
-function operandEndsBefore(input: InputStream) {
-  let i = -1;
-  while (isSpace(input.peek(i))) i--;
-  const c = input.peek(i);
+/** Whether an operand ends before the word at the input position, or at `from` (`a LT b`, not `AT lt`). */
+function operandEndsBefore(input: InputStream, from = -1) {
+  const { c, at } = precedingChar(input, from);
   if (c === RPAREN || c === RBRACKET || c === GT || isQuote(c)) return true;
-  const entry = previousEntry(input);
+  const entry = entryEndingAt(input, at);
   if (entry === null) return false;
   // A name or number (no table word starts with a digit) ends an operand; a keyword does not.
   const kind = entry?.kind;
@@ -754,8 +765,7 @@ function operandEndsBefore(input: InputStream) {
 function nameAfterOpener(input: InputStream, stack?: Stack) {
   const c = input.peek(-1);
   if (c !== SPACE && c !== TAB && c !== NEWLINE) return false;
-  let i = -2;
-  while (isSpace(input.peek(i))) i--;
+  const i = precedingChar(input).at;
   // Most words follow no opener: test the last letter before looking the word up.
   if (!OPENER_ENDS.has(fold(input.peek(i)))) return false;
   const opener = previousEntry(input);
@@ -1073,7 +1083,7 @@ function breakBefore(input: InputStream, stack: Stack, entry: Entry, end: number
   // A block word first on its line (statement start, or after a line without its period) that
   // cannot continue the open statement or structure ends them, unless brackets are open (COND /
   // SWITCH / FOR span lines), the line ends a chain item (`if TYPE i,`) or it is a macro body.
-  if (!statementStart && (!crossedLine || entry.cond)) return -1;
+  if (!statementStart && (!crossedLine || entry.cond || awaitsOperand(input, true))) return -1;
   if (continuesStatement(input, stack, c, end) || isAddition(input, entry, end, statementStart)) {
     return -1;
   }
@@ -1183,8 +1193,7 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 
 /** Whether the word at the input position is the name in DATA( name ) / FINAL( name ). */
 function declaredName(input: InputStream) {
-  let i = -1;
-  while (input.peek(i) === SPACE) i--;
+  const i = precedingChar(input).at;
   return (
     input.peek(i) === LPAREN &&
     entryEndingAt(input, i - 1)?.declaration === true &&

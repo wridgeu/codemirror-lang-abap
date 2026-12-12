@@ -389,3 +389,16 @@ DATA t TYPE STANDARD TABLE OF REF TO i.
 ==>
 
 Program(Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,TypeName,"."))
+
+# Names read back across tabs, line breaks and comments
+
+DATA(	x) = 1.
+FINAL(
+  y) = 2.
+CLASS "c
+  load DEFINITION.
+ENDCLASS.
+
+==>
+
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),ClassBlock(BlockHeader(CLASS,LineComment,Identifier,Keyword,"."),ENDCLASS,"."))

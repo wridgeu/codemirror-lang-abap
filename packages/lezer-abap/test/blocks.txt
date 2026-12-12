@@ -455,3 +455,20 @@ GET sflight FIELDS carrid connid.
 ==>
 
 Program(Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,Identifier,".")))
+
+# A block word an operator awaits on the next line is its operand
+
+x =
+  method.
+x = a +
+  method.
+IF a EQ
+  loop.
+ENDIF.
+IF a = 1 AND "c
+  case = 2.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,LineComment,Identifier,Operator,Number,"."),ENDIF,"."))
