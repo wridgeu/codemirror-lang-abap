@@ -761,8 +761,14 @@ function argument(place: Place, call: Call, key: string): Found | undefined {
   return found ? parameterIn(place, found, key) : undefined;
 }
 
-/** The class or interface whose method a call's chain names: `lo` in `lo->m`, the own for `m`. */
+/**
+ * The class or interface whose method a call's chain names, if code at the place may call it
+ * (a private method's parameters are no names outside its class): `lo` in `lo->m`, the own
+ * for `m`.
+ */
 function methodOwner(place: Place, callee: string[]): string | undefined {
+  if (!resolvePath(place, [...callee.slice(0, -1), `${callee.at(-1)}${CALL}`], 'data'))
+    return undefined;
   if (callee.length === 1) return ownerKey(place);
   return resolve(resolvePath(place, callee.slice(0, -1), 'data'))?.typing.ref;
 }

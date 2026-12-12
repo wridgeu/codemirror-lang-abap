@@ -755,6 +755,14 @@ describe('member visibility', () => {
     ].join('\n');
     assert.equal(declared(own), '5: secret TYPE i.');
   });
+
+  it('names the parameters of a method only where the method may be called', () => {
+    const hidden = classes.replace('DATA priv TYPE i.', 'METHODS hide IMPORTING val TYPE i.');
+    const call = 'DATA o TYPE REF TO lcl.\n o->hide( val§ = 1 ).';
+    assert.equal(declared(put(hidden, '', '@s@').replace(/lo->$/u, 'lo->hide( val§ = 1 ).')), null);
+    assert.equal(declared(put(hidden, call, '@s@')), null);
+    assert.equal(declared(put(hidden, call, '@f@')), '7: val TYPE i.');
+  });
 });
 
 describe('members by their name alone', () => {
