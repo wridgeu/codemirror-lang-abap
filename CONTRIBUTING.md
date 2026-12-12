@@ -32,7 +32,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 `fix(lezer-abap): read ENDLOOP after a pragma`. commitlint checks them in a `commit-msg` hook.
 
 The hooks live in `.githooks`. The `prepare` script that `npm install` and `npm ci` run sets
-`core.hooksPath` to that folder. If you cloned without installing, run `npm install` once.
+`core.hooksPath` to that folder and generates the parser. If you cloned without installing, run `npm install` once.
 
 ## Adding a keyword
 

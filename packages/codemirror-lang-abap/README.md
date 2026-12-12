@@ -17,11 +17,16 @@ structured like `@codemirror/lang-javascript`. Part of the
 
 ## Install
 
-```sh
-npm install codemirror-lang-abap
-```
+ES modules and CommonJS (`require`), each with TypeScript declarations. TypeScript declarations need TypeScript 5.0 or later with `moduleResolution` `bundler`, `node16` or
+`nodenext`.
 
-ES modules and CommonJS (`require`), each with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
+`@codemirror/state` (6.1 or later), `@codemirror/view` (6.7), `@codemirror/language` (6.9) and
+`@codemirror/autocomplete` (6.4) are peer dependencies, so the editor and this package share one
+copy of each. The `codemirror` package brings all four:
+
+```sh
+npm install codemirror codemirror-lang-abap
+```
 
 ## Usage
 
@@ -150,8 +155,8 @@ start without it.
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
 instead, through [Comlink](https://github.com/GoogleChromeLabs/comlink), and the worker runs
-`serveAbapLinter(abaplint)`. One check runs at a time; of the documents that come while it runs,
-only the last is checked next.
+`serveAbapLinter(abaplint)`. One check runs at a time, also when several editors share the
+source; of the documents an editor sends while a check runs, only its last is checked next.
 
 ```js
 // abaplint.worker.js
@@ -172,7 +177,9 @@ const extensions = [
 ];
 ```
 
-`@abaplint/core` then loads in the worker only. The options are those of `abapLinter`.
+`@abaplint/core` then loads in the worker only. The options are those of `abapLinter`, and
+`timeout`: the milliseconds a check may take (default 60 000) before it is rejected, so a worker
+that died or was terminated does not hold up the checks after it.
 
 ### Native SQL and AMDP bodies
 

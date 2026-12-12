@@ -21,7 +21,10 @@ CodeMirror. For an editor, use [`codemirror-lang-abap`](../codemirror-lang-abap)
 npm install lezer-abap
 ```
 
-ES modules and CommonJS (`require`), each with TypeScript declarations. Not on npm yet (0.1.0 is unreleased).
+ES modules and CommonJS (`require`), each with TypeScript declarations. TypeScript declarations need TypeScript 5.0 or later with `moduleResolution` `bundler`, `node16` or
+`nodenext`. It depends on
+`@lezer/common`, `@lezer/lr` and `@lezer/highlight` 1.x and works with their unpatched releases
+(see [the repository's patches](../../patches/README.md)).
 
 ## Usage
 
@@ -131,8 +134,11 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 - WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
   not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
   PROCESS), where it calls a module. There these words are keywords.
-- `FORM ... DEFINITION`, `ENHANCEMENT OPTIONS` (SCAN) and an opening block word alone on a line
-  inside a statement (an exception name in `EXCEPTIONS`) open no block.
+- A block word on a line of its own inside a statement opens no block when the statement takes it
+  there: after or before a word it pairs with (`CALL⏎ METHOD`, `ELSE UNASSIGN`, `SELECTION-SCREEN⏎
+  FUNCTION KEY`, `ENHANCEMENT OPTIONS`; the pairs are checked against abaplint's statements), as
+  the operand an operator or `AND` / `OR` waits for (`x =⏎ method.`), alone on a line (an exception
+  name in `EXCEPTIONS`), or in `FORM ... DEFINITION`.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
 - CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
@@ -162,7 +168,7 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 
 From the repository root, see the [root README](../../README.md#development). In this package,
 `npm run generate` writes `src/parser.ts` from `src/abap.grammar`, and `npm run build` also compiles
-`src/` to `dist/`. `prepare` generates the parser, so an install from git works.
+`src/` to `dist/`. `npm install` in the repository root generates the parser.
 
 The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`), classifies
 it from the surrounding text, and asks the parser (`canShift`) where a block keyword fits.

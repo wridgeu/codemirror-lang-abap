@@ -1,3 +1,5 @@
+# Changelog
+
 ### Details
 
 - Contextual block tokenizer with `BlockHeader` nodes, event blocks without closers, opaque
@@ -11,10 +13,10 @@
 - Selector tokens (also `AssociationSelector` for CDS paths), inline declarations, host
   expressions, string templates (literal text ends at the line end), pragma parameters and split
   word categories.
-- Written in TypeScript; ships compiled ES modules with declarations and source maps in `dist/`
-  (ESM only); MIT, with the Monaco word lists credited in `NOTICE`.
-- Requires Node.js 24 for development (no `engines` constraint for consumers); property tests (fast-check) for coverage, incremental
-  reparsing, case insensitivity and bounded parse time; Stryker mutation testing.
+- Written in TypeScript; ships compiled ES modules and CommonJS (`dist/cjs/`) with declarations and
+  source maps in `dist/`; MIT, with the Monaco word lists credited in `NOTICE`.
+- Requires Node.js 24 for development (no `engines` constraint for consumers); property tests
+  (fast-check) for coverage, incremental reparsing, case insensitivity and bounded parse time; Stryker mutation testing.
 - `lezer-abap/words` exports the word lists. Keyword-named variables in expressions and chained
   declarations are `Identifier`s.
 - The tokenizer is split into the word tokenizer (`tokens.ts`), the statement scan (`statement.ts`)

@@ -27,8 +27,10 @@ syntax; use [abaplint](https://abaplint.org) for that.
 | [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.                                                                                                                                                                         |
 | [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion with class members and structure components; opt-in abaplint linting, SQL in EXEC SQL and AMDP bodies, hover, occurrence highlighting, outline and a pretty printer. |
 
-Both ship ES modules and CommonJS (`require`), each with TypeScript declarations. Neither is published to npm yet (0.1.0 is
-unreleased); see [Using a local checkout](#using-a-local-checkout).
+Both ship ES modules and CommonJS (`require`), each with TypeScript declarations (TypeScript 5.0
+or later). `codemirror-lang-abap` takes `@codemirror/state`, `view`, `language` and
+`autocomplete` as peer dependencies, so an app keeps one copy of each. To try changes not yet
+released, see [Using a local checkout](#using-a-local-checkout).
 
 ### Built on Lezer and CodeMirror
 
@@ -71,8 +73,8 @@ What this repository adds:
 - Editor features the others lack: abaplint diagnostics, SQL highlighting in native SQL and AMDP
   bodies, declaration on hover, occurrence highlighting, an outline and a pretty printer. Each is
   opt-in and stays out of the default bundle.
-- The block structure matches abaplint's on 1,601 real files (abapGit, open-abap, abap2xlsx and
-  others) with no error nodes. At CodeMirror's default buffer size an incremental parse gives the
+- The block structure matches abaplint's on 1,619 real files (abapGit, open-abap, abap2xlsx, the
+  ABAP cheat sheets and others) with no error nodes. At CodeMirror's default buffer size an incremental parse gives the
   tree a fresh parse gives in every tested edit chain; random edit chains, property tests and
   mutation testing check this.
 
@@ -103,8 +105,8 @@ npm install   # also generates the parser and turns on the git hooks
 npm run verify
 ```
 
-`npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), lint
-(oxlint), build, type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
+`npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), build,
+lint (oxlint, after the build that generates the parser), type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
 run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
 `compare:parse` and `test:mutation`. `npm run compare:parse -- <files or folders>` compares the
 blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed, and only
@@ -119,8 +121,9 @@ TypeScript sources: tests run with `node --conditions=abap-source`, and `tsconfi
 a custom condition. Published packages contain the compiled `dist/` (ES modules) and `dist/cjs/`
 (CommonJS, built from the same sources by `tsconfig.cjs.json`), and `src/` for source maps.
 
-`npm install` also applies the patches in [`patches/`](patches) (two `@lezer/lr` look-ahead bugs,
-documented there) to this repository's dependencies; published packages do not depend on them.
+`npm install` also applies the patches in [`patches/`](patches) (three `@lezer/lr` bugs,
+documented there) to this repository's dependencies. Published packages do not depend on them:
+`lezer-abap` gives the same trees with the unpatched release, which CI also tests.
 
 TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an alias of
 `@typescript/typescript6`, for tools that import the TypeScript API (Stryker reads
@@ -151,7 +154,7 @@ abapGit's standalone source (about 165,000 lines), and opens an issue on any dif
 
 ## Using a local checkout
 
-Until the packages are on npm, an app can depend on the folder:
+To try changes that are not released yet, an app can depend on the folder:
 
 ```sh
 npm install ../codemirror-lang-abap/packages/codemirror-lang-abap
