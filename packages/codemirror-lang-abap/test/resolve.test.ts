@@ -8,6 +8,7 @@ import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
+import { nameFrom } from '../src/nodes.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
 /** A state of `text` with its finished parse tree (an update moves it into the state). */
@@ -50,7 +51,7 @@ function marks(source: string): string[] {
   assert.ok(node, 'a name at the mark');
   return occurrences(state, node).map((n) => {
     const line = state.doc.lineAt(n.from);
-    return `${line.number}:${n.from - line.from}`;
+    return `${line.number}:${nameFrom(n) - line.from}`;
   });
 }
 
@@ -222,6 +223,28 @@ describe('procedure names', () => {
       ['m', 'n'],
     );
     assert.ok(!names(put(source.replace('  DATA n', '  DATA o'), '§')).includes('o'));
+  });
+});
+
+describe('host variables', () => {
+  const source = [
+    'DATA lv TYPE i.',
+    'DATA: BEGIN OF ls, comp TYPE i, END OF ls.',
+    'SELECT SINGLE a FROM t WHERE b = @ls-comp INTO @lv.',
+  ].join('\n');
+
+  it('are names of ABAP SQL, without their @', () => {
+    assert.equal(declared(mark(source, 'lv', 1)), '1: lv TYPE i.');
+    assert.deepEqual(marks(mark(source, 'lv')), ['1:5', '3:48']);
+    assert.deepEqual(marks(mark(source, 'lv', 1)), ['1:5', '3:48']);
+    assert.equal(declared(mark(source, 'comp', 1)), '2: comp TYPE i, END OF ls.');
+    assert.deepEqual(marks(mark(source, 'ls', 2)), ['2:15', '2:39', '3:34']);
+  });
+
+  it('show their declaration on hover over the name', () => {
+    const { state, pos } = at(mark(source, 'lv', 1));
+    const hover = declarationHover(state, pos);
+    assert.equal(hover && state.sliceDoc(hover.from, hover.to), 'lv');
   });
 });
 

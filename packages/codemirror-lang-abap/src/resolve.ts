@@ -10,7 +10,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, StateCommand, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { DEFINITIONS, NAME_TOKENS, PROCEDURES, SELECTORS } from './nodes.ts';
+import { DEFINITIONS, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
 import {
   chainEnd,
   chainOf,
@@ -524,6 +524,10 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
 // Occurrences and declarations of a name, for occurrence highlighting and hover: names are the
 // same name where they resolve to the same declaration.
 
+/** A name token's name, lower-cased: `lv` of `@lv`. */
+const nameText = (node: SyntaxNode, doc: Text): string =>
+  doc.sliceString(nameFrom(node), node.to).toLowerCase();
+
 /** The name token at `pos` (before or after it), if any. */
 export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   const tree = syntaxTree(state);
@@ -755,7 +759,7 @@ class Resolver {
     if (home.scope.declaring.has(node.from - home.node.from)) return node.from;
     const call = callOf(node, this.doc);
     if (call) {
-      const callee = `${call.operator} ${call.callee.join('')}( ${lowerText(node, this.doc)}`;
+      const callee = `${call.operator} ${call.callee.join('')}( ${nameText(node, this.doc)}`;
       const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
       return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
     }
@@ -791,7 +795,7 @@ class Resolver {
   /** What a formal parameter of a call resolves to, see identity. */
   private argument(node: SyntaxNode, call: Call): Identity {
     const place = placeAt(this.tree, node.to, this.doc);
-    return argument(place, call, lowerText(node, this.doc))?.at ?? '?(';
+    return argument(place, call, nameText(node, this.doc))?.at ?? '?(';
   }
 
   /** What a name a chain ends with resolves to, see identity, as the chain's start's `kind`. */
@@ -857,8 +861,8 @@ function find(
         if (
           NAME_TOKENS.has(ref.name) &&
           ref.from >= from &&
-          ref.to - ref.from === key.length &&
-          lowerText(ref.node, state.doc) === key &&
+          ref.to - nameFrom(ref) === key.length &&
+          nameText(ref.node, state.doc) === key &&
           keep(ref.node)
         ) {
           found.push(ref.node);
@@ -886,7 +890,7 @@ export function occurrences(
   const proc = procedureAt(tree, node.to);
   const local = proc && typeof target === 'number' && proc.from <= target && target < proc.to;
   const area = local ? proc : tree.topNode;
-  const key = lowerText(node, state.doc);
+  const key = nameText(node, state.doc);
   // A method's parameter occurs only in its declaration and the method's implementations.
   const method = typeof target === 'number' ? parameterOwner(state, target, key) : null;
   const implementing = method === null ? null : implementations(state, method);

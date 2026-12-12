@@ -6,7 +6,7 @@ import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 
-import { CHAIN, DEFINITIONS, NAMES, PROCEDURES, SELECTORS } from './nodes.ts';
+import { CHAIN, DEFINITIONS, nameFrom, NAMES, PROCEDURES, SELECTORS } from './nodes.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 /**
@@ -254,7 +254,7 @@ export function chainStart(node: SyntaxNode): SyntaxNode {
 export function chainOf(first: SyntaxNode, last: SyntaxNode, doc: Text): string {
   let text = '';
   for (let n: SyntaxNode | null = first; n; n = n.nextSibling) {
-    text += n.name === 'ParenGroup' ? '( )' : doc.sliceString(n.from, n.to);
+    text += n.name === 'ParenGroup' ? '( )' : doc.sliceString(nameFrom(n), n.to);
     if (n.to >= last.to) break;
   }
   const word =

@@ -8,6 +8,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 
+import { nameFrom } from './nodes.ts';
 import { nameAt, occurrences } from './resolve.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
@@ -22,7 +23,7 @@ function occurrenceMarks(view: EditorView): DecorationSet {
   const node = main.empty ? nameAt(state, main.head) : null;
   if (!node) return Decoration.none;
   const found = occurrences(state, node, view.visibleRanges);
-  return Decoration.set(found.map((n) => mark.range(n.from, n.to)));
+  return Decoration.set(found.map((n) => mark.range(nameFrom(n), n.to)));
 }
 
 const plugin = ViewPlugin.fromClass(

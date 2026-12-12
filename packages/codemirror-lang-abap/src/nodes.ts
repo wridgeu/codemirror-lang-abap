@@ -21,11 +21,23 @@ export const SELECTORS = new Set([
   'Dereference',
 ]);
 
-/** The tokens of a chain of names and selectors: `lo->ms-c1`, `lcl=>ty`, `me->mv`, `lr->*-comp`. */
-export const CHAIN = new Set([...NAMES, 'Self', ...SELECTORS]);
+/**
+ * The tokens of a chain of names and selectors: `lo->ms-c1`, `lcl=>ty`, `me->mv`, `lr->*-comp`,
+ * `@ls-comp` in ABAP SQL.
+ */
+export const CHAIN = new Set([...NAMES, 'Self', 'HostVariable', ...SELECTORS]);
 
-/** Tokens that name what a document declares, where it is declared or used. */
-export const NAME_TOKENS = new Set(['Identifier', 'VariableDefinition', 'FieldSymbol']);
+/** Tokens that name what a document declares, where it is declared or used: `@lv` in ABAP SQL too. */
+export const NAME_TOKENS = new Set([
+  'Identifier',
+  'VariableDefinition',
+  'FieldSymbol',
+  'HostVariable',
+]);
+
+/** Where the name in a name token starts: past the `@` of a host variable (`@lv`). */
+export const nameFrom = (node: { name: string; from: number }): number =>
+  node.from + (node.name === 'HostVariable' ? 1 : 0);
 
 /** Blocks whose declarations are local: offered and found only inside the same block. */
 export const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
