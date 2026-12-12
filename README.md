@@ -108,12 +108,18 @@ npm run verify
 `npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), build,
 lint (oxlint, after the build that generates the parser), type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
 run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
-`compare:parse`, `compare:tokens` and `test:mutation`. `npm run compare:parse -- <files or folders>`
+`compare:parse`, `compare:tokens`, `check:consumers` and `test:mutation`. `npm run compare:parse -- <files or folders>`
 compares the blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed,
 and only their error nodes are checked. `npm run compare:tokens -- <files or folders>` compares,
 word by word, whether a word is a keyword or a name, and lists the mismatches by word and
 statement, most frequent first. With `--max <n>` it fails on more than `n` mismatches: pass the
 last count, so the number can only go down.
+
+`npm run check:consumers` packs both packages and installs them into a temporary app with the
+lowest versions their dependency and peer ranges allow, and TypeScript 5.0. It checks that the
+app keeps one copy of `@codemirror/state`, loads both module formats, and type-checks strict
+CommonJS (`.cts`) and ES module (`.mts`) code with `node16` resolution. It needs the network, so
+it is not part of `verify`: run it when you change a dependency or peer range.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
 `.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint

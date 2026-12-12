@@ -32,6 +32,8 @@
     "precompare:tokens": "npm run generate",
     "compare:tokens": "node --conditions=abap-source scripts/compare-tokens.ts",
     "pack:check": "npm pack --dry-run --ignore-scripts --workspaces",
+    "precheck:consumers": "npm run build",
+    "check:consumers": "node scripts/check-consumers.ts",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },
   "devDependencies": {
