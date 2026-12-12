@@ -57,6 +57,21 @@ it('ignores letter case', () => {
   );
 });
 
+it('parses the same when the input parses another text while it is read', () => {
+  // The tokenizer keeps the word it reads in module state; a nested parse must leave it intact.
+  const text = 'IF a. ENDIF. DATA(x) = VALUE #( ). x = ls-comp.';
+  const input = {
+    length: text.length,
+    lineChunks: false,
+    chunk(from: number) {
+      parser.parse('LOOP AT t INTO DATA(s). ENDLOOP.');
+      return text.slice(from, from + 1);
+    },
+    read: (from: number, to: number) => text.slice(from, to),
+  };
+  assert.equal(parser.parse(input).toString(), parser.parse(text).toString());
+});
+
 /** Milliseconds to parse `src`. */
 function parseTime(src: string): number {
   const start = performance.now();

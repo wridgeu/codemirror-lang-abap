@@ -1743,18 +1743,44 @@ function readSymbol(input: InputStream, ch: number) {
   else if (ch === BANG) readNameEscape(input);
 }
 
+/** The token at the input position, which starts with `ch`, no space. */
+function readToken(input: InputStream, stack: Stack, ch: number) {
+  lastByTerm ??= lastClasses(stack.parser);
+  if (contextOf(stack).opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
+    if (readSqlScript(input)) return;
+  }
+  const prefix = ch === SLASH ? namespaceLength(input, 0) : 0;
+  if (prefix || isStart(ch)) readWord(input, stack, prefix);
+  else readSymbol(input, ch);
+}
+
+// Whether a token is being read: an input whose `chunk` parses again reads one inside another.
+let reading = false;
+
+/** readToken inside another, which keeps its scratch state (`buf`, `nameEnd`, ...). */
+function readNestedToken(input: InputStream, stack: Stack, ch: number) {
+  const saved = [buf.slice(), prevBuf.slice(), bufLen, nameEnd, entryStart] as const;
+  try {
+    readToken(input, stack, ch);
+  } finally {
+    buf.set(saved[0]);
+    prevBuf.set(saved[1]);
+    [, , bufLen, nameEnd, entryStart] = saved;
+  }
+}
+
 export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
   (input, stack) => {
     const ch = input.next;
     // Spaces (about 40% of all calls) are the grammar's own token.
     if (ch <= SPACE) return;
-    lastByTerm ??= lastClasses(stack.parser);
-    if (contextOf(stack).opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
-      if (readSqlScript(input)) return;
+    if (reading) return readNestedToken(input, stack, ch);
+    reading = true;
+    try {
+      readToken(input, stack, ch);
+    } finally {
+      reading = false;
     }
-    const prefix = ch === SLASH ? namespaceLength(input, 0) : 0;
-    if (prefix || isStart(ch)) readWord(input, stack, prefix);
-    else readSymbol(input, ch);
   },
   { contextual: true },
 );
