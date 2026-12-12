@@ -4,7 +4,7 @@ import {
   AT_SIGN,
   BACKQUOTE,
   BACKSLASH,
-  DQUOTE,
+  HASH,
   LBRACE,
   LPAREN,
   MINUS,
@@ -15,7 +15,6 @@ import {
   RBRACE,
   RPAREN,
   SLASH,
-  STAR,
   STATEMENT_LIMIT,
   TILDE,
   type Chars,
@@ -24,6 +23,7 @@ import {
   isWord,
   lineBreakBefore,
   lineEnd,
+  pragmaEnd,
   skipBlank,
 } from './chars.ts';
 
@@ -58,7 +58,8 @@ interface TemplateRead {
 
 /**
  * Reads the template on from `read` (skipTemplate): its end offset, or null when `limit` stops
- * the read inside it, `read` then standing before the escape, literal or comment the limit cuts.
+ * the read inside it, `read` then standing before the escape, literal, comment or pragma the
+ * limit cuts.
  * Going on from there reads what one read up to the new limit reads.
  */
 function goOnInTemplate(input: Chars, read: TemplateRead, limit: number): number | null {
@@ -70,12 +71,24 @@ function goOnInTemplate(input: Chars, read: TemplateRead, limit: number): number
     const text = depth % 2 === 1;
     const change = text ? textDepth(c) : expressionDepth(c, depth);
     if (depth + change === 0) return c === PIPE ? i + 1 : i;
-    const next = text ? i + (c === BACKSLASH ? 2 : 1) : skipInExpression(input, c, i, limit);
-    if (next > i + 1 && next >= limit) return null;
+    const next = templateStep(input, read, c, limit);
+    if (next === null) return null;
     read.depth += change;
     read.i = next;
   }
   return null;
+}
+
+/**
+ * Offset after `c` where `read` stands, an escape in template text, or a literal, comment or
+ * pragma in an embedded expression; null when that reaches `limit`.
+ */
+function templateStep(input: Chars, read: TemplateRead, c: number, limit: number) {
+  const i = read.i;
+  const skipped =
+    read.depth % 2 === 1 ? i + (c === BACKSLASH ? 2 : 0) : skipCode(input, c, i, limit);
+  if (skipped === i) return i + 1;
+  return skipped < limit ? skipped : null;
 }
 
 /** Template text: `{` opens an expression; `|` ends the text, and so does a line end. */
@@ -94,10 +107,14 @@ function expressionDepth(c: number, depth: number) {
   return c === RBRACE ? -1 : 0;
 }
 
-/** Offset after `c` at `offset` in an embedded expression: literals and comments are skipped whole. */
-function skipInExpression(input: Chars, c: number, offset: number, limit: number) {
+/**
+ * Offset after the literal, comment or pragma that `c` (the character at `offset`) starts in code
+ * or an embedded expression, or `offset` when it starts none: their `|`, `{ }` and periods are text.
+ */
+function skipCode(input: Chars, c: number, offset: number, limit: number) {
   if (c === QUOTE || c === BACKQUOTE) return skipLiteral(input, offset, limit);
-  return commentAt(input, offset) ? lineEnd(input, offset, limit) : offset + 1;
+  if (c === HASH) return pragmaEnd(input, offset, limit);
+  return commentAt(input, offset) ? lineEnd(input, offset, limit) : offset;
 }
 
 /** Offset after the `'` or backquote literal at `offset` (doubled quotes escape). */
@@ -226,15 +243,12 @@ function scanItems(input: Chars, scan: Scan, take: ItemSink): void {
 }
 
 /**
- * Offset after the literal, template or comment that `c` (the character at `offset`) opens, or
- * `offset` when it opens none. Takes the character its callers already read: scans call it for
- * every character.
+ * Offset after the literal, template, comment or pragma that `c` (the character at `offset`)
+ * opens, or `offset` when it opens none. Takes the character its callers already read: scans
+ * call it for every character.
  */
 function skipOpaque(input: Chars, c: number, offset: number, limit: number): number {
-  if (c === QUOTE || c === BACKQUOTE) return skipLiteral(input, offset, limit);
-  if (c === PIPE) return skipTemplate(input, offset, limit);
-  if (c !== DQUOTE && c !== STAR) return offset;
-  return commentAt(input, offset) ? lineEnd(input, offset, limit) : offset;
+  return c === PIPE ? skipTemplate(input, offset, limit) : skipCode(input, c, offset, limit);
 }
 
 /** Hands on `()` for a bracket group opening at depth 0; the bracket depth after `c`. */
@@ -495,17 +509,20 @@ function readLine(input: Chars, read: LineRead, to: number): void {
   while (read.i < to) {
     const i = read.i;
     const c = input.peek(i);
+    // A pragma, literal or comment is read whole first: a `}` or `|` in it is no template.
+    const next = read.template ? i : skipCode(input, c, i, to);
+    if (next !== i) {
+      if (next >= to) return;
+      read.i = next;
+      continue;
+    }
     const template = templateAt(read, c, i);
     if (template) {
       if (!templateRead(input, read, template, to)) return;
       continue;
     }
-    const next = skipOpaque(input, c, i, to);
-    if (next === i) {
-      if (c === PERIOD) read.period = i;
-      read.i = i + 1;
-    } else if (next < to) read.i = next;
-    else return;
+    if (c === PERIOD) read.period = i;
+    read.i = i + 1;
   }
 }
 

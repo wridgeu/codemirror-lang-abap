@@ -105,6 +105,38 @@ export function skipBlank(input: Chars, offset: number, limit: number) {
   return i;
 }
 
+/** Whether `c` may stand in a pragma name: `[a-zA-Z0-9_]`, not the word characters `%` / `$`. */
+const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
+
+/** Whether `c` ends a pragma argument: its `]`, or a line end that leaves it no argument. */
+const endsArgument = (c: number) => c === RBRACKET || c === NEWLINE || c === -1;
+
+/**
+ * Offset after the pragma at `offset`, as the Pragma token reads it (abap.grammar: `##`, a name
+ * of at least one `[a-zA-Z0-9_]`, then `[argument]`s without `]` or a line break), or `offset`
+ * when none starts there. A pragma never crosses its line end; `limit` is returned when the read
+ * reaches it before the pragma ends (the caller reads again with a further limit).
+ */
+export function pragmaEnd(input: Chars, offset: number, limit: number): number {
+  if (input.peek(offset) !== HASH || input.peek(offset + 1) !== HASH) return offset;
+  let i = offset + 2;
+  while (i < limit && isPragmaName(input.peek(i))) i++;
+  if (i === offset + 2) return i < limit ? offset : limit;
+  for (let next = argumentEnd(input, i, limit); next > i; next = argumentEnd(input, i, limit)) {
+    i = next;
+  }
+  return i;
+}
+
+/** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
+function argumentEnd(input: Chars, offset: number, limit: number) {
+  if (offset >= limit || input.peek(offset) !== LBRACKET) return Math.min(offset, limit);
+  let close = offset + 1;
+  while (close < limit && !endsArgument(input.peek(close))) close++;
+  if (close >= limit) return limit;
+  return input.peek(close) === RBRACKET ? close + 1 : offset;
+}
+
 /** Offset of the line break (or input end) from `offset`, at most `limit`. */
 export function lineEnd(input: Chars, offset: number, limit: number) {
   let i = offset;

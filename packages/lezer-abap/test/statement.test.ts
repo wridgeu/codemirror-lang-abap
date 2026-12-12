@@ -109,6 +109,10 @@ it('keeps CALL and METHOD on the next line one statement, reading the line befor
     'x = |a\\||. CALL "foo\nMETHOD foo.': `Program(Statement(Identifier,Operator,StringTemplate(TemplateEscape),"."),${commented})`,
     [`CALL "${'a'.repeat(600)}\nMETHOD foo.`]: `Program(${commented})`,
     [`CALL\n*${'a'.repeat(600)}\nMETHOD foo.`]: `Program(${commented})`,
+    // A `}` or `|` in a pragma argument is no template syntax: the comment after it stays one.
+    'x = y ##P[}]. CALL "note\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
+    'x = y ##P[}]. CALL "note\r\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
+    'x = y ##P[|]. CALL "note\nMETHOD foo.': `Program(Statement(Identifier,Operator,Identifier,Pragma,"."),${commented})`,
   };
   for (const [text, tree] of Object.entries(cases))
     assert.equal(parser.parse(text).toString(), tree);
