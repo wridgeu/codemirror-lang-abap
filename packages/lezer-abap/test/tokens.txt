@@ -138,6 +138,22 @@ function = 'X'.
 
 Program(Statement(Identifier,Operator,String,"."),Statement(Identifier,Operator,String,"."))
 
+# Block words are names across tabs, line breaks and comments
+
+method	= 1.
+function
+  = 2.
+method "a comment
+  = 3.
+x =	method.
+IF method
+  IS INITIAL.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,LineComment,Operator,Number,"."),Statement(Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,"."),ENDIF,"."))
+
 # CDS association paths
 
 SELECT FROM zi_a\_child FIELDS a INTO TABLE @DATA(r).

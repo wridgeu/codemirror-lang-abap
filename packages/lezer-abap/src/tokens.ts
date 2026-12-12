@@ -343,8 +343,7 @@ const COMPOUND_ASSIGNMENT = new Set([PLUS, MINUS, STAR, SLASH, QUESTION, AMPERSA
  */
 function assignmentFollows(input: InputStream, offset: number) {
   if (input.peek(offset) === LBRACKET) return true;
-  let i = offset;
-  while (input.peek(i) === SPACE) i++;
+  let i = skipBlank(input, offset, offset + HEADER_LIMIT);
   let c = input.peek(i);
   if (c === AMPERSAND && input.peek(i + 1) === AMPERSAND) i++;
   if (COMPOUND_ASSIGNMENT.has(c)) c = input.peek(++i);
@@ -389,8 +388,7 @@ const isOperatorChar = (c: number) =>
 
 /** Whether a free-standing operator comes before the word at the input position (`x = total`). */
 function operatorBefore(input: InputStream) {
-  let i = -1;
-  while (input.peek(i) === SPACE) i--;
+  let i = precedingChar(input).at;
   if (i === -1 || !isOperatorChar(input.peek(i))) return false;
   while (isOperatorChar(input.peek(i))) i--;
   return isSpace(input.peek(i));
@@ -412,8 +410,7 @@ function wordAt(input: InputStream, i: number, word: string) {
  * after the word is read once and decides which test applies; most keywords need none of them.
  */
 function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  let i = end;
-  while (input.peek(i) === SPACE) i++;
+  const i = skipBlank(input, end, end + HEADER_LIMIT);
   const c = input.peek(i);
   if (c === EQUALS) {
     if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
@@ -1318,7 +1315,7 @@ function callsName(input: InputStream, entry: Entry, end: number) {
   if (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD) return false;
   if (SQL_CALL_KEYWORDS.has(entry.word)) return false;
   const inside = input.peek(end + 1);
-  return inside === SPACE || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
+  return isSpace(inside) || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
 }
 
 /** The term of a word directly before `(`, else -1. */
