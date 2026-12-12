@@ -114,6 +114,9 @@ function reusedRanges(tree: Tree, old: Set<Node>, pos = 0, out: [number, number]
 const method = (i: number) =>
   `  METHOD m${i}.\n    IF a = ${i}.\n      x = y + ${i}.\n    ENDIF.\n  ENDMETHOD.\n`;
 
+/** A closer without opener, an error node, with `gap` characters up to the next one. */
+const closer = (gap: number) => `ENDIF.\n  x = ${'y'.repeat(gap - 10)}.\n`;
+
 /** Reparses `text` after inserting `insert` at `at`; the reused node starts and the trees. */
 function reparse(
   text: string,
@@ -205,6 +208,18 @@ describe('incremental reuse', () => {
     assert.ok(
       starts.some((s) => s > at),
       'after',
+    );
+  });
+
+  it('hands Lezer no part between errors that is too short to reuse a node from', (t) => {
+    const dense = closer(50).repeat(30) + closer(51).repeat(30);
+    const createParse = t.mock.method(LRParser.prototype, 'createParse');
+    reparse(dense, dense.indexOf('\n'), ' ', { p: parser.configure({ bufferLength: 8 }) });
+    const fragments = createParse.mock.calls[1]!.arguments[1];
+    // Lezer keeps 25 characters clear at both ends: 51 characters can hold a node, 50 cannot.
+    assert.deepEqual(
+      fragments.map((f) => f.to - f.from),
+      Array.from({ length: 30 }, () => 51),
     );
   });
 

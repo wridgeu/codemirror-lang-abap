@@ -49,19 +49,17 @@ function addErrors(node: Tree | TreeBuffer, pos: number, out: number[], held: Se
   if (out.length === before) clean.add(node);
 }
 
+/** Lezer reuses no node within this many characters of an open fragment end (its `Margin`). */
+const MARGIN = 25;
+
 /** The fragment's part from `from` to `to`, if any, starting open when it starts after a cut. */
 function part(f: TreeFragment, from: number, to: number, out: TreeFragment[]) {
-  if (from < to) {
-    out.push(
-      new TreeFragment(
-        from,
-        to,
-        f.tree,
-        f.offset,
-        from > f.from || f.openStart,
-        to < f.to || f.openEnd,
-      ),
-    );
+  const openStart = from > f.from || f.openStart;
+  const openEnd = to < f.to || f.openEnd;
+  // A part no longer than its margins has no node to reuse, but costs Lezer two tree lookups:
+  // between dense errors (block closers without openers) that made a reparse slower than a parse.
+  if (to - from > MARGIN * (Number(openStart) + Number(openEnd))) {
+    out.push(new TreeFragment(from, to, f.tree, f.offset, openStart, openEnd));
   }
 }
 
