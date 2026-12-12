@@ -294,9 +294,42 @@ function component(found: Resolved, name: string): Found | undefined {
   return undefined;
 }
 
+/**
+ * The interface `key` before `~` after what the chain before it gives (`obj->lif~m`): only one
+ * that the class or interface it gives implements where the viewer sees it, if the document
+ * tells.
+ */
+function interfaceOf(viewer: Place, left: Found, key: string): Found | undefined {
+  const resolved = resolve(left);
+  const ref = resolved && classOf(resolved, left.site);
+  return ref === undefined || implementsInterface(viewer, ref, key, new Set())
+    ? classNamed(left.site, key)
+    : undefined;
+}
+
+/**
+ * Whether a class or interface, or one it inherits from, implements the interface `key` in a
+ * section the viewer sees, itself or by one it composes. One the document does not define, or
+ * whose superclass it does not, may.
+ */
+function implementsInterface(viewer: Place, ref: string, key: string, seen: Set<string>): boolean {
+  const chain = lineage(viewer, ref);
+  const last = chain.at(-1);
+  if (!last || (last.parent !== undefined && !viewer.global.classes.has(last.parent))) return true;
+  const composes = (name: string): boolean =>
+    name === key ||
+    (!seen.has(name) && !!seen.add(name) && implementsInterface(viewer, name, key, seen));
+  return chain.some((info) =>
+    classScope(viewer, info).interfaces.some(
+      (entry) => visible(viewer, info, entry) && composes(entry.name),
+    ),
+  );
+}
+
 /** What a link gives after what the chain before it gives (`left`), to code at `viewer`. */
 function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undefined {
-  if (link.after === '=>' || link.after === '~') return classNamed(left.site, link.name);
+  if (link.after === '=>') return classNamed(left.site, link.name);
+  if (link.after === '~') return interfaceOf(viewer, left, link.name);
   const resolved = resolve(left);
   if (!resolved) return undefined;
   const [name, how] = called(link.name, kind);

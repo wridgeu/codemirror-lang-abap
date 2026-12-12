@@ -1177,6 +1177,18 @@ describe('interfaces in a protected or private section', () => {
     assert.deepEqual(labels(friend), ['pub', 'lif~run', 'lpriv~hide']);
   });
 
+  it('are reached through a reference only where its class implements them and they are seen', () => {
+    assert.equal(declared(put(source, 'lo->lif~run§( ).')), null);
+    assert.equal(labels(put(source, 'lo->lpriv~§')), null);
+    assert.equal(declared(put(source, 'me->lif~run§( ).', '@s@')), '2: run.');
+    const friend = put(source, 'DATA o TYPE REF TO lcl.\n o->lpriv~hide§( ).', '@f@');
+    assert.equal(declared(friend), '5: hide.');
+    // An interface lcl does not implement, nor an interface reference its own.
+    const other = source.replace('lfriend DEFINITION.', 'lfriend DEFINITION.\n  INTERFACES lif.');
+    assert.equal(declared(put(other, 'DATA o TYPE REF TO lfriend.\n o->lpriv~hide§( ).')), null);
+    assert.equal(declared(put(source, 'DATA i TYPE REF TO lif.\n i->lif~run§( ).')), null);
+  });
+
   it('name a component interface’s members by that interface', () => {
     const composed = [
       'INTERFACE lif_a.',
