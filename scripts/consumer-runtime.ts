@@ -1,0 +1,124 @@
+// The runtime half of `npm run check:consumers`: check-consumers.ts copies it into the temporary
+// app, where it runs on the packed packages, as `node runtime.mts <happy-dom's URL>`. It checks
+// that every CodeMirror package finds the app's one @codemirror/state, then, in both module
+// formats (the ES modules are other instances than the CommonJS ones): an editor with abap(), the
+// lezer-abap/words entry, the lazily loaded abapDescription, SQL in EXEC SQL through abapWithSql
+// with @codemirror/lang-sql, and a worker lint round trip with @abaplint/core over a MessageChannel.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { setImmediate as tick } from 'node:timers/promises';
+import { MessageChannel } from 'node:worker_threads';
+
+const load = createRequire(import.meta.url);
+
+// Each CodeMirror package must find the app's own @codemirror/state: a second copy breaks the
+// editor with "Unrecognized extension value in extension set".
+const state = load.resolve('@codemirror/state');
+for (const from of [
+  '@codemirror/view',
+  '@codemirror/language',
+  '@codemirror/autocomplete',
+  '@codemirror/lint',
+  'codemirror-lang-abap',
+]) {
+  const own = createRequire(load.resolve(from)).resolve('@codemirror/state');
+  if (own !== state) {
+    throw new Error(
+      `${from} loads its own @codemirror/state: ${own}. Upgrade the @codemirror packages ` +
+        'together, so that npm ls @codemirror/state lists one version.',
+    );
+  }
+}
+
+interface Modules {
+  state: typeof import('@codemirror/state');
+  view: typeof import('@codemirror/view');
+  language: typeof import('@codemirror/language');
+  lint: typeof import('@codemirror/lint');
+  sql: typeof import('@codemirror/lang-sql');
+  abaplint: typeof import('@abaplint/core');
+  abap: typeof import('codemirror-lang-abap');
+  description: typeof import('codemirror-lang-abap/description');
+  abapLint: typeof import('codemirror-lang-abap/lint');
+  abapSql: typeof import('codemirror-lang-abap/sql');
+  words: typeof import('lezer-abap/words');
+}
+
+const ids: Record<keyof Modules, string> = {
+  state: '@codemirror/state',
+  view: '@codemirror/view',
+  language: '@codemirror/language',
+  lint: '@codemirror/lint',
+  sql: '@codemirror/lang-sql',
+  abaplint: '@abaplint/core',
+  abap: 'codemirror-lang-abap',
+  description: 'codemirror-lang-abap/description',
+  abapLint: 'codemirror-lang-abap/lint',
+  abapSql: 'codemirror-lang-abap/sql',
+  words: 'lezer-abap/words',
+};
+
+/** Every module, loaded by `get`. */
+async function modules(get: (id: string) => unknown): Promise<Modules> {
+  const entries = Object.entries(ids).map(async ([key, id]) => [key, await get(id)] as const);
+  return Object.fromEntries(await Promise.all(entries)) as unknown as Modules;
+}
+
+/** Resolves once `condition` holds; fails after 30 s. */
+async function until(condition: () => boolean, deadline = Date.now() + 30_000): Promise<void> {
+  if (condition()) return;
+  assert.ok(Date.now() < deadline, 'the condition never held');
+  await tick();
+  return until(condition, deadline);
+}
+
+/** A worker lint round trip: abaplint serves on one port, an editor lints through the other. */
+async function workerLint(m: Modules, parent: HTMLElement): Promise<void> {
+  const { port1, port2 } = new MessageChannel();
+  m.abapLint.serveAbapLinter(m.abaplint, port1);
+  const config = { rules: { check_syntax: true } };
+  const view = new m.view.EditorView({
+    doc: 'REPORT zfoo.\nWRITE lv_b.\n',
+    extensions: [m.abap.abap(), m.abapLint.abapWorkerLinter(port2, { config })],
+    parent,
+  });
+  m.lint.forceLinting(view);
+  await until(() => m.lint.diagnosticCount(view.state) > 0);
+  const found: string[] = [];
+  m.lint.forEachDiagnostic(view.state, (d) => found.push(d.message));
+  assert.deepEqual(found, ['"lv_b" not found, findTop']);
+  view.destroy();
+  port1.close();
+}
+
+async function check(m: Modules, parent: HTMLElement): Promise<void> {
+  new m.view.EditorView({ doc: 'WRITE 1.', extensions: m.abap.abap(), parent }).destroy();
+  assert.ok(m.words.KEYWORDS.includes('append'));
+  const described = await m.description.abapDescription.load();
+  assert.equal(described.language.name, 'abap');
+  const doc = 'EXEC SQL.\n  SELECT name FROM users\nENDEXEC.';
+  const sqlState = m.state.EditorState.create({
+    doc,
+    extensions: m.abapSql.abapWithSql(m.sql.sql()),
+  });
+  m.language.ensureSyntaxTree(sqlState, doc.length, 5000);
+  // SQL's comment tokens inside EXEC SQL: the SQL language is mounted there.
+  const tokens = sqlState.languageDataAt<{ line?: string }>('commentTokens', doc.indexOf('name'));
+  assert.ok(
+    tokens.some((t) => t.line === '--'),
+    JSON.stringify(tokens),
+  );
+  await workerLint(m, parent);
+}
+
+const { Window } = (await import(process.argv[2] ?? '')) as typeof import('happy-dom');
+const window = new Window();
+Object.assign(globalThis, {
+  window,
+  document: window.document,
+  MutationObserver: window.MutationObserver,
+});
+const parent = window.document.body as unknown as HTMLElement;
+await check(await modules(load), parent);
+await check(await modules((id) => import(id)), parent);
+await window.happyDOM.close();

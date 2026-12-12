@@ -49,6 +49,19 @@ jobs:
         env:
           LEZER_LR_UNPATCHED: '1'
 
+  # The packed packages in a fresh app, at the lowest versions they allow, in both module formats.
+  consumers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Consumers
+        run: npm run check:consumers
+
   commitlint:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

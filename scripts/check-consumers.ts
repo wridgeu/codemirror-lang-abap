@@ -1,12 +1,13 @@
 // `npm run check:consumers`: installs the packed packages into a temporary app with the lowest
-// versions their ranges allow (CodeMirror and Lezer packages, TypeScript 5.0) and checks that the
-// app keeps one copy of @codemirror/state, builds an editor (an EditorView on happy-dom's
-// document) from both module formats, and type-checks strict CommonJS (.cts) and ES module (.mts)
-// code against them. Then it installs an app that pins only @codemirror/state, at its lowest,
+// versions their ranges allow (CodeMirror and Lezer packages, TypeScript 5.0), with
+// @codemirror/lang-sql and @abaplint/core, runs consumer-runtime.ts there on both module formats
+// (one copy of @codemirror/state, an editor on happy-dom's document, the subpath entries, SQL and a
+// worker lint round trip), and type-checks strict CommonJS (.cts) and ES module (.mts) code
+// against them. Then it installs an app that pins only @codemirror/state, at its lowest,
 // so npm brings the newest @codemirror/view with a newer @codemirror/state of its own, and checks
 // that the same run reports the second copy. Needs the network for the installs.
 import { execSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,8 +20,21 @@ interface Manifest {
   peerDependencies?: Record<string, string>;
 }
 
+interface RootManifest {
+  devDependencies: Record<string, string>;
+}
+
 const manifest = (name: string): Manifest =>
   JSON.parse(readFileSync(join(root, 'packages', name, 'package.json'), 'utf8'));
+
+/** What the app passes in that the packages do not depend on, in the ranges this repo tests. */
+function passedIn(): Record<string, string> {
+  const { devDependencies } = JSON.parse(
+    readFileSync(join(root, 'package.json'), 'utf8'),
+  ) as RootManifest;
+  const names = ['@codemirror/lang-sql', '@abaplint/core'];
+  return Object.fromEntries(names.map((name) => [name, devDependencies[name] ?? '']));
+}
 
 /** The lowest version a caret range allows: `^6.3.0` gives `6.3.0`. */
 function lowest(range: string): string {
@@ -47,41 +61,20 @@ const run = (command: string, cwd: string): void => {
 
 const consumer = `import { abap } from 'codemirror-lang-abap';
 import { abapDescription } from 'codemirror-lang-abap/description';
-import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
+import { abapWorkerLinter, serveAbapLinter } from 'codemirror-lang-abap/lint';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 import { parser } from 'lezer-abap';
-import { EditorState } from '@codemirror/state';
+import { KEYWORDS } from 'lezer-abap/words';
+import { EditorState, type Extension } from '@codemirror/state';
 
 const state = EditorState.create({ doc: 'WRITE 1.', extensions: abap() });
-// A Worker and a MessagePort are what abapWorkerLinter takes.
-export const sources = (worker: Worker, port: MessagePort) => [
-  abapWorkerLinter(worker),
+// A Worker, a MessagePort and a SharedWorker's port are what abapWorkerLinter takes.
+export const linters = (worker: Worker, port: MessagePort, shared: SharedWorker): Extension[] => [
+  abapWorkerLinter(worker, { config: { rules: { check_syntax: true } }, timeout: 1000 }),
   abapWorkerLinter(port),
+  abapWorkerLinter(shared.port),
 ];
-export const checked = [state.doc.length, abapDescription, abapWithSql, parser];
-`;
-
-// Each CodeMirror package must find the app's own @codemirror/state: a second copy breaks the
-// editor with "Unrecognized extension value in extension set". Then an EditorView, from each
-// module format: the ES modules are other instances than the CommonJS ones.
-const runtime = (happyDom: string) => `const { createRequire } = require('node:module');
-const state = require.resolve('@codemirror/state');
-for (const from of ['@codemirror/view', '@codemirror/language', '@codemirror/autocomplete', 'codemirror-lang-abap']) {
-  const own = createRequire(require.resolve(from)).resolve('@codemirror/state');
-  if (own !== state) {
-    throw new Error(from + ' loads its own @codemirror/state: ' + own +
-      '. Upgrade the @codemirror packages together, so that npm ls @codemirror/state lists one version.');
-  }
-}
-const editor = ({ EditorView }, { abap }) =>
-  new EditorView({ doc: 'WRITE 1.', extensions: abap(), parent: document.body }).destroy();
-import(${JSON.stringify(happyDom)}).then(async ({ Window }) => {
-  const window = new Window();
-  Object.assign(globalThis, { window, document: window.document, MutationObserver: window.MutationObserver });
-  editor(require('@codemirror/view'), require('codemirror-lang-abap'));
-  editor(await import('@codemirror/view'), await import('codemirror-lang-abap'));
-  await window.happyDOM.close();
-});
+export const checked = [state.doc.length, abapDescription, abapWithSql, parser, KEYWORDS, serveAbapLinter];
 `;
 
 /** Makes an app in `folder` that depends on `dependencies`, and installs it. */
@@ -91,11 +84,13 @@ function install(folder: string, dependencies: Record<string, string>): string {
   writeFileSync(join(app, 'package.json'), JSON.stringify({ private: true, dependencies }));
   writeFileSync(join(app, 'consumer.cts'), consumer);
   writeFileSync(join(app, 'consumer.mts'), consumer);
-  const happyDom = pathToFileURL(join(root, 'node_modules/happy-dom/lib/index.js')).href;
-  writeFileSync(join(app, 'runtime.cjs'), runtime(happyDom));
+  copyFileSync(join(root, 'scripts/consumer-runtime.ts'), join(app, 'runtime.mts'));
   run('npm install --no-audit --no-fund --ignore-scripts', app);
   return app;
 }
+
+const happyDom = pathToFileURL(join(root, 'node_modules/happy-dom/lib/index.js')).href;
+const runtime = `node runtime.mts ${happyDom}`;
 
 const temporary = (): string => mkdtempSync(join(tmpdir(), 'abap-consumers-'));
 const packs = temporary();
@@ -116,18 +111,18 @@ try {
     ]),
   );
   const pinned: Record<string, string> = { ...lowestVersions(), typescript };
-  const app = install(lowestApp, { ...pinned, ...tarballs });
-  run('node runtime.cjs', app);
+  const app = install(lowestApp, { ...pinned, ...passedIn(), ...tarballs });
+  run(runtime, app);
   const tsc = 'npx tsc --noEmit --strict --module node16 --moduleResolution node16';
   run(`${tsc} consumer.cts`, app);
   run(`${tsc} consumer.mts`, app);
   process.stdout.write(`consumers check out with ${JSON.stringify(pinned)}\n`);
 
   const state = { '@codemirror/state': pinned['@codemirror/state'] ?? '' };
-  const mixed = install(mixedApp, { ...state, ...tarballs });
+  const mixed = install(mixedApp, { ...state, ...passedIn(), ...tarballs });
   let reported = false;
   try {
-    execSync('node runtime.cjs', { cwd: mixed, encoding: 'utf8', stdio: 'pipe' });
+    execSync(runtime, { cwd: mixed, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
     if (!(error as { stderr: string }).stderr.includes('loads its own @codemirror/state'))
       throw error;
