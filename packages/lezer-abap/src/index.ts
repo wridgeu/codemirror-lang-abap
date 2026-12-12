@@ -16,8 +16,18 @@ import { reuseEnd, reuseStart } from './statement.ts';
 /** Trees and buffers known to hold no error node (memo: reused subtrees keep their entry). */
 const clean = new WeakSet<Tree | TreeBuffer>();
 
-/** Adds the ranges of the error nodes in `node`, which starts at `pos`, to `out`. */
-function addErrors(node: Tree | TreeBuffer, pos: number, out: number[]): void {
+/**
+ * Whether a parse can reuse `node`: Lezer takes trees only, never buffers, and a tree without
+ * children is one token or a string template of plain text.
+ */
+const reusableNode = (node: Tree | TreeBuffer) => node instanceof Tree && node.children.length > 0;
+
+/**
+ * Adds the ranges of the error nodes in `node`, which starts at `pos`, to `out`, and to `held`
+ * the length of `out` wherever the walk passes a reusable node: the next error then ends a
+ * stretch worth a fragment.
+ */
+function addErrors(node: Tree | TreeBuffer, pos: number, out: number[], held: Set<number>): void {
   // Stryker disable next-line ConditionalExpression: a memo, walking a clean node finds nothing.
   if (clean.has(node)) return;
   const before = out.length;
@@ -29,7 +39,10 @@ function addErrors(node: Tree | TreeBuffer, pos: number, out: number[]): void {
   } else if (node.type.isError) out.push(pos, pos + node.length);
   else {
     for (let i = 0; i < node.children.length; i++) {
-      addErrors(node.children[i]!, pos + node.positions[i]!, out);
+      const child = node.children[i]!;
+      const count = out.length;
+      addErrors(child, pos + node.positions[i]!, out, held);
+      if (out.length === count && reusableNode(child)) held.add(count);
     }
   }
   // Stryker disable next-line all: the memo above, filling it changes no result.
@@ -52,19 +65,23 @@ function part(f: TreeFragment, from: number, to: number, out: TreeFragment[]) {
   }
 }
 
-/** `f` over `range`, without its error nodes (`errors`: ranges in tree positions). */
-function splitAtErrors(
-  f: TreeFragment,
-  range: { from: number; to: number },
-  errors: number[],
-  out: TreeFragment[],
-) {
+/**
+ * `f` over `range`, without the error nodes of its tree and without the stretches between them
+ * that hold no node to reuse. Lezer walks the old tree from the top for every fragment, so
+ * thousands of them (unmatched brackets, pasted text that is no ABAP) cost more than a fresh parse.
+ */
+function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out: TreeFragment[]) {
+  const errors: number[] = [];
+  const held = new Set<number>();
+  addErrors(f.tree, 0, errors, held);
+  // A tree without errors is one stretch.
+  if (!errors.length) held.add(0);
   let from = range.from;
   for (let i = 0; i < errors.length; i += 2) {
-    part(f, from, Math.min(errors[i]! - f.offset, range.to), out);
+    if (held.has(i)) part(f, from, Math.min(errors[i]! - f.offset, range.to), out);
     from = Math.max(from, errors[i + 1]! - f.offset);
   }
-  part(f, from, range.to, out);
+  if (held.has(errors.length)) part(f, from, range.to, out);
 }
 
 // The scans read a few lines around a change, character by character: one `read` fetches them.
@@ -96,13 +113,11 @@ function reusable(
   const text = ranges.length > 1 ? null : charsOf(input);
   const result: TreeFragment[] = [];
   for (const f of fragments) {
-    const errors: number[] = [];
-    addErrors(f.tree, 0, errors);
     let from = f.from;
     if (f.openStart) from = text ? reuseStart(text, f.from, f.to) : f.to;
     let to = f.to;
     if (f.openEnd) to = text ? Math.max(from, reuseEnd(text, f.to)) : from;
-    splitAtErrors(f, { from, to }, errors, result);
+    splitAtErrors(f, { from, to }, result);
   }
   return result;
 }

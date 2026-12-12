@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { type Input, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
+import { LRParser } from '@lezer/lr';
 
 import { parser } from '../src/index.ts';
 import { reuseEnd, reuseStart } from '../src/statement.ts';
@@ -179,6 +180,32 @@ describe('incremental reuse', () => {
     const p = parser.configure({ bufferLength: 8 });
     const { starts } = reparse(broken, at, `\n${'    x = 1.\n'.repeat(30)}`, { p });
     assert.ok(starts.some((s) => s > broken.indexOf('METHOD m60')));
+  });
+
+  it('hands Lezer no fragment between error nodes that holds no node to reuse', (t) => {
+    // Unmatched brackets are an error node each; the comment between two is a tree, but a token.
+    const closers = `x = 1${`\n)\n* ${'c'.repeat(60)}`.repeat(300)}\n`;
+    const text = `${closers}.\n${doc}${closers}.\n${doc}${closers}`;
+    const second = text.lastIndexOf('CLASS c');
+    const at = text.lastIndexOf('x = y + 40');
+    const lezer = t.mock.method(LRParser.prototype, 'createParse');
+    const { starts } = reparse(text, at, ' ');
+    // The reparse is the second of three parses: it gets the first class, and the second class
+    // before and after the change.
+    const fragments = lezer.mock.calls.map((call) => call.arguments[1].length);
+    assert.deepEqual(fragments, [0, 3, 0]);
+    assert.ok(
+      starts.some((s) => s < second),
+      'first class',
+    );
+    assert.ok(
+      starts.some((s) => s > second && s < at),
+      'before',
+    );
+    assert.ok(
+      starts.some((s) => s > at),
+      'after',
+    );
   });
 
   it('restarts reuse right behind the statement after the change', () => {
