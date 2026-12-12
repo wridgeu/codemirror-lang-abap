@@ -1,7 +1,9 @@
 // Test oracle: parses ABAP files with lezer-abap and with abaplint and compares the blocks (IF,
 // LOOP, METHOD, ...) by where they start, then lists lezer-abap's error nodes. Exits with 1 on
-// any difference. Usage: node --conditions=abap-source scripts/compare-parse.ts <file.abap>...
-import { readFileSync } from 'node:fs';
+// any difference. Usage: node --conditions=abap-source scripts/compare-parse.ts <file or folder>...
+// (folders: their .abap files, in subfolders too).
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
@@ -44,7 +46,10 @@ const BLOCKS: Readonly<Record<string, string>> = {
 
 type Node = abaplint.INode;
 
-/** Blocks by start as `line:column` (1-based, as abaplint counts) from abaplint's structure. */
+/**
+ * Blocks by start as `line:column` (1-based, as abaplint counts) from abaplint's structure, or
+ * null when abaplint gives none (a statement it cannot read anywhere in the file).
+ */
 function abaplintBlocks(source: string) {
   const file = new abaplint.MemoryFile('zcheck.prog.abap', source);
   const obj = new abaplint.Registry().addFile(file).parse().getFirstObject();
@@ -57,7 +62,8 @@ function abaplintBlocks(source: string) {
     for (const child of node.getChildren()) walk(child);
   };
   const structure = (obj as abaplint.ABAPObject | undefined)?.getABAPFiles()[0]?.getStructure();
-  if (structure) walk(structure);
+  if (!structure) return null;
+  walk(structure);
   return blocks;
 }
 
@@ -88,6 +94,10 @@ function compare(path: string) {
   const { blocks: ours, errors } = lezerBlocks(source);
   const lines = source.split('\n');
   const show = (at: string) => `${path}:${at} ${lines[Number.parseInt(at, 10) - 1]?.trim()}`;
+  if (!theirs) {
+    unchecked.push(path);
+    return errors.map((at) => `error ${show(at)}`);
+  }
   return [
     ...[...theirs]
       .filter(([at, b]) => ours.get(at) !== b)
@@ -99,7 +109,26 @@ function compare(path: string) {
   ];
 }
 
-const differences = process.argv.slice(2).flatMap(compare);
+/** The .abap files a path names: itself, or those in the folder and its subfolders. */
+function abapFiles(path: string): string[] {
+  if (!statSync(path).isDirectory()) return [path];
+  return readdirSync(path, { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.abap'))
+    .map((name) => join(path, name));
+}
+
+// Files abaplint gives no structure for: only their error nodes are compared.
+const unchecked: string[] = [];
+const files = process.argv.slice(2).flatMap(abapFiles);
+if (!files.length) {
+  // Comparing nothing would report 0 differences.
+  process.stderr.write('compare:parse: give the .abap files or folders to compare.\n');
+  process.exit(2);
+}
+const differences = files.flatMap(compare);
+for (const path of unchecked)
+  process.stdout.write(`no abaplint structure, blocks unchecked: ${path}\n`);
+process.stdout.write(`${files.length} files, ${unchecked.length} without abaplint structure\n`);
 for (const line of differences) process.stdout.write(`${line}\n`);
 process.stdout.write(`${differences.length} differences\n`);
 process.exitCode = differences.length ? 1 : 0;

@@ -106,7 +106,9 @@ npm run verify
 `npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), lint
 (oxlint), build, type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
 run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
-`compare:parse` (parses compared with abaplint) and `test:mutation`.
+`compare:parse` and `test:mutation`. `npm run compare:parse -- <files or folders>` compares the
+blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed, and only
+their error nodes are checked.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
 `.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint
