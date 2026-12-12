@@ -145,6 +145,17 @@ const SOURCE = `CLASS lcl IMPLEMENTATION.
 ENDCLASS.`;
 
 describe('codemirror-lang-abap', () => {
+  it('offers the members of interfaces that include themselves or each other', () => {
+    const doc = [
+      'INTERFACE lif. INTERFACES lif. METHODS a. ENDINTERFACE.',
+      'INTERFACE lif1. INTERFACES lif2. METHODS b. ENDINTERFACE.',
+      'INTERFACE lif2. INTERFACES lif1. METHODS c. ENDINTERFACE.',
+      '',
+    ].join('\n');
+    assert.deepEqual(labelsAt(`${doc}lif~`), new Set(['a']));
+    assert.deepEqual(labelsAt(`${doc}lif1~`), new Set(['b', 'lif2~c']));
+  });
+
   it('folds blocks from the opening statement to the closing keyword', () => {
     const state = stateOf(SOURCE);
     assert.equal(foldText(state, 2)?.trim(), SOURCE.split('\n').slice(2, 7).join('\n').trim());

@@ -683,13 +683,21 @@ function attributeTyping(place: Place, owner: string, key: string): Typing | und
   return undefined;
 }
 
-/** The members a class or interface declares, with those of its interfaces as `zif~name`. */
-function ownMembers(place: Place, info: ClassInfo, statics: boolean): Completion[] {
+/**
+ * The members a class or interface declares, with those of its interfaces as `zif~name`; none of
+ * the interfaces in `open` (those whose members are being read: `INTERFACES lif` in lif).
+ */
+function ownMembers(
+  place: Place,
+  info: ClassInfo,
+  statics: boolean,
+  open: Set<string>,
+): Completion[] {
   const scope = classScope(place, info);
   const own = scope.members.filter((m) => m.isStatic || !statics).map((m) => m.option);
   const implemented = scope.interfaces.flatMap((name) => {
     const prefix = place.global.classes.get(name)?.label ?? name;
-    const members = classMembers(place, name, statics) ?? [];
+    const members = classMembers(place, name, statics, open) ?? [];
     return members.map((option) =>
       Object.assign({}, option, { label: `${prefix}~${option.label}` }),
     );
@@ -701,13 +709,22 @@ function ownMembers(place: Place, info: ClassInfo, statics: boolean): Completion
  * The members of a class or interface (and those it inherits; implemented interfaces' as
  * `zif~name`), only static ones for `=>`. Null if the document does not define it.
  */
-export function classMembers(place: Place, key: string, statics: boolean): Completion[] | null {
+export function classMembers(
+  place: Place,
+  key: string,
+  statics: boolean,
+  open = new Set<string>(),
+): Completion[] | null {
   const chain = lineage(place, key);
   if (!chain.length) return null;
+  if (open.has(key)) return [];
+  open.add(key);
   const seen = new Set<string>();
-  return chain
-    .flatMap((info) => ownMembers(place, info, statics))
+  const members = chain
+    .flatMap((info) => ownMembers(place, info, statics, open))
     .filter((option) => !seen.has(option.label) && seen.add(option.label));
+  open.delete(key);
+  return members;
 }
 
 /** The typing a chain starts from: `me`, `super`, a class before `=>` / `~`, or data. */
