@@ -198,6 +198,16 @@ ENDEXEC.
 
 Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,":",Identifier,ENDEXEC,"."))
 
+# FUNCTION
+
+FUNCTION z_f.
+  x = 1.
+ENDFUNCTION.
+
+==>
+
+Program(FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDFUNCTION,"."))
+
 # MODULE, PROVIDE, CHAIN, TEST-SEAM, TEST-INJECTION
 
 MODULE status_0100 OUTPUT.

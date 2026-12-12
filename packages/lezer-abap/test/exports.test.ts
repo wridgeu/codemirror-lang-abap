@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { it } from 'node:test';
 
+import { fileTests } from '@lezer/generator/test';
+import type { ContextTracker, InputStream, Stack } from '@lezer/lr';
 import * as entry from 'lezer-abap';
 
 import * as terms from '../src/parser.terms.ts';
+import { parser } from '../src/parser.ts';
+import { blockContext } from '../src/tokens.ts';
 
 it('exports the parser by package name', () => {
   assert.deepEqual(Object.keys(entry), ['parser']);
@@ -24,15 +28,59 @@ it('names only grammar terms in the tokenizer', () => {
   for (const name of used) assert.equal(typeof ids.get(name), 'number', `terms.${name}`);
 });
 
-it('tracks every block and branch in the block context', () => {
+// BEGIN OF ... END OF (StructBlock) holds no statements: the block context leaves it out.
+const tracked = (name: string) =>
+  /^[A-Z]\w*(?:Block|Branch)$/u.test(name) && name !== 'StructBlock';
+
+/**
+ * Runs the block context over the tokens and nodes of `text`'s tree as the parser shifts and
+ * reduces them: each block or branch must push one frame on its opener, the innermost one when
+ * its node ends, and pop it there. Returns the names of the blocks and branches met.
+ */
+function checkBlockContext(text: string, name: string) {
+  const met = new Set<string>();
+  let context = tracker.start;
+  const depths: number[] = [];
+  parser.parse(text).iterate({
+    enter(node) {
+      if (tracked(node.name)) depths.push(context.depth);
+      if (!node.node.firstChild) context = tracker.shift(context, node.type.id, ...NO_STREAM);
+    },
+    leave(node) {
+      if (!node.node.firstChild) return;
+      const before = context.depth;
+      context = tracker.reduce(context, node.type.id, ...NO_STREAM);
+      if (!tracked(node.name)) return;
+      const depth = depths.pop();
+      assert.deepEqual([before, context.depth], [depth! + 1, depth], `${node.name} in "${name}"`);
+      met.add(node.name);
+    },
+  });
+  return met;
+}
+// The tracker's declarations hide the spec it keeps; blockContext reads neither stack nor input.
+const tracker = blockContext as unknown as Required<
+  ConstructorParameters<typeof ContextTracker<{ depth: number }>>[0]
+>;
+const NO_STREAM = [null, null] as unknown as [Stack, InputStream];
+
+it('opens a block context frame on each opener and closes it with its node', () => {
   // A block the context does not push and pop would let incremental parses reuse statements read
   // outside it inside it (tokens.ts, blockContext).
-  const source = readFileSync(new URL('../src/tokens.ts', import.meta.url), 'utf8');
-  const nodes = Object.keys(terms).filter((name) => /^[A-Z]\w*(?:Block|Branch)$/u.test(name));
-  assert.ok(nodes.length > 30);
-  for (const name of nodes) {
-    if (name !== 'StructBlock') assert.match(source, new RegExp(`terms\\.${name}\\]`, 'u'), name);
+  const met = new Set<string>();
+  for (const file of readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.txt'))) {
+    const tests = fileTests(readFileSync(new URL(file, import.meta.url), 'utf8'), file);
+    // Error recovery may leave frames open: only trees without errors are checked.
+    for (const { name, text, expected } of tests) {
+      if (expected.includes('⚠')) continue;
+      for (const node of checkBlockContext(text, name)) met.add(node);
+    }
   }
+  const nodes = Object.keys(terms).filter(tracked);
+  assert.deepEqual(
+    nodes.filter((name) => !met.has(name)),
+    [],
+  );
 });
 
 it('exports the word lists as lezer-abap/words', async () => {
