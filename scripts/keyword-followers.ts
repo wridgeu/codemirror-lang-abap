@@ -3,7 +3,7 @@
 // generate:followers` writes the file; check-followers.test.ts keeps it in step with abaplint.
 import { writeFileSync } from 'node:fs';
 
-import { readsAsKeyword } from '../packages/lezer-abap/src/tokens.ts';
+import { readsAsKeyword } from '../packages/lezer-abap/src/keywords.ts';
 import { NAME, wordPlaces } from './abaplint-grammar.ts';
 
 export const FOLLOWERS_FILE = new URL('../packages/lezer-abap/src/followers.ts', import.meta.url);

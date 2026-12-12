@@ -47,6 +47,7 @@ import {
   lineEnd,
 } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
+import { BLOCK_TERMS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
@@ -59,7 +60,6 @@ import {
 } from './statement.ts';
 import {
   CONSTANTS,
-  EVENTS,
   FUNCTIONS,
   KEYWORDS,
   OPERATOR_WORDS,
@@ -73,8 +73,7 @@ import {
 // works on char codes with an incremental case-folded hash, so a word costs one pass and one Map
 // lookup; look ahead stays within the statement, mostly within a few characters.
 
-// Block keywords are the grammar's all-caps terms: the word is the term name in lower case with
-// `-` for `_` (END_OF_DEFINITION). CATCH SYSTEM-EXCEPTIONS is CATCH plus a look ahead.
+// Block keywords and their terms: BLOCK_TERMS (keywords.ts), PROCESS and GET.
 // `cond` names the look ahead that decides whether the word opens its block (CONDITIONS).
 /** Names of the look aheads in CONDITIONS. */
 type Cond =
@@ -206,10 +205,7 @@ define(
   OPERATOR_WORDS.filter((w) => w !== 'bit-not'),
   { kind: OPERATOR_WORD },
 );
-define(EVENTS, { kind: BLOCK, term: terms.EventKeyword });
-for (const [name, term] of Object.entries(terms)) {
-  if (!/^[A-Z_]+$/u.test(name) || term === terms.CATCH_SYSTEM_EXCEPTIONS) continue;
-  const word = name.toLowerCase().replaceAll('_', '-');
+for (const [word, term] of BLOCK_TERMS) {
   define([word], { kind: BLOCK, term, cond: BLOCK_CONDS[word] ?? '' });
 }
 // PROCESS BEFORE OUTPUT / AFTER INPUT / ON ...: the events of dynpro flow logic.
@@ -242,11 +238,6 @@ for (const line of KEYWORD_FOLLOWERS.trim().split(/\n(?! )/u)) {
   entryFor(word!).followers = followers;
 }
 
-/** Whether the tokenizer can read `word` as a keyword or block word (scripts/keyword-followers.ts). */
-export function readsAsKeyword(word: string): boolean {
-  const kind = table.get(hashOf(word))?.find((e) => e.word === word)?.kind;
-  return kind === KEYWORD || kind === BLOCK;
-}
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
 // Words whose next word is the name they declare or call, never a keyword (`CLASS load`).
 const OPENERS = `
