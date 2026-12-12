@@ -108,6 +108,8 @@ type ScanState = 'ready' | 'cut' | 'ended';
 
 interface Scan {
   i: number;
+  /** Where the scan stops: the look-ahead bound, or the input position for a tally. */
+  limit: number;
   depth: number;
   /**
    * The bracket depth of the part the scan is in that no item comes from, or 0: a subquery (a
@@ -117,8 +119,13 @@ interface Scan {
   state: ScanState;
 }
 
-/** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). */
+/**
+ * Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). A
+ * word crossing the scan's limit counts whole, as far as its item reads (32 characters): one
+ * longer is cut there, and a cut scan does not go on.
+ */
 function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink): number {
+  const end = Math.max(scan.limit, offset + 32);
   let word = '';
   let i = offset;
   for (
@@ -126,6 +133,10 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
     isWord(d) || d === MINUS || d === SLASH || d === TILDE || d === AT_SIGN;
     d = input.peek(++i)
   ) {
+    if (i >= end) {
+      scan.state = 'cut';
+      break;
+    }
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
   if (scan.query === 0) {
@@ -158,19 +169,20 @@ function nestedItem(input: Chars, word: string, end: number, scan: Scan) {
 export function statementItems(input: Chars, offset: number): Items {
   const items: Items = [];
   const limit = offset + STATEMENT_LIMIT;
-  const scan: Scan = { i: offset, depth: 0, query: 0, state: 'ready' };
-  scanItems(input, scan, limit, (item) => items.push(item));
+  const scan: Scan = { i: offset, limit, depth: 0, query: 0, state: 'ready' };
+  scanItems(input, scan, (item) => items.push(item));
   // A statement longer than the look-ahead bound cannot be classified (isSelectLoop says no).
   items.truncated = scan.i >= limit;
   return items;
 }
 
 /**
- * Reads the depth-0 items from `scan.i` up to `limit` or the statement's period, handing each to
+ * Reads the depth-0 items from `scan.i` up to its limit or the statement's period, handing each to
  * `take`, and leaves `scan` where it stopped. Continuing a scan that is not `cut` reads exactly
  * the items a scan from its start would.
  */
-function scanItems(input: Chars, scan: Scan, limit: number, take: ItemSink): void {
+function scanItems(input: Chars, scan: Scan, take: ItemSink): void {
+  const limit = scan.limit;
   let i = scan.i;
   while (i < limit) {
     const c = input.peek(i);
@@ -495,11 +507,12 @@ function advance(input: StatementInput, tally: Tally): void {
   const base = input.pos;
   const scan: Scan = {
     i: tally.at - base,
+    limit: 0,
     depth: tally.depth,
     query: tally.query,
     state: 'ready',
   };
-  scanItems(input, scan, 0, (item) => count(tally, item));
+  scanItems(input, scan, (item) => count(tally, item));
   tally.at = base + scan.i;
   tally.depth = scan.depth;
   tally.query = scan.query;

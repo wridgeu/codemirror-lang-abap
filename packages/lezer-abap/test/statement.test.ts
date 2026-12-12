@@ -44,6 +44,21 @@ it('ends an unfinished query at EOF after a namespaced table', () => {
   assert.equal(items.at(-1), '/abc/tab');
 });
 
+it('reads a statement no further than its look-ahead bound, also inside a word', () => {
+  const text = `select ${'a'.repeat(100_000)}.`;
+  let max = 0;
+  const input = {
+    peek(i: number) {
+      max = Math.max(max, i);
+      return i >= text.length ? -1 : text.charCodeAt(i);
+    },
+  };
+  const items = statementItems(input, 7);
+  assert.equal(items.truncated, true);
+  assert.equal(items[0], 'a'.repeat(32));
+  assert.ok(max <= 7 + 4000, `read up to ${max}`);
+});
+
 /** The chunks a parse of `n` statements on one line fetches, 64 characters each. */
 function lineChunks(n: number) {
   const text = 'APPEND INITIAL LINE TO t. '.repeat(n);
