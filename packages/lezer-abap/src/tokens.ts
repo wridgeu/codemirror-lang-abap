@@ -278,12 +278,21 @@ function operandEndsAt(input: InputStream, offset: number) {
   return closesOperand(c);
 }
 
-/** Whether the token at the input position directly follows a component selector. */
-function afterSelector(input: InputStream) {
-  const c = input.peek(-1);
+/** Whether the token starting at `at` (default: the input position) follows a component selector. */
+function afterSelector(input: InputStream, at = 0) {
+  const c = input.peek(at - 1);
   if (c === TILDE || c === BACKSLASH) return true;
-  if (c === GT) return input.peek(-2) === MINUS || input.peek(-2) === EQUALS;
-  return c === MINUS && operandEndsAt(input, -2);
+  if (c === GT) return input.peek(at - 2) === MINUS || input.peek(at - 2) === EQUALS;
+  return c === MINUS && operandEndsAt(input, at - 2);
+}
+
+/**
+ * Whether the word starting at `start` can only be a name, whatever it spells: an escaped `!name`
+ * or a component after a selector (`lo->data`, `zif~final`). The forward reader and every look
+ * back at an earlier word share this rule.
+ */
+function nameOnlyAt(input: InputStream, start: number) {
+  return input.peek(start - 1) === BANG || afterSelector(input, start);
 }
 
 /** Whether a component selector starts at `offset` (directly after a name). */
@@ -658,16 +667,33 @@ function previousWordIn(input: InputStream, words: readonly string[], skip = 0) 
   for (let c = input.peek(i); isWord(c) && word.length < 16; c = input.peek(--i)) {
     word = String.fromCharCode(fold(c)) + word;
   }
-  return words.includes(word);
+  return words.includes(word) && !nameOnlyAt(input, i + 1);
 }
+
+/** Constructor operators: a type directly follows them. */
+const CONSTRUCTOR_OPERATORS = [
+  'new',
+  'value',
+  'conv',
+  'corresponding',
+  'cast',
+  'ref',
+  'exact',
+  'reduce',
+  'filter',
+  'cond',
+  'switch',
+];
 
 /**
  * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
- * TO, or AS directly before `)` (CAST( a AS i )); other AS name aliases (`AS b`).
+ * TO, a constructor operator's type before `(` (CONV i( y ); in AT NEW x, x is a name), or AS
+ * directly before `)` (CAST( a AS i )); other AS name aliases (`AS b`).
  */
 function typePosition(input: InputStream, end: number) {
   return (
     previousWordIn(input, ['type', 'like']) ||
+    (input.peek(end) === LPAREN && previousWordIn(input, CONSTRUCTOR_OPERATORS)) ||
     (previousWordIn(input, ['as']) &&
       input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === RPAREN) ||
     (previousWordIn(input, ['of']) && previousWordIn(input, ['table', 'range'], 1)) ||
@@ -698,8 +724,7 @@ function entryEndingAt(input: InputStream, end: number) {
     length++;
   }
   entryStart = start + 1;
-  // !name is an escaped name, never a keyword.
-  if (input.peek(start) === BANG) return;
+  if (nameOnlyAt(input, entryStart)) return;
   return lookup(h, length, prevBuf, 64 - length);
 }
 
@@ -1151,10 +1176,7 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 function declaredName(input: InputStream) {
   let i = -1;
   while (input.peek(i) === SPACE) i--;
-  if (input.peek(i) !== LPAREN || entryEndingAt(input, i - 1)?.declaration !== true) return false;
-  // `lo->data( x )` and `if~data( x )` call a method named like the keyword.
-  const before = input.peek(entryStart - 1);
-  return before !== GT && before !== TILDE;
+  return input.peek(i) === LPAREN && entryEndingAt(input, i - 1)?.declaration === true;
 }
 
 /**
@@ -1283,23 +1305,13 @@ function callsName(input: InputStream, entry: Entry, end: number) {
   return inside === SPACE || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
 }
 
-/** The term of a word directly before `(`, else -1. */
-function termBeforeParen(input: InputStream, entry: Entry, end: number) {
-  if (entry.declaration) return terms.DeclarationKeyword;
-  if (entry.func) return terms.BuiltinFunction;
-  // CONV i( y ) names a type; b( ) at a statement start calls a method.
-  if (entry.kind === WEAK_TYPE && previousWordIn(input, CONSTRUCTOR_OPERATORS)) {
-    return terms.TypeName;
-  }
-  return callsName(input, entry, end) ? terms.Identifier : -1;
-}
-
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
   const kind = entry.kind;
   if (input.peek(end) === LPAREN) {
-    const term = termBeforeParen(input, entry, end);
-    if (term >= 0) return term;
+    if (entry.declaration) return terms.DeclarationKeyword;
+    if (entry.func) return terms.BuiltinFunction;
+    if (callsName(input, entry, end)) return terms.Identifier;
   }
   if (selectorAt(input, end)) {
     // Self and system variables have kind terms.
@@ -1307,20 +1319,6 @@ function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
   }
   return KIND_TERMS[kind] ?? -1;
 }
-
-const CONSTRUCTOR_OPERATORS = [
-  'new',
-  'value',
-  'conv',
-  'corresponding',
-  'cast',
-  'ref',
-  'exact',
-  'reduce',
-  'filter',
-  'cond',
-  'switch',
-];
 
 /** Whether PUBLIC / PROTECTED / PRIVATE at the input position opens a class section. */
 function sectionStart(input: InputStream, stack: Stack, end: number) {
