@@ -374,7 +374,7 @@ export function abapCompletionSource(keywordCase: KeywordCase): AbapCompletionSo
 }
 
 /** A synchronous completion source. */
-export type AbapCompletionSource = (context: CompletionContext) => CompletionResult | null;
+type AbapCompletionSource = (context: CompletionContext) => CompletionResult | null;
 
 /**
  * Whether the options still fit what is typed: a word, and a `-` in it only where an option has

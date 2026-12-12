@@ -925,7 +925,7 @@ class Resolver {
 }
 
 /** A stretch of the document: the editor's visible ranges, say. */
-export interface Range {
+interface Range {
   from: number;
   to: number;
 }
