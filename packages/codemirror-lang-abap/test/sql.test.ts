@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 
 import { PLSQL, sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import { EditorState, type Transaction } from '@codemirror/state';
+import { type EditorView, keymap } from '@codemirror/view';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
@@ -60,6 +61,34 @@ describe('abapWithSql', () => {
     assert.equal(node.type.name, 'Keyword');
     assert.notEqual(state.languageDataAt('commentTokens', amdp.indexOf('select'))[0], '"');
     assert.deepEqual(state.languageDataAt('commentTokens', 5), [{ line: '"' }]);
+  });
+
+  it('reads the indentation of the first AMDP body line as SQL', () => {
+    const doc = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '    SELECT x FROM t;',
+      '    SELECT y FROM t;',
+      'ENDMETHOD.',
+    ].join('\n');
+    const state = stateOf(doc);
+    const sqlComments = [{ line: '--', block: { open: '/*', close: '*/' } }];
+    for (const line of [2, 3]) {
+      const { from } = state.doc.line(line);
+      assert.deepEqual(state.languageDataAt('commentTokens', from, 1), sqlComments, `${line}`);
+    }
+    assert.deepEqual(state.languageDataAt('commentTokens', 0), [{ line: '"' }]);
+    // So Mod-/ leaves the line to SQL's toggleComment instead of putting a `*` before it.
+    const view = {
+      state: state.update({ selection: { anchor: doc.indexOf('x FROM') + 1 } }).state,
+      dispatch(tr: Transaction) {
+        this.state = tr.state;
+      },
+    };
+    const toggle = state
+      .facet(keymap)
+      .flat()
+      .find((b) => b.key === 'Mod-/');
+    assert.equal(toggle?.run?.(view as unknown as EditorView), false);
   });
 
   it('takes a language as well as a language support', () => {
