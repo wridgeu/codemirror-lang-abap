@@ -402,3 +402,15 @@ ENDCLASS.
 ==>
 
 Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),ClassBlock(BlockHeader(CLASS,LineComment,Identifier,Keyword,"."),ENDCLASS,"."))
+
+# The word before an operator word or a declared name, past a comment
+
+IF lv_a "a comment
+   EQ lv_b.
+ENDIF.
+METHODS "a comment
+  type.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,LineComment,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Keyword,LineComment,Identifier,"."))

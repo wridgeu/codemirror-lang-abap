@@ -27,7 +27,6 @@ import {
   SLASH,
   SPACE,
   STAR,
-  TAB,
   TILDE,
   commentAt,
   fold,
@@ -745,11 +744,6 @@ function entryEndingAt(input: InputStream, end: number) {
   return lookup(h, length, prevBuf, 64 - length);
 }
 
-/** The table entry of the code word before the input position (see entryEndingAt). */
-function previousEntry(input: InputStream) {
-  return entryEndingAt(input, precedingChar(input).at);
-}
-
 /** Whether an operand ends before the word at the input position, or at `from` (`a LT b`, not `AT lt`). */
 function operandEndsBefore(input: InputStream, from = -1) {
   const { c, at } = precedingChar(input, from);
@@ -766,14 +760,13 @@ function operandEndsBefore(input: InputStream, from = -1) {
  * or a module a flow logic statement calls (`FIELD a MODULE check`).
  */
 function nameAfterOpener(input: InputStream, stack?: Stack) {
-  const c = input.peek(-1);
-  if (c !== SPACE && c !== TAB && c !== NEWLINE) return false;
-  const i = precedingChar(input).at;
+  if (!isSpace(input.peek(-1))) return false;
+  const { at } = precedingChar(input);
   // Most words follow no opener: test the last letter before looking the word up.
-  if (!OPENER_ENDS.has(fold(input.peek(i)))) return false;
-  const opener = previousEntry(input);
+  if (!OPENER_ENDS.has(fold(input.peek(at)))) return false;
+  const opener = entryEndingAt(input, at);
   if (opener?.opener !== true) return false;
-  return openerStarts(input, i) || (opener.word === 'module' && inFlowLogic(stack));
+  return openerStarts(input, at) || (opener.word === 'module' && inFlowLogic(stack));
 }
 
 /** Whether the parse is inside dynpro flow logic (PROCESS BEFORE OUTPUT, ...). */
