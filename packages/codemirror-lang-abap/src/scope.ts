@@ -46,7 +46,7 @@ export interface Include {
  * Who sees a class member: its section. Interface members are public, in a class that lists the
  * interface in its PROTECTED or PRIVATE SECTION that section's.
  */
-export type Visibility = 'public' | 'protected' | 'private';
+type Visibility = 'public' | 'protected' | 'private';
 
 /** A class or interface member, as completion offers it after `->` or `=>`. */
 export interface Member {
@@ -57,7 +57,7 @@ export interface Member {
 }
 
 /** The parameters of a method, as its METHODS declaration gives them. */
-export interface MethodParameters {
+interface MethodParameters {
   options: Completion[];
   /** Typings by lower-cased name. */
   data: Map<string, Typing>;
@@ -79,7 +79,7 @@ export interface ClassInfo {
 }
 
 /** A declared name as completion offers it. */
-export interface Name {
+interface Name {
   label: string;
   type: string;
 }
@@ -208,7 +208,7 @@ export const lowerText = (node: SyntaxNode, doc: Text): string =>
   doc.sliceString(node.from, node.to).toLowerCase();
 
 /** Whether `node` is a keyword spelled `word` (lower case). */
-const isWord = (node: SyntaxNode | null, word: string, doc: Text): boolean =>
+export const isWord = (node: SyntaxNode | null, word: string, doc: Text): boolean =>
   node?.name === 'Keyword' && lowerText(node, doc) === word;
 
 /** Whether `group` holds a call's arguments inside a chain: `create( )` of `lcl=>create( )->get`. */
@@ -275,7 +275,8 @@ function operandEnd(node: SyntaxNode): SyntaxNode {
 
 /** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
 function typed(node: SyntaxNode, doc: Text): boolean {
-  return isWord(nextOf(node), 'type', doc) || isWord(nextOf(node), 'like', doc);
+  const next = nextOf(node);
+  return isWord(next, 'type', doc) || isWord(next, 'like', doc);
 }
 
 /** The nodes from `node` on, with the nodes inside BEGIN OF ... END OF in their place. */
@@ -299,7 +300,7 @@ function heads(prev: SyntaxNode, before: SyntaxNode | null, keyword: SyntaxNode)
 /** Whether a name is that of its structure: `BEGIN OF name`. */
 function structName(node: SyntaxNode): boolean {
   const of = prevOf(node);
-  return of?.name === 'Keyword' && (of && prevOf(of))?.name === 'BEGIN';
+  return of?.name === 'Keyword' && prevOf(of)?.name === 'BEGIN';
 }
 
 /** Whether a name is a component of a structure, between its BEGIN OF and END OF (one inside too). */
@@ -334,29 +335,29 @@ const parenthesized = (node: SyntaxNode, prev: SyntaxNode): SyntaxNode | null =>
 /** Where a METHODS or EVENTS statement's names stand: the section and whether untyped (FOR EVENT). */
 interface Section {
   word: string;
-  handler: boolean;
+  mode: 'typed' | 'handler';
 }
+
+const INITIAL_SECTION: Section = { word: '', mode: 'typed' };
 
 /** Follows a declaring statement's keyword or `,` into the section it opens. */
 function nextSection(node: SyntaxNode, section: Section, doc: Text): Section {
-  if (node.name === ',') return { word: '', handler: false };
+  if (node.name === ',') return INITIAL_SECTION;
   // The parser may read a section's keyword as a name: `IMPORTING is TYPE t`.
   const word = node.name === 'Keyword' || node.name === 'Identifier' ? lowerText(node, doc) : '';
   if (SECTIONS.has(word)) return { ...section, word };
   if (word === 'raising' || word === 'exceptions') return { ...section, word: '' };
-  return word === 'event' ? { ...section, handler: true } : section;
+  return word === 'event' ? { ...section, mode: 'handler' } : section;
 }
 
 /**
- * Visits a parameter: `IMPORTING p TYPE i`, `RETURNING VALUE(r) TYPE i`, and an event handler's
+ * The parameter name in `IMPORTING p TYPE i`, `RETURNING VALUE(r) TYPE i`, and an event handler's
  * `IMPORTING sender`, which has no type.
  */
-function visitParameter(node: SyntaxNode, prev: SyntaxNode, section: Section, visit: Visit) {
-  const value = parenthesized(node, prev);
-  // A typed name that heads nothing is a parameter, in IMPORTING unless a section says else.
-  const word = section.word || 'importing';
-  if (value) visit(value, 'variable', word);
-  else if (node.name === 'Identifier') visit(node, 'variable', word);
+function parameterName(node: SyntaxNode, prev: SyntaxNode, section: Section, doc: Text) {
+  if (node.name !== 'Identifier') return parenthesized(node, prev);
+  if (section.word && section.mode === 'handler') return node;
+  return typed(node, doc) ? node : null;
 }
 
 /** Visits what `INCLUDE TYPE name` in a structure takes over (no name of its own), and enum names. */
@@ -383,7 +384,7 @@ function visitEnum(begin: SyntaxNode, doc: Text, visit: Visit): void {
 function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit): void {
   const declaring = lowerText(keyword, doc);
   const nodes = [keyword, ...flat(keyword.nextSibling)];
-  let section: Section = { word: '', handler: false };
+  let section = INITIAL_SECTION;
   for (const [i, node] of nodes.entries()) {
     const prev = nodes[i - 1];
     if (!prev) continue;
@@ -391,9 +392,11 @@ function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit
     visitPart(node, doc, visit);
     if (NAMES.has(node.name) && heads(prev, nodes[i - 2] ?? null, keyword)) {
       visit(node, type, declaring);
-    } else if ((section.word && section.handler) || parenthesized(node, prev) || typed(node, doc)) {
-      visitParameter(node, prev, section, visit);
+      continue;
     }
+    const parameter = parameterName(node, prev, section, doc);
+    // A typed parameter before any section belongs to IMPORTING.
+    if (parameter) visit(parameter, 'variable', section.word || 'importing');
   }
 }
 
@@ -751,7 +754,7 @@ class Recorder {
 
   /** Records a declared name, a forward declaration only until the name's declaration. */
   private name(node: SyntaxNode, type: string, keyword: string): void {
-    const label = this.doc.sliceString(node.from, node.to);
+    const label = this.label(node);
     const key = label.toLowerCase();
     const { names, declared, forward } = this.scope;
     if (!names.has(key)) names.set(key, { label, type });

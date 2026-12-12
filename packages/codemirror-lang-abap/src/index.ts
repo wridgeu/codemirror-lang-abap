@@ -490,18 +490,22 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const end = codeEndBefore(state, tree, line, pos);
   const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
   if (!block) return null;
-  const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
-  const word = block.close.replaceAll('_', '-');
-  const head = state.doc.lineAt(block.header.from).text;
-  const outer = head.slice(0, head.length - head.trimStart().length);
+  const close = closingLine(state, block.header, block.close);
   const cx = new IndentContext(state, { simulateBreak: pos, simulateDoubleBreak: true });
   const inner = indentString(state, getIndentation(cx, pos) ?? 0);
-  // The closer in the opener's case: `if` gets `endif`, `IF` and `If` get `ENDIF`.
-  const close = `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
   return {
     range: EditorSelection.cursor(pos + 1 + inner.length),
     changes: { from: pos, to: line.to, insert: `\n${inner}\n${close}` },
   };
+}
+
+/** Preserve the header's literal indentation and match an all-lowercase opener. */
+function closingLine(state: EditorState, header: SyntaxNode, closerName: string) {
+  const opener = state.sliceDoc(header.from, header.firstChild?.to);
+  const word = closerName.replaceAll('_', '-');
+  const head = state.doc.lineAt(header.from).text;
+  const outer = head.slice(0, head.search(/\S|$/u));
+  return `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
 }
 
 // Milliseconds Enter may spend parsing the rest of the document before it decides.

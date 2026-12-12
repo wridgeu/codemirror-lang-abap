@@ -21,12 +21,13 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { declaredMembers, membersAfter, visible } from './resolve.ts';
+import { declaredMembers, membersAfter, SELECTOR_PATTERN, visible } from './resolve.ts';
 import {
   CHAIN,
   chainOf,
   chainStart,
   lineage,
+  lowerText,
   methodAt,
   type Place,
   placeAt,
@@ -194,7 +195,7 @@ function statementWordAt(tree: Tree, from: number, doc: Text): string | null {
     if (node.name !== 'Statement' && node.name !== 'BlockHeader') continue;
     const first = node.firstChild;
     if (!first || first.from >= from) return null;
-    return first.name === 'Identifier' ? '' : doc.sliceString(first.from, first.to).toLowerCase();
+    return first.name === 'Identifier' ? '' : lowerText(first, doc);
   }
   return null;
 }
@@ -281,7 +282,7 @@ function callChainBefore(context: CompletionContext, pos: number): string | null
 
 /** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
 function splitPath(text: string): AbapCompletionPath {
-  const parts = text.split(/(->|=>|~|-)/u);
+  const parts = text.split(SELECTOR_PATTERN);
   const name = parts.pop() ?? '';
   return { path: parts, name };
 }
@@ -376,19 +377,27 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     const place = placeAt(tree, context.pos, context.state.doc);
     const path = pathAt(context, place);
     if (!path) return null;
+    if (!path.path.length) return completeWord(context, place, path.name, keywordCase);
     const from = context.pos - path.name.length;
-    if (path.path.length) {
-      const members = membersAfter(place, path.path);
-      return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;
-    }
-    if (!path.name && !context.explicit) return null;
-    // The word being typed is no declared name of its own.
-    const names = namesAt(place).filter((option) => option.label !== path.name);
-    const statementWord = statementWordAt(tree, from, context.state.doc);
-    const words = rankedWords(lowerCase(keywordCase, path.name), statementWord);
-    const offered = [...names, ...words];
-    return { from, options: offered, validFor: (text) => continues(text, offered, place) };
+    const members = membersAfter(place, path.path);
+    return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;
   };
+}
+
+/** A plain word can name a declaration or start a keyword, including one with a dash. */
+function completeWord(
+  context: CompletionContext,
+  place: Place,
+  name: string,
+  keywordCase: KeywordCase,
+): CompletionResult | null {
+  if (!name && !context.explicit) return null;
+  const from = context.pos - name.length;
+  const names = namesAt(place).filter((option) => option.label !== name);
+  const statementWord = statementWordAt(place.tree, from, place.doc);
+  const words = rankedWords(lowerCase(keywordCase, name), statementWord);
+  const offered = [...names, ...words];
+  return { from, options: offered, validFor: (text) => continues(text, offered, place) };
 }
 
 /**

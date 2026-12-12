@@ -18,6 +18,7 @@ import {
   classScope,
   DEFINITIONS,
   globalPart,
+  isWord,
   lineage,
   lowerText,
   type Member,
@@ -67,7 +68,7 @@ interface Link {
 }
 
 // The selectors in a chain's text.
-const SPLIT = /(->|=>|~|-)/u;
+export const SELECTOR_PATTERN = /(->|=>|~|-)/u;
 // How a chain's text writes a call: `create( )`, `new lcl( )`.
 const CALL = '( )';
 // Constructor operators a chain may start with: `NEW lcl( )->`, `CAST lif( ref )->`.
@@ -165,11 +166,7 @@ function lookup(place: Place, key: string, kind: Kind): Found | undefined {
   }
   const parameter = kind === 'data' ? parameterOf(place, key) : undefined;
   if (parameter) return parameter;
-  for (const info of lineage(place, ownerKey(place))) {
-    const found = foundIn(classLevel(place, info), key, kind);
-    if (found) return found;
-  }
-  return globalName(place, key, kind);
+  return classMember(place, ownerKey(place), key, kind) ?? globalName(place, key, kind);
 }
 
 /** The class or interface `key` itself: before `=>` or `~`. */
@@ -180,7 +177,12 @@ function classNamed(place: Place, key: string): Found {
 }
 
 /** A member of a class or interface `ref` or the classes it inherits from. */
-function classMember(place: Place, ref: string, key: string, kind: Kind): Found | undefined {
+function classMember(
+  place: Place,
+  ref: string | undefined,
+  key: string,
+  kind: Kind,
+): Found | undefined {
   for (const info of lineage(place, ref)) {
     const found = foundIn(classLevel(place, info), key, kind);
     if (found) return found;
@@ -257,7 +259,7 @@ function step(left: Found, link: Link, kind: Kind): Found | undefined {
  * )->x`, split at its selectors (a selector last: what the chain before it gives). Lower case.
  */
 function resolvePath(place: Place, path: string | readonly string[], kind: Kind) {
-  const parts = typeof path === 'string' ? path.split(SPLIT) : path;
+  const parts = typeof path === 'string' ? path.split(SELECTOR_PATTERN) : path;
   return nested(() => {
     let found = start(place, parts[0] ?? '', parts[1] ?? '', kind);
     for (let i = 2; found && i < parts.length; i += 2) {
@@ -389,7 +391,7 @@ function ownMembers(
  * The members of a class or interface the place sees (and those it inherits; implemented
  * interfaces' as `zif~name`), only static ones for `=>`. Null if the document does not define it.
  */
-export function classMembers(
+function classMembers(
   place: Place,
   key: string,
   statics: boolean,
@@ -460,7 +462,7 @@ function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
 function chainAt(node: SyntaxNode, doc: Text): string[] | null {
   const first = chainStart(node);
   if (SELECTORS.has(first.name)) return null;
-  return chainOf(first, node, doc).toLowerCase().split(SPLIT);
+  return chainOf(first, node, doc).toLowerCase().split(SELECTOR_PATTERN);
 }
 
 /**
@@ -490,10 +492,6 @@ const CREATING = new Set([
   'raise resumable',
   'raise shortdump',
 ]);
-
-/** Whether `node` is a keyword spelled `word` (lower case). */
-const isWord = (node: SyntaxNode, word: string, doc: Text): boolean =>
-  node.name === 'Keyword' && lowerText(node, doc) === word;
 
 /** The call whose formal parameter (or component) `node` names, before its `=`. */
 function callOf(node: SyntaxNode, doc: Text): Call | null {
@@ -669,7 +667,7 @@ class Resolver {
   private implementation(block: SyntaxNode): boolean {
     const name = block.firstChild?.firstChild?.nextSibling;
     const word = name?.nextSibling;
-    return word?.name === 'Keyword' && lowerText(word, this.doc) === 'implementation';
+    return isWord(word ?? null, 'implementation', this.doc);
   }
 }
 
