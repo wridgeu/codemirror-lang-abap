@@ -101,7 +101,7 @@ simple xsequence
 `);
 
 // Single-letter and dictionary types: types only after TYPE / LIKE / AS / TABLE OF / REF TO or
-// directly before `(` (CONV i( ... )), otherwise ordinary names (`DATA i TYPE i.`).
+// right after a constructor operator (CONV i( ... )), otherwise ordinary names (`b( ).`).
 export const TYPE_POSITION_TYPES = words(`
 b c d f i n p s t x accp char clnt cuky curr datn dats d16d d16n d16r d34d d34n d34r dec df16_dec
 df16_raw df16_scl df34_dec df34_raw df34_scl fltp geom_ewkb int1 int2 int4 lang lchr lraw numc prec

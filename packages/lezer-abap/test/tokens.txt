@@ -331,3 +331,14 @@ ENDIF.
 ==>
 
 Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,Identifier,OperatorWord,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,OperatorWord,Identifier,Keyword,Identifier,"."),ENDIF,"."))
+
+# Methods named like keywords or types
+
+b( ).
+lo->data( x ).
+zif~final( x ).
+x = VALUE d( ).
+
+==>
+
+Program(Statement(Identifier,ParenGroup("(",")"),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,InterfaceSelector,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",")"),"."))

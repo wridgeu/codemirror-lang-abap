@@ -1151,7 +1151,10 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 function declaredName(input: InputStream) {
   let i = -1;
   while (input.peek(i) === SPACE) i--;
-  return input.peek(i) === LPAREN && entryEndingAt(input, i - 1)?.declaration === true;
+  if (input.peek(i) !== LPAREN || entryEndingAt(input, i - 1)?.declaration !== true) return false;
+  // `lo->data( x )` and `if~data( x )` call a method named like the keyword.
+  const before = input.peek(entryStart - 1);
+  return before !== GT && before !== TILDE;
 }
 
 /**
@@ -1280,14 +1283,23 @@ function callsName(input: InputStream, entry: Entry, end: number) {
   return inside === SPACE || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
 }
 
+/** The term of a word directly before `(`, else -1. */
+function termBeforeParen(input: InputStream, entry: Entry, end: number) {
+  if (entry.declaration) return terms.DeclarationKeyword;
+  if (entry.func) return terms.BuiltinFunction;
+  // CONV i( y ) names a type; b( ) at a statement start calls a method.
+  if (entry.kind === WEAK_TYPE && previousWordIn(input, CONSTRUCTOR_OPERATORS)) {
+    return terms.TypeName;
+  }
+  return callsName(input, entry, end) ? terms.Identifier : -1;
+}
+
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
   const kind = entry.kind;
   if (input.peek(end) === LPAREN) {
-    if (entry.declaration) return terms.DeclarationKeyword;
-    if (entry.func) return terms.BuiltinFunction;
-    if (kind === WEAK_TYPE) return terms.TypeName;
-    if (callsName(input, entry, end)) return terms.Identifier;
+    const term = termBeforeParen(input, entry, end);
+    if (term >= 0) return term;
   }
   if (selectorAt(input, end)) {
     // Self and system variables have kind terms.
@@ -1295,6 +1307,20 @@ function contextFreeTerm(input: InputStream, entry: Entry, end: number) {
   }
   return KIND_TERMS[kind] ?? -1;
 }
+
+const CONSTRUCTOR_OPERATORS = [
+  'new',
+  'value',
+  'conv',
+  'corresponding',
+  'cast',
+  'ref',
+  'exact',
+  'reduce',
+  'filter',
+  'cond',
+  'switch',
+];
 
 /** Whether PUBLIC / PROTECTED / PRIVATE at the input position opens a class section. */
 function sectionStart(input: InputStream, stack: Stack, end: number) {
