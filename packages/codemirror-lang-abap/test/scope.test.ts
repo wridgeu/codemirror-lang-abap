@@ -291,3 +291,36 @@ describe('scopes after an edit', () => {
     });
   }
 });
+
+/** The labels completion offers at `pos` (explicitly). */
+const labels = (s: EditorState, pos: number) =>
+  new Set(abapCompletion(new CompletionContext(s, pos, true))?.options.map((o) => o.label));
+
+it('types a parameter by the method that declares it', () => {
+  const text = [
+    'CLASS lcl_a DEFINITION. PUBLIC SECTION. METHODS in_a. ENDCLASS.',
+    'CLASS lcl_b DEFINITION. PUBLIC SECTION. METHODS in_b. ENDCLASS.',
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS first IMPORTING iv_n TYPE REF TO lcl_a.',
+    '    METHODS second IMPORTING iv_n TYPE REF TO lcl_b.',
+    '    DATA iv_n TYPE REF TO lcl.',
+    'ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION.',
+    '  METHOD first.',
+    '    iv_n->',
+    '  ENDMETHOD.',
+    '  METHOD second.',
+    '    iv_n->',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+  ].join('\n');
+  const methods = parsed(text);
+  const first = text.indexOf('iv_n->') + 6;
+  const second = text.lastIndexOf('iv_n->') + 6;
+  assert.deepEqual(labels(methods, first), new Set(['in_a']));
+  assert.deepEqual(labels(methods, second), new Set(['in_b']));
+  const node = nameAt(methods, second - 3);
+  const declaration = node && declarationOf(methods, node);
+  assert.equal(declaration?.from, text.indexOf('iv_n TYPE REF TO lcl_b'));
+});

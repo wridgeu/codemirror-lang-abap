@@ -21,7 +21,15 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { classScope, lineage, membersAfter, type Place, placeAt, type Scope } from './scope.ts';
+import {
+  classScope,
+  lineage,
+  membersAfter,
+  methodAt,
+  type Place,
+  placeAt,
+  type Scope,
+} from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
@@ -255,25 +263,16 @@ function nameOptions(scope: Scope): Completion[] {
   return list;
 }
 
-/** The parameters of the method around the place (`METHOD zif~m` reads those of `zif`'s `m`). */
-function parametersAt(place: Place): Completion[] {
-  const [owner, method] = place.method?.includes('~')
-    ? place.method.split('~')
-    : [place.owner?.label.toLowerCase(), place.method];
-  for (const info of lineage(place, owner)) {
-    const found = method === undefined ? undefined : classScope(place, info).parameters.get(method);
-    if (found) return found;
-  }
-  return [];
-}
-
 /**
  * The names declared where the cursor is, nearest first: the procedure's own, the method's
  * parameters, the members of the class and the classes it inherits from, then the global names.
  * A nearer name hides a farther one of the same name.
  */
 function namesAt(place: Place): Completion[] {
-  const lists = [place.local ? nameOptions(place.local) : [], parametersAt(place)];
+  const lists = [
+    place.local ? nameOptions(place.local) : [],
+    methodAt(place)?.parameters.options ?? [],
+  ];
   for (const info of lineage(place, place.owner?.label.toLowerCase())) {
     lists.push(classScope(place, info).members.map((member) => member.option));
   }

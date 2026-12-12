@@ -30,6 +30,15 @@ export interface Member {
   isStatic: boolean;
 }
 
+/** The parameters of a method, as its METHODS declaration gives them. */
+export interface MethodParameters {
+  options: Completion[];
+  /** Typings by lower-cased name. */
+  data: Map<string, Typing>;
+  /** The start of each parameter's name, relative to the class or interface block. */
+  declared: Map<string, number>;
+}
+
 /** A class or interface definition. */
 export interface ClassInfo {
   label: string;
@@ -59,8 +68,8 @@ export interface Scope {
   members: Member[];
   /** Class scope: the interfaces it implements (INTERFACES), lower-cased. */
   interfaces: string[];
-  /** Class scope: parameters by lower-cased method name. */
-  parameters: Map<string, Completion[]>;
+  /** Class scope: parameters by lower-cased method name, of methods that have any. */
+  parameters: Map<string, MethodParameters>;
 }
 
 // Names declared in these bodies are local: they are offered only inside the same body.
@@ -459,6 +468,9 @@ class Recorder {
 
   /** Records the typing of a name of this scope, and what it declares of a class. */
   private record(node: SyntaxNode, label: string, type: string, keyword: string): void {
+    // A parameter belongs to its method: another method may type the same name otherwise.
+    const method = keyword ? null : this.methodOf(node);
+    if (method) return this.parameter(node, label, method);
     const parent = node.parent?.name;
     if (parent === 'StructBlock') this.structPart(node, label, keyword);
     else this.typing(node, label, keyword);
@@ -517,20 +529,28 @@ class Recorder {
       this.scope.members.push({ option, isStatic: kind[1] });
     }
     if (keyword === 'interfaces') this.scope.interfaces.push(label.toLowerCase());
-    this.parameter(node, label, keyword);
+    if (METHODS.has(keyword))
+      this.method = { key: label.toLowerCase(), statement: statementOf(node)?.from ?? -1 };
   }
 
-  /** Records a parameter of the method whose METHODS statement is being read. */
-  private parameter(node: SyntaxNode, label: string, keyword: string): void {
-    const at = statementOf(node)?.from ?? -1;
-    if (METHODS.has(keyword)) {
-      this.method = { key: label.toLowerCase(), statement: at };
-      return;
+  /** The parameters of the method whose METHODS statement declares `node`, if any. */
+  private methodOf(node: SyntaxNode): MethodParameters | null {
+    if (!this.method || this.method.statement !== (statementOf(node)?.from ?? -1)) return null;
+    let parameters = this.scope.parameters.get(this.method.key);
+    if (!parameters) {
+      parameters = { options: [], data: new Map(), declared: new Map() };
+      this.scope.parameters.set(this.method.key, parameters);
     }
-    if (keyword || !this.method || this.method.statement !== at) return;
-    const list = this.scope.parameters.get(this.method.key) ?? [];
-    this.scope.parameters.set(this.method.key, list);
-    list.push({ label, type: 'variable', boost: 1 });
+    return parameters;
+  }
+
+  /** Records a method's parameter: `IMPORTING p TYPE REF TO c`, `RETURNING VALUE(r) TYPE t`. */
+  private parameter(node: SyntaxNode, label: string, method: MethodParameters): void {
+    const key = label.toLowerCase();
+    method.options.push({ label, type: 'variable', boost: 1 });
+    if (!method.declared.has(key)) method.declared.set(key, node.from - this.base);
+    const typing = typeClause(node, this.doc);
+    if (typing) method.data.set(key, typing);
   }
 }
 
@@ -659,9 +679,28 @@ export function classScope(place: Place, info: ClassInfo): Scope {
   return block ? scopeOf(place.tree, block, place.doc) : new Recorder(block, place.doc, 0).scope;
 }
 
-/** The typing of a data name at the place: local, then the class's (inherited too), then global. */
+/**
+ * The method around the place, as the class or interface that declares it gives it (`METHOD zif~m`
+ * reads `zif`'s `m`, an inherited one the superclass's): its parameters and where the block is.
+ */
+export function methodAt(place: Place): { parameters: MethodParameters; from: number } | null {
+  const [owner, method] = place.method?.includes('~')
+    ? place.method.split('~')
+    : [place.owner?.label.toLowerCase(), place.method];
+  if (method === undefined) return null;
+  for (const info of lineage(place, owner)) {
+    const parameters = classScope(place, info).parameters.get(method);
+    if (parameters) return { parameters, from: info.from };
+  }
+  return null;
+}
+
+/**
+ * The typing of a data name at the place: local, then the method's parameters, then the class's
+ * attributes (inherited too), then global.
+ */
 function dataTyping(place: Place, key: string): Typing | undefined {
-  const local = place.local?.data.get(key);
+  const local = place.local?.data.get(key) ?? methodAt(place)?.parameters.data.get(key);
   if (local) return local;
   for (const info of lineage(place, place.owner && place.owner.label.toLowerCase())) {
     const found = classScope(place, info).data.get(key);
@@ -900,6 +939,9 @@ export function declarationOf(state: EditorState, node: SyntaxNode): SyntaxNode 
   const local = localDeclaration(state, node.to, key);
   if (local !== undefined) return tree.resolve(local, 1);
   const place = placeAt(tree, node.to, state.doc);
+  const method = methodAt(place);
+  const parameter = method?.parameters.declared.get(key);
+  if (method && parameter !== undefined) return tree.resolve(method.from + parameter, 1);
   const global = place.global.declared.get(key);
   if (global !== undefined) return tree.resolve(global, 1);
   const owner = lineage(place, place.owner?.label.toLowerCase());
