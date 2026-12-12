@@ -264,6 +264,41 @@ describe('incremental reuse', () => {
     assert.ok(ranges.every(([from, to]) => to < codeEnd || from > at));
   });
 
+  it('reads a word after a reused node by the class of its last token', () => {
+    // Found by fuzzing: the node Lezer reused ends with `-`, whose class depends on the token
+    // before it; read as a keyword, `-METHODS` became a statement word.
+    const before = [
+      '    CLASS      IMPORTING',
+      '        !iv_text     -METHODS add_tag_prefix',
+      '      IMPORTING',
+      '        !iv_text       TYPE csequence',
+      "      RETURNING'",
+      '        VALUE(rv_text) TYPE string.',
+      '   IMPORTING',
+      '        !iv_textUE(rv_text) TYPE string.',
+      '',
+      '      rv_text = zif_abapgit_git_definitions=>c_git_branch-tags_prefix && iv_text.',
+      "    REPLACE zif_abapgit_git_definitions=>c_git_branch-peel IN rv_text WITH ''.",
+      '  ENDMETHOD.',
+      '',
+      '  METHOD remove_tag_prefix.',
+      '',
+      '    rv_text = iv_text.',
+      '',
+      '*    REPLtext.',
+      '',
+      '*    REPLAACE FIRST OCCURRENCE OF zif_abapgit_git_definitions=>c_git_branch-tags_prefix',
+      '      ',
+    ].join('\n');
+    const from = before.indexOf('   IMPORTING\n        !iv_textUE');
+    const to = before.indexOf('    rv_text = zif');
+    const next = before.slice(0, from) + before.slice(to);
+    const p = parser.configure({ bufferLength: 128 });
+    const change = { fromA: from, toA: to, fromB: from, toB: from };
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(before)), [change]);
+    assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)));
+  });
+
   it('reads the text around a change a window at a time, also across long comments', () => {
     const comments = `* ${'c'.repeat(60)}\n`.repeat(20);
     const commented = doc.replace('  METHOD m40.', `${comments}  METHOD m40.\n${comments}`);

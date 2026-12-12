@@ -1,4 +1,4 @@
-import type { Tree } from '@lezer/common';
+import type { Tree, TreeCursor } from '@lezer/common';
 import {
   ContextTracker,
   ExternalTokenizer,
@@ -1836,16 +1836,35 @@ function withLast(context: BlockContext, last: number) {
 const STATEMENT_NODE = /^[A-Z]\w*(Block|Branch|Header)$|^Statement$/u;
 
 /**
- * The class of the last token in `node`, a node an incremental parse reuses: down its last
- * children, a statement (also one a repeat node ends with) or a template counts as a whole.
+ * The class of the last token in `node`, a node an incremental parse reuses after a token of class
+ * `before`: back from its last leaf past the tokens that keep the class; an operator takes its
+ * class from the token before it. A statement (also one a repeat node ends with) or a template
+ * counts as a whole.
  */
-function lastIn(node: Tree) {
+function lastIn(node: Tree, before: number) {
   const cursor = node.cursor();
+  let operator = false;
+  for (;;) {
+    const last = lastLeafClass(cursor);
+    if (last === LAST_BY_OPERATOR) operator = true;
+    else if (last !== LAST_KEPT) return operator ? operatorClass(last) : last;
+    if (!previousLeaf(cursor)) return operator ? operatorClass(before) : before;
+  }
+}
+
+/** Moves `cursor` down the last children to a leaf, a statement or a template; its class. */
+function lastLeafClass(cursor: TreeCursor) {
   for (;;) {
     if (cursor.type.isTop || STATEMENT_NODE.test(cursor.type.name)) return LAST_OPEN;
     if (cursor.type.id === terms.StringTemplate) return LAST_OPERAND;
     if (!cursor.lastChild()) return lastByTerm?.[cursor.type.id] ?? LAST_KEPT;
   }
+}
+
+/** Moves `cursor` to the node before it inside the node it started in; false at its start. */
+function previousLeaf(cursor: TreeCursor) {
+  while (!cursor.prevSibling()) if (!cursor.parent()) return false;
+  return true;
 }
 
 /**
@@ -1938,8 +1957,8 @@ ROOT.lasts[LAST_OPEN] = ROOT;
  * The open blocks and branches, innermost first, and the class of the last token. How a statement
  * start reads (WHEN, ELSE, CATCH, AT, an implicit period) depends on the blocks, so an incremental
  * parse may reuse a node only under the same innermost block: its hash. Every block pushes on its
- * opening keyword and pops when its node is reduced. The class of the last token stays out of the
- * hash: reuse restarts only after a period (reuseStart in statement.ts), where it is the same.
+ * opening keyword and pops when its node is reduced. How a word reads also depends on the class of
+ * the last token, so it is part of the hash too: Lezer reuses nodes inside statements.
  */
 export const blockContext: ContextTracker<BlockContext> = new ContextTracker<BlockContext>({
   start: ROOT,
@@ -1959,12 +1978,10 @@ export const blockContext: ContextTracker<BlockContext> = new ContextTracker<Blo
     }
     return context;
   },
-  hash: (context) => context.hash,
+  hash: (context) => context.hash * 8 + context.last,
   // A reused block header skips the shift of its opening keyword: open the block here.
   reuse(context, node) {
-    const last = lastIn(node);
-    if (node.type.name !== 'BlockHeader')
-      return last === LAST_KEPT ? context : withLast(context, last);
+    if (node.type.name !== 'BlockHeader') return withLast(context, lastIn(node, context.last));
     const cursor = node.cursor();
     const opened =
       cursor.firstChild() && NODE_OF.has(cursor.type.id) ? open(context, cursor.type.id) : context;
