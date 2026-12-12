@@ -420,6 +420,28 @@ describe('member visibility', () => {
   });
 });
 
+describe('members by selector', () => {
+  const source = [
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    TYPES ty TYPE i.',
+    '    CONSTANTS co TYPE i VALUE 1.',
+    '    DATA attr TYPE i.',
+    '    EVENTS changed.',
+    '    CLASS-EVENTS cleared.',
+    '    METHODS m.',
+    'ENDCLASS.',
+    'DATA lo TYPE REF TO lcl.',
+    'START-OF-SELECTION.',
+    '  @@',
+  ].join('\n');
+
+  it('offers no event after a selector, and a type only after =>', () => {
+    assert.deepEqual(labels(put(source, 'lo->§')), ['co', 'attr', 'm']);
+    assert.deepEqual(labels(put(source, 'lcl=>§')), ['ty', 'co']);
+  });
+});
+
 describe('chains through calls', () => {
   const source = [
     'TYPES: BEGIN OF ty, comp TYPE i, END OF ty.',

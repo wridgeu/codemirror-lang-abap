@@ -153,6 +153,15 @@ const extensions = [
 `@abaplint/core` is large; load it with a dynamic `import()` if the editor should
 start without it.
 
+In a browser, `@abaplint/core` needs two of Node's built-ins:
+
+- `Buffer` while it checks: set `globalThis.Buffer` from the
+  [`buffer`](https://www.npmjs.com/package/buffer) package before the first check (otherwise each
+  check fails with `ReferenceError: Buffer is not defined`).
+- `crypto` when bundled: map it to an empty module in your bundler (Vite's `resolve.alias`,
+  esbuild's `alias`, webpack's `resolve.fallback: { crypto: false }`). abaplint hashes with it
+  only in its renaming API and in fixes of the `downport` rule.
+
 #### In a worker
 
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
@@ -163,10 +172,11 @@ source; of the documents an editor sends while a check runs, only its last is ch
 
 ```js
 // abaplint.worker.js
-import * as abaplint from '@abaplint/core';
+import { Buffer } from 'buffer';
 import { serveAbapLinter } from 'codemirror-lang-abap/lint';
 
-serveAbapLinter(abaplint);
+globalThis.Buffer = Buffer;
+serveAbapLinter(await import('@abaplint/core'));
 ```
 
 ```js
@@ -282,12 +292,14 @@ structure components (INCLUDE TYPE and INCLUDE STRUCTURE included), enumerations
 
 Bind `goToAbapDeclaration` to jump to a declaration in the current document. It uses the
 same resolution as hover and returns false on the declaration itself or an unresolved name.
+`basicSetup`'s search keymap binds F3 to find next: give the binding a higher precedence.
 
 ```js
+import { Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
 
-const extensions = [abap(), keymap.of([{ key: 'F3', run: goToAbapDeclaration }])];
+const extensions = [abap(), Prec.high(keymap.of([{ key: 'F3', run: goToAbapDeclaration }]))];
 ```
 
 ### Declaration on hover

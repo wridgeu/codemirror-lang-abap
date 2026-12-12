@@ -881,8 +881,6 @@ describe('codemirror-lang-abap', () => {
       'mo_next:property',
       'gv_count:property',
       'c_max:constant',
-      'ty_id:type',
-      'changed:event',
       'mv_base:property',
       'base_m:method',
       'lif~if_m:method',
@@ -891,7 +889,10 @@ describe('codemirror-lang-abap', () => {
     for (const text of ['me->', 'lo->', 'lo_new->', 'me->mo_next->', 'lcl=>create( )->x']) {
       const options = at(text);
       for (const label of instance) assert.ok(options?.has(label), `${text} ${label}`);
-      assert.ok(!options?.has('IF:keyword'), text);
+      // No keyword; a type only after `=>`, an event after no selector.
+      for (const label of ['IF:keyword', 'ty_id:type', 'changed:event']) {
+        assert.ok(!options?.has(label), `${text} ${label}`);
+      }
     }
     assert.deepEqual(
       at('lcl=>'),

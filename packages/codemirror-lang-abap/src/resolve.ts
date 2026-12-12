@@ -410,6 +410,13 @@ function classMembers(
 }
 
 /**
+ * Whether a member can follow `selector`: no selector reaches an event (RAISE EVENT and SET
+ * HANDLER name it alone), and a type only after `=>`.
+ */
+const selectable = (option: Completion, selector: string | undefined): boolean =>
+  option.type !== 'event' && (option.type !== 'type' || selector === '=>');
+
+/**
  * The options after a selector chain (`lo->`, `zcl=>`, `ls-sub-`, `zif~`, `lr->`, `lr->*-`):
  * members of a class or interface the document defines, or components of a structure it types.
  * Null if it does not tell.
@@ -422,7 +429,10 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   const { ref } = left.typing;
   let structure: Resolved | undefined = selector === '-' ? left : undefined;
   if (ref !== undefined && selector !== '-') {
-    if (place.global.classes.has(ref)) return classMembers(place, ref, selector === '=>');
+    if (place.global.classes.has(ref)) {
+      const members = classMembers(place, ref, selector === '=>');
+      return members && members.filter((option) => selectable(option, selector));
+    }
     if (selector === '->') structure = resolve(dereference(left));
   }
   if (!structure?.typing.components) return null;
