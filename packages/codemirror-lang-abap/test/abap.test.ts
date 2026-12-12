@@ -962,6 +962,14 @@ describe('codemirror-lang-abap', () => {
     assert.equal(path('x = lt[ 1 ]-'), null);
   });
 
+  it('gives no path that starts before what matchBefore reads', () => {
+    // matchBefore reads the last 250 characters of the line: this path starts earlier.
+    assert.equal(path(`lo->${'abcdefghij-'.repeat(23)}x`), null);
+    const name = 'a'.repeat(246);
+    assert.deepEqual(path(`x = ${name}->bb`), { path: [name, '->'], name: 'bb' });
+    assert.deepEqual(path(`${name}->bb`), { path: [name, '->'], name: 'bb' });
+  });
+
   it('completes the names of a procedure left open at the end of the document', () => {
     assert.ok(labelsAt('METHOD m.\n  DATA lv_open TYPE i.\n  x = lv').has('lv_open'));
   });

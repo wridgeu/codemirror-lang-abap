@@ -248,7 +248,7 @@ export interface AbapCompletionPath {
  * other than a name or call (`tab[ 1 ]-`).
  */
 export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
-  const match = context.matchBefore(PATH);
+  const match = pathBefore(context);
   if (!match) return null;
   if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from))) {
     const head = callChainBefore(context, match.from);
@@ -257,6 +257,23 @@ export function abapCompletionPath(context: CompletionContext): AbapCompletionPa
   const split = splitPath(match.text);
   const head = match.text.slice(0, match.text.length - split.name.length);
   return DASH_PREFIXES.has(head.toUpperCase()) ? { path: [], name: match.text } : split;
+}
+
+// How far back CompletionContext.matchBefore looks on the cursor's line.
+const MATCH_REACH = 250;
+// PATH up to the end of a text.
+const PATH_TO_END = new RegExp(`(?:${PATH.source})$`, 'u');
+
+/**
+ * The path matchBefore finds before the cursor, or null when matchBefore cut it at the start of
+ * the text it reads: its rest would make another path (`efghij-` of `lo->abcdefghij-`).
+ */
+function pathBefore(context: CompletionContext): { from: number; text: string } | null {
+  const match = context.matchBefore(PATH);
+  if (!match || context.pos - match.from < MATCH_REACH) return match;
+  const { doc } = context.state;
+  if (match.from === doc.lineAt(match.from).from) return match;
+  return doc.sliceString(match.from - 1, context.pos).search(PATH_TO_END) === 0 ? null : match;
 }
 
 /**
