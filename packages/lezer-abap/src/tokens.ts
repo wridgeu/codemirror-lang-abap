@@ -46,6 +46,7 @@ import {
   lineBreakBefore,
   lineEnd,
 } from './chars.ts';
+import { KEYWORD_FOLLOWERS } from './followers.ts';
 import * as terms from './parser.terms.ts';
 import { CASE_ADDITION, inSqlCase, isSelectLoop, isWithLoop, statementItems } from './statement.ts';
 import {
@@ -138,6 +139,8 @@ interface Entry {
   section: boolean;
   /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
   name: boolean;
+  /** The keywords that can follow this keyword where a name can too (KEYWORD_FOLLOWERS), or null. */
+  followers: ReadonlySet<string> | null;
 }
 
 const table = new Map<number, Entry[]>();
@@ -161,6 +164,7 @@ function entryFor(word: string): Entry {
         opener: false,
         section: false,
         name: false,
+        followers: null,
       }),
     );
     for (let i = word.indexOf('-'); i > 0; i = word.indexOf('-', i + 1)) {
@@ -216,6 +220,16 @@ for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
   if (entry) entry.name = true;
 }
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
+for (const line of KEYWORD_FOLLOWERS.trim().split(/\n(?! )/u)) {
+  const [word, ...followers] = line.split(/\s+/u);
+  entryFor(word!).followers = new Set(followers);
+}
+
+/** Whether the tokenizer can read `word` as a keyword or block word (scripts/keyword-followers.ts). */
+export function readsAsKeyword(word: string): boolean {
+  const kind = table.get(hashOf(word))?.find((e) => e.word === word)?.kind;
+  return kind === KEYWORD || kind === BLOCK;
+}
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
 // Words whose next word is the name they declare or call, never a keyword (`CLASS load`).
 const OPENERS = `
@@ -438,6 +452,27 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
 }
+/**
+ * Whether a keyword (or a block word that neither opens nor closes here) is a name: by how it is
+ * used, or after a keyword it cannot follow. A block word first on a line is not read by the
+ * keyword before it (isAddition): there it rather ends a statement typed without its period.
+ */
+function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
+}
+
+/**
+ * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
+ * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`. A keyword that starts
+ * an operand (`VALUE #(`, `lines(`) is one whatever comes before it.
+ */
+function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (lastOf(stack) !== LAST_KEYWORD) return false;
+  const followers = previousEntry(input)?.followers;
+  if (!followers || followers.has(entry.word)) return false;
+  return input.peek(end) !== LPAREN && !startsOperand(input, entry, end);
+}
+
 /** Constructor operators: a type directly follows them. */
 const CONSTRUCTOR_OPERATORS = [
   'new',
@@ -1355,7 +1390,7 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
   ) {
     return terms.TypeName;
   }
-  if (usedAsName(input, stack, entry, end)) return terms.Identifier;
+  if (readAsName(input, stack, entry, end)) return terms.Identifier;
   return LOGICAL_OPERATORS.has(word) ? terms.LogicalOperator : terms.Keyword;
 }
 
@@ -1400,7 +1435,7 @@ function operatorWordTerm(input: InputStream, stack: Stack, entry: Entry, end: n
 function blockWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const block = blockToken(input, stack, entry, end);
   if (block >= 0) return block;
-  return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
+  return readAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
 
 // Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`,

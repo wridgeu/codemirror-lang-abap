@@ -266,7 +266,7 @@ ENDMETHOD.
 
 ==>
 
-Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,Keyword,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."))
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,Keyword,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."))
 
 # Keywords before = in EXCEPTIONS and template format options
 
@@ -323,7 +323,7 @@ METHODS:
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,OperatorWord,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Keyword,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,OperatorWord,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
 
 # Words in comments start no list of names
 
@@ -388,7 +388,7 @@ DATA t TYPE STANDARD TABLE OF REF TO i.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,TypeName,"."))
+Program(Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,TypeName,"."))
 
 # Names read back across tabs, line breaks and comments
 
@@ -428,24 +428,47 @@ count += 1.
 
 Program(Statement(Identifier,ParenGroup("(",Identifier,Operator,Identifier,Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,ParenGroup("(",Number,Operator,Identifier,OperatorWord,Number,")"),"."),IfBlock(BlockHeader(IF,Identifier,InstanceSelector,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,Number,"."),ENDIF,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,Number,"."))
 
+# Keywords after a keyword that no statement has them after are names
+
+CLEAR data.
+APPEND x TO result.
+READ TABLE lt INDEX index INTO line.
+CREATE OBJECT ref.
+DO lines TIMES.
+ENDDO.
+LOOP AT keys INTO DATA(k).
+ENDLOOP.
+TRY.
+  CATCH cx INTO exception.
+ENDTRY.
+SELECT * FROM @itab AS tab INTO TABLE @DATA(r).
+SELECT SINGLE * FROM t INTO NEW @DATA(n).
+SUBMIT zprog AND RETURN.
+METHODS m IMPORTING failed LIKE failed OPTIONAL.
+
+==>
+
+Program(Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),DoBlock(BlockHeader(DO,Identifier,Keyword,"."),ENDDO,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."),ENDLOOP,"."),TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,Identifier,".")),ENDTRY,"."),Statement(Keyword,Operator,Keyword,HostVariable,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,"."))
+
 # Lists of names go on past keyword-named names
 
+SORT lt BY offset.
 SORT x BY vepname version function.
 SELECT id object FROM t INTO TABLE @DATA(o).
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+Program(Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
 # Comparison words after keyword-named operands
 
-IF value CS 'x' OR length EQ 1 OR dref->* CS '#'.
+IF value CS 'x' OR length EQ 1 OR id NOT IN lt OR dref->* CS '#'.
 ENDIF.
 SELECT * FROM t WHERE type CA 'EA' INTO TABLE @DATA(r).
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,String,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Identifier,Dereference,OperatorWord,String,"."),ENDIF,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,String,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Dereference,OperatorWord,String,"."),ENDIF,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
 # BIT-NOT before its operand
 

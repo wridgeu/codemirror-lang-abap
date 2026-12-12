@@ -186,7 +186,7 @@ END-OF-DEFINITION.
 
 ==>
 
-Program(DefineBlock(BlockHeader(DEFINE,Keyword,"."),Keyword,MacroParameter,Operator,MacroParameter,".",Keyword,".",Keyword,Keyword,Identifier,".",END_OF_DEFINITION,"."))
+Program(DefineBlock(BlockHeader(DEFINE,Identifier,"."),Keyword,MacroParameter,Operator,MacroParameter,".",Keyword,".",Keyword,Keyword,Identifier,".",END_OF_DEFINITION,"."))
 
 # EXEC SQL is opaque
 
@@ -437,7 +437,7 @@ CALL FUNCTION 'Y'
 
 ==>
 
-Program(Statement(Keyword,Keyword,String,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."))
+Program(Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."))
 
 # GET node is a report event, GET TIME a statement
 

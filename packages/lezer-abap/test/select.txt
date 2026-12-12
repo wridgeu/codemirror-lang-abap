@@ -240,7 +240,7 @@ SELECT COUNT(*) FROM t ORDER BY k INTO @DATA(n).
 
 ==>
 
-Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Operator,Keyword,Keyword,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
 # Aggregates inside functions make one row; inside subqueries they do not
 

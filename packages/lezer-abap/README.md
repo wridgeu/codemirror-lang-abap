@@ -174,6 +174,10 @@ The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words
 it from the surrounding text, and asks the parser (`canShift`) where a block keyword fits.
 `src/statement.ts` scans a whole SELECT / WITH statement for the loop rule and the open statement
 before a line-start CASE / WHEN / ELSE. `src/chars.ts` holds the character helpers both share.
+`src/followers.ts` lists, for each keyword, the words abaplint's statements have as keywords right
+after it; after a keyword, any other keyword reads as a name. It is generated from abaplint's
+statement grammar: run `npm run generate:followers` after updating `@abaplint/core` or the word
+lists (`npm run test:words` fails while it is out of date).
 Look-ahead and look-behind are bounded.
 
 Changes: [CHANGELOG.md](CHANGELOG.md).
