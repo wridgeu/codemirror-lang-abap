@@ -91,7 +91,6 @@
   "dependencies": {
     "@lezer/common": "^1.2.0",
     "@lezer/lr": "^1.4.0",
-    "comlink": "^4.4.2",
     "lezer-abap": "^0.1.0"
   },
   "devDependencies": {

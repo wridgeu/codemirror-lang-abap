@@ -182,9 +182,10 @@ worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default mini
 
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
-instead, through [Comlink](https://github.com/GoogleChromeLabs/comlink), and the worker runs
-`serveAbapLinter(abaplint)`. One check runs at a time, also when several editors share the
-source; of the documents an editor sends while a check runs, only its last is checked next.
+instead, and the worker runs `serveAbapLinter(abaplint)`. One check runs at a time, also when
+several editors share the source; of the documents an editor sends while a check runs, only its
+last is checked next. Several sources may share one worker (or `MessagePort`). The worker stays
+yours: the package never closes it, so terminate it when no editor needs it any more.
 
 ```js
 // abaplint.worker.js

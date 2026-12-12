@@ -1,5 +1,4 @@
 import type { EditorState, Text } from '@codemirror/state';
-import { type Endpoint, expose, wrap } from 'comlink';
 
 // The parts of @abaplint/core the linter uses. The caller passes the module in (as
 // @codemirror/lang-javascript's esLint takes eslint), so it is no dependency of this package.
@@ -116,9 +115,16 @@ export function abapLinter(
     diagnosticsOf(state.doc, issuesOf(abaplint, state.doc.toString(), filename, json));
 }
 
-/** What a lint worker offers through Comlink. */
-interface LintService {
-  issues(text: string, filename: string, config: object): Issue[];
+/**
+ * What abapWorkerLinter and serveAbapLinter talk through: a Worker, a worker's global scope or a
+ * MessagePort. It stays the app's: neither closes it, however many sources use it.
+ */
+export interface AbapLintEndpoint {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (event: object) => void): void;
+  removeEventListener(type: 'message', listener: (event: object) => void): void;
+  /** Starts a MessagePort's messages. */
+  start?(): void;
 }
 
 // The handshake. A worker drops what arrives before it listens (a module worker still loading
@@ -126,9 +132,43 @@ interface LintService {
 // when it starts serving and again on each HELLO, so the editor hears it whichever comes first.
 const HELLO = 'abap-lint:hello';
 const READY = 'abap-lint:ready';
+const CHECK = 'abap-lint:check';
+const ANSWER = 'abap-lint:answer';
+
+/** A check the editor sends: the document's text, read as `filename` with `config`. */
+interface Check {
+  type: typeof CHECK;
+  id: number;
+  text: string;
+  filename: string;
+  config: object;
+}
+
+/** The worker's answer to the check `id`: its issues, or the message of the error it threw. */
+interface Answer {
+  type: typeof ANSWER;
+  id: number;
+  issues?: Issue[];
+  error?: string;
+}
 
 /** The data of a message event. */
 const dataOf = (event: object): unknown => (event as { data?: unknown }).data;
+
+const isMessage = <T extends Check | Answer>(data: unknown, type: T['type']): data is T =>
+  (data as { type?: unknown } | null)?.type === type;
+
+function answerOf(abaplint: Abaplint, { id, text, filename, config }: Check): Answer {
+  try {
+    return {
+      type: ANSWER,
+      id,
+      issues: issuesOf(abaplint, text, filename, configJson(abaplint, config)),
+    };
+  } catch (error) {
+    return { type: ANSWER, id, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 /**
  * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
@@ -137,21 +177,19 @@ const dataOf = (event: object): unknown => (event as { data?: unknown }).data;
  */
 export function serveAbapLinter(
   abaplint: Abaplint,
-  endpoint: Endpoint = globalThis as unknown as Endpoint,
+  endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
 ): void {
-  const service: LintService = {
-    issues: (text, filename, config) =>
-      issuesOf(abaplint, text, filename, configJson(abaplint, config)),
-  };
-  expose(service, endpoint);
-  endpoint.addEventListener('message', (event: object) => {
-    if (dataOf(event) === HELLO) endpoint.postMessage(READY);
+  endpoint.addEventListener('message', (event) => {
+    const data = dataOf(event);
+    if (data === HELLO) endpoint.postMessage(READY);
+    else if (isMessage<Check>(data, CHECK)) endpoint.postMessage(answerOf(abaplint, data));
   });
+  endpoint.start?.();
   endpoint.postMessage(READY);
 }
 
 /** Settles once `worker` serves, which it tells with READY. */
-function served(worker: Endpoint): Promise<void> {
+function served(worker: AbapLintEndpoint): Promise<void> {
   return new Promise((resolve) => {
     const listener = (event: object) => {
       if (dataOf(event) !== READY) return;
@@ -162,6 +200,39 @@ function served(worker: Endpoint): Promise<void> {
     worker.start?.();
     worker.postMessage(HELLO);
   });
+}
+
+/** Sends checks to a worker and hands each its answer. */
+type Client = (text: string, filename: string, config: object) => Promise<Issue[]>;
+
+// One client per endpoint, so the sources that share an endpoint share its listener and its
+// handshake. Keyed weakly: a client lives as long as its endpoint.
+const clients = new WeakMap<AbapLintEndpoint, Client>();
+
+function clientOf(worker: AbapLintEndpoint): Client {
+  const known = clients.get(worker);
+  if (known) return known;
+  const waiting = new Map<number, (answer: Answer) => void>();
+  worker.addEventListener('message', (event) => {
+    const data = dataOf(event);
+    if (!isMessage<Answer>(data, ANSWER)) return;
+    waiting.get(data.id)?.(data);
+    waiting.delete(data.id);
+  });
+  const ready = served(worker);
+  let next = 0;
+  const client: Client = async (text, filename, config) => {
+    await ready;
+    const id = next++;
+    const { issues = [], error } = await new Promise<Answer>((resolve) => {
+      waiting.set(id, resolve);
+      worker.postMessage({ type: CHECK, id, text, filename, config } satisfies Check);
+    });
+    if (error !== undefined) throw new Error(error);
+    return issues;
+  };
+  clients.set(worker, client);
+  return client;
 }
 
 /** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
@@ -179,21 +250,21 @@ export interface AbapWorkerLinterConfig extends AbapLinterConfig {
  * the editor does not wait: `linter(abapWorkerLinter(new Worker(url, { type: 'module' })))`. One
  * check runs at a time, also when editors share the source; of the documents an editor sends
  * meanwhile only its last is checked next (the others get no diagnostics, which @codemirror/lint
- * drops for a changed document anyway). Editors take turns in the order they asked.
+ * drops for a changed document anyway). Editors take turns in the order they asked. Sources may
+ * share a worker, which stays the caller's to terminate.
  */
 export function abapWorkerLinter(
-  worker: Endpoint,
+  worker: AbapLintEndpoint,
   { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
-  const service = wrap<LintService>(worker);
-  const ready = served(worker);
+  const check = clientOf(worker);
   // At most one request is out: while the worker owes an answer (it timed out, or never started
   // serving), checks fail at once instead of piling up requests that a dead worker never answers.
   let owing = false;
   function issues(text: string): Promise<Issue[]> {
     if (owing) return Promise.reject(new Error('the abaplint worker still owes an earlier answer'));
     owing = true;
-    const answer = ready.then(() => service.issues(text, filename, config));
+    const answer = check(text, filename, config);
     const paid = () => {
       owing = false;
     };

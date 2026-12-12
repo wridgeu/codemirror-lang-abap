@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { after, describe, it } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { MessageChannel, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
@@ -166,13 +170,57 @@ describe('abapWorkerLinter', () => {
   });
 
   it('checks again once a worker that timed out answers', async (t) => {
+    // Mocked timers: the first check times out when the test says, and no later one does.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     const slow = abapWorkerLinter(channel.port2, { config, timeout: 50 });
-    await assert.rejects(slow({ state: report('a') }), /no answer in 50 ms/u);
+    const first = slow({ state: report('a') });
+    t.mock.timers.tick(50);
+    await assert.rejects(first, /no answer in 50 ms/u);
+    const answered = new Promise((resolve) => {
+      channel.port2.addEventListener('message', (event) => {
+        if (event.data !== 'abap-lint:ready') resolve(null);
+      });
+    });
     serveAbapLinter(abaplint, channel.port1);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await answered;
+    await tick();
     assert.deepEqual(messages([await slow({ state: report('b') })]), [['"b" not found, findTop']]);
+  });
+
+  it('shares one listener among the sources on an endpoint', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    serveAbapLinter(abaplint, channel.port1);
+    const sources = Array.from({ length: 20 }, () => abapWorkerLinter(channel.port2, { config }));
+    const results = await Promise.all(
+      sources.map((source, i) => source({ state: report(`v${i}`) })),
+    );
+    assert.deepEqual(
+      messages(results),
+      sources.map((_, i) => [`"v${i}" not found, findTop`]),
+    );
+    assert.equal(getEventListeners(channel.port2, 'message').length, 1);
+  });
+
+  it('keeps the endpoint working after the sources on it are collected', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    serveAbapLinter(abaplint, channel.port1);
+    let gone: ReturnType<typeof abapWorkerLinter> | null = abapWorkerLinter(channel.port2);
+    await gone({ state: report('a') });
+    gone = null;
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    // Comlink released an endpoint once its proxies were collected, which closed the port.
+    gc();
+    await tick();
+    gc();
+    const source = abapWorkerLinter(channel.port2, { config, timeout: 10_000 });
+    assert.deepEqual(messages([await source({ state: report('b') })]), [
+      ['"b" not found, findTop'],
+    ]);
   });
 
   it("rejects with the worker's error and goes on checking", async () => {
