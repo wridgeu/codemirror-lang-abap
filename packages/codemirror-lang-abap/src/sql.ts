@@ -1,7 +1,7 @@
 import { type Language, LanguageSupport, type LRLanguage } from '@codemirror/language';
 import { type Input, parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
 
-import { abap, abapLanguage } from './index.ts';
+import { abap, type AbapConfig, abapLanguage } from './index.ts';
 
 /** The ranges of native SQL in an EXEC SQL block: its body without ABAP comment lines. */
 function execSqlRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
@@ -45,13 +45,13 @@ function sqlInside(sql: Parser) {
 /**
  * ABAP with native SQL: EXEC SQL ... ENDEXEC bodies and AMDP method bodies (`METHOD m BY
  * DATABASE PROCEDURE ...`) are parsed, highlighted and completed as `sql`, such as
- * `sql({ dialect: PLSQL })` from @codemirror/lang-sql. The rest is `abap()`.
+ * `sql({ dialect: PLSQL })` from @codemirror/lang-sql. The rest is `abap(config)`.
  */
-export function abapWithSql(sql: LanguageSupport | Language): LanguageSupport {
+export function abapWithSql(sql: LanguageSupport | Language, config?: AbapConfig): LanguageSupport {
   const sqlLanguage = sql instanceof LanguageSupport ? sql.language : sql;
   const language: LRLanguage = abapLanguage.configure({ wrap: sqlInside(sqlLanguage.parser) });
   return new LanguageSupport(language, [
-    abap().support,
+    abap(config).support,
     sql instanceof LanguageSupport ? sql.support : [],
   ]);
 }

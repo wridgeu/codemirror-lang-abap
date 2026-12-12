@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { CompletionContext } from '@codemirror/autocomplete';
 import { PLSQL, sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
@@ -10,6 +11,13 @@ import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, abapCompletion } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+
+/** The keys a state binds. */
+const keys = (state: EditorState) =>
+  state
+    .facet(keymap)
+    .flat()
+    .map((b) => b.key);
 
 /** The document after Mod-/ with `selection`, or null when the binding declines. */
 function toggle(state: EditorState, selection: EditorSelection): string | null {
@@ -113,6 +121,18 @@ describe('abapWithSql', () => {
       toggle(state, abapOnly),
       amdp.replace('METHOD', '*METHOD').replace('ENDM', '*ENDM'),
     );
+  });
+
+  it('passes its configuration on to abap()', () => {
+    assert.ok(keys(stateOf(exec)).includes('Enter'));
+    const config = { closeBlocks: false, keywordCase: 'lower' } as const;
+    const state = stateOf(exec, abapWithSql(sql({ dialect: PLSQL }), config));
+    assert.ok(!keys(state).includes('Enter'));
+    const at = exec.indexOf('IF');
+    const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', at);
+    const result = source?.(new CompletionContext(state, at, true));
+    assert.ok(result?.options.some((o) => o.label === 'endif'));
+    assert.ok(!result?.options.some((o) => o.label === 'ENDIF'));
   });
 
   it('takes a language as well as a language support', () => {
