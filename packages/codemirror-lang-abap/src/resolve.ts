@@ -192,8 +192,10 @@ function lookup(place: Place, key: string, kind: Kind): Found | undefined {
 function lookupIn(place: Place, key: string, kind: Kind, namespace: Namespace) {
   const { local } = place;
   // A call names a method: no local name hides it.
-  if (local && kind !== 'call' && localDeclared(place, key, namespace) !== undefined) {
-    const level = { scope: local, site: place, base: place.localFrom ?? 0 };
+  const at = local && kind !== 'call' ? localDeclared(place, key, namespace) : undefined;
+  if (local && at !== undefined) {
+    // Its typing's names are read where it is declared: a later declaration does not retype it.
+    const level = { scope: local, site: { ...place, pos: at }, base: place.localFrom ?? 0 };
     return foundIn(level, key, kind, namespace);
   }
   const parameter = kind === 'data' && namespace === 'data' ? parameterOf(place, key) : undefined;

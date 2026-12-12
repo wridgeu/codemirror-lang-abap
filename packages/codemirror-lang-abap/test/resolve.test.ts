@@ -78,6 +78,9 @@ function mark(text: string, word: string, nth = 0): string {
 const put = (template: string, use: string, place = '@@') =>
   template.replace(place, use).replaceAll(/@\w*@/gu, '');
 
+/** A structure `name` of one component `comp`, after DATA or TYPES. */
+const struct = (name: string, comp: string) => `BEGIN OF ${name}, ${comp} TYPE i, END OF ${name}.`;
+
 describe('method parameters', () => {
   const methods = [
     'DATA val TYPE i.',
@@ -290,6 +293,23 @@ describe('procedure names', () => {
     ].join('\n');
     assert.deepEqual(marks(mark(typed, 'xx', 1)), ['1:5', '3:8']);
     assert.deepEqual(marks(mark(typed, 'xx', 3)), ['4:7', '5:8', '7:8']);
+  });
+
+  it('are typed by what is declared before them, not by a later declaration', () => {
+    for (const [global, local, later] of [
+      [`TYPES: ${struct('ty', 'aa')}`, 'DATA ls TYPE ty.', `TYPES: ${struct('ty', 'bb')}`],
+      [`DATA: ${struct('gs', 'aa')}`, 'DATA ls LIKE gs.', `DATA: ${struct('gs', 'bb')}`],
+      [
+        `DATA: ${struct('gs', 'aa')}\nDATA gt LIKE STANDARD TABLE OF gs WITH EMPTY KEY.`,
+        'LOOP AT gt INTO DATA(ls).\n  ENDLOOP.',
+        'DATA gt TYPE string.',
+      ],
+    ]) {
+      const lines = [global, 'FORM foo.', `  ${local}`, `  ${later}`, '  WRITE ls-aa.', 'ENDFORM.'];
+      const text = lines.join('\n');
+      assert.match(declared(mark(text, 'ls-aa')) ?? '', /^1: aa TYPE i/u);
+      assert.deepEqual(labels(mark(text, 'ls-')), ['aa']);
+    }
   });
 
   it('are offered from their declaration on', () => {
