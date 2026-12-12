@@ -110,6 +110,11 @@ export interface Scope {
    * tree, which an edit before the block moves. Global scope: absolute.
    */
   declared: Record<Namespace, Map<string, number>>;
+  /**
+   * Where code starts to see an inline declaration's name (`DATA(x)`), by its start in `declared`:
+   * after its statement, relative like `declared`. Other names are seen from their start on.
+   */
+  visible: Map<number, number>;
   /** Classes `declared` has from a forward declaration (`CLASS c DEFINITION DEFERRED`) only. */
   forward: Set<string>;
   /**
@@ -682,6 +687,13 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
   return n;
 }
 
+/** The statement or block header a node is in. */
+function statementAround(node: SyntaxNode): SyntaxNode | null {
+  let n = node.parent;
+  while (n && n.name !== 'Statement' && n.name !== 'BlockHeader') n = n.parent;
+  return n;
+}
+
 /** The namespace of the name a block header declares (`f` of `FORM f`), if `node` is one. */
 export function headerNamespace(node: SyntaxNode): Namespace | undefined {
   if (node.parent?.name !== 'BlockHeader') return undefined;
@@ -721,6 +733,7 @@ function visibilityOf(node: SyntaxNode, doc: Text): Visibility {
 const emptyScope = (): Scope => ({
   names: new Map(),
   declared: { data: new Map(), type: new Map(), class: new Map(), procedure: new Map() },
+  visible: new Map(),
   forward: new Set(),
   declaring: new Set(),
   data: new Map(),
@@ -808,7 +821,11 @@ class Recorder {
     if (!this.scope.names.has(key)) this.scope.names.set(key, { label, type });
     if (this.ownName(node)) return;
     const where = FORWARD.has(keyword) ? 'deferred' : namespaceOf(node, keyword);
-    declare(this.scope, key, node.from - this.base, where);
+    const at = node.from - this.base;
+    declare(this.scope, key, at, where);
+    // `DATA(x) = x + 1` reads another x; `LOOP AT t INTO DATA(x)` gives x to the loop's body.
+    const around = node.parent?.name === 'InlineDeclaration' ? statementAround(node) : null;
+    if (around) this.scope.visible.set(at, around.to - this.base);
   }
 
   /** Whether `node` names the block that is this scope (`FORM f`, `CLASS c`): no name in it. */
@@ -1085,14 +1102,23 @@ export interface Place {
 /**
  * Where the procedure around the place declares `key` in `namespace`, if code at the place sees
  * that declaration: ABAP reads a procedure from the top, so its own name is known from its
- * declaration on, and before it a farther one of the same name counts.
+ * declaration on (visibleFrom), and before it a farther one of the same name counts.
  */
 export function localDeclared(place: Place, key: string, namespace: Namespace): number | undefined {
-  const at = place.local?.declared[namespace].get(key);
-  if (at === undefined) return undefined;
-  const from = (place.localFrom ?? 0) + at;
-  return place.pos === undefined || from < place.pos ? from : undefined;
+  const { local } = place;
+  const at = local?.declared[namespace].get(key);
+  if (local === undefined || at === undefined) return undefined;
+  const base = place.localFrom ?? 0;
+  return place.pos === undefined || base + visibleFrom(local, at) < place.pos
+    ? base + at
+    : undefined;
 }
+
+/**
+ * Where code starts to see the name a procedure's scope declares at `at`, relative to the
+ * procedure: an inline declaration after its statement (`visible`), others from their start.
+ */
+export const visibleFrom = (scope: Scope, at: number): number => scope.visible.get(at) ?? at;
 
 /**
  * Whether code at the place sees the procedure's own name `key` (lower case) in any namespace;

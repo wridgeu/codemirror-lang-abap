@@ -37,6 +37,7 @@ import {
   type Scope,
   scopeOf,
   type Typing,
+  visibleFrom,
 } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 
@@ -840,7 +841,9 @@ class Resolver {
     if (first === undefined || !PROCEDURES.has(home.node.name)) return '';
     const marks = NAMESPACES.map((namespace) => {
       const at = home.scope.declared[namespace].get(first);
-      return at !== undefined && home.node.from + at >= node.to ? '<' : '-';
+      return at !== undefined && home.node.from + visibleFrom(home.scope, at) >= node.to
+        ? '<'
+        : '-';
     });
     return marks.join('');
   }

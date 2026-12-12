@@ -312,6 +312,30 @@ describe('procedure names', () => {
     }
   });
 
+  it('count from the end of their statement when declared inline', () => {
+    const inline = [
+      'DATA xx TYPE i.',
+      'DATA zz TYPE i.',
+      'DATA tt TYPE STANDARD TABLE OF i WITH EMPTY KEY.',
+      'FIELD-SYMBOLS <fs> TYPE i.',
+      'FORM foo.',
+      '  DATA(xx) = xx + 1.',
+      '  FINAL(yy) = xx.',
+      '  LOOP AT tt INTO DATA(zz) WHERE table_line > zz.',
+      '    WRITE zz.',
+      '  ENDLOOP.',
+      '  ASSIGN <fs> TO FIELD-SYMBOL(<fs>).',
+      '  WRITE <fs>.',
+      'ENDFORM.',
+    ].join('\n');
+    assert.deepEqual(marks(mark(inline, 'xx', 2)), ['1:5', '6:13']);
+    assert.deepEqual(marks(mark(inline, 'xx', 3)), ['6:7', '7:14']);
+    assert.deepEqual(marks(mark(inline, 'zz', 2)), ['2:5', '8:46']);
+    assert.deepEqual(marks(mark(inline, 'zz', 3)), ['8:23', '9:10']);
+    assert.deepEqual(marks(mark(inline, '<fs>', 1)), ['4:14', '11:9']);
+    assert.deepEqual(marks(mark(inline, '<fs>', 3)), ['11:30', '12:8']);
+  });
+
   it('are offered from their declaration on', () => {
     const offered = names(put(source, 'DATA m TYPE i.\n  §'));
     assert.deepEqual(
