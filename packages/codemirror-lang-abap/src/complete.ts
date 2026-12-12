@@ -298,6 +298,17 @@ export function abapCompletionSource(keywordCase: KeywordCase): AbapCompletionSo
 /** A synchronous completion source. */
 export type AbapCompletionSource = (context: CompletionContext) => CompletionResult | null;
 
+/**
+ * Whether the options still fit what is typed: a word, and a `-` in it only where an option has
+ * one (MOVE-CORRESPONDING). Elsewhere the `-` selects a component (`ls-`): ask again.
+ */
+function continues(text: string, offered: readonly Completion[]): boolean {
+  if (!/^<?[\w%$/-]*$/u.test(text)) return false;
+  if (!text.includes('-')) return true;
+  const typed = text.toLowerCase();
+  return offered.some((o) => o.label.toLowerCase().startsWith(typed));
+}
+
 // One source per keyword case, so abap() registers the same function each time.
 const SOURCES = new Map<KeywordCase, AbapCompletionSource>();
 
@@ -321,7 +332,8 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     const names = namesAt(place).filter((option) => option.label !== path.name);
     const statementWord = statementWordAt(tree, from, context.state.doc);
     const words = rankedWords(lowerCase(keywordCase, path.name), statementWord);
-    return { from, options: [...names, ...words], validFor: /^<?[\w%$/-]*$/u };
+    const offered = [...names, ...words];
+    return { from, options: offered, validFor: (text) => continues(text, offered) };
   };
 }
 

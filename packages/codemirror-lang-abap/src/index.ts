@@ -10,7 +10,7 @@ import {
   indentString,
   LanguageSupport,
   LRLanguage,
-  syntaxTree,
+  ensureSyntaxTree,
   type TreeIndentContext,
 } from '@codemirror/language';
 import {
@@ -420,8 +420,8 @@ function strayCloser(block: SyntaxNode, name: string): boolean {
 }
 
 /** The opening statement, ended by its period, that ends at `pos`, or null. */
-function headerAt(state: EditorState, pos: number): SyntaxNode | null {
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node;) {
+function headerAt(tree: Tree, pos: number): SyntaxNode | null {
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node;) {
     if (node.name === 'BlockHeader')
       return node.to === pos && node.lastChild?.name === '.' ? node : null;
     node = node.parent;
@@ -430,22 +430,19 @@ function headerAt(state: EditorState, pos: number): SyntaxNode | null {
 }
 
 /** The block whose opening statement ends at `pos`, when nothing closes it: its header and closer. */
-function unclosedBlock(
-  state: EditorState,
-  pos: number,
-): { header: SyntaxNode; close: string } | null {
-  const header = headerAt(state, pos);
+function unclosedBlock(tree: Tree, pos: number): { header: SyntaxNode; close: string } | null {
+  const header = headerAt(tree, pos);
   const close = header?.firstChild && closerOf.get(header.firstChild.name);
   if (!header?.parent || !close || closer(header.parent)) return null;
   return strayCloser(header.parent, close) ? null : { header, close };
 }
 
 /** The change Enter makes at the end of an unclosed block's opening statement, or null. */
-function closeBlock(state: EditorState, range: SelectionRange) {
+function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const line = state.doc.lineAt(range.head);
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
-  const block = abapLanguage.isActiveAt(state, pos) ? unclosedBlock(state, pos) : null;
+  const block = abapLanguage.isActiveAt(state, pos) ? unclosedBlock(tree, pos) : null;
   if (!block) return null;
   const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
   const word = block.close.replaceAll('_', '-');
@@ -461,6 +458,9 @@ function closeBlock(state: EditorState, range: SelectionRange) {
   };
 }
 
+// Milliseconds Enter may spend parsing the rest of the document before it decides.
+const CLOSE_PARSE_BUDGET = 50;
+
 /**
  * Enter at the end of a block's opening statement that nothing closes yet (`IF a.`): opens an
  * indented line and adds the closing statement (`ENDIF.`) below it. Otherwise it does nothing,
@@ -468,9 +468,13 @@ function closeBlock(state: EditorState, range: SelectionRange) {
  */
 const insertNewlineCloseBlock: Command = (view) => {
   const { state } = view;
+  // Only the whole document's tree tells that nothing closes the block: the closer may lie past
+  // what the editor has parsed. Without it in time, Enter only breaks the line.
+  const tree = ensureSyntaxTree(state, state.doc.length, CLOSE_PARSE_BUDGET);
+  if (!tree) return false;
   let all = true;
   const spec = state.changeByRange((range) => {
-    const change = closeBlock(state, range);
+    const change = closeBlock(state, tree, range);
     all &&= change !== null;
     return change ?? { range };
   });

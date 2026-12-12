@@ -144,7 +144,20 @@ const SOURCE = `CLASS lcl IMPLEMENTATION.
   ENDMETHOD.
 ENDCLASS.`;
 
+/** The validFor test of the completion at the end of `doc`. */
+function reuseTest(doc: string): (typed: string) => boolean {
+  const result = abapCompletion(new CompletionContext(stateOf(doc), doc.length, true));
+  return result?.validFor as (typed: string) => boolean;
+}
+
 describe('codemirror-lang-abap', () => {
+  it('asks again once a dash selects a component, not when it continues a keyword', () => {
+    const doc = 'DATA ls TYPE t.\nls';
+    assert.equal(reuseTest(doc)('ls'), true);
+    assert.equal(reuseTest(doc)('ls-'), false);
+    assert.equal(reuseTest('DATA ls TYPE t.\nmo')('move-c'), true);
+  });
+
   it('offers the members of interfaces that include themselves or each other', () => {
     const doc = [
       'INTERFACE lif. INTERFACES lif. METHODS a. ENDINTERFACE.',
@@ -542,18 +555,21 @@ describe('codemirror-lang-abap', () => {
   });
 
   it('completes field symbols, namespaces, RAP names and components as one word', () => {
-    for (const word of ['<fs', '/scwm/cl', '%con', '$tmp', 'CLASS-DA']) {
+    for (const [word, more] of [
+      ['<fs', 'x'],
+      ['/scwm/cl', 'x'],
+      ['%con', 'x'],
+      ['$tmp', 'x'],
+      ['CLASS-DA', 'T'],
+    ]) {
       const doc = `x = ${word}`;
-      const result = complete(doc);
-      assert.equal(result?.from, 4, doc);
-      assert.ok(result.validFor instanceof RegExp);
-      assert.ok(result.validFor.test(`${word}x`), word);
+      assert.equal(complete(doc)?.from, 4, doc);
+      assert.ok(reuseTest(doc)(`${word}${more}`), word);
     }
-    const { validFor } = complete('x = a') ?? {};
-    assert.ok(validFor instanceof RegExp);
-    assert.ok(!validFor.test('a b'));
-    assert.ok(!validFor.test('a('));
-    assert.ok(!validFor.test('a<'));
+    const valid = reuseTest('x = a');
+    assert.ok(!valid('a b'));
+    assert.ok(!valid('a('));
+    assert.ok(!valid('a<'));
     assert.equal(complete('x = 1 ##NEED'), null);
     // A component of a structure the document does not type: nothing to offer.
     assert.equal(complete('x = ls-com', true), null);
@@ -1008,6 +1024,24 @@ describe('codemirror-lang-abap', () => {
     ];
     for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
     assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
+  });
+
+  it('adds no closer while the closer may lie past what the editor has parsed', () => {
+    const doc = `IF 1 = 1.\n${'  WRITE x.\n'.repeat(10_000)}ENDIF.\n`;
+    // A new state has parsed only the start of the document.
+    const state = EditorState.create({ doc, extensions: abap() });
+    const view = {
+      state: state.update({ selection: { anchor: 'IF 1 = 1.'.length } }).state,
+      dispatch(tr: Transaction) {
+        this.state = tr.state;
+      },
+    };
+    const enter = view.state
+      .facet(keymap)
+      .flat()
+      .find((b) => b.key === 'Enter');
+    enter?.run?.(view as unknown as EditorView);
+    assert.equal(view.state.doc.toString().match(/ENDIF/gu)?.length, 1);
   });
 
   it('toggles `*` comments in column 1 as ADT does', () => {
