@@ -27,6 +27,8 @@
     "test:mutation": "stryker run",
     "precompare:parse": "npm run generate",
     "compare:parse": "node --conditions=abap-source scripts/compare-parse.ts",
+    "precompare:tokens": "npm run generate",
+    "compare:tokens": "node --conditions=abap-source scripts/compare-tokens.ts",
     "pack:check": "npm pack --dry-run --ignore-scripts --workspaces",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },

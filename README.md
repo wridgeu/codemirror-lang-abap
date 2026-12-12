@@ -108,9 +108,12 @@ npm run verify
 `npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), build,
 lint (oxlint, after the build that generates the parser), type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
 run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
-`compare:parse` and `test:mutation`. `npm run compare:parse -- <files or folders>` compares the
-blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed, and only
-their error nodes are checked.
+`compare:parse`, `compare:tokens` and `test:mutation`. `npm run compare:parse -- <files or folders>`
+compares the blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed,
+and only their error nodes are checked. `npm run compare:tokens -- <files or folders>` compares,
+word by word, whether a word is a keyword or a name, and lists the mismatches by word and
+statement, most frequent first. With `--max <n>` it fails on more than `n` mismatches: pass the
+last count, so the number can only go down.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
 `.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint
@@ -148,6 +151,8 @@ TypeScript 7 (`@typescript/native`) type-checks and builds. `typescript` is an a
 - abaplint word sync: checks the word lists against abaplint's statements, built-ins and SQL
   functions. Part of `verify`.
 - Parse comparison: compares the block structure with abaplint's parse of given ABAP files.
+- Token comparison: compares keywords and names word by word with abaplint's parse of given ABAP
+  files.
 
 A monthly workflow runs the word check against the latest abaplint and the parse comparison on
 abapGit's standalone source (about 165,000 lines), and opens an issue on any difference.
