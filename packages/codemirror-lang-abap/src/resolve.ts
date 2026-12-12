@@ -257,10 +257,15 @@ function start(place: Place, part: string, after: string, kind: Kind): Found | u
 
 /** The data a data reference points to: `lr->*`. */
 function dereference(found: Resolved): Found | undefined {
-  return found.typing.ref === undefined
-    ? undefined
-    : resolvePath(found.site, found.typing.ref, 'type');
+  const { ref, refData } = found.typing;
+  return ref === undefined ? undefined : resolvePath(found.site, ref, refData ? 'data' : 'type');
 }
+
+/** The class or interface a reference points to, if the document defines it: not a data reference. */
+const classOf = (found: Resolved, place: Place): string | undefined => {
+  const { ref, refData } = found.typing;
+  return ref !== undefined && !refData && place.global.classes.has(ref) ? ref : undefined;
+};
 
 /** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
 function component(found: Resolved, name: string): Found | undefined {
@@ -288,9 +293,9 @@ function step(left: Found, link: Link, kind: Kind): Found | undefined {
   if (!resolved) return undefined;
   const [name, how] = called(link.name, kind);
   if (link.selector === '-') return component(resolved, name);
-  const { ref } = resolved.typing;
-  if (ref === undefined) return undefined;
-  if (left.site.global.classes.has(ref)) return classMember(resolved.site, ref, name, how);
+  if (resolved.typing.ref === undefined) return undefined;
+  const ref = classOf(resolved, left.site);
+  if (ref !== undefined) return classMember(resolved.site, ref, name, how);
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
   if (name === '*') return target;
@@ -500,10 +505,10 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   const parts = path.map((part) => part.toLowerCase());
   const left = resolve(resolvePath(place, parts, 'data'));
   if (!left) return null;
-  const { ref } = left.typing;
+  const ref = classOf(left, place);
   let structure: Resolved | undefined = selector === '-' ? left : undefined;
-  if (ref !== undefined && selector !== '-') {
-    if (place.global.classes.has(ref)) {
+  if (left.typing.ref !== undefined && selector !== '-') {
+    if (ref !== undefined) {
       const members = classMembers(place, ref, selector === '=>');
       return members && members.filter((option) => selectable(option, selector));
     }

@@ -20,6 +20,11 @@ export interface Typing {
   at?: number;
   /** `TYPE REF TO name`, `NEW name( )`, `CAST name( )`: a class, an interface or a data type. */
   ref?: string;
+  /**
+   * With `ref`: it names a data object, the reference points to data of its type (a table's line):
+   * `LOOP AT tab REFERENCE INTO DATA(x)`.
+   */
+  refData?: boolean;
   /** `TYPE name`, `TYPE TABLE OF name`, `VALUE name( )`: a table type stands for its line. */
   type?: string;
   /**
@@ -640,15 +645,25 @@ function aloneOperand(first: SyntaxNode): SyntaxNode | null {
   return !after || after.name === '.' ? end : null;
 }
 
-/** `LOOP AT tab INTO DATA(x)`, `READ TABLE tab ... ASSIGNING FIELD-SYMBOL(<x>)`: a line of `tab`. */
+/**
+ * `LOOP AT tab INTO DATA(x)`, `READ TABLE tab ... ASSIGNING FIELD-SYMBOL(<x>)`: a line of `tab`;
+ * `REFERENCE INTO DATA(x)` a reference to one.
+ */
 function tableLine(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const first = declaration.parent?.firstChild;
   if (!first || (first.name !== 'LOOP' && !isWord(first, 'read', doc))) return undefined;
   for (let node = first.nextSibling; node; node = node.nextSibling) {
-    if (NAMES.has(node.name) || node.name === 'Self')
-      return { like: chainText(node, doc, operandEnd(node)) };
+    if (!NAMES.has(node.name) && node.name !== 'Self') continue;
+    const table = chainText(node, doc, operandEnd(node));
+    return referenceInto(declaration, doc) ? { ref: table, refData: true } : { like: table };
   }
   return undefined;
+}
+
+/** Whether `REFERENCE INTO` comes before an inline declaration. */
+function referenceInto(declaration: SyntaxNode, doc: Text): boolean {
+  const into = prevOf(declaration);
+  return isWord(into, 'into', doc) && isWord(into && prevOf(into), 'reference', doc);
 }
 
 /** The typing of an inline declaration, from its constructor expression or table statement. */

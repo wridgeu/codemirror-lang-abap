@@ -327,6 +327,23 @@ describe('component completion', () => {
     assert.deepEqual(labels(put(source, 'LOOP AT mt INTO DATA(l).\nl-§', '@m@')), ['a', 'b']);
   });
 
+  it('reads REFERENCE INTO DATA( ) as a reference to a line', () => {
+    const source = [
+      'TYPES: BEGIN OF ty, val TYPE i, END OF ty.',
+      'DATA rows TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'LOOP AT rows REFERENCE INTO DATA(lr).',
+      '  @l@',
+      'ENDLOOP.',
+      'READ TABLE rows INDEX 1 REFERENCE INTO DATA(lr2).',
+      '@@',
+    ].join('\n');
+    assert.deepEqual(labels(put(source, 'lr->§', '@l@')), ['val']);
+    assert.deepEqual(labels(put(source, 'lr->*-§', '@l@')), ['val']);
+    assert.equal(labels(put(source, 'lr-§', '@l@')), null);
+    assert.deepEqual(labels(put(source, 'lr2->§')), ['val']);
+    assert.equal(declared(put(source, 'lr2->val§ = 1.')), '1: val TYPE i, END OF ty.');
+  });
+
   it('takes INCLUDE TYPE and INCLUDE STRUCTURE over, with AS and a suffix', () => {
     const source = [
       'TYPES: BEGIN OF ty_a, a1 TYPE i, a2 TYPE i, END OF ty_a.',
