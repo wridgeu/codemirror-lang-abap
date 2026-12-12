@@ -750,6 +750,30 @@ describe('members by their name alone', () => {
     assert.ok(names(global.replace('WRITE run§', '§')).includes('run'));
   });
 
+  it('are called by a bare call that a variable of their name does not hide', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA run TYPE c LENGTH 4.',
+      '    run = 2.',
+      '    run( ).',
+      '    CALL METHOD run.',
+      '    WRITE run(2).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    // From either, first: what one resolves to is remembered while the other is read.
+    assert.deepEqual(marks(mark(source, 'run', 3)), ['7:9', '8:4', '11:10']);
+    assert.deepEqual(marks(mark(source, 'run', 4)), ['3:12', '6:9', '9:4', '10:16']);
+    assert.equal(declared(mark(source, 'run', 4)), '3: run.');
+    assert.equal(declared(mark(source, 'run', 5)), '3: run.');
+    assert.equal(declared(mark(source, 'run', 6)), '7: run TYPE c LENGTH 4.');
+  });
+
   it('leave me and super out of the words a static method offers, not an instance one', () => {
     for (const [keyword, selves] of [
       ['CLASS-METHODS', []],

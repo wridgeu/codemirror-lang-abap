@@ -775,6 +775,16 @@ function listHead(node: SyntaxNode, doc: Text): SyntaxNode | null {
   return n && KEYWORD.test(n.name) ? n : null;
 }
 
+/**
+ * Whether a name is called as a method: `m( )`, `lo->m( x )`, `CALL METHOD lo->m`. Not offset and
+ * length (`lv(2)`), whose parentheses hold no blank after `(`.
+ */
+function callsMethod(node: SyntaxNode, doc: Text): boolean {
+  if (calls(node)) return /^\(\s|^\(\)/u.test(doc.sliceString(node.to, node.to + 2));
+  const method = chainEnd(node) === node ? prevOf(chainStart(node)) : null;
+  return isWord(method, 'method', doc) && isWord(method && prevOf(method), 'call', doc);
+}
+
 /** Whether a call's parentheses follow the name: `t( ` of `VALUE t( )`, not `VALUE c`. */
 function calls(node: SyntaxNode): boolean {
   const group = node.nextSibling;
@@ -827,6 +837,9 @@ class Resolver {
     if (!chain) return '?';
     const after = selectorAfter(node, this.doc);
     const kind = kindAt(chainStart(node), this.doc);
+    // A method a chain ends calling: `run( )` names the method where a variable `run` is seen.
+    if ((kind === 'data' || chain.length > 1) && callsMethod(node, this.doc))
+      chain.push(`${chain.pop()}${CALL}`);
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
     const key = `${scope}:${kind}:${chain.join('')}${after}`;
     return this.remember(key, () => this.resolve(node, chain, [after, kind]));
