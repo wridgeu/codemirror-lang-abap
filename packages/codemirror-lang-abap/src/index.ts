@@ -178,7 +178,8 @@ const continuingChild =
  * (The statement node ends at its last token, so the line is not inside it.)
  */
 function unfinishedIndent(cx: TreeIndentContext): number | null {
-  let child = cx.node.childBefore(cx.pos);
+  // A comment or pragma may end the line after the statement.
+  let child = meaningful(cx.node.childBefore(cx.pos), false);
   // The statement may be the last one of a branch, section or event before the line.
   while (child && openEnded(child.name)) child = child.lastChild;
   if (child?.name !== 'Statement' || child.lastChild?.name === '.') return null;
@@ -412,10 +413,13 @@ const language = LRLanguage.define({
 export const abapLanguage: LRLanguage = language;
 
 // A `*` in column 1 starts a comment, and only there: such a line keeps no indentation. Any other
-// line falls through (undefined) to the syntax tree's indentation.
-const starComments = indentService.of((cx, pos) =>
-  cx.textAfterPos(pos).startsWith('*') ? 0 : undefined,
-);
+// line falls through (undefined) to the syntax tree's indentation. So does a `*` that Enter moves
+// off a line of code (`lv = 2 |* 3.`): it is an operator there, and the new line is a continuation.
+const starComments = indentService.of((cx, pos) => {
+  if (!cx.textAfterPos(pos).startsWith('*')) return undefined;
+  const line = cx.state.doc.lineAt(pos);
+  return pos === cx.simulatedBreak && /\S/u.test(cx.state.sliceDoc(line.from, pos)) ? undefined : 0;
+});
 
 // The closer of each opening keyword: END + the keyword (IF: ENDIF, TEST-SEAM: END-TEST-SEAM),
 // but for the two that do not follow the pattern.
@@ -456,16 +460,36 @@ function headerAt(tree: Tree, pos: number): SyntaxNode | null {
 function unclosedBlock(tree: Tree, pos: number): { header: SyntaxNode; close: string } | null {
   const header = headerAt(tree, pos);
   const close = header?.firstChild && closerOf.get(header.firstChild.name);
-  if (!header?.parent || !close || closer(header.parent)) return null;
+  // A branch (CATCH, WHEN, ELSE) ends with its block's closer, not one of its own.
+  if (!header?.parent || !close || openEnded(header.parent.name) || closer(header.parent)) {
+    return null;
+  }
   return strayCloser(header.parent, close) ? null : { header, close };
+}
+
+/** End of the code before `pos` on its line: past blanks, and comments and pragmas after code. */
+function codeEndBefore(state: EditorState, tree: Tree, pos: number): number {
+  const line = state.doc.lineAt(pos);
+  let end = line.from + state.sliceDoc(line.from, pos).trimEnd().length;
+  for (
+    let node = tree.resolveInner(end, -1);
+    node.from > line.from;
+    node = tree.resolveInner(end, -1)
+  ) {
+    if (node.name !== 'LineComment' && node.name !== 'Pragma') break;
+    end = line.from + state.sliceDoc(line.from, node.from).trimEnd().length;
+  }
+  return end;
 }
 
 /** The change Enter makes at the end of an unclosed block's opening statement, or null. */
 function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const line = state.doc.lineAt(range.head);
+  // A comment or pragma after the opening statement stays on its line.
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
-  const block = abapLanguage.isActiveAt(state, pos) ? unclosedBlock(tree, pos) : null;
+  const end = codeEndBefore(state, tree, pos);
+  const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
   if (!block) return null;
   const opener = state.sliceDoc(block.header.from, block.header.firstChild?.to);
   const word = block.close.replaceAll('_', '-');

@@ -432,6 +432,13 @@ describe('codemirror-lang-abap', () => {
     // Enter in front of a `*` comment leaves it a comment.
     const pos = doc.indexOf('* note');
     assert.equal(getIndentation(new IndentContext(state, { simulateBreak: pos }), pos), 0);
+    // A `*` that Enter moves off a line of code is a multiplication, not a comment.
+    assert.equal(enterIndent('METHOD m.\n  lv = 2 |* 3.\nENDMETHOD.'), 4);
+  });
+
+  it('continues a statement after a trailing comment', () => {
+    assert.equal(enterIndent('METHOD m.\n  x = 1 " c|\nENDMETHOD.'), 4);
+    assert.equal(enterIndent('METHOD m.\n  x = 1 ##NEEDED|\nENDMETHOD.'), 4);
   });
 
   it('does not fold blocks on one line', () => {
@@ -1079,6 +1086,9 @@ describe('codemirror-lang-abap', () => {
       ['DEFINE m.|', 'DEFINE m.\n  |\nEND-OF-DEFINITION.'],
       ['TEST-SEAM s.|', 'TEST-SEAM s.\n  |\nEND-TEST-SEAM.'],
       ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
+      // A comment or pragma after the opening statement stays on its line.
+      ['IF a. " check|', 'IF a. " check\n  |\nENDIF.'],
+      ['LOOP AT t INTO x. ##NEEDED "c|', 'LOOP AT t INTO x. ##NEEDED "c\n  |\nENDLOOP.'],
     ];
     for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
   });
@@ -1098,6 +1108,13 @@ describe('codemirror-lang-abap', () => {
       'CLASS c DEFINITION DEFERRED.|',
       'DATA: BEGIN OF s,|',
       '" IF x.|',
+      '* IF x.|',
+      // A branch ends with its block: CATCH in a TRY is no CATCH SYSTEM-EXCEPTIONS.
+      'METHOD m.\n  TRY.\n      x = 1.\n    CATCH cx_a INTO DATA(e).|\n  ENDTRY.\nENDMETHOD.',
+      'TRY.\n  CATCH BEFORE UNWIND cx.|\nENDTRY.',
+      'TRY.\n  CATCH cx_a.|\n  CATCH cx_b.\nENDTRY.',
+      'TRY.\n  x = 1.\n  CATCH cx_a.|',
+      'CASE a.\n  WHEN 1.|',
     ];
     for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
     assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
