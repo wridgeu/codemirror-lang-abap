@@ -46,7 +46,9 @@ Completion writes keywords (and the keywords of snippets) in the case you type: 
 for a team that writes lower-case keywords, pass `keywordCase`:
 
 ```js
-abap({ keywordCase: 'lower' }); // 'upper' | 'lower' | 'auto' (the default)
+import { abap } from 'codemirror-lang-abap';
+
+const extensions = [abap({ keywordCase: 'lower' })]; // 'upper' | 'lower' | 'auto' (the default)
 ```
 
 `basicSetup` already includes the fold gutter, bracket matching and the completion UI. With a
@@ -134,6 +136,7 @@ dependency of this package, so the default bundle does not grow.
 ```js
 import * as abaplint from '@abaplint/core';
 import { linter, lintGutter } from '@codemirror/lint';
+import { abap } from 'codemirror-lang-abap';
 import { abapLinter } from 'codemirror-lang-abap/lint';
 
 const extensions = [
@@ -201,6 +204,7 @@ serveAbapLinter(abaplint);
 
 ```js
 import { linter } from '@codemirror/lint';
+import { abap } from 'codemirror-lang-abap';
 import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
 
 const worker = new Worker(new URL('./abaplint.worker.js', import.meta.url), { type: 'module' });
@@ -292,15 +296,18 @@ what that parse reached, and later calls list more as the editor's background pa
 ```js
 import { abapOutline } from 'codemirror-lang-abap';
 
-const here = view.state.selection.main.head;
-const path = [];
-for (let level = abapOutline(view.state); level.length;) {
-  const entry = level.find((e) => e.from <= here && here <= e.to);
-  if (!entry) break;
-  path.push(entry.name);
-  level = entry.children;
+/** The names of the entries around the cursor, for breadcrumbs: ['lcl_app', 'run']. */
+function breadcrumbs(state) {
+  const here = state.selection.main.head;
+  const path = [];
+  for (let level = abapOutline(state); level.length;) {
+    const entry = level.find((e) => e.from <= here && here <= e.to);
+    if (!entry) break;
+    path.push(entry.name);
+    level = entry.children;
+  }
+  return path;
 }
-// path: ['lcl_app', 'run']
 ```
 
 ### Occurrence highlighting
