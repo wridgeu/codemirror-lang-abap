@@ -4,6 +4,7 @@ import {
   AT_SIGN,
   BACKQUOTE,
   BACKSLASH,
+  COLON,
   HASH,
   LBRACE,
   LPAREN,
@@ -207,7 +208,7 @@ export function statementItems(input: Chars, offset: number): Items {
   const items: Items = [];
   const limit = offset + STATEMENT_LIMIT;
   const scan: Scan = { i: offset, limit, depth: 0, query: 0, state: 'ready' };
-  scanItems(input, scan, (item) => items.push(item));
+  scanItems(input, scan, (item) => item !== ':' && items.push(item));
   // A statement longer than the look-ahead bound cannot be classified (isSelectLoop says no).
   items.truncated = scan.i >= limit;
   return items;
@@ -252,8 +253,12 @@ function skipOpaque(input: Chars, c: number, offset: number, limit: number): num
   return c === PIPE ? skipTemplate(input, offset, limit) : skipCode(input, c, offset, limit);
 }
 
-/** Hands on `()` for a bracket group opening at depth 0; the bracket depth after `c`. */
+/**
+ * Hands on `()` for a bracket group opening at depth 0, and `:` for a chain's colon; the bracket
+ * depth after `c`.
+ */
 function bracketDepth(c: number, depth: number, take: ItemSink): number {
+  if (c === COLON && depth === 0) take(':');
   if (c === LPAREN) {
     if (depth === 0) take('()');
     return depth + 1;
@@ -399,6 +404,8 @@ interface Tally {
   state: ScanState;
   first: string | undefined;
   prev: string | undefined;
+  /** The word before the chain's colon, or undefined. */
+  chain: string | undefined;
   /** CASE expressions without their END. */
   open: number;
 }
@@ -640,11 +647,16 @@ const newTally = (start: number): Tally => ({
   state: 'ready',
   first: undefined,
   prev: undefined,
+  chain: undefined,
   open: 0,
 });
 
-/** Counts `item` into the tally: the first item, and CASE expressions opened and ended. */
+/** Counts `item` into the tally: its first item, chain word and open CASE expressions. */
 function count(tally: Tally, item: string): void {
+  if (item === ':') {
+    tally.chain ??= tally.prev;
+    return;
+  }
   if (tally.first === undefined) tally.first = item;
   if (item === 'case' && !CASE_ADDITION.has(tally.prev)) tally.open++;
   else if (item === 'end' && tally.open > 0) tally.open--;
@@ -724,6 +736,14 @@ function firstWord(input: Chars, start: number) {
     word += String.fromCharCode(fold(c));
   }
   return { word, end: i };
+}
+
+/**
+ * The word before the colon of the open chained statement (`call` in `CALL: METHOD a, METHOD b`),
+ * or undefined.
+ */
+export function chainWord(input: StatementInput): string | undefined {
+  return currentTally(input).chain;
 }
 
 export function inSqlCase(input: StatementInput): boolean {

@@ -53,6 +53,7 @@ import { BLOCK_TERMS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
+  chainWord,
   codeEnd,
   inSqlCase,
   isSelectLoop,
@@ -159,6 +160,10 @@ const table = new Map<number, Entry[]>();
 // Hashes of hyphenated keywords' leading parts (`move`, `end-of`), so `ls-comp` stops at once.
 const hyphenPrefixes = new Set<number>();
 
+/** The table entry of the lower-case `word`, or undefined. */
+const knownEntry = (word: string | undefined) =>
+  word === undefined ? undefined : table.get(hashOf(word))?.find((e) => e.word === word);
+
 function entryFor(word: string): Entry {
   const h = hashOf(word);
   let list = table.get(h);
@@ -225,7 +230,7 @@ save create get run handle mode size title level message node parent child root 
 reported mapped entities entity
 `;
 for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
-  const entry = table.get(hashOf(word))?.find((e) => e.word === word);
+  const entry = knownEntry(word);
   if (entry) entry.name = true;
 }
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
@@ -477,8 +482,9 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
 }
 /**
  * Whether a keyword (or a block word that neither opens nor closes here) is a name: by how it is
- * used, or after a keyword it cannot follow. A block word first on a line is not read by the
- * keyword before it (isAddition): there it rather ends a statement typed without its period.
+ * used, or after a keyword it cannot follow. A block word first on a line is read by the keyword
+ * before it only where that keyword awaits it (isAddition): else it rather ends a statement typed
+ * without its period.
  */
 function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
   return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
@@ -1322,21 +1328,50 @@ export const TAKEN_BEFORE: ReadonlyMap<string, string> = new Map([
  * without a look ahead deciding whether it opens its block (CONDITIONS).
  */
 export function endsStatementBefore(word: string): boolean {
-  const entry = table.get(hashOf(word))?.find((e) => e.word === word);
+  const entry = knownEntry(word);
   return entry?.kind === BLOCK && !entry.cond;
 }
 
 /**
  * A block word that continues the statement on its own line: next to a word that takes it
  * (TAKEN_AFTER / TAKEN_BEFORE, comments between), a name in a list, or a name by the rules that
- * read keywords as names (`x =⏎ method.`), or an operand after AND / OR (`a = 1 AND⏎ case = 2`).
+ * read keywords as names (`x =⏎ method.`), an operand after AND / OR (`a = 1 AND⏎ case = 2`),
+ * or the operand a keyword awaits (`CLEAR⏎ method.`).
  */
 function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (aloneOnLine(input, entry, end) || awaitsOperand(input, stack, true)) return true;
   const before = TAKEN_BEFORE.get(entry.word);
   if (before !== undefined && nextWord(input, end).word === before) return true;
-  if (TAKEN_AFTER.get(entry.word)?.has(previousEntry(input)?.word)) return true;
-  return usedAsName(input, stack, entry, end);
+  const previous = statementWordBefore(input);
+  if (TAKEN_AFTER.get(entry.word)?.has(previous)) return true;
+  if (usedAsName(input, stack, entry, end)) return true;
+  return lastOf(stack) === LAST_KEYWORD && awaitedOperand(input, entry, end, previous);
+}
+
+/**
+ * The word before the input position as its statement reads it: after a chain's colon or a comma
+ * of a chained statement, the word before the colon (`CALL: METHOD a,⏎ METHOD b` is `CALL METHOD
+ * a. CALL METHOD b.`).
+ */
+function statementWordBefore(input: InputStream) {
+  const { c } = precedingChar(input);
+  return c === COLON || c === COMMA ? chainWord(input) : previousEntry(input)?.word;
+}
+
+/**
+ * Whether an opening block word right after the keyword `previous` is the operand that keyword
+ * awaits, alone before a period or comma (`CLEAR⏎ method.`, `MOVE a TO⏎ form.`): no statement
+ * ends after the keyword or goes on with the word there (KEYWORD_FOLLOWERS). Else it starts the
+ * next statement, typed after one without its period (`WRITE x NO-GAP⏎ ELSE.`, `CLEAR⏎ IF a = 1.`).
+ */
+function awaitedOperand(input: InputStream, entry: Entry, end: number, previous?: string) {
+  const followers = knownEntry(previous)?.followers;
+  if (!followers || !NODE_OF.has(entry.term)) return false;
+  if (followsHere(input, followers.get('.')) || followsHere(input, followers.get(entry.word))) {
+    return false;
+  }
+  const c = input.peek(skipBlank(input, end, end + HEADER_LIMIT));
+  return c === PERIOD || c === COMMA;
 }
 
 /**

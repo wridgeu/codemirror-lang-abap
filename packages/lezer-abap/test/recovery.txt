@@ -324,12 +324,19 @@ ENDSELECT.
 
 Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,MissingClose)),ENDSELECT,"."))
 
-# Chained CALL: METHOD on lines of their own is not followed: each METHOD opens a method block
+# A block word after a statement that has its operand, or can end, starts the next statement
 
-CALL:
-METHOD foo,
-METHOD bar.
+CLEAR x
+METHOD foo.
+ENDMETHOD.
+WRITE x
+IF a = 1.
+ENDIF.
+IF a = 1.
+  WRITE x NO-GAP
+ELSE.
+ENDIF.
 
 ==>
 
-Program(Statement(Keyword,":"),MethodBlock(BlockHeader(METHOD,Identifier,",")),MethodBlock(BlockHeader(METHOD,Identifier,"."),⚠))
+Program(Statement(Keyword,Identifier),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),Statement(Keyword,Identifier),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
