@@ -10,13 +10,13 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, StateCommand, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
+import { DEFINITIONS, NAME_TOKENS, PROCEDURES, SELECTORS } from './nodes.ts';
 import {
   chainEnd,
   chainOf,
   chainStart,
   type ClassInfo,
   classScope,
-  DEFINITIONS,
   globalPart,
   isWord,
   lineage,
@@ -27,11 +27,9 @@ import {
   methodIn,
   type Place,
   placeAt,
-  PROCEDURES,
   type Include,
   type Scope,
   scopeOf,
-  SELECTORS,
   type Typing,
 } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
@@ -441,9 +439,6 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
 
 // Occurrences and declarations of a name, for occurrence highlighting and hover: names are the
 // same name where they resolve to the same declaration.
-
-// Tokens that are names; keywords, literals and comments never are.
-const NAME_TOKENS = new Set(['Identifier', 'VariableDefinition', 'FieldSymbol']);
 
 /** The name token at `pos` (before or after it), if any. */
 export function nameAt(state: EditorState, pos: number): SyntaxNode | null {

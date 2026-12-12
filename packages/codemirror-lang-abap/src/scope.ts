@@ -6,6 +6,7 @@ import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 
+import { CHAIN, DEFINITIONS, NAMES, PROCEDURES, SELECTORS } from './nodes.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 /**
@@ -119,10 +120,6 @@ export interface Scope {
   parameters: Map<string, MethodParameters>;
 }
 
-// Names declared in these bodies are local: they are offered only inside the same body.
-export const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);
-export const DEFINITIONS = new Set(['ClassBlock', 'InterfaceBlock']);
-
 // Statements that declare names, by their first keyword, with the completion type of the names.
 const DECLARING = new Map([
   ...[
@@ -183,18 +180,6 @@ const SECTIONS = new Set(['importing', 'exporting', 'changing', 'returning']);
 const RANGES = new Set(['select-options', 'ranges']);
 // The keyword `INCLUDE TYPE name` in a structure is visited with: no name of its own.
 const INCLUDE = 'include';
-// Nodes that hold a name (`PARAMETERS p(10)` reads `p` as a TypeName).
-const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);
-// Selectors, by node name.
-export const SELECTORS = new Set([
-  'StructureSelector',
-  'InstanceSelector',
-  'StaticSelector',
-  'InterfaceSelector',
-  'Dereference',
-]);
-// The tokens of a chain of names and selectors: `lo->ms-c1`, `lcl=>ty`, `me->mv`, `lr->*-comp`.
-export const CHAIN = new Set([...NAMES, 'Self', ...SELECTORS]);
 // FORM parameters follow these keywords, a name or `VALUE( )`.
 const FORM_PARAMETER_AFTER = new Set(['using', 'changing', 'tables']);
 // Constructor operators whose type is a class (the others name a data type).

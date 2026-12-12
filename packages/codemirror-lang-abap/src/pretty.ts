@@ -2,16 +2,13 @@ import { ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language'
 import type { ChangeSpec, EditorState, StateCommand } from '@codemirror/state';
 import { IterMode, type SyntaxNode } from '@lezer/common';
 
+import { KEYWORD } from './nodes.ts';
+
 /** Options of prettyPrint. */
 export interface PrettyPrintOptions {
   /** The case keywords get: `upper` (default, as SAP's pretty printer) or `lower`. */
   keywordCase?: 'upper' | 'lower';
 }
-
-// Keyword nodes: plain and operator keywords, event, section and declaration keywords, and the
-// block keywords, which are named after their word (IF, ENDIF, END_OF_DEFINITION).
-const KEYWORD =
-  /^(?:Keyword|OperatorWord|EventKeyword|SectionKeyword|DeclarationKeyword|[A-Z][A-Z_]*)$/u;
 
 interface Range {
   from: number;

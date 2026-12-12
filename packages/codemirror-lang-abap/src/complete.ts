@@ -21,9 +21,9 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
+import { CHAIN, SELECTORS } from './nodes.ts';
 import { declaredMembers, membersAfter, SELECTOR_PATTERN, visible } from './resolve.ts';
 import {
-  CHAIN,
   chainOf,
   chainStart,
   lineage,
@@ -32,7 +32,6 @@ import {
   type Place,
   placeAt,
   type Scope,
-  SELECTORS,
 } from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
