@@ -1,24 +1,15 @@
 // The editor extensions in a real EditorView, on happy-dom's document. It has no layout: the
 // view's viewport stays at the document's start.
 import assert from 'node:assert/strict';
-import { after, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import { activateHover, EditorView, hasHoverTooltips } from '@codemirror/view';
-import { Window } from 'happy-dom';
 
 import { declarationTooltip } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
-
-const window = new Window();
-// The globals EditorView reads; each test file runs in a process of its own.
-Object.assign(globalThis, {
-  window,
-  document: window.document,
-  MutationObserver: window.MutationObserver,
-});
-after(() => window.happyDOM.close());
+import { parent } from './dom.ts';
 
 /** An editor on `doc` with the cursor at `cursor`, its document parsed. */
 function editor(doc: string, cursor: number, extensions: Extension = []): EditorView {
@@ -26,7 +17,7 @@ function editor(doc: string, cursor: number, extensions: Extension = []): Editor
   // A new state parses for at most 20 ms, which a busy machine may not give a small document.
   ensureSyntaxTree(created, doc.length, 5000);
   const state = created.update({}).state;
-  return new EditorView({ state, parent: window.document.body as unknown as HTMLElement });
+  return new EditorView({ state, parent });
 }
 
 /** The ranges the occurrence marks cover, as `from-to`. */
