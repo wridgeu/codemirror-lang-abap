@@ -687,6 +687,30 @@ describe('member visibility', () => {
     const friend = put(classes, 'DATA o TYPE REF TO lcl.\n o->§', '@f@');
     assert.deepEqual(labels(friend), ['pub', 'prot', 'priv']);
   });
+
+  it('lets a selector reach only the members completion offers there', () => {
+    assert.equal(declared(put(classes, '', '@s@').replace(/lo->$/u, 'WRITE lo->priv§.')), null);
+    assert.equal(declared(put(classes, 'WRITE me->priv§.', '@s@')), null);
+    assert.equal(declared(put(classes, 'WRITE me->prot§.', '@s@')), '5: prot TYPE i.');
+    const friend = 'DATA o TYPE REF TO lcl.\n WRITE o->priv§.';
+    assert.equal(declared(put(classes, friend, '@f@')), '7: priv TYPE i.');
+    // A static method reaches its class's instance members through a reference.
+    const own = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    CLASS-METHODS st.',
+      '  PRIVATE SECTION.',
+      '    DATA secret TYPE i.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD st.',
+      '    DATA(o) = NEW lcl( ).',
+      '    WRITE o->secret§.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(own), '5: secret TYPE i.');
+  });
 });
 
 describe('members by their name alone', () => {

@@ -210,12 +210,17 @@ function classNamed(place: Place, key: string): Found {
   return { typing: { ref: key }, site: place, base: 0, at };
 }
 
-/** A member of a class or interface `ref` or the classes it inherits from, in its kind's namespaces. */
-function classMember(place: Place, ref: string | undefined, key: string, kind: Kind) {
+/**
+ * A member of a class or interface `ref` or the classes it inherits from, in its kind's
+ * namespaces, if code at `viewer` may access it (`visible`): through a reference also an
+ * instance member from a static method.
+ */
+function classMember(viewer: Place, ref: string | undefined, key: string, kind: Kind) {
   for (const namespace of LOOKUP[kind]) {
-    for (const info of lineage(place, ref)) {
-      const found = foundIn(classLevel(place, info), key, kind, namespace);
-      if (found) return found;
+    for (const info of lineage(viewer, ref)) {
+      const found = foundIn(classLevel(viewer, info), key, kind, namespace);
+      const member = found && memberNamed(viewer, info, key);
+      if (found) return !member || visible(viewer, info, member) ? found : undefined;
     }
   }
   return undefined;
@@ -289,8 +294,8 @@ function component(found: Resolved, name: string): Found | undefined {
   return undefined;
 }
 
-/** What a link gives after what the chain before it gives (`left`). */
-function step(left: Found, link: Link, kind: Kind): Found | undefined {
+/** What a link gives after what the chain before it gives (`left`), to code at `viewer`. */
+function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undefined {
   if (link.after === '=>' || link.after === '~') return classNamed(left.site, link.name);
   const resolved = resolve(left);
   if (!resolved) return undefined;
@@ -298,7 +303,7 @@ function step(left: Found, link: Link, kind: Kind): Found | undefined {
   if (link.selector === '-') return component(resolved, name);
   if (resolved.typing.ref === undefined) return undefined;
   const ref = classOf(resolved, left.site);
-  if (ref !== undefined) return classMember(resolved.site, ref, name, how);
+  if (ref !== undefined) return classMember(viewer, ref, name, how);
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
   if (name === '*') return target;
@@ -320,7 +325,7 @@ function resolvePath(place: Place, path: string | readonly string[], kind: Kind)
         name: parts[i] ?? '',
         after: parts[i + 1] ?? '',
       };
-      found = step(found, link, kind);
+      found = step(place, found, link, kind);
     }
     return found;
   });
