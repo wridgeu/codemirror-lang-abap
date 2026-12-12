@@ -100,13 +100,16 @@ function skipLiteral(input: Chars, offset: number, limit: number) {
 type ItemSink = (item: string) => void;
 
 /**
- * Where a statement scan stands: its offset, the bracket depth there, the subquery it is in, and
- * how it stopped.
+ * Where a statement scan stands: its offset, the bracket depth there, the subquery or host
+ * expression it is in, and how it stopped.
  */
 interface Scan {
   i: number;
   depth: number;
-  /** The bracket depth of the subquery the scan is in (a SELECT inside brackets), or 0. */
+  /**
+   * The bracket depth of the part the scan is in that no item comes from, or 0: a subquery (a
+   * SELECT inside brackets) or a host expression `@( )`, ABAP whose `count( )` calls a method.
+   */
   query: number;
   /** The scan reached the statement's period (or the input end): no item follows. */
   ended: boolean;
@@ -114,7 +117,7 @@ interface Scan {
   cut: boolean;
 }
 
-/** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands it on when at depth 0. */
+/** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). */
 function readItemWord(input: InputStream, offset: number, scan: Scan, take: ItemSink): number {
   let word = '';
   let i = offset;
@@ -125,12 +128,18 @@ function readItemWord(input: InputStream, offset: number, scan: Scan, take: Item
   ) {
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
-  if (scan.depth === 0) take(word);
-  else if (scan.query === 0) {
-    const item = nestedItem(input, word, i, scan);
+  if (scan.query === 0) {
+    const item = itemOf(input, word, i, scan);
     if (item) take(item);
   }
   return i;
+}
+
+/** The item of a word outside a subquery or host expression: the word at depth 0, or null. */
+function itemOf(input: InputStream, word: string, end: number, scan: Scan) {
+  // `@(` opens a host expression: ABAP, no item comes from it.
+  if (word === '@' && input.peek(end) === LPAREN) scan.query = scan.depth + 1;
+  return scan.depth === 0 ? word : nestedItem(input, word, end, scan);
 }
 
 /**
@@ -181,7 +190,7 @@ function scanItems(input: InputStream, scan: Scan, limit: number, take: ItemSink
       i = readItemWord(input, i, scan, take);
     } else {
       scan.depth = bracketDepth(c, scan.depth, take);
-      // The bracket that opened the subquery closes.
+      // The bracket that opened the subquery or host expression closes.
       if (scan.depth < scan.query) scan.query = 0;
       i++;
     }

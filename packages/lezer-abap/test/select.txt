@@ -263,3 +263,12 @@ ENDSELECT.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# A host expression is ABAP: count( ) there calls a method, no aggregate
+
+SELECT FROM t FIELDS a, @( lo->count( ) ) AS n INTO @DATA(x).
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostExpression(HostMarker,ParenGroup("(",Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),")")),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
