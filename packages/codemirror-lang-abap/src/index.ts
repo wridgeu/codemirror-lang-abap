@@ -19,7 +19,7 @@ import {
   type Line,
   Prec,
   type SelectionRange,
-  type Text,
+  Text,
 } from '@codemirror/state';
 import { type Command, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode, type Tree } from '@lezer/common';
@@ -495,7 +495,8 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const inner = indentString(state, getIndentation(cx, pos) ?? 0);
   return {
     range: EditorSelection.cursor(pos + 1 + inner.length),
-    changes: { from: pos, to: line.to, insert: `\n${inner}\n${close}` },
+    // Lines, not `\n`: a string insert splits at the configured line separator only.
+    changes: { from: pos, to: line.to, insert: Text.of(['', inner, close]) },
   };
 }
 

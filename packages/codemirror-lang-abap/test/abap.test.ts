@@ -1118,6 +1118,28 @@ describe('codemirror-lang-abap', () => {
     for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
   });
 
+  it('breaks lines with the configured line separator when Enter adds a closer', () => {
+    const doc = 'IF a.';
+    const view = {
+      state: EditorState.create({
+        doc,
+        selection: { anchor: doc.length },
+        extensions: [abap(), EditorState.lineSeparator.of('\r\n')],
+      }),
+      dispatch(tr: Transaction) {
+        this.state = tr.state;
+      },
+    };
+    const enter = view.state
+      .facet(keymap)
+      .flat()
+      .find((b) => b.key === 'Enter');
+    assert.ok(enter?.run?.(view as unknown as EditorView));
+    assert.equal(view.state.doc.lines, 3);
+    assert.equal(view.state.sliceDoc(), 'IF a.\r\n  \r\nENDIF.');
+    assert.equal(view.state.selection.main.head, view.state.doc.line(2).to);
+  });
+
   it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
     const docs = [
       'IF x.|\nENDIF.',
