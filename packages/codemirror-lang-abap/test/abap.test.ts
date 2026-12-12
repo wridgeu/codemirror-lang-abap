@@ -228,6 +228,18 @@ describe('codemirror-lang-abap', () => {
     assert.equal(matchBrackets(branch, 10, 1), null);
   });
 
+  it('finds a closer followed by a pragma or comment', () => {
+    for (const end of ['ENDIF ##NEEDED.', 'ENDIF " note\n.', 'ENDIF. " note']) {
+      const doc = `IF a = 1.\n  b = 1.\n${end}`;
+      const state = stateOf(doc);
+      assert.equal(foldText(state, 1), '\n  b = 1.\n', end);
+      const match = matchBrackets(state, 0, 1);
+      assert.equal(match?.matched, true, end);
+      assert.equal(match.end && state.sliceDoc(match.end.from, match.end.to), 'ENDIF', end);
+      assert.equal(press('Enter', `IF a = 1.|\n${end}`), null, end);
+    }
+  });
+
   it('folds a multi-line header from its first line', () => {
     const state = stateOf('METHOD run\n  IMPORTING iv TYPE i.\n  x = 1.\nENDMETHOD.');
     assert.equal(foldText(state, 1), '\n  IMPORTING iv TYPE i.\n  x = 1.\n');

@@ -27,7 +27,7 @@ import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
 
 import { abapCompletionSource, type KeywordCase } from './complete.ts';
-import { meaningful, nextOf } from './siblings.ts';
+import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 export {
   abapCompletion,
@@ -67,9 +67,9 @@ openedBy['END'] = ['BEGIN'];
 
 /** The block's closing keyword node, or null while the block is still unclosed. */
 function closer(node: SyntaxNode): SyntaxNode | null {
-  let last = node.lastChild;
-  // Stryker disable next-line OptionalChaining: block nodes always have children.
-  if (last?.name === '.') last = last.prevSibling;
+  // The closer may have a pragma or comment before or after its period: `ENDIF ##NEEDED.`.
+  let last = meaningful(node.lastChild, false);
+  if (last?.name === '.') last = prevOf(last);
   return last && CLOSERS.has(last.name) ? last : null;
 }
 
