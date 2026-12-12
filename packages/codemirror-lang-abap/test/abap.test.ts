@@ -100,12 +100,18 @@ function reindent(doc: string): string {
   return state.update({ changes: indentRange(state, 0, doc.length) }).state.doc.toString();
 }
 
-/** Milliseconds to compute the indentation of every line of `doc`. */
+/**
+ * Milliseconds to compute the indentation of every line of `doc`: the median of five runs, which
+ * one slow run (a collection, another process) does not move.
+ */
 function reindentTime(doc: string): number {
   const state = stateOf(doc);
-  const start = performance.now();
-  indentRange(state, 0, doc.length);
-  return performance.now() - start;
+  const times = Array.from({ length: 5 }, () => {
+    const start = performance.now();
+    indentRange(state, 0, doc.length);
+    return performance.now() - start;
+  });
+  return times.toSorted((a, b) => a - b)[2] ?? 0;
 }
 
 /** Indentation of the line Enter opens at the `|` in `doc`. */
@@ -1111,10 +1117,7 @@ describe('codemirror-lang-abap', () => {
     // depth from the body's start measured about 100x for 4000 lines, a kept count about 2x.
     const body = 'IF &1 = 1.\nx = 1.\ny = 2.\nENDIF.\n'.repeat(1000);
     const method = `METHOD m.\n${body}ENDMETHOD.`;
-    const baseline = Math.max(
-      Math.min(reindentTime(method), reindentTime(method), reindentTime(method)),
-      5,
-    );
+    const baseline = Math.max(reindentTime(method), 5);
     const ratio = reindentTime(`DEFINE m.\n${body}END-OF-DEFINITION.`) / baseline;
     assert.ok(ratio < 20, `${ratio.toFixed(0)}x`);
   });

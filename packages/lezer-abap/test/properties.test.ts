@@ -72,11 +72,17 @@ it('parses the same when the input parses another text while it is read', () => 
   assert.equal(parser.parse(input).toString(), parser.parse(text).toString());
 });
 
-/** Milliseconds to parse `src`. */
+/**
+ * Milliseconds to parse `src`: the median of five runs, which one slow run (a collection, another
+ * process) does not move.
+ */
 function parseTime(src: string): number {
-  const start = performance.now();
-  assert.equal(parser.parse(src).length, src.length);
-  return performance.now() - start;
+  const times = Array.from({ length: 5 }, () => {
+    const start = performance.now();
+    assert.equal(parser.parse(src).length, src.length);
+    return performance.now() - start;
+  });
+  return times.toSorted((a, b) => a - b)[2] ?? 0;
 }
 
 /** Ordinary code of at least `length` characters, the baseline for parse time. */
@@ -90,7 +96,7 @@ it('parses pathological input in time comparable to ordinary code', () => {
   // @lezer/lr, which inflates the scan-heavy inputs (86x to 143x seen), hence its own limit; a
   // mutant that removes the bound mostly times out there anyway. The SELECT look-ahead needs no
   // input here: it runs only at a statement start and stops at its period, so it stays linear.
-  // The baseline is the fastest of three runs: a slowed baseline would hide a regression.
+  // Both times are medians, so a single slow run neither fails the test nor hides a regression.
   // Stryker's instrumented code defines the global `__stryker__`.
   const limit = '__stryker__' in globalThis ? 1000 : 100;
   const inputs = [
@@ -111,7 +117,7 @@ it('parses pathological input in time comparable to ordinary code', () => {
   ];
   for (const src of inputs) {
     const code = ordinary(src.length);
-    const baseline = Math.max(Math.min(parseTime(code), parseTime(code), parseTime(code)), 5);
+    const baseline = Math.max(parseTime(code), 5);
     const ratio = parseTime(src) / baseline;
     assert.ok(ratio < limit, `${ratio.toFixed(0)}x for ${JSON.stringify(src.slice(0, 30))}`);
   }

@@ -104,15 +104,16 @@ it('names an entry past a comment after its keyword', () => {
 const manyForms = (i: number) =>
   `FORM f${i}.\n  DATA lv TYPE i.\n  lv = ${i} + lv * 2.\nENDFORM.\n`;
 
-it('outlines a large document from what a short parse gives, then all of it', () => {
+it('outlines a large document from what a short parse gives, then all of it', (t) => {
   const text = Array.from({ length: 40_000 }, (_, i) => manyForms(i)).join('');
+  // A clock that ticks 0.01 ms each time the parse reads it: the parse within the outline's budget
+  // then takes as many steps on any machine and reaches the same, small part of the document.
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 0.01));
   const state = EditorState.create({ doc: text, extensions: abap() });
-  const start = performance.now();
   const first = abapOutline(state);
-  const took = performance.now() - start;
-  // The parse of the whole document takes about a second: the outline does not wait for it.
-  assert.ok(took < 400, `took ${took} ms`);
-  assert.ok(first.length < 40_000, `${first.length} entries`);
+  t.mock.restoreAll();
+  assert.ok(first.length > 0 && first.length < 40_000, `${first.length} entries`);
   let outline = first;
   for (let i = 0; i < 1000 && outline.length < 40_000; i++) outline = abapOutline(state);
   assert.equal(outline.length, 40_000);
