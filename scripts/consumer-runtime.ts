@@ -79,7 +79,12 @@ async function workerLint(m: Modules, parent: HTMLElement): Promise<void> {
   const config = { rules: { check_syntax: true } };
   const view = new m.view.EditorView({
     doc: 'REPORT zfoo.\nWRITE lv_b.\n',
-    extensions: [m.abap.abap(), m.abapLint.abapWorkerLinter(port2, { config })],
+    // The lint options as the README gives them: a linter of their own, with no source.
+    extensions: [
+      m.abap.abap(),
+      m.abapLint.abapWorkerLinter(port2, { config }),
+      m.lint.linter(null, { delay: 100 }),
+    ],
     parent,
   });
   m.lint.forceLinting(view);

@@ -192,7 +192,8 @@ worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default mini
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
 instead, and the worker runs `serveAbapLinter(abaplint)`. It returns the whole extension, the
-`linter` included, so it needs `@codemirror/lint` installed (an optional peer dependency).
+`linter` included, so it needs `@codemirror/lint` 6.5 or later installed (an optional peer
+dependency).
 
 ```js
 // abaplint.worker.js

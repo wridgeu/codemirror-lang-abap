@@ -65,6 +65,7 @@ import { abapWorkerLinter, serveAbapLinter } from 'codemirror-lang-abap/lint';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 import { parser } from 'lezer-abap';
 import { KEYWORDS } from 'lezer-abap/words';
+import { linter } from '@codemirror/lint';
 import { EditorState, type Extension } from '@codemirror/state';
 
 const state = EditorState.create({ doc: 'WRITE 1.', extensions: abap() });
@@ -73,6 +74,7 @@ export const linters = (worker: Worker, port: MessagePort, shared: SharedWorker)
   abapWorkerLinter(worker, { config: { rules: { check_syntax: true } }, timeout: 1000 }),
   abapWorkerLinter(port),
   abapWorkerLinter(shared.port),
+  linter(null, { delay: 100 }),
 ];
 export const checked = [state.doc.length, abapDescription, abapWithSql, parser, KEYWORDS, serveAbapLinter];
 `;
