@@ -282,7 +282,10 @@ describe('incremental reuse', () => {
   });
 });
 
-describe('Lezer fragment cursor (patched)', () => {
+// The patch's third fix (patches/README.md) only makes reuse faster; the unpatched run skips it.
+const unpatched = process.env.LEZER_LR_UNPATCHED ? 'needs the @lezer/lr patch' : false;
+
+describe('Lezer fragment cursor (patched)', { skip: unpatched }, () => {
   it('reuses as much after a deletion with the fragment before it as without', () => {
     // FragmentCursor.nodeAt kept the next node start of the fragment before a deletion, which
     // lies further on in the fragment after it (a smaller offset): it skipped the nodes between.
