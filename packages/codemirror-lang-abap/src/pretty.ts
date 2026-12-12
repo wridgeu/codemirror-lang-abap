@@ -10,17 +10,26 @@ export interface PrettyPrintOptions {
   keywordCase?: 'upper' | 'lower';
 }
 
+/** A native SQL or AMDP body. */
 interface Range {
   from: number;
+  /** Where its closing statement starts, or without one the end of its block. */
   to: number;
+  /** No closing statement ends it: its block's end (the document's) is still in it. */
+  open?: boolean;
 }
 
-/** The body of EXEC SQL, excluding the opening and closing statements. */
-function execBody(block: SyntaxNode): Range {
-  return {
-    from: block.firstChild?.to ?? block.to,
-    to: block.getChild('ENDEXEC')?.from ?? block.to,
-  };
+/** The body of a block from `from` to its closing statement `closer`, which it may lack yet. */
+function bodyOf(block: SyntaxNode, from: number, closer: string): Range {
+  const end = block.getChild(closer);
+  return end ? { from, to: end.from } : { from, to: block.to, open: true };
+}
+
+/** The body of an AMDP method (`node` its SqlScript) or of EXEC SQL, if `node` is one. */
+function sqlBody(node: SyntaxNode): Range | null {
+  if (node.name === 'SqlScript') return bodyOf(node.parent ?? node, node.from, 'ENDMETHOD');
+  if (node.name !== 'ExecSqlBlock') return null;
+  return bodyOf(node, node.firstChild?.to ?? node.to, 'ENDEXEC');
 }
 
 /** Collect keyword edits and the native SQL ranges to exclude from indentation in one walk. */
@@ -31,18 +40,15 @@ function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower') {
     // Read the ABAP tree even when abapWithSql mounts SQL trees on the bodies.
     mode: IterMode.IgnoreMounts,
     enter(node) {
-      if (node.name === 'SqlScript') {
-        sql.push({ from: node.from, to: node.to });
-        return false;
-      }
-      if (node.name === 'ExecSqlBlock') {
-        // Visit the header and ENDEXEC, but leave the SQL between them alone.
-        sql.push(execBody(node.node));
-        return undefined;
+      const body = sqlBody(node.node);
+      if (body) {
+        sql.push(body);
+        // Visit EXEC SQL's header and ENDEXEC, but leave the SQL between them alone.
+        return node.name === 'ExecSqlBlock' ? undefined : false;
       }
       if (!KEYWORD.test(node.name)) return undefined;
-      const body = sql.at(-1);
-      if (body && node.from >= body.from && node.to <= body.to) return false;
+      const last = sql.at(-1);
+      if (last && node.from >= last.from && node.to <= last.to) return false;
       const text = state.doc.sliceString(node.from, node.to);
       const cased = keywordCase === 'upper' ? text.toUpperCase() : text.toLowerCase();
       if (cased !== text) changes.push({ from: node.from, to: node.to, insert: cased });
@@ -64,8 +70,9 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
   let index = 0;
   indent.iterChanges((from, to, ...[, , insert]) => {
     let body = sql[index];
-    // A change replaces a line's indentation: `to` is where the line's text starts.
-    while (body && to >= body.to) body = sql[++index];
+    // A change replaces a line's indentation: `to` is where the line's text starts, at the end
+    // of an open body (a last line of only spaces) still in it.
+    while (body && (body.open ? to > body.to : to >= body.to)) body = sql[++index];
     if (body && to >= body.from) return;
     changes.push({ from, to, insert });
   });

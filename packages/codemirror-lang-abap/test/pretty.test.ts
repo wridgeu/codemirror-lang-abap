@@ -82,6 +82,14 @@ describe('prettyPrint', () => {
     ]) {
       assert.equal(pretty(doc), doc, doc);
     }
+    // A last line of spaces in an unfinished body is where the SQL goes on being typed.
+    for (const doc of [
+      "EXEC SQL.\n    select 'xx\n    ",
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\n  select 1 from dummy;\n    ',
+    ]) {
+      assert.equal(pretty(doc), doc, doc);
+      assert.equal(pretty(doc, {}, abapWithSql(sql({ dialect: PLSQL }))), doc, doc);
+    }
     // ENDEXEC on a line of its own is ABAP and gets the block's indentation.
     assert.equal(
       pretty('IF a.\nEXEC SQL.\n   SELECT x FROM t\n      ENDEXEC.\nENDIF.'),
