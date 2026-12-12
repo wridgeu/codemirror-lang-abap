@@ -45,6 +45,7 @@ import {
   isWord,
   lineBreakBefore,
   lineEnd,
+  pragmaEnd,
   skipBlank,
 } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
@@ -1154,30 +1155,21 @@ function byDatabase(input: InputStream, end: number) {
 const periodAfter = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PERIOD;
 
-/** Whether ENDMETHOD / ENDCLASS ending at `end` is a statement: its period (or a comment) follows. */
+/**
+ * Whether ENDMETHOD / ENDCLASS ending at `end` is a statement: its period (or a comment) follows,
+ * also after pragmas (`ENDMETHOD ##NEEDED[x].`). Blanks are read up to HEADER_LIMIT after the word
+ * and after each pragma. A pragma is read whole, as its token is: it ends at its line end at most.
+ */
 const closesHere = (input: InputStream, end: number) => {
-  const limit = end + HEADER_LIMIT;
-  let i = skipBlank(input, end, limit);
-  // Pragmas may stand before the period: `ENDMETHOD ##NEEDED.`, `ENDMETHOD ##NEEDED[x].`
-  while (input.peek(i) === HASH && input.peek(i + 1) === HASH && i < limit) {
-    const after = pragmaEnd(input, i + 2, limit);
+  let i = skipBlank(input, end, end + HEADER_LIMIT);
+  for (;;) {
+    const after = pragmaEnd(input, i, Infinity);
+    if (after === i) break;
     i = skipBlank(input, after, after + HEADER_LIMIT);
   }
   const c = input.peek(i);
   return c === PERIOD || c === DQUOTE;
 };
-
-/** Offset after the pragma name at `offset` and its `[argument]`s (Pragma in abap.grammar). */
-function pragmaEnd(input: InputStream, offset: number, limit: number) {
-  let i = wordEnd(input, offset);
-  while (input.peek(i) === LBRACKET) {
-    let j = i + 1;
-    while (j < limit && ![RBRACKET, NEWLINE, -1].includes(input.peek(j))) j++;
-    if (input.peek(j) !== RBRACKET) break;
-    i = j + 1;
-  }
-  return i;
-}
 
 /**
  * What ends an AMDP method's SQLScript body first on a line, by its first word: `ENDMETHOD.` /

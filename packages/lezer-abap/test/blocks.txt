@@ -613,6 +613,29 @@ ENDMETHOD ##NEEDED[x] ##SHADOW[a][b].
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,Pragma,Pragma,"."))
 
+# AMDP closer after pragmas the Pragma token reads whole (a long name, a long argument)
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  x = 1;
+ENDMETHOD ##AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ##P[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa].
+WRITE foo.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,Pragma,Pragma,"."),Statement(Keyword,Identifier,"."))
+
+# ENDMETHOD before what is no pragma stays SQLScript (no pragma name, `%` in it)
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  x = 1;
+ENDMETHOD ##[x].
+ENDMETHOD ##P%[x].
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
 # Quoted SQLScript name at a line start
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
