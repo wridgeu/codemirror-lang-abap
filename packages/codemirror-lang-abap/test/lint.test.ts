@@ -138,16 +138,41 @@ describe('abapWorkerLinter', () => {
     ]);
   });
 
-  it('gives up on a worker that does not answer, and goes on checking', async () => {
+  it('gives up on a worker that does not answer, and sends it nothing more', async (t) => {
     const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    let received = 0;
+    channel.port1.on('message', () => received++);
     const silent = abapWorkerLinter(channel.port2, { timeout: 50 });
-    const state = EditorState.create({ doc });
-    const first = silent({ state });
+    const first = silent({ state: report('a') });
     const waiting = silent({ state: report('b') });
     await assert.rejects(first, /no answer in 50 ms/u);
-    await assert.rejects(waiting, /no answer in 50 ms/u);
-    channel.port1.close();
-    channel.port2.close();
+    await assert.rejects(waiting, /still owes an earlier answer/u);
+    const later = ['c', 'd', 'e'].map((name) => silent({ state: report(name) }));
+    await Promise.all(later.map((rejected) => assert.rejects(rejected, /still owes/u)));
+    assert.equal(received, 1); // the handshake's hello: no check went out
+  });
+
+  it('answers the checks sent before the worker serves', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    // A worker that is still loading: it takes messages, but nothing listens yet.
+    channel.port1.start();
+    const late = abapWorkerLinter(channel.port2, { config });
+    const first = late({ state: report('a') });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    serveAbapLinter(abaplint, channel.port1);
+    assert.deepEqual(messages([await first]), [['"a" not found, findTop']]);
+  });
+
+  it('checks again once a worker that timed out answers', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const slow = abapWorkerLinter(channel.port2, { config, timeout: 50 });
+    await assert.rejects(slow({ state: report('a') }), /no answer in 50 ms/u);
+    serveAbapLinter(abaplint, channel.port1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(messages([await slow({ state: report('b') })]), [['"b" not found, findTop']]);
   });
 
   it("rejects with the worker's error and goes on checking", async () => {

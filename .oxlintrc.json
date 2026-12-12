@@ -60,6 +60,8 @@
     "unicorn/prefer-code-point": "off",
     // `(h * 31 + c) | 0` is 32-bit wraparound in the word hash, not truncation: Math.trunc would break it.
     "unicorn/prefer-math-trunc": "off",
+    // postMessage goes to workers and MessagePorts, which take no targetOrigin, never to a window.
+    "unicorn/require-post-message-target-origin": "off",
     // TypeScript's noImplicitReturns wants the explicit `return undefined` this rule removes.
     "unicorn/no-useless-undefined": "off"
   },

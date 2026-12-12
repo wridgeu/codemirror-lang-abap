@@ -121,24 +121,55 @@ interface LintService {
   issues(text: string, filename: string, config: object): Issue[];
 }
 
+// The handshake. A worker drops what arrives before it listens (a module worker still loading
+// abaplint, say), so the editor sends checks only once the worker said READY: the worker says it
+// when it starts serving and again on each HELLO, so the editor hears it whichever comes first.
+const HELLO = 'abap-lint:hello';
+const READY = 'abap-lint:ready';
+
+/** The data of a message event. */
+const dataOf = (event: object): unknown => (event as { data?: unknown }).data;
+
 /**
  * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
  * `serveAbapLinter(abaplint)` with `import * as abaplint from '@abaplint/core'`. `endpoint` is
  * the worker's global scope unless given (a MessagePort, say).
  */
-export function serveAbapLinter(abaplint: Abaplint, endpoint?: Endpoint): void {
+export function serveAbapLinter(
+  abaplint: Abaplint,
+  endpoint: Endpoint = globalThis as unknown as Endpoint,
+): void {
   const service: LintService = {
     issues: (text, filename, config) =>
       issuesOf(abaplint, text, filename, configJson(abaplint, config)),
   };
   expose(service, endpoint);
+  endpoint.addEventListener('message', (event: object) => {
+    if (dataOf(event) === HELLO) endpoint.postMessage(READY);
+  });
+  endpoint.postMessage(READY);
+}
+
+/** Settles once `worker` serves, which it tells with READY. */
+function served(worker: Endpoint): Promise<void> {
+  return new Promise((resolve) => {
+    const listener = (event: object) => {
+      if (dataOf(event) !== READY) return;
+      worker.removeEventListener('message', listener);
+      resolve();
+    };
+    worker.addEventListener('message', listener);
+    worker.start?.();
+    worker.postMessage(HELLO);
+  });
 }
 
 /** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
 export interface AbapWorkerLinterConfig extends AbapLinterConfig {
   /**
    * Milliseconds the worker may take for one check before it is given up (rejected), so a worker
-   * that died or was terminated does not hold up the checks after it. Default 60 000.
+   * that died or was terminated does not hold up the checks after it. Until it answers the check
+   * it was given, later checks are rejected without being sent. Default 60 000.
    */
   timeout?: number;
 }
@@ -155,6 +186,20 @@ export function abapWorkerLinter(
   { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
   const service = wrap<LintService>(worker);
+  const ready = served(worker);
+  // At most one request is out: while the worker owes an answer (it timed out, or never started
+  // serving), checks fail at once instead of piling up requests that a dead worker never answers.
+  let owing = false;
+  function issues(text: string): Promise<Issue[]> {
+    if (owing) return Promise.reject(new Error('the abaplint worker still owes an earlier answer'));
+    owing = true;
+    const answer = ready.then(() => service.issues(text, filename, config));
+    const paid = () => {
+      owing = false;
+    };
+    answer.then(paid, paid);
+    return withTimeout(answer, timeout);
+  }
   // Replacing a pending check keeps its editor's place in the queue.
   type Turn = 'run' | 'superseded';
   const waiting = new Map<object, (turn: Turn) => void>();
@@ -183,10 +228,7 @@ export function abapWorkerLinter(
     }
     busy = true;
     try {
-      return diagnosticsOf(
-        doc,
-        await withTimeout(service.issues(doc.toString(), filename, config), timeout),
-      );
+      return diagnosticsOf(doc, await issues(doc.toString()));
     } finally {
       handOn();
     }
