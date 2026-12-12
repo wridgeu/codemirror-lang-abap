@@ -21,7 +21,7 @@ import {
   type SelectionRange,
   Text,
 } from '@codemirror/state';
-import { type Command, keymap } from '@codemirror/view';
+import { type Command, type EditorView, keymap } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode, type Tree } from '@lezer/common';
 import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
@@ -550,28 +550,56 @@ function selectedLines(state: EditorState): Line[] {
   return lines;
 }
 
+/** Whether ABAP is the language at the start of a line: a `*` there is an ABAP comment. */
+const abapLine = (state: EditorState, line: Line) => abapLanguage.isActiveAt(state, line.from, 1);
+
 /**
  * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
- * line has one, the `*` taken away. Lines that are all `"` comments are left to toggleComment, and
- * so are lines all of another language (SQL in abapWithSql). A selection with ABAP and SQL lines
- * gets the `*` on every line, and lines that all have one lose it whatever their language:
- * commenting the AMDP header or ENDMETHOD changes what the lines between are, and the next Mod-/
- * must still take off what this one put on.
+ * line has one, the `*` taken away (see uncomment). Lines that are all `"` comments are left to
+ * toggleComment, and so are lines all of another language (SQL in abapWithSql). A selection with
+ * ABAP and SQL lines gets the `*` on every line.
  */
 const toggleStarComment: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
   const lines = selectedLines(state);
-  const starred = lines.length > 0 && lines.every((line) => line.text.startsWith('*'));
-  if (!starred && !lines.some((line) => abapLanguage.isActiveAt(state, line.from, 1))) return false;
-  if (!starred && lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
-  const changes = lines.map((line) =>
-    starred ? { from: line.from, to: line.from + 1 } : { from: line.from, insert: '*' },
-  );
-  const userEvent = starred ? 'delete.uncomment' : 'input.comment';
-  view.dispatch(state.update({ changes, userEvent, scrollIntoView: true }));
+  if (lines.length && lines.every((line) => line.text.startsWith('*')))
+    return uncomment(view, lines);
+  if (!lines.some((line) => abapLine(state, line))) return false;
+  if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
+  const changes = lines.map((line) => ({ from: line.from, insert: '*' }));
+  view.dispatch(state.update({ changes, userEvent: 'input.comment', scrollIntoView: true }));
   return true;
 };
+
+/**
+ * Takes the `*` off starred lines that are ABAP comments. Off SQL lines too when that makes one of
+ * them ABAP: starring an AMDP header or ENDMETHOD changes what the lines between are, and Mod-/
+ * takes off what it put on. A `*` of the SQL itself (`SELECT` on one line, `*` on the next) stays.
+ */
+function uncomment(view: EditorView, lines: Line[]): boolean {
+  const { state } = view;
+  const comments = lines.filter((line) => abapLine(state, line));
+  const taken = comments.length < lines.length && reopens(state, lines) ? lines : comments;
+  if (!taken.length) return false;
+  const changes = taken.map((line) => ({ from: line.from, to: line.from + 1 }));
+  view.dispatch(state.update({ changes, userEvent: 'delete.uncomment', scrollIntoView: true }));
+  return true;
+}
+
+/** Whether taking the `*` off all `lines` makes one of another language ABAP; no if not parsed in time. */
+function reopens(state: EditorState, lines: Line[]): boolean {
+  const changes = state.changes(lines.map((line) => ({ from: line.from, to: line.from + 1 })));
+  const changed = state.update({ changes }).state;
+  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), CLOSE_PARSE_BUDGET))
+    return false;
+  // The update moves the finished tree into the state.
+  const after = changed.update({}).state;
+  return lines.some((line) => {
+    const moved = after.doc.lineAt(changes.mapPos(line.from));
+    return !abapLine(state, line) && abapLine(after, moved);
+  });
+}
 
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */
 export function abap(config: AbapConfig = {}): LanguageSupport {

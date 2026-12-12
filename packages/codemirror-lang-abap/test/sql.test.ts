@@ -133,6 +133,25 @@ describe('abapWithSql', () => {
     );
   });
 
+  it('leaves the `*` of the SQL itself, alone or with ABAP comment lines', () => {
+    const star = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '  lt = select',
+      '*',
+      '  from "T";',
+      'ENDMETHOD.',
+      '* note',
+    ].join('\n');
+    const multiple = EditorState.allowMultipleSelections.of(true);
+    const state = stateOf(star, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    const line = star.indexOf('\n*\n') + 1;
+    assert.equal(toggle(state, EditorSelection.single(line)), null);
+    // With an ABAP comment line, that one alone loses its `*`.
+    const note = EditorSelection.cursor(star.length);
+    const both = EditorSelection.create([EditorSelection.cursor(line), note]);
+    assert.equal(toggle(state, both), star.replace('* note', ' note'));
+  });
+
   it('passes its configuration on to abap()', () => {
     assert.ok(keys(stateOf(exec)).includes('Enter'));
     const config = { closeBlocks: false, keywordCase: 'lower' } as const;
