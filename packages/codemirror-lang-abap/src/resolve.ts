@@ -19,6 +19,7 @@ import {
   classScope,
   globalPart,
   headerName,
+  headerNamespace,
   isWord,
   lineage,
   lowerText,
@@ -26,6 +27,7 @@ import {
   type MethodAt,
   methodAt,
   methodIn,
+  type Namespace,
   type Place,
   placeAt,
   type Include,
@@ -35,8 +37,22 @@ import {
 } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 
-/** Whether a name is looked up as data or as a type first, or as a method a call returns from. */
-type Kind = 'data' | 'type' | 'call';
+/**
+ * What a name is looked up as: a data object, a type, a class or interface, a procedure (`PERFORM
+ * f`), or a method a call returns from.
+ */
+type Kind = Namespace | 'call';
+
+// The namespaces a name is looked up in, by kind, in order: the one where it stands names, then
+// those it may stand for there too (`CATCH cx` and `INHERITING FROM c` name a class where data
+// may stand, the obsolete `TYPE s-comp` a data object).
+const LOOKUP: Record<Kind, readonly Namespace[]> = {
+  data: ['data', 'class', 'type'],
+  type: ['type', 'class', 'data'],
+  call: ['data'],
+  class: ['class'],
+  procedure: ['procedure'],
+};
 
 /** A typing a lookup finds, with where its names are looked up and where it is declared. */
 interface Found {
@@ -104,28 +120,31 @@ const classLevel = (place: Place, info: ClassInfo): Level => ({
   base: info.from,
 });
 
-/** The typing of `key` in a scope: as a type or data, or for a call its RETURNING parameter's. */
-function typingIn(scope: Scope, key: string, kind: Kind): Typing | undefined {
+/**
+ * The typing of `key` in a scope's namespace: a data object's or a type's, a class's (a reference
+ * to it), for a call its RETURNING parameter's.
+ */
+function typingIn(scope: Scope, key: string, kind: Kind, namespace: Namespace) {
   if (kind === 'call') {
     const method = scope.parameters.get(key);
     return method?.returning === undefined ? undefined : method.data.get(method.returning);
   }
-  const [first, second] = kind === 'type' ? [scope.types, scope.data] : [scope.data, scope.types];
-  return first.get(key) ?? second.get(key);
+  if (namespace === 'class') return { ref: key };
+  return namespace === 'type' ? scope.types.get(key) : scope.data.get(key);
 }
 
 /**
- * What `key` is in a level that declares it. An alias (`ALIASES a FOR lif~m`) is a name of its
- * own, typed as what it stands for.
+ * What `key` is in a level that declares it in `namespace`. An alias (`ALIASES a FOR lif~m`) is
+ * a name of its own, typed as what it stands for.
  */
-function foundIn(level: Level, key: string, kind: Kind): Found | undefined {
-  const at = level.scope.declared.get(key);
+function foundIn(level: Level, key: string, kind: Kind, namespace: Namespace): Found | undefined {
+  const at = level.scope.declared[namespace].get(key);
   if (at === undefined) return undefined;
   const { site, base } = level;
   const alias = level.scope.aliases.get(key);
   const target = alias === undefined ? undefined : resolvePath(site, alias, kind);
   if (target) return { ...target, at: base + at };
-  return { typing: typingIn(level.scope, key, kind), site, base, at: base + at };
+  return { typing: typingIn(level.scope, key, kind, namespace), site, base, at: base + at };
 }
 
 /** The parameter `key` of the method around the place. */
@@ -143,47 +162,67 @@ function parameterIn(place: Place, method: MethodAt, key: string): Found | undef
   return { typing, site: classSite(place, info), base: info.from, at: info.from + at };
 }
 
-/** The global name `key`. */
-function globalName(place: Place, key: string, kind: Kind): Found | undefined {
+/** The global name `key` in `namespace`. */
+function globalName(place: Place, key: string, kind: Kind, namespace: Namespace) {
   const { global } = place;
-  const at = global.declared.get(key);
+  const at = global.declared[namespace].get(key);
   if (at === undefined) return undefined;
-  const typing = typingIn(global, key, kind);
+  const typing = typingIn(global, key, kind, namespace);
   const site = { tree: place.tree, doc: place.doc, global };
   return { typing, site, base: (typing && global.bases.get(typing)) ?? 0, at };
 }
 
-/**
- * The name `key` as code at the place sees it: the procedure's own, the method's parameters, the
- * class's members and those of the classes it inherits from, the global names. A nearer name
- * hides a farther one.
- */
+/** The name `key` as code at the place sees it, in the namespaces of its kind: see lookupIn. */
 function lookup(place: Place, key: string, kind: Kind): Found | undefined {
-  // A call names a method: no local name hides it.
-  if (kind !== 'call' && place.local?.declared.has(key)) {
-    return foundIn({ scope: place.local, site: place, base: place.localFrom ?? 0 }, key, kind);
+  for (const namespace of LOOKUP[kind]) {
+    const found = lookupIn(place, key, kind, namespace);
+    if (found) return found;
   }
-  const parameter = kind === 'data' ? parameterOf(place, key) : undefined;
+  return undefined;
+}
+
+/**
+ * The name `key` in `namespace` as code at the place sees it: the procedure's own, the method's
+ * parameters, the class's members and those of the classes it inherits from, the global names. A
+ * nearer name hides a farther one.
+ */
+function lookupIn(place: Place, key: string, kind: Kind, namespace: Namespace) {
+  const { local } = place;
+  // A call names a method: no local name hides it.
+  if (local && kind !== 'call' && local.declared[namespace].has(key)) {
+    const level = { scope: local, site: place, base: place.localFrom ?? 0 };
+    return foundIn(level, key, kind, namespace);
+  }
+  const parameter = kind === 'data' && namespace === 'data' ? parameterOf(place, key) : undefined;
   if (parameter) return parameter;
-  return classMember(place, ownerKey(place), key, kind) ?? globalName(place, key, kind);
+  const member = memberIn(place, ownerKey(place), key, [kind, namespace]);
+  return member ?? globalName(place, key, kind, namespace);
 }
 
 /** The class or interface `key` itself: before `=>` or `~`. */
 function classNamed(place: Place, key: string): Found {
-  const type = place.global.names.get(key)?.type;
-  const at = type === 'class' || type === 'interface' ? place.global.declared.get(key) : undefined;
+  const at = place.global.declared.class.get(key);
   return { typing: { ref: key }, site: place, base: 0, at };
 }
 
-/** A member of a class or interface `ref` or the classes it inherits from. */
-function classMember(
+/** A member of a class or interface `ref` or the classes it inherits from, in its kind's namespaces. */
+function classMember(place: Place, ref: string | undefined, key: string, kind: Kind) {
+  for (const namespace of LOOKUP[kind]) {
+    const found = memberIn(place, ref, key, [kind, namespace]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A member of a class or interface `ref` or the classes it inherits from, in one namespace. */
+function memberIn(
   place: Place,
   ref: string | undefined,
   key: string,
-  kind: Kind,
+  [kind, namespace]: [Kind, Namespace],
 ): Found | undefined {
   for (const info of lineage(place, ref)) {
-    const found = foundIn(classLevel(place, info), key, kind);
+    const found = foundIn(classLevel(place, info), key, kind, namespace);
     if (found) return found;
   }
   return undefined;
@@ -598,6 +637,51 @@ function selectorAfter(node: SyntaxNode, doc: Text): string {
     : '';
 }
 
+// Keywords after which a name is looked up as other than data: `PERFORM f`, `... PERFORMING f ON
+// END OF TASK`, `CLASS c DEFINITION DEFERRED`, `INTERFACES lif`.
+const KIND_AFTER = new Map<string, Kind>([
+  ['perform', 'procedure'],
+  ['performing', 'procedure'],
+  ['class', 'class'],
+  ['interface', 'class'],
+  ['interfaces', 'class'],
+]);
+// Constructor operators: the name a call's parentheses follow names a type (`VALUE t( )`).
+const CONSTRUCTORS = new Set(
+  'new value conv cast corresponding ref exact reduce filter cond switch'.split(' '),
+);
+
+/**
+ * What the name that starts a chain at `node` is looked up as, by where it stands: a block
+ * header's name in its namespace, a name after `PERFORM` a procedure, a name after `TYPE` (`TYPE
+ * REF TO`, `TYPE TABLE OF`) or a constructor operator a type, others data.
+ */
+function kindAt(node: SyntaxNode, doc: Text): Kind {
+  const header = headerNamespace(node);
+  if (header) return header;
+  const prev = prevOf(node);
+  const word = prev?.name === 'Keyword' ? lowerText(prev, doc) : '';
+  const kind = KIND_AFTER.get(word);
+  if (kind) return kind;
+  if (CONSTRUCTORS.has(word)) return calls(node) ? 'type' : 'data';
+  return prev && typedAfter(prev, doc) ? 'type' : 'data';
+}
+
+/** Whether a call's parentheses follow the name: `t( ` of `VALUE t( )`, not `VALUE c`. */
+function calls(node: SyntaxNode): boolean {
+  const group = node.nextSibling;
+  return group?.name === 'ParenGroup' && group.from === node.to;
+}
+
+/** Whether the keywords that end at `last` name a type: `TYPE`, `TYPE STANDARD TABLE OF`. */
+function typedAfter(last: SyntaxNode, doc: Text): boolean {
+  for (let n: SyntaxNode | null = last; n?.name === 'Keyword'; n = prevOf(n)) {
+    const word = lowerText(n, doc);
+    if (word === 'type' || word === 'like') return word === 'type';
+  }
+  return false;
+}
+
 /** What a name stands for: its declaration's start, or a key that undeclared names share. */
 type Identity = number | string;
 
@@ -627,8 +711,9 @@ class Resolver {
     const chain = chainAt(node, this.doc);
     if (!chain) return '?';
     const after = selectorAfter(node, this.doc);
-    const key = `${home.node.from}:${chain.join('')}${after}`;
-    return this.remember(key, () => this.resolve(node, chain, after));
+    const kind = kindAt(chainStart(node), this.doc);
+    const key = `${home.node.from}:${kind}:${chain.join('')}${after}`;
+    return this.remember(key, () => this.resolve(node, chain, [after, kind]));
   }
 
   /** What `key` stands for: remembered, else `compute`d. */
@@ -644,10 +729,10 @@ class Resolver {
     return argument(place, call, lowerText(node, this.doc))?.at ?? '?(';
   }
 
-  /** What a name a chain ends with resolves to, see identity. */
-  private resolve(node: SyntaxNode, chain: string[], after: string): Identity {
+  /** What a name a chain ends with resolves to, see identity, as the chain's start's `kind`. */
+  private resolve(node: SyntaxNode, chain: string[], [after, kind]: [string, Kind]): Identity {
     const place = placeAt(this.tree, node.to, this.doc);
-    const found = resolvePath(place, after ? [...chain, after] : chain, 'data');
+    const found = resolvePath(place, after ? [...chain, after] : chain, kind);
     if (found?.at !== undefined) return found.at;
     if (chain.length === 1) return '?';
     // An undeclared member: the same as those of what the chain before it resolves to alike.

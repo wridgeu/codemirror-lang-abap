@@ -166,6 +166,38 @@ describe('method parameters', () => {
   });
 });
 
+describe('namespaces', () => {
+  it('keep a subroutine apart from a data object of its name', () => {
+    const source = [
+      'DATA foo TYPE i.',
+      'FORM foo.',
+      '  WRITE foo.',
+      'ENDFORM.',
+      'START-OF-SELECTION.',
+      '  PERFORM foo.',
+    ].join('\n');
+    assert.equal(declared(mark(source, 'foo', 3)), '2: foo.');
+    assert.deepEqual(marks(mark(source, 'foo', 3)), ['2:5', '6:10']);
+    assert.deepEqual(marks(mark(source, 'foo', 2)), ['1:5', '3:8']);
+  });
+
+  it('keep a type apart from a data object of its name', () => {
+    const source = [
+      'TYPES foo TYPE i.',
+      'DATA foo TYPE foo.',
+      'DATA bar TYPE STANDARD TABLE OF foo WITH EMPTY KEY.',
+      'DATA(baz) = VALUE foo( ).',
+      'DATA qux TYPE i VALUE foo.',
+      'WRITE foo.',
+    ].join('\n');
+    assert.equal(declared(mark(source, 'foo', 2)), '1: foo TYPE i.');
+    assert.equal(declared(mark(source, 'foo', 3)), '1: foo TYPE i.');
+    assert.equal(declared(mark(source, 'foo', 4)), '1: foo TYPE i.');
+    assert.equal(declared(mark(source, 'foo', 5)), '2: foo TYPE foo.');
+    assert.deepEqual(marks(mark(source, 'foo', 6)), ['2:5', '5:22', '6:6']);
+  });
+});
+
 describe('names after a selector', () => {
   it('are looked up in what the chain before them gives', () => {
     const source = [

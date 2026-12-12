@@ -79,6 +79,16 @@ export interface ClassInfo {
   friends: string[];
 }
 
+/**
+ * The namespaces ABAP keeps names in: data objects (with a class's components, which share one),
+ * data types, classes and interfaces, and procedures called by name alone (FORM, FUNCTION,
+ * MODULE). A name in one never hides one in another: `DATA foo TYPE foo` and `PERFORM foo` may
+ * name three declarations.
+ */
+export type Namespace = 'data' | 'type' | 'class' | 'procedure';
+
+export const NAMESPACES: readonly Namespace[] = ['data', 'type', 'class', 'procedure'];
+
 /** A declared name as completion offers it. */
 interface Name {
   label: string;
@@ -90,12 +100,12 @@ export interface Scope {
   /** Declared names with their completion types, by lower-cased name: the first spelling. */
   names: Map<string, Name>;
   /**
-   * The start of the first declaring name of each name, by lower-cased name (a block's own name
-   * aside), relative to the scope's root node: scopes are kept with a block's tree, which an edit
-   * before the block moves. Global scope: absolute.
+   * The start of the first declaring name of each name, by namespace and lower-cased name (a
+   * block's own name aside), relative to the scope's root node: scopes are kept with a block's
+   * tree, which an edit before the block moves. Global scope: absolute.
    */
-  declared: Map<string, number>;
-  /** Names `declared` has from a forward declaration (`CLASS c DEFINITION DEFERRED`) only. */
+  declared: Record<Namespace, Map<string, number>>;
+  /** Classes `declared` has from a forward declaration (`CLASS c DEFINITION DEFERRED`) only. */
   forward: Set<string>;
   /**
    * The start of every name the scope declares, relative to its root: also parameters and
@@ -145,15 +155,16 @@ const DECLARING = new Map([
   ['interface', 'interface'],
   ['class', 'class'],
 ]);
-// Blocks whose header declares a name, by the header's first node, with its completion type.
-const HEADERS = new Map([
-  ['CLASS', 'class'],
-  ['INTERFACE', 'interface'],
-  ['METHOD', 'method'],
-  ['FORM', 'function'],
-  ['FUNCTION', 'function'],
-  ['MODULE', 'function'],
-  ['DEFINE', 'function'],
+// Blocks whose header declares a name, by the header's first node, with its completion type and
+// namespace (a macro's name stands where a data object's would: first in a statement).
+const HEADERS = new Map<string, [string, Namespace]>([
+  ['CLASS', ['class', 'class']],
+  ['INTERFACE', ['interface', 'class']],
+  ['METHOD', ['method', 'data']],
+  ['FORM', ['function', 'procedure']],
+  ['FUNCTION', ['function', 'procedure']],
+  ['MODULE', ['function', 'procedure']],
+  ['DEFINE', ['function', 'data']],
 ]);
 // Class members by declaring keyword: completion type and whether `=>` reaches them.
 const MEMBERS = new Map<string, [string, boolean]>([
@@ -418,8 +429,8 @@ function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
  * The name after a block header's opening keyword, past comments: `m` of `METHOD " note
  * m.`, `zif` of `METHOD zif~m.`. Every reader of a block's name reads it here.
  */
-export function headerName(block: SyntaxNode | null | undefined): SyntaxNode | null {
-  const first = block?.firstChild;
+export function headerName(head: SyntaxNode | null | undefined): SyntaxNode | null {
+  const first = head?.firstChild;
   const name = first && nextOf(first);
   return name && NAMES.has(name.name) ? name : null;
 }
@@ -431,7 +442,7 @@ export function headerName(block: SyntaxNode | null | undefined): SyntaxNode | n
  */
 function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean): boolean {
   const first = node.firstChild;
-  const type = first && HEADERS.get(first.name);
+  const type = first && HEADERS.get(first.name)?.[0];
   if (!type) return true;
   const name = headerName(node);
   // `METHOD zif~m` implements an interface method: no name of its own.
@@ -654,6 +665,32 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
   return n;
 }
 
+/** The namespace of the name a block header declares (`f` of `FORM f`), if `node` is one. */
+export function headerNamespace(node: SyntaxNode): Namespace | undefined {
+  if (node.parent?.name !== 'BlockHeader') return undefined;
+  return HEADERS.get(prevOf(node)?.name ?? '')?.[1];
+}
+
+/** The namespace a declared name is in: by its block header (`FORM f`) or its statement. */
+const namespaceOf = (node: SyntaxNode, keyword: string): Namespace =>
+  headerNamespace(node) ?? (keyword === 'types' ? 'type' : 'data');
+
+/**
+ * Records that a scope declares `key` at `at` in a namespace, `deferred` for a class's forward
+ * declaration (`CLASS c DEFINITION DEFERRED`): the first declaration counts, but a class's
+ * definition over its forward declaration.
+ */
+function declare(scope: Scope, key: string, at: number, where: Namespace | 'deferred') {
+  const early = where === 'deferred';
+  const namespace = early ? 'class' : where;
+  const declared = scope.declared[namespace];
+  const { forward } = scope;
+  if (declared.has(key) && !(namespace === 'class' && forward.has(key) && !early)) return;
+  declared.set(key, at);
+  if (early) forward.add(key);
+  else if (namespace === 'class') forward.delete(key);
+}
+
 /** The section a class member is declared in. */
 function visibilityOf(node: SyntaxNode, doc: Text): Visibility {
   for (let n = node.parent; n && !DEFINITIONS.has(n.name); n = n.parent) {
@@ -666,7 +703,7 @@ function visibilityOf(node: SyntaxNode, doc: Text): Visibility {
 /** An empty scope. */
 const emptyScope = (): Scope => ({
   names: new Map(),
-  declared: new Map(),
+  declared: { data: new Map(), type: new Map(), class: new Map(), procedure: new Map() },
   forward: new Set(),
   declaring: new Set(),
   data: new Map(),
@@ -747,18 +784,14 @@ class Recorder {
     else this.record(node, type, keyword);
   }
 
-  /** Records a declared name, a forward declaration only until the name's declaration. */
+  /** Records a declared name in its namespace. */
   private name(node: SyntaxNode, type: string, keyword: string): void {
     const label = this.label(node);
     const key = label.toLowerCase();
-    const { names, declared, forward } = this.scope;
-    if (!names.has(key)) names.set(key, { label, type });
+    if (!this.scope.names.has(key)) this.scope.names.set(key, { label, type });
     if (this.ownName(node)) return;
-    const early = FORWARD.has(keyword);
-    if (declared.has(key) && !(forward.has(key) && !early)) return;
-    declared.set(key, node.from - this.base);
-    if (early) forward.add(key);
-    else forward.delete(key);
+    const where = FORWARD.has(keyword) ? 'deferred' : namespaceOf(node, keyword);
+    declare(this.scope, key, node.from - this.base, where);
   }
 
   /** Whether `node` names the block that is this scope (`FORM f`, `CLASS c`): no name in it. */
@@ -955,14 +988,13 @@ function blockScope(cache: WeakMap<Tree, Scope>, node: SyntaxNode, local: boolea
 export const globalPart = (node: SyntaxNode, doc: Text): Scope =>
   blockScope(globalsByBlock, node, false, doc);
 
-/** Adds a part's declared names to the global scope: a forward declaration gives way. */
+/** Adds a part's declared names to the global scope. */
 function mergeDeclared(scope: Scope, part: Scope, from: number): void {
-  for (const [key, at] of part.declared) {
-    const early = part.forward.has(key);
-    if (scope.declared.has(key) && !(scope.forward.has(key) && !early)) continue;
-    scope.declared.set(key, from + at);
-    if (early) scope.forward.add(key);
-    else scope.forward.delete(key);
+  for (const namespace of NAMESPACES) {
+    for (const [key, at] of part.declared[namespace]) {
+      const deferred = namespace === 'class' && part.forward.has(key);
+      declare(scope, key, from + at, deferred ? 'deferred' : namespace);
+    }
   }
 }
 
