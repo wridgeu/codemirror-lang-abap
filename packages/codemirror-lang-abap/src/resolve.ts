@@ -482,7 +482,7 @@ interface Call {
 // Constructor operators whose parentheses name components of their type's line.
 const COMPONENT_OPERATORS = new Set(['value', 'corresponding']);
 // Statements that call a method with their formal parameters outside parentheses.
-const CALLING = new Set(['call method', 'call badi']);
+const CALLING = new Set(['call method', 'call badi', 'raise event']);
 // Statements that create an object with them: the class after TYPE, else the variable's.
 const CREATING = new Set([
   'create object',

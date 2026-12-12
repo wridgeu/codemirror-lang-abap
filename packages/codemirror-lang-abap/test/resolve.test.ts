@@ -521,6 +521,41 @@ describe('arguments of calls without parentheses', () => {
   });
 });
 
+describe('arguments of RAISE EVENT', () => {
+  const source = [
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    EVENTS changed EXPORTING VALUE(ev_new) TYPE i.',
+    '    CLASS-EVENTS cleared EXPORTING VALUE(ev_by) TYPE string.',
+    '    METHODS m.',
+    'ENDCLASS.',
+    'CLASS lsub DEFINITION INHERITING FROM lcl.',
+    '  PUBLIC SECTION.',
+    '    METHODS n.',
+    'ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION.',
+    '  METHOD m.',
+    '    @m@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'CLASS lsub IMPLEMENTATION.',
+    '  METHOD n.',
+    '    @n@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA ev_new TYPE i.',
+  ].join('\n');
+
+  it('are the parameters of the event raised, also an inherited or static one', () => {
+    const raise = 'RAISE EVENT changed EXPORTING ev_new§ = 1.';
+    assert.equal(declared(put(source, raise, '@m@')), '3: ev_new) TYPE i.');
+    assert.equal(declared(put(source, raise, '@n@')), '3: ev_new) TYPE i.');
+    const cleared = 'RAISE EVENT cleared EXPORTING ev_by§ = `x`.';
+    assert.equal(declared(put(source, cleared, '@m@')), '4: ev_by) TYPE string.');
+    assert.deepEqual(marks(put(source, raise, '@m@')), ['3:35', '13:34']);
+  });
+});
+
 describe('interfaces in a protected or private section', () => {
   const source = [
     'INTERFACE lif.',

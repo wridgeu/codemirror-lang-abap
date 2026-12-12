@@ -172,6 +172,9 @@ const MEMBERS = new Map<string, [string, boolean]>([
   ['aliases', ['method', false]],
 ]);
 const METHODS = new Set(['methods', 'class-methods']);
+// Declarations with a parameter list, kept by name: a class's methods and events share one
+// namespace, so an event's parameters sit next to the methods' (RAISE EVENT e EXPORTING p = 1).
+const SIGNATURES = new Set([...METHODS, 'events', 'class-events']);
 // Statements that only name a class or interface declared elsewhere: `CLASS c DEFINITION DEFERRED`.
 const FORWARD = new Set(['class', 'interface']);
 // The parameter sections of METHODS and EVENTS: the keyword a parameter is visited with.
@@ -893,7 +896,7 @@ class Recorder {
       this.scope.interfaces.push({ name: label.toLowerCase(), visibility });
     const [target] = keyword === 'aliases' ? namesAfter(node, 'for', this.doc) : [];
     if (target) this.scope.aliases.set(label.toLowerCase(), chainText(target, this.doc));
-    if (METHODS.has(keyword))
+    if (SIGNATURES.has(keyword))
       this.method = { key: label.toLowerCase(), statement: statementOf(node)?.from ?? -1 };
   }
 
