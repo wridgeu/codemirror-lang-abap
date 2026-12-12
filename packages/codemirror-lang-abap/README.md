@@ -89,8 +89,10 @@ To complete members the document does not declare (a backend's classes, the dict
 source that reads the selector chain before the cursor with `abapCompletionPath`, as
 `completionPath` of `@codemirror/lang-javascript` does. For `lo_obj->attr-co` it gives
 `{ path: ['lo_obj', '->', 'attr', '-'], name: 'co' }`: names and the selectors after them, then
-the name typed so far. A plain name has an empty path; a selector after a call or table expression
-(`get( )->`) gives null.
+the name typed so far. A call is its name with `( )`, without its arguments, and a constructor
+keeps its operator: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )', '->']`, `NEW lcl(
+)->` gives `['NEW lcl( )', '->']`. A plain name has an empty path; a selector after a table
+expression (`tab[ 1 ]-`) gives null.
 
 ```js
 import { abap, abapCompletionPath, abapLanguage } from 'codemirror-lang-abap';
@@ -250,10 +252,16 @@ to the same declaration. A name alone is looked up where it stands: in the enclo
 form, function module or dialog module, the method's parameters, the members of its class and
 the classes that class inherits from, then the global names; the nearer declaration wins. A name
 after a selector (`lo->attr`, `ls-comp`, `lcl=>const`, `lif~meth`) is looked up in what the chain
-before it is: a class's members or a structure's components. A method's parameter is highlighted
-in its declaration, the method's implementations (redefinitions and `METHOD lif~m` too) and calls
-that name it (`lo->m( p = 1 )`). Names the document does not declare match the names that do not
-resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
+before it is: a class's members or a structure's components. A call in the chain
+(`lcl=>create( )->get( )-comp`, `me->m( )->x`, `NEW lcl( )->run`, `CAST lif( ref )->run`) is what
+its method's RETURNING parameter is. A method's parameter is highlighted in its declaration, the
+method's implementations (redefinitions, `METHOD lif~m` and `METHOD alias` too) and calls that
+name it: `lo->m( p = 1 )`, `CALL METHOD lo->m EXPORTING p = 1`, and the constructor's in `NEW lcl(
+p = 1 )`, `CREATE OBJECT lo [TYPE lcl] EXPORTING p = 1` and `RAISE EXCEPTION TYPE lcx EXPORTING p =
+1`. An alias (`ALIASES run FOR lif~run`) is a name of its own: `lo->run` refers to the ALIASES
+statement, `lo->lif~run` to the interface's METHODS, while what the alias returns, its parameters
+and its kind are those of the interface's method. Names the document does not declare match the
+names that do not resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
 templates and comments never match. The marks have the class `cm-abap-occurrence`, with a light
 and a dark default background you can override in your theme.
 
@@ -340,10 +348,12 @@ Completion offers:
   global. A nearer name hides a farther one of the same name in any case;
 - after `me->`, `super->`, `lcl=>`, `lif~` or `ref->` (`ref` declared `TYPE REF TO lcl`,
   `NEW lcl( )`, `CAST lcl( )` or from a method's RETURNING parameter, `DATA(ref) = lcl=>create(
-  )`): the members of a class or interface the document defines that the cursor sees (public
-  ones outside the class, protected ones in subclasses too, all in the class and its friends),
-  with those of its superclasses and, as `lif~name`, of the interfaces it implements; only static
-  ones after `=>`. After `ls-` (`ls` typed by `TYPES` / `DATA BEGIN OF` with INCLUDE TYPE and
+  )`), and after a call (`lcl=>create( )->`, `lo->get( )-`, `NEW lcl( )->`): the members of a
+  class or interface the document defines that the cursor sees (public ones outside the class,
+  protected ones in subclasses too, all in the class and its friends), with those of its
+  superclasses and, as `lif~name`, of the interfaces it implements (with the visibility of the
+  section that lists the interface); aliases as what they stand for (a static method, a
+  constant); only static ones after `=>`. After `ls-` (`ls` typed by `TYPES` / `DATA BEGIN OF` with INCLUDE TYPE and
   INCLUDE STRUCTURE, a table type's line, `TYPE lcl=>ty` / `lif~ty`, `LIKE LINE OF`, `LOOP AT tab
   INTO DATA(ls)`, `DATA(ls) = gs`, select-options, ranges and `TYPE RANGE OF`): the components,
   also nested (`ls-sub-`), even where a keyword starts with the name and a dash (`top-`). After a

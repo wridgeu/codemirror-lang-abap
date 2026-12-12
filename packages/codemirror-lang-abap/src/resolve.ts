@@ -2,15 +2,18 @@
 // procedure, the method's parameters, the class and those it inherits from, then the global
 // scope. A name after a selector (`lo->attr-comp`, `lcl=>ty`, `lif~m`, `lr->*`) is looked up in
 // what the chain before it gives: a class's members or a structure's components, whose own type
-// names are looked up where they are declared. Completion after a selector, occurrence
-// highlighting and hover read names through it.
+// names are looked up where they are declared. A call in a chain (`lcl=>create( )->get( )-comp`,
+// `NEW lcl( )->run`) gives its method's RETURNING parameter. Completion after a selector,
+// occurrence highlighting and hover read names through it.
 import type { Completion } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import {
-  CHAIN,
+  chainEnd,
+  chainOf,
+  chainStart,
   type ClassInfo,
   classScope,
   DEFINITIONS,
@@ -20,6 +23,7 @@ import {
   type Member,
   type MethodAt,
   methodAt,
+  methodIn,
   type Place,
   placeAt,
   PROCEDURES,
@@ -31,8 +35,8 @@ import {
 } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 
-/** Whether a name is looked up as data or as a type first. */
-type Kind = 'data' | 'type';
+/** Whether a name is looked up as data or as a type first, or as a method a call returns from. */
+type Kind = 'data' | 'type' | 'call';
 
 /** A typing a lookup finds, with where its names are looked up and where it is declared. */
 interface Found {
@@ -64,6 +68,10 @@ interface Link {
 
 // The selectors in a chain's text.
 const SPLIT = /(->|=>|~|-)/u;
+// How a chain's text writes a call: `create( )`, `new lcl( )`.
+const CALL = '( )';
+// Constructor operators a chain may start with: `NEW lcl( )->`, `CAST lif( ref )->`.
+const CONSTRUCTOR = /^(?:new|cast) /u;
 // Following typings through more nested lookups than this means a cycle (`TYPES a TYPE a-b`).
 const MAX_DEPTH = 24;
 let depth = 0;
@@ -96,20 +104,27 @@ const classLevel = (place: Place, info: ClassInfo): Level => ({
   base: info.from,
 });
 
-/** The typing of `key` in a scope: as a type or data, or a method's RETURNING parameter's. */
+/** The typing of `key` in a scope: as a type or data, or for a call its RETURNING parameter's. */
 function typingIn(scope: Scope, key: string, kind: Kind): Typing | undefined {
+  if (kind === 'call') {
+    const method = scope.parameters.get(key);
+    return method?.returning === undefined ? undefined : method.data.get(method.returning);
+  }
   const [first, second] = kind === 'type' ? [scope.types, scope.data] : [scope.data, scope.types];
-  const typing = first.get(key) ?? second.get(key);
-  if (typing) return typing;
-  const method = scope.parameters.get(key);
-  return method?.returning === undefined ? undefined : method.data.get(method.returning);
+  return first.get(key) ?? second.get(key);
 }
 
-/** What `key` is in a level that declares it. */
+/**
+ * What `key` is in a level that declares it. An alias (`ALIASES a FOR lif~m`) is a name of its
+ * own, typed as what it stands for.
+ */
 function foundIn(level: Level, key: string, kind: Kind): Found | undefined {
   const at = level.scope.declared.get(key);
   if (at === undefined) return undefined;
   const { site, base } = level;
+  const alias = level.scope.aliases.get(key);
+  const target = alias === undefined ? undefined : resolvePath(site, alias, kind);
+  if (target) return { ...target, at: base + at };
   return { typing: typingIn(level.scope, key, kind), site, base, at: base + at };
 }
 
@@ -128,15 +143,6 @@ function parameterIn(place: Place, method: MethodAt, key: string): Found | undef
   return { typing, site: classSite(place, info), base: info.from, at: info.from + at };
 }
 
-/** The parameters of the method `method` of the class or interface `ref` (inherited too). */
-function methodOf(place: Place, ref: string, method: string): MethodAt | null {
-  for (const info of lineage(place, ref)) {
-    const parameters = classScope(place, info).parameters.get(method);
-    if (parameters) return { parameters, info };
-  }
-  return null;
-}
-
 /** The global name `key`. */
 function globalName(place: Place, key: string, kind: Kind): Found | undefined {
   const { global } = place;
@@ -153,7 +159,8 @@ function globalName(place: Place, key: string, kind: Kind): Found | undefined {
  * hides a farther one.
  */
 function lookup(place: Place, key: string, kind: Kind): Found | undefined {
-  if (place.local?.declared.has(key)) {
+  // A call names a method: no local name hides it.
+  if (kind !== 'call' && place.local?.declared.has(key)) {
     return foundIn({ scope: place.local, site: place, base: place.localFrom ?? 0 }, key, kind);
   }
   const parameter = kind === 'data' ? parameterOf(place, key) : undefined;
@@ -181,10 +188,23 @@ function classMember(place: Place, ref: string, key: string, kind: Kind): Found 
   return undefined;
 }
 
-/** What a chain's first name gives: `me`, `super`, a class before `=>` / `~`, or a name. */
-function start(place: Place, name: string, after: string, kind: Kind): Found | undefined {
-  if (after === '=>' || after === '~') return classNamed(place, name);
-  if (name !== 'me' && name !== 'super') return lookup(place, name, kind);
+/** A link's name without its call (`get` of `get( )`), and the kind it is looked up as. */
+function called(name: string, kind: Kind): [string, Kind] {
+  return name.endsWith(CALL) ? [name.slice(0, -CALL.length), 'call'] : [name, kind];
+}
+
+/**
+ * What a chain's first name gives: `me`, `super`, a class before `=>` / `~`, a constructor
+ * (`new lcl( )`), a call (`get( )`) or a name.
+ */
+function start(place: Place, part: string, after: string, kind: Kind): Found | undefined {
+  if (after === '=>' || after === '~') return classNamed(place, part);
+  if (CONSTRUCTOR.test(part)) {
+    const ref = called(part.replace(CONSTRUCTOR, ''), kind)[0];
+    return { typing: { ref }, site: place, base: 0, at: undefined };
+  }
+  const [name, how] = called(part, kind);
+  if (name !== 'me' && name !== 'super') return lookup(place, name, how);
   const ref = name === 'me' ? ownerKey(place) : place.owner?.parent;
   return ref === undefined ? undefined : { typing: { ref }, site: place, base: 0, at: undefined };
 }
@@ -220,20 +240,21 @@ function step(left: Found, link: Link, kind: Kind): Found | undefined {
   if (link.after === '=>' || link.after === '~') return classNamed(left.site, link.name);
   const resolved = resolve(left);
   if (!resolved) return undefined;
-  if (link.selector === '-') return component(resolved, link.name);
+  const [name, how] = called(link.name, kind);
+  if (link.selector === '-') return component(resolved, name);
   const { ref } = resolved.typing;
   if (ref === undefined) return undefined;
-  if (left.site.global.classes.has(ref)) return classMember(resolved.site, ref, link.name, kind);
+  if (left.site.global.classes.has(ref)) return classMember(resolved.site, ref, name, how);
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
-  if (link.name === '*') return target;
+  if (name === '*') return target;
   const line = resolve(target);
-  return line && component(line, link.name);
+  return line && component(line, name);
 }
 
 /**
- * What a chain of names and selectors gives at the place: `lo->ms-c1`, `lcl=>ty_s`, split at
- * its selectors (a selector last: what the chain before it gives). Lower case.
+ * What a chain of names and selectors gives at the place: `lo->ms-c1`, `lcl=>ty_s`, `lo->get(
+ * )->x`, split at its selectors (a selector last: what the chain before it gives). Lower case.
  */
 function resolvePath(place: Place, path: string | readonly string[], kind: Kind) {
   const parts = typeof path === 'string' ? path.split(SPLIT) : path;
@@ -288,7 +309,7 @@ function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boole
   return viewer.some(
     (info) =>
       friends.includes(info.label.toLowerCase()) ||
-      classScope(place, info).interfaces.some((name) => friends.includes(name)),
+      classScope(place, info).interfaces.some(({ name }) => friends.includes(name)),
   );
 }
 
@@ -296,7 +317,11 @@ function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boole
  * Whether code at the place sees a member `info` declares: a public one anywhere, a protected one
  * in the class and its subclasses, a private one in the class; any in friends and their subclasses.
  */
-export function visible(place: Place, info: ClassInfo, member: Member): boolean {
+export function visible(
+  place: Place,
+  info: ClassInfo,
+  member: Pick<Member, 'visibility'>,
+): boolean {
   if (member.visibility === 'public') return true;
   let viewer = viewers.get(place);
   if (!viewer) viewers.set(place, (viewer = lineage(place, ownerKey(place))));
@@ -305,10 +330,39 @@ export function visible(place: Place, info: ClassInfo, member: Member): boolean 
   return befriended(place, viewer, info.friends);
 }
 
+/** The member an alias stands for (`lif~m` of `ALIASES a FOR lif~m`), if the document has it. */
+function aliased(place: Place, alias: string): Member | undefined {
+  const parts = alias.split('~');
+  const name = parts.pop();
+  for (const info of lineage(place, parts.pop())) {
+    const found = classScope(place, info).members.find(
+      (m) => m.option.label.toLowerCase() === name,
+    );
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The members a class or interface declares, an alias with the kind of what it stands for (a
+ * static method, an attribute, a constant) and its own name and section.
+ */
+export function declaredMembers(place: Place, info: ClassInfo): Member[] {
+  const scope = classScope(place, info);
+  if (!scope.aliases.size) return scope.members;
+  return scope.members.map((member) => {
+    const alias = scope.aliases.get(member.option.label.toLowerCase());
+    const target = alias === undefined ? undefined : aliased(place, alias);
+    if (!target) return member;
+    const option = Object.assign({}, member.option, { type: target.option.type ?? 'method' });
+    return Object.assign({}, member, { option, isStatic: target.isStatic });
+  });
+}
+
 /**
  * The members a class or interface declares that the place sees, with those of its interfaces as
- * `zif~name`; none of the interfaces in `open` (those whose members are being read: `INTERFACES
- * lif` in lif).
+ * `zif~name` (in the section that lists the interface); none of the interfaces in `open` (those
+ * whose members are being read: `INTERFACES lif` in lif).
  */
 function ownMembers(
   place: Place,
@@ -317,10 +371,11 @@ function ownMembers(
   open: Set<string>,
 ): Completion[] {
   const scope = classScope(place, info);
-  const own = scope.members
+  const own = declaredMembers(place, info)
     .filter((m) => (m.isStatic || !statics) && visible(place, info, m))
     .map((m) => m.option);
-  const implemented = scope.interfaces.flatMap((name) => {
+  const seen = scope.interfaces.filter((entry) => visible(place, info, entry));
+  const implemented = seen.flatMap(({ name }) => {
     const prefix = place.global.classes.get(name)?.label ?? name;
     const members = classMembers(place, name, statics, open) ?? [];
     return members.map((option) =>
@@ -398,57 +453,115 @@ function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
 
 /**
  * The chain of names and selectors that ends with the name `node`, split at its selectors and
- * lower-cased: `['lo', '->', 'run']`, `['run']` alone. Null when it starts with a selector: it
- * follows a call or a table expression (`get( )->run`).
+ * lower-cased, calls as `name( )`: `['lo', '->', 'run']`, `['lcl', '=>', 'create( )', '->',
+ * 'run']`, `['new lcl( )', '->', 'run']`, `['run']` alone. Null when it starts with a selector:
+ * it follows a table expression (`tab[ 1 ]-comp`).
  */
 function chainAt(node: SyntaxNode, doc: Text): string[] | null {
   const first = chainStart(node);
   if (SELECTORS.has(first.name)) return null;
-  return doc.sliceString(first.from, node.to).toLowerCase().split(SPLIT);
-}
-
-/** The first token of the chain of names and selectors that ends with `node`. */
-function chainStart(node: SyntaxNode): SyntaxNode {
-  let first = node;
-  for (let n = node.prevSibling; n && CHAIN.has(n.name) && n.to === first.from; n = n.prevSibling)
-    first = n;
-  return first;
+  return chainOf(first, node, doc).toLowerCase().split(SPLIT);
 }
 
 /**
- * A call a name is a formal parameter of: `m( p = 1 )`, `lo->m( EXPORTING p = 1 )`, `NEW c( p
- * = 1 )` (the constructor's), `VALUE t( comp = 1 )` (a component of `t`'s line).
+ * A call a name is a formal parameter of: `m( p = 1 )`, `lo->m( EXPORTING p = 1 )`, `CALL METHOD
+ * lo->m EXPORTING p = 1`, `NEW c( p = 1 )`, `CREATE OBJECT o TYPE c EXPORTING p = 1`, `RAISE
+ * EXCEPTION TYPE c EXPORTING p = 1` (the constructor's), `VALUE t( comp = 1 )` (a component of
+ * `t`'s line).
  */
 interface Call {
   /** The chain the parentheses follow, lower-cased and split: `['lo', '->', 'm']`. */
   callee: string[];
-  /** The constructor operator before it (`new`, `value`, `corresponding`), '' for a method. */
+  /**
+   * The constructor operator before it (`new`, `value`, `corresponding`), `object` for `CREATE
+   * OBJECT o` without TYPE (the class `o` is typed with), '' for a method.
+   */
   operator: string;
 }
 
 // Constructor operators whose parentheses name components of their type's line.
 const COMPONENT_OPERATORS = new Set(['value', 'corresponding']);
+// Statements that call a method with their formal parameters outside parentheses.
+const CALLING = new Set(['call method', 'call badi']);
+// Statements that create an object with them: the class after TYPE, else the variable's.
+const CREATING = new Set([
+  'create object',
+  'raise exception',
+  'raise resumable',
+  'raise shortdump',
+]);
+
+/** Whether `node` is a keyword spelled `word` (lower case). */
+const isWord = (node: SyntaxNode, word: string, doc: Text): boolean =>
+  node.name === 'Keyword' && lowerText(node, doc) === word;
 
 /** The call whose formal parameter (or component) `node` names, before its `=`. */
 function callOf(node: SyntaxNode, doc: Text): Call | null {
-  const name = calleeName(node, doc);
+  const operator = nextOf(node);
+  if (operator?.name !== 'Operator' || lowerText(operator, doc) !== '=') return null;
+  return node.parent?.name === 'Statement' ? statementCall(node.parent, doc) : groupCall(node, doc);
+}
+
+/** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`. */
+function groupCall(node: SyntaxNode, doc: Text): Call | null {
+  const name = calleeName(node);
   const first = name && chainStart(name);
   const callee = name && chainAt(name, doc);
   if (!first || !callee) return null;
-  const word = prevOf(first);
+  const word = first.from === name.from ? prevOf(first) : null;
   const keyword = word?.name === 'Keyword' ? lowerText(word, doc) : '';
   const constructs = keyword === 'new' || COMPONENT_OPERATORS.has(keyword);
   return { callee, operator: constructs ? keyword : '' };
 }
 
-/** The name the parentheses around `node` follow, if `=` follows `node`: `m` of `m( p = 1 )`. */
-function calleeName(node: SyntaxNode, doc: Text): SyntaxNode | null {
+/** The name the parentheses around `node` follow: `m` of `m( p = 1 )`. */
+function calleeName(node: SyntaxNode): SyntaxNode | null {
   const group = node.parent;
-  const operator = nextOf(node);
-  if (group?.name !== 'ParenGroup' || operator?.name !== 'Operator') return null;
+  if (group?.name !== 'ParenGroup') return null;
   const name = group.prevSibling;
-  const adjacent = name?.name === 'Identifier' && name.to === group.from;
-  return adjacent && lowerText(operator, doc) === '=' ? name : null;
+  return name?.name === 'Identifier' && name.to === group.from ? name : null;
+}
+
+/**
+ * The call a statement makes whose formal parameters stand outside parentheses: `CALL METHOD
+ * lo->m EXPORTING p = 1`, `CREATE OBJECT lo [TYPE c] EXPORTING p = 1`, `RAISE EXCEPTION TYPE c
+ * EXPORTING p = 1`. Not CALL FUNCTION: the document does not declare function modules' parameters.
+ */
+function statementCall(statement: SyntaxNode, doc: Text): Call | null {
+  const first = statement.firstChild;
+  const second = first && nextOf(first);
+  if (first?.name !== 'Keyword' || second?.name !== 'Keyword') return null;
+  const words = `${lowerText(first, doc)} ${lowerText(second, doc)}`;
+  const target = nextOf(second);
+  if (!target) return null;
+  if (CALLING.has(words)) return callAt(target, '', doc);
+  return CREATING.has(words) ? creation(target, words === 'create object', doc) : null;
+}
+
+/** The constructor call of `CREATE OBJECT target` (`object`) or `RAISE EXCEPTION`, from TYPE. */
+function creation(target: SyntaxNode, object: boolean, doc: Text): Call | null {
+  const type = typeAfter(target, doc);
+  if (type !== undefined) return type && callAt(type, 'new', doc);
+  return object ? callAt(target, 'object', doc) : null;
+}
+
+/** The call on the chain that starts at `node`. */
+function callAt(node: SyntaxNode, operator: string, doc: Text): Call | null {
+  const callee = chainAt(chainEnd(node), doc);
+  return callee && { callee, operator };
+}
+
+/**
+ * The class after TYPE, which comes before the parameters (`CREATE OBJECT o [AREA HANDLE h] TYPE
+ * c EXPORTING ...`): undefined without TYPE, null for one the document cannot tell (`TYPE (name)`).
+ */
+function typeAfter(node: SyntaxNode, doc: Text): SyntaxNode | null | undefined {
+  for (let n: SyntaxNode | null = node; n && !isWord(n, 'exporting', doc); n = nextOf(n)) {
+    if (!isWord(n, 'type', doc)) continue;
+    const type = nextOf(n);
+    return type?.name === 'Identifier' ? type : null;
+  }
+  return undefined;
 }
 
 /** What a formal parameter or component `key` of a call resolves to. */
@@ -458,9 +571,12 @@ function argument(place: Place, call: Call, key: string): Found | undefined {
     const type = resolve(resolvePath(place, callee, 'type'));
     return type && component(type, key);
   }
-  const method = operator === 'new' ? 'constructor' : (callee.at(-1) ?? '');
-  const ref = operator === 'new' ? callee.join('') : methodOwner(place, callee);
-  const found = ref === undefined ? null : methodOf(place, ref, method);
+  let ref: string | undefined;
+  if (operator === 'new') ref = callee.join('');
+  else if (operator === 'object') ref = resolve(resolvePath(place, callee, 'data'))?.typing.ref;
+  else ref = methodOwner(place, callee);
+  const method = operator ? 'constructor' : (callee.at(-1) ?? '');
+  const found = ref === undefined ? null : methodIn(place, ref, method);
   return found ? parameterIn(place, found, key) : undefined;
 }
 
@@ -468,14 +584,6 @@ function argument(place: Place, call: Call, key: string): Found | undefined {
 function methodOwner(place: Place, callee: string[]): string | undefined {
   if (callee.length === 1) return ownerKey(place);
   return resolve(resolvePath(place, callee.slice(0, -1), 'data'))?.typing.ref;
-}
-
-/** The last name of the chain that starts at `node`: `m` of `zif~m`. */
-function chainEnd(node: SyntaxNode): SyntaxNode {
-  let end = node;
-  for (let n = node.nextSibling; n && CHAIN.has(n.name) && n.from === end.to; n = n.nextSibling)
-    end = n;
-  return end;
 }
 
 /** The selector right after a name ('' if none): `lcl` in `lcl=>x` is a class. */
@@ -628,11 +736,9 @@ export function occurrences(
   const key = lowerText(node, state.doc);
   // A method's parameter occurs only in its declaration and the method's implementations.
   const method = typeof target === 'number' ? parameterOwner(state, target, key) : null;
+  const implementing = method === null ? null : implementations(state, method);
   const keep = (n: SyntaxNode) =>
-    (!method ||
-      n.from === target ||
-      implementing(n, method, state.doc) ||
-      callOf(n, state.doc) !== null) &&
+    (!implementing || n.from === target || implementing(n) || callOf(n, state.doc) !== null) &&
     resolver.identity(n) === target;
   return find(state, within(area, ranges), key, keep);
 }
@@ -648,13 +754,37 @@ function parameterOwner(state: EditorState, at: number, key: string): string | n
   return null;
 }
 
-/** Whether `node` is in an implementation of the method `method` (`METHOD m`, `METHOD zif~m`). */
-function implementing(node: SyntaxNode, method: string, doc: Text): boolean {
-  let block = node.parent;
-  while (block && !PROCEDURES.has(block.name)) block = block.parent;
-  const name = block?.name === 'MethodBlock' ? block.firstChild?.firstChild?.nextSibling : null;
-  const end = name && chainEnd(name);
-  return !!end && lowerText(end, doc) === method;
+/**
+ * Whether a name is in an implementation of the method `method`: `METHOD m`, `METHOD zif~m`, or
+ * `METHOD a` in a class that declares `ALIASES a FOR zif~m`. What a block is, is read once.
+ */
+function implementations(state: EditorState, method: string): (node: SyntaxNode) => boolean {
+  const tree = syntaxTree(state);
+  const blocks = new Map<number, boolean>();
+  return (node) => {
+    let block = node.parent;
+    while (block && !PROCEDURES.has(block.name)) block = block.parent;
+    if (block?.name !== 'MethodBlock') return false;
+    let found = blocks.get(block.from);
+    if (found === undefined)
+      blocks.set(block.from, (found = implementsMethod(tree, block, method, state.doc)));
+    return found;
+  };
+}
+
+/** Whether a METHOD block implements the method `method`: see implementations. */
+function implementsMethod(tree: Tree, block: SyntaxNode, method: string, doc: Text): boolean {
+  const name = block.firstChild?.firstChild?.nextSibling;
+  if (!name) return false;
+  const end = chainEnd(name);
+  const key = lowerText(end, doc);
+  if (key === method) return true;
+  if (end.to > name.to) return false;
+  // At the block's start the place has its class but not the block's own names.
+  const place = placeAt(tree, block.from, doc);
+  return lineage(place, ownerKey(place)).some((info) =>
+    classScope(place, info).aliases.get(key)?.endsWith(`~${method}`),
+  );
 }
 
 /** The declaration of the name `node` refers to, if the document has it: see occurrences. */

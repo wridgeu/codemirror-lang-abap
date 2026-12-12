@@ -23,7 +23,8 @@ export interface Typing {
   type?: string;
   /**
    * `LIKE name`, `LIKE LINE OF name`, `LOOP AT name INTO DATA(x)`, `DATA(x) = name`: typed as a
-   * data object; `DATA(x) = name( )` as the method's RETURNING parameter.
+   * data object; a chain ending in a call (`DATA(x) = lo->name( )`) as the method's RETURNING
+   * parameter.
    */
   like?: string;
   /** BEGIN OF ... END OF: the components, by lower-cased name. */
@@ -41,7 +42,10 @@ export interface Include {
   index: number;
 }
 
-/** Who sees a class member: its section. Interface members are public. */
+/**
+ * Who sees a class member: its section. Interface members are public, in a class that lists the
+ * interface in its PROTECTED or PRIVATE SECTION that section's.
+ */
 export type Visibility = 'public' | 'protected' | 'private';
 
 /** A class or interface member, as completion offers it after `->` or `=>`. */
@@ -107,8 +111,10 @@ export interface Scope {
   classes: Map<string, ClassInfo>;
   /** Class scope: the members. */
   members: Member[];
-  /** Class scope: the interfaces it implements (INTERFACES), lower-cased. */
-  interfaces: string[];
+  /** Class scope: the interfaces it implements (INTERFACES), lower-cased, with their section. */
+  interfaces: { name: string; visibility: Visibility }[];
+  /** Class scope: what its aliases stand for, by lower-cased name: `ALIASES a FOR lif~m`, `lif~m`. */
+  aliases: Map<string, string>;
   /** Class scope: parameters by lower-cased method name, of methods that have any. */
   parameters: Map<string, MethodParameters>;
 }
@@ -162,7 +168,7 @@ const MEMBERS = new Map<string, [string, boolean]>([
   ['class-methods', ['method', true]],
   ['events', ['event', false]],
   ['class-events', ['event', true]],
-  // shortcut: an alias may stand for an attribute or event too; read its target if that matters.
+  // An alias takes the kind of what it stands for when read (resolve.ts declaredMembers).
   ['aliases', ['method', false]],
 ]);
 const METHODS = new Set(['methods', 'class-methods']);
@@ -202,17 +208,67 @@ export const lowerText = (node: SyntaxNode, doc: Text): string =>
 const isWord = (node: SyntaxNode | null, word: string, doc: Text): boolean =>
   node?.name === 'Keyword' && lowerText(node, doc) === word;
 
-/** The last token of the chain of names and selectors that starts at `node` (`lcl=>ty` from `lcl`). */
-function chainEnd(node: SyntaxNode): SyntaxNode {
+/** Whether `group` holds a call's arguments inside a chain: `create( )` of `lcl=>create( )->get`. */
+function callInChain(group: SyntaxNode): boolean {
+  if (group.name !== 'ParenGroup') return false;
+  const name = group.prevSibling;
+  const selector = group.nextSibling;
+  return (
+    !!name &&
+    CHAIN.has(name.name) &&
+    !SELECTORS.has(name.name) &&
+    name.to === group.from &&
+    !!selector &&
+    SELECTORS.has(selector.name) &&
+    selector.from === group.to
+  );
+}
+
+/** Whether `node` continues a chain: a name, a selector, a call's parentheses before a selector. */
+const inChain = (node: SyntaxNode): boolean => CHAIN.has(node.name) || callInChain(node);
+
+/** The last token of the chain that starts at `node` (`lcl=>ty` from `lcl`, through `m( )->`). */
+export function chainEnd(node: SyntaxNode): SyntaxNode {
   let end = node;
-  for (let n = node.nextSibling; n && CHAIN.has(n.name) && n.from === end.to; n = n.nextSibling)
-    end = n;
+  for (let n = node.nextSibling; n && inChain(n) && n.from === end.to; n = n.nextSibling) end = n;
   return end;
 }
 
-/** The text of the chain that starts at `node`, lower-cased: `lcl=>ty_s`. */
-const chainText = (node: SyntaxNode, doc: Text): string =>
-  doc.sliceString(node.from, chainEnd(node).to).toLowerCase();
+/** The first token of the chain that ends with `node`: `lcl` of `lcl=>create( )->get`. */
+export function chainStart(node: SyntaxNode): SyntaxNode {
+  let first = node;
+  for (let n = node.prevSibling; n && inChain(n) && n.to === first.from; n = n.prevSibling)
+    first = n;
+  return first;
+}
+
+/**
+ * The text of the chain from `first` to `last`, as typed but with a call's arguments left out
+ * (`lcl=>create( )->get`), and the constructor operator before a class it calls on (`NEW lcl(
+ * )->run`, `CAST lif( x )->run` give `NEW lcl( )->run`, `CAST lif( )->run`).
+ */
+export function chainOf(first: SyntaxNode, last: SyntaxNode, doc: Text): string {
+  let text = '';
+  for (let n: SyntaxNode | null = first; n; n = n.nextSibling) {
+    text += n.name === 'ParenGroup' ? '( )' : doc.sliceString(n.from, n.to);
+    if (n.to >= last.to) break;
+  }
+  const word =
+    first.to < last.to && first.nextSibling?.name === 'ParenGroup' ? prevOf(first) : null;
+  const operator = word?.name === 'Keyword' ? doc.sliceString(word.from, word.to) : '';
+  return REF_OPERATORS.has(operator.toLowerCase()) ? `${operator} ${text}` : text;
+}
+
+/** The text of the chain that starts at `node` (to `last`), lower-cased: `lcl=>ty_s`. */
+const chainText = (node: SyntaxNode, doc: Text, last = chainEnd(node)): string =>
+  chainOf(node, last, doc).toLowerCase();
+
+/** The end of the operand that starts at `node`: its chain, and the call that ends it (`get( )`). */
+function operandEnd(node: SyntaxNode): SyntaxNode {
+  const end = chainEnd(node);
+  const group = end.nextSibling;
+  return group?.name === 'ParenGroup' && group.from === end.to ? group : end;
+}
 
 /** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
 function typed(node: SyntaxNode, doc: Text): boolean {
@@ -547,21 +603,28 @@ function constructed(keyword: SyntaxNode, doc: Text): Typing | undefined {
 
 /**
  * The typing of what follows `=`: a constructor expression, or a data object or method call
- * alone (`= gs`, `= lo->attr`, `= lcl=>create( )`). Undefined for other expressions.
+ * alone (`= gs`, `= lo->attr`, `= lcl=>create( )`, `= NEW lcl( )->get( )`). Undefined for other
+ * expressions.
  */
 function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
   const first = nextOf(operator);
-  if (first?.name === 'Keyword') return constructed(first, doc);
-  const end = first && aloneChain(first);
-  return end ? { like: doc.sliceString(first.from, end.to).toLowerCase() } : undefined;
+  if (first?.name !== 'Keyword') {
+    const end = first && aloneOperand(first);
+    return end ? { like: chainText(first, doc, end) } : undefined;
+  }
+  // `NEW lcl( )->get( )`: what the chain after the constructor gives.
+  const target = nextOf(first);
+  const chained =
+    target && REF_OPERATORS.has(lowerText(first, doc)) && chainEnd(target).to > target.to;
+  const end = chained ? aloneOperand(target) : null;
+  return target && end ? { like: chainText(target, doc, end) } : constructed(first, doc);
 }
 
-/** The end of the chain at `first` if it or its call (`get( )`) is all that is left of the statement. */
-function aloneChain(first: SyntaxNode): SyntaxNode | null {
+/** The end of the operand at `first` (`get( )` with its call) if it is all that is left of the statement. */
+function aloneOperand(first: SyntaxNode): SyntaxNode | null {
   if (!CHAIN.has(first.name) || SELECTORS.has(first.name)) return null;
-  const end = chainEnd(first);
-  let after = nextOf(end);
-  if (after?.name === 'ParenGroup' && after.from === end.to) after = nextOf(after);
+  const end = operandEnd(first);
+  const after = nextOf(end);
   return !after || after.name === '.' ? end : null;
 }
 
@@ -570,7 +633,8 @@ function tableLine(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const first = declaration.parent?.firstChild;
   if (!first || (first.name !== 'LOOP' && !isWord(first, 'read', doc))) return undefined;
   for (let node = first.nextSibling; node; node = node.nextSibling) {
-    if (NAMES.has(node.name) || node.name === 'Self') return { like: chainText(node, doc) };
+    if (NAMES.has(node.name) || node.name === 'Self')
+      return { like: chainText(node, doc, operandEnd(node)) };
   }
   return undefined;
 }
@@ -610,6 +674,7 @@ const emptyScope = (): Scope => ({
   classes: new Map(),
   members: [],
   interfaces: [],
+  aliases: new Map(),
   parameters: new Map(),
 });
 
@@ -819,12 +884,15 @@ class Recorder {
   /** Records a member, an implemented interface or a method parameter of the class scope. */
   private member(node: SyntaxNode, label: string, keyword: string): void {
     const kind = MEMBERS.get(keyword);
+    const visibility = visibilityOf(node, this.doc);
     if (kind) {
       const option = { label, type: kind[0], boost: 1 };
-      const visibility = visibilityOf(node, this.doc);
       this.scope.members.push({ option, isStatic: kind[1], visibility });
     }
-    if (keyword === 'interfaces') this.scope.interfaces.push(label.toLowerCase());
+    if (keyword === 'interfaces')
+      this.scope.interfaces.push({ name: label.toLowerCase(), visibility });
+    const [target] = keyword === 'aliases' ? namesAfter(node, 'for', this.doc) : [];
+    if (target) this.scope.aliases.set(label.toLowerCase(), chainText(target, this.doc));
     if (METHODS.has(keyword))
       this.method = { key: label.toLowerCase(), statement: statementOf(node)?.from ?? -1 };
   }
@@ -1029,10 +1097,27 @@ export function methodAt(place: Place): MethodAt | null {
   const [owner, method] = place.method?.includes('~')
     ? place.method.split('~')
     : [place.owner?.label.toLowerCase(), place.method];
-  if (method === undefined) return null;
+  return method === undefined ? null : methodIn(place, owner, method);
+}
+
+/**
+ * The method `method` of the class or interface `owner` or of those it inherits from, as the one
+ * that declares it gives it; through an alias (`ALIASES a FOR lif~m`) the interface's method.
+ */
+export function methodIn(
+  place: Place,
+  owner: string | undefined,
+  method: string,
+  depth = 0,
+): MethodAt | null {
   for (const info of lineage(place, owner)) {
-    const parameters = classScope(place, info).parameters.get(method);
+    const scope = classScope(place, info);
+    const parameters = scope.parameters.get(method);
     if (parameters) return { parameters, info };
+    // `lif1~lif2~m`: the method of the last interface. Aliases of aliases end, cycles too.
+    const target = depth < 8 ? scope.aliases.get(method)?.split('~') : undefined;
+    if (target && target.length > 1)
+      return methodIn(place, target.at(-2), target.at(-1) as string, depth + 1);
   }
   return null;
 }

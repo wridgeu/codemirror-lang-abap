@@ -21,8 +21,18 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { membersAfter, visible } from './resolve.ts';
-import { classScope, lineage, methodAt, type Place, placeAt, type Scope } from './scope.ts';
+import { declaredMembers, membersAfter, visible } from './resolve.ts';
+import {
+  CHAIN,
+  chainOf,
+  chainStart,
+  lineage,
+  methodAt,
+  type Place,
+  placeAt,
+  type Scope,
+  SELECTORS,
+} from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
@@ -217,7 +227,11 @@ const DASH_PREFIXES = new Set(
 
 /** What the cursor is in: the names and selectors before the name being typed, and that name. */
 export interface AbapCompletionPath {
-  /** Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. Empty for a plain name. */
+  /**
+   * Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. A call is its
+   * name with `( )`, arguments left out (`'create( )'`), a constructor its operator too (`'NEW
+   * lcl( )'`). Empty for a plain name.
+   */
   path: readonly string[];
   /** The name typed so far (empty right after a selector). */
   name: string;
@@ -227,18 +241,42 @@ export interface AbapCompletionPath {
  * The selector chain before the cursor, as `completionPath` of `@codemirror/lang-javascript` gives
  * it, for completion sources that know more members than the document declares (a backend's
  * classes or dictionary): `lo_obj->attr-co` gives `{ path: ['lo_obj', '->', 'attr', '-'], name:
- * 'co' }`, `zcl_x=>` `{ path: ['zcl_x', '=>'], name: '' }`, a plain name an empty path. A dash
- * that continues a keyword (`CLASS-DA`) is part of the name. Null when a selector follows something
- * other than a name (`get( )->`, `tab[ 1 ]-`).
+ * 'co' }`, `zcl_x=>` `{ path: ['zcl_x', '=>'], name: '' }`, `zcl_x=>create( iv = 1 )->` `{ path:
+ * ['zcl_x', '=>', 'create( )', '->'], name: '' }`, a plain name an empty path. A dash that
+ * continues a keyword (`CLASS-DA`) is part of the name. Null when a selector follows something
+ * other than a name or call (`tab[ 1 ]-`).
  */
 export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
   const match = context.matchBefore(PATH);
   if (!match) return null;
-  if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from)))
-    return null;
+  if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from))) {
+    const head = callChainBefore(context, match.from);
+    return head === null ? null : splitPath(head + match.text);
+  }
   const split = splitPath(match.text);
   const head = match.text.slice(0, match.text.length - split.name.length);
   return DASH_PREFIXES.has(head.toUpperCase()) ? { path: [], name: match.text } : split;
+}
+
+/**
+ * The text of the chain that ends with the selector before `pos` and passes a call on the way
+ * (`lcl=>create( )->`), as abapCompletionPath gives it; null if the syntax tree reads none there.
+ */
+function callChainBefore(context: CompletionContext, pos: number): string | null {
+  const { doc } = context.state;
+  let last = syntaxTree(context.state).resolveInner(pos, -1);
+  if (last.to !== pos) return null;
+  let dash = '';
+  // Before a name follows, the parser reads the dash after a call as a minus: `get( )-`.
+  if (last.name === 'Operator' && doc.sliceString(last.from, last.to) === '-') {
+    const group = last.prevSibling;
+    if (group?.name !== 'ParenGroup' || group.to !== last.from) return null;
+    last = group;
+    dash = '-';
+  } else if (!SELECTORS.has(last.name)) return null;
+  const first = chainStart(last);
+  const name = CHAIN.has(first.name) && !SELECTORS.has(first.name);
+  return name ? chainOf(first, last, doc) + dash : null;
 }
 
 /** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
@@ -272,7 +310,7 @@ function namesAt(place: Place): Completion[] {
     ...(methodAt(place)?.parameters.options ?? []),
   ];
   for (const info of lineage(place, place.owner?.label.toLowerCase())) {
-    const members = classScope(place, info).members.filter((m) => visible(place, info, m));
+    const members = declaredMembers(place, info).filter((m) => visible(place, info, m));
     near.push(...members.map((member) => member.option));
   }
   const seen = new Set<string>();

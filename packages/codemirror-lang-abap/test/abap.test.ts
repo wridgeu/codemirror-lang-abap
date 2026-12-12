@@ -890,10 +890,6 @@ describe('codemirror-lang-abap', () => {
     ];
     for (const text of ['me->', 'lo->', 'lo_new->', 'me->mo_next->', 'lcl=>create( )->x']) {
       const options = at(text);
-      if (text.endsWith('x')) {
-        assert.equal(options, null, text);
-        continue;
-      }
       for (const label of instance) assert.ok(options?.has(label), `${text} ${label}`);
       assert.ok(!options?.has('IF:keyword'), text);
     }
@@ -941,7 +937,12 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(path('x = '), { path: [], name: '' });
     assert.deepEqual(path('CLASS-DA'), { path: [], name: 'CLASS-DA' });
     assert.deepEqual(path('END-OF-SEL'), { path: [], name: 'END-OF-SEL' });
-    assert.equal(path('x = get( )->a'), null);
+    assert.deepEqual(path('x = get( )->a'), { path: ['get( )', '->'], name: 'a' });
+    assert.deepEqual(path("x = lcl=>m( iv = '->' )->n( )-"), {
+      path: ['lcl', '=>', 'm( )', '->', 'n( )', '-'],
+      name: '',
+    });
+    assert.deepEqual(path('x = NEW lcl( )->'), { path: ['NEW lcl( )', '->'], name: '' });
     assert.equal(path('x = lt[ 1 ]-'), null);
   });
 

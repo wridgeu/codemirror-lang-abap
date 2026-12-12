@@ -39,6 +39,10 @@ const names = (source: string) =>
     ?.options.filter((o) => o.boost === 1)
     .map((o) => o.label) ?? [];
 
+/** The labels and types completion offers at the mark, as `label:type`. */
+const options = (source: string) =>
+  complete(source)?.options.map((o) => `${o.label}:${o.type}`) ?? null;
+
 /** The occurrences of the name at the mark, as `line:column` (lines from 1). */
 function marks(source: string): string[] {
   const { state, pos } = at(source);
@@ -413,5 +417,205 @@ describe('member visibility', () => {
     assert.deepEqual(labels(put(classes, 'me->§', '@s@')), ['m', 'pub', 'prot']);
     const friend = put(classes, 'DATA o TYPE REF TO lcl.\n o->§', '@f@');
     assert.deepEqual(labels(friend), ['pub', 'prot', 'priv']);
+  });
+});
+
+describe('chains through calls', () => {
+  const source = [
+    'TYPES: BEGIN OF ty, comp TYPE i, END OF ty.',
+    'INTERFACE lif.',
+    '  METHODS run RETURNING VALUE(rs) TYPE ty.',
+    'ENDINTERFACE.',
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    INTERFACES lif.',
+    '    CLASS-METHODS create RETURNING VALUE(ro) TYPE REF TO lcl.',
+    '    METHODS get RETURNING VALUE(rs) TYPE ty.',
+    '    METHODS next RETURNING VALUE(ro) TYPE REF TO lcl.',
+    'ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION.',
+    '  METHOD get.',
+    '@m@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA lo TYPE REF TO lcl.',
+    'START-OF-SELECTION.',
+    '  @@',
+  ].join('\n');
+  const members = ['create', 'get', 'next', 'lif~run'];
+
+  it('complete the members and components of what a call returns', () => {
+    assert.deepEqual(labels(put(source, 'lcl=>create( )->§')), members);
+    assert.deepEqual(labels(put(source, "lcl=>create( )->next( )->get( 'x->' )-§")), ['comp']);
+    assert.deepEqual(labels(put(source, 'lo->get( )-§')), ['comp']);
+    assert.deepEqual(labels(put(source, 'me->next( )->§', '@m@')), members);
+    assert.deepEqual(labels(put(source, 'NEW lcl( )->§')), members);
+    assert.deepEqual(labels(put(source, 'CAST lif( lo )->§')), ['run']);
+    assert.deepEqual(labels(put(source, 'lo->lif~run( )-§')), ['comp']);
+    assert.deepEqual(labels(put(source, 'DATA(x) = NEW lcl( )->next( )->get( ).\n  x-§')), [
+      'comp',
+    ]);
+  });
+
+  it('resolve the names after a call: declaration, hover and occurrences', () => {
+    assert.equal(
+      declared(put(source, 'lcl=>create( )->next( )->get§( ).')),
+      '9: get RETURNING VALUE(rs) TYPE ty.',
+    );
+    assert.equal(declared(put(source, 'x = lo->get( )-comp§.')), '1: comp TYPE i, END OF ty.');
+    assert.equal(
+      declared(put(source, 'NEW lcl( )->next§( ).')),
+      '10: next RETURNING VALUE(ro) TYPE REF TO lcl.',
+    );
+    const { state, pos } = at(put(source, 'x = lcl=>create( )->ge§t( ).'));
+    assert.equal(declarationHover(state, pos)?.text, 'METHODS get RETURNING VALUE(rs) TYPE ty.');
+    assert.deepEqual(marks(put(source, 'x = lcl=>create( )->get§( ).')), ['9:12', '13:9', '19:22']);
+  });
+});
+
+describe('arguments of calls without parentheses', () => {
+  const source = [
+    'CLASS lcx DEFINITION INHERITING FROM cx_static_check.',
+    '  PUBLIC SECTION.',
+    '    METHODS constructor IMPORTING textid TYPE i.',
+    'ENDCLASS.',
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS constructor IMPORTING iv_c TYPE i.',
+    '    METHODS m IMPORTING iv_m TYPE i EXPORTING ev_m TYPE i.',
+    'ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION.',
+    '  METHOD m.',
+    '    @m@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA lo TYPE REF TO lcl.',
+    'DATA iv_m TYPE i.',
+    'START-OF-SELECTION.',
+    '  @@',
+  ].join('\n');
+
+  it('are the called method’s parameters', () => {
+    const call = 'CALL METHOD lo->m EXPORTING iv_m = 1 IMPORTING ev_m = x.';
+    assert.equal(
+      declared(put(source, mark(call, 'iv_m'))),
+      '8: iv_m TYPE i EXPORTING ev_m TYPE i.',
+    );
+    assert.equal(declared(put(source, mark(call, 'ev_m'))), '8: ev_m TYPE i.');
+    const own = put(source, 'CALL METHOD m( iv_m§ = 1 ).', '@m@');
+    assert.equal(declared(own), '8: iv_m TYPE i EXPORTING ev_m TYPE i.');
+    assert.deepEqual(marks(put(source, mark(call, 'iv_m'))), ['8:24', '18:30']);
+  });
+
+  it('are the constructor’s parameters in CREATE OBJECT and RAISE EXCEPTION', () => {
+    const constructor = '7: iv_c TYPE i.';
+    assert.equal(declared(put(source, 'CREATE OBJECT lo EXPORTING iv_c§ = 1.')), constructor);
+    const typed = 'CREATE OBJECT lo TYPE lcl EXPORTING iv_c§ = 1.';
+    assert.equal(declared(put(source, typed)), constructor);
+    const raise = 'RAISE EXCEPTION TYPE lcx EXPORTING textid§ = 1.';
+    assert.equal(declared(put(source, raise)), '3: textid TYPE i.');
+  });
+
+  it('leave PERFORM ... USING, which passes by position, to the names passed', () => {
+    assert.equal(declared(put(source, 'PERFORM f USING iv_m§.')), '16: iv_m TYPE i.');
+  });
+});
+
+describe('interfaces in a protected or private section', () => {
+  const source = [
+    'INTERFACE lif.',
+    '  METHODS run.',
+    'ENDINTERFACE.',
+    'INTERFACE lpriv.',
+    '  METHODS hide.',
+    'ENDINTERFACE.',
+    'CLASS lcl DEFINITION FRIENDS lfriend.',
+    '  PUBLIC SECTION.',
+    '    METHODS pub.',
+    '  PROTECTED SECTION.',
+    '    INTERFACES lif.',
+    '  PRIVATE SECTION.',
+    '    INTERFACES lpriv.',
+    'ENDCLASS.',
+    'CLASS lsub DEFINITION INHERITING FROM lcl.',
+    '  PUBLIC SECTION.',
+    '    METHODS m.',
+    'ENDCLASS.',
+    'CLASS lfriend DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS m.',
+    'ENDCLASS.',
+    'CLASS lsub IMPLEMENTATION.',
+    '  METHOD m.',
+    '@s@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'CLASS lfriend IMPLEMENTATION.',
+    '  METHOD m.',
+    '@f@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA lo TYPE REF TO lcl.',
+    'START-OF-SELECTION.',
+    '@@',
+  ].join('\n');
+
+  it('give their members that section’s visibility', () => {
+    assert.deepEqual(labels(put(source, 'lo->§')), ['pub']);
+    assert.deepEqual(labels(put(source, 'me->§', '@s@')), ['m', 'pub', 'lif~run']);
+    const friend = put(source, 'DATA o TYPE REF TO lcl.\n o->§', '@f@');
+    assert.deepEqual(labels(friend), ['pub', 'lif~run', 'lpriv~hide']);
+  });
+});
+
+describe('aliases', () => {
+  const source = [
+    'TYPES: BEGIN OF ty, comp TYPE i, END OF ty.',
+    'INTERFACE lif.',
+    '  METHODS run IMPORTING iv TYPE i RETURNING VALUE(rs) TYPE ty.',
+    '  CLASS-METHODS make.',
+    '  CONSTANTS c_max TYPE i VALUE 9.',
+    '  METHODS hidden.',
+    'ENDINTERFACE.',
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    INTERFACES lif.',
+    '    ALIASES go FOR lif~run.',
+    '    ALIASES mk FOR lif~make.',
+    '    ALIASES max FOR lif~c_max.',
+    '  PRIVATE SECTION.',
+    '    ALIASES hid FOR lif~hidden.',
+    'ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION.',
+    '  METHOD go.',
+    '    WRITE iv.',
+    '    @m@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA lo TYPE REF TO lcl.',
+    'START-OF-SELECTION.',
+    '  @@',
+  ].join('\n');
+
+  it('are members of the class with the kind of what they stand for and their own section', () => {
+    assert.deepEqual(options(put(source, 'lcl=>§')), [
+      'mk:method',
+      'max:constant',
+      'lif~make:method',
+      'lif~c_max:constant',
+    ]);
+    assert.ok(!labels(put(source, 'lo->§'))?.includes('hid'));
+    assert.ok(labels(put(source, 'me->§', '@m@'))?.includes('hid'));
+  });
+
+  it('are names of their own that call, type and pass parameters as what they stand for', () => {
+    assert.equal(declared(put(source, 'lo->go§( iv = 1 ).')), '11: go FOR lif~run.');
+    const parameter = '3: iv TYPE i RETURNING VALUE(rs) TYPE ty.';
+    assert.equal(declared(put(source, 'lo->go( iv§ = 1 ).')), parameter);
+    assert.equal(declared(put(source, 'x = lo->go( 1 )-comp§.')), '1: comp TYPE i, END OF ty.');
+    assert.deepEqual(labels(put(source, 'lo->go( 1 )-§')), ['comp']);
+    // `METHOD go` implements lif~run: its parameters are lif~run's.
+    assert.deepEqual(marks(put(source, 'lo->go( iv§ = 1 ).')), ['3:24', '19:10', '25:10']);
+    assert.deepEqual(marks(put(source, 'lo->go§( iv = 1 ).')), ['11:12', '18:9', '25:6']);
   });
 });
