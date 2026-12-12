@@ -33,7 +33,7 @@ interface Sets {
 
 // Marks in the word sets: a statement start and end, a name or literal.
 export const START = '<start>';
-export const END = '<end>';
+const END = '<end>';
 export const NAME = '<name>';
 
 const kind = (c: Combi) => c.constructor.name;
@@ -51,7 +51,7 @@ function children(c: Combi): Combi[] {
 }
 
 /** The words of a Word / WordSequence in lower case, hyphenated ones joined (`selection-screen`). */
-export function wordsOf(c: Combi): string[] {
+function wordsOf(c: Combi): string[] {
   if (kind(c) === 'Word') return [c.s!.toLowerCase()];
   if (kind(c) !== 'WordSequence') return [];
   return c
@@ -125,7 +125,7 @@ const OPERANDS =
 const isOperand = (c: Combi) => c.getRunnable !== undefined && OPERANDS.test(kind(c));
 
 /** Words before and after a combinator in one statement. */
-export interface Around {
+interface Around {
   before: Set<string>;
   after: Set<string>;
 }
