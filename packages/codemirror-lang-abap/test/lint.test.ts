@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { getEventListeners } from 'node:events';
+import { getEventListeners, once } from 'node:events';
 import { after, describe, it } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
@@ -170,11 +170,11 @@ describe('abapWorkerLinter', () => {
   it('answers the checks sent before the worker serves', async (t) => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
-    // A worker that is still loading: it takes messages, but nothing listens yet.
-    channel.port1.start();
+    // A worker that is still loading: the hello arrives, but nothing serves it.
+    const hello = once(channel.port1, 'message');
     const late = abapWorkerLinter(channel.port2, { config });
     const first = late({ state: report('a') });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await hello;
     serveAbapLinter(abaplint, channel.port1);
     assert.deepEqual(messages([await first]), [['"a" not found, findTop']]);
   });

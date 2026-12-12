@@ -1177,6 +1177,8 @@ describe('codemirror-lang-abap', () => {
         this.state = tr.state;
       },
     };
+    // Enter parses for at most 50 ms before it adds a closer, which a busy machine may not give.
+    ensureSyntaxTree(view.state, doc.length, 5000);
     const enter = view.state
       .facet(keymap)
       .flat()

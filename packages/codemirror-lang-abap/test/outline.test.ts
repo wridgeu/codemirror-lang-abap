@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
+import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 
 import { abap, abapOutline, type AbapOutlineEntry } from '../src/index.ts';
@@ -31,6 +32,16 @@ const doc = [
   '  PERFORM do_it USING 1.',
 ].join('\n');
 
+/**
+ * A state on `text`, its document parsed. The outline parses for at most 20 ms, which a busy
+ * machine may not give even a small document.
+ */
+function parsed(text: string): EditorState {
+  const state = EditorState.create({ doc: text, extensions: abap() });
+  ensureSyntaxTree(state, text.length, 5000);
+  return state;
+}
+
 /** An entry as `kind name "first words of the block"` with its children indented. */
 function show(entries: AbapOutlineEntry[], depth = 0): string[] {
   return entries.flatMap((e) => [
@@ -40,7 +51,7 @@ function show(entries: AbapOutlineEntry[], depth = 0): string[] {
 }
 
 it('lists classes with their methods, procedures and events with their ranges', () => {
-  const state = EditorState.create({ doc, extensions: abap() });
+  const state = parsed(doc);
   assert.deepEqual(show(abapOutline(state)), [
     'interface lif "INTERFACE lif. METHODS run. ENDINTERFACE."',
     'class lcl "ENDCLASS."',
@@ -56,7 +67,7 @@ it('lists classes with their methods, procedures and events with their ranges', 
 });
 
 it('starts each entry at its keyword', () => {
-  const state = EditorState.create({ doc, extensions: abap() });
+  const state = parsed(doc);
   for (const entry of abapOutline(state).flatMap((e) => [e].concat(e.children))) {
     assert.match(
       doc.slice(entry.from),
@@ -77,7 +88,7 @@ it('lists the methods a class definition declares, chained ones too', () => {
     '    methods lif~run REDEFINITION.',
     'ENDCLASS.',
   ].join('\n');
-  const [definition] = abapOutline(EditorState.create({ doc: text, extensions: abap() }));
+  const [definition] = abapOutline(parsed(text));
   assert.deepEqual(
     definition?.children.map((e) => `${e.kind} ${e.name} "${text.slice(e.from, e.to)}"`),
     [
@@ -90,14 +101,12 @@ it('lists the methods a class definition declares, chained ones too', () => {
 });
 
 it('outlines an empty document as nothing', () => {
-  assert.deepEqual(abapOutline(EditorState.create({ doc: '', extensions: abap() })), []);
+  assert.deepEqual(abapOutline(parsed('')), []);
 });
 
 it('names an entry past a comment after its keyword', () => {
   const text = 'FORM " note\n  my_form ##NEEDED.\nENDFORM.\nMETHOD " note\n lif~run.\nENDMETHOD.';
-  const names = abapOutline(EditorState.create({ doc: text, extensions: abap() })).map(
-    (e) => e.name,
-  );
+  const names = abapOutline(parsed(text)).map((e) => e.name);
   assert.deepEqual(names, ['my_form', 'lif~run']);
 });
 

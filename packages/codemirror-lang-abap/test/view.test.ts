@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 
+import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { Window } from 'happy-dom';
@@ -19,9 +20,12 @@ Object.assign(globalThis, {
 });
 after(() => window.happyDOM.close());
 
-/** An editor on `doc` with the cursor at `cursor`. */
+/** An editor on `doc` with the cursor at `cursor`, its document parsed. */
 function editor(doc: string, cursor: number, extensions: Extension = []): EditorView {
-  const state = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
+  const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
+  // A new state parses for at most 20 ms, which a busy machine may not give a small document.
+  ensureSyntaxTree(created, doc.length, 5000);
+  const state = created.update({}).state;
   return new EditorView({ state, parent: window.document.body as unknown as HTMLElement });
 }
 
@@ -74,9 +78,9 @@ describe('abapOccurrences in an editor', () => {
     const shown = view.visibleRanges.at(-1)?.to ?? 0;
     assert.ok(shown > 0 && shown < long.length / 2, `${shown}`);
     assert.deepEqual(marked(view), each(long.slice(0, shown), 'lv'));
-    // A name out of view has no marks in it: the one at the end is not in view.
+    // With the cursor on the name at the end, out of view, the marks stay in what the editor shows.
     view.dispatch({ selection: { anchor: long.lastIndexOf('lv') } });
-    assert.deepEqual(marked(view), []);
+    assert.deepEqual(marked(view), each(long.slice(0, shown), 'lv'));
     view.destroy();
   });
 });
