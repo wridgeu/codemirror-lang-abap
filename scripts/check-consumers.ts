@@ -3,9 +3,10 @@
 // @codemirror/lang-sql and @abaplint/core, runs consumer-runtime.ts there on both module formats
 // (one copy of @codemirror/state, an editor on happy-dom's document, the subpath entries, SQL and a
 // worker lint round trip), and type-checks strict CommonJS (.cts) and ES module (.mts) code
-// against them. Then it installs an app that pins only @codemirror/state, at its lowest,
-// so npm brings the newest @codemirror/view with a newer @codemirror/state of its own, and checks
-// that the same run reports the second copy. Needs the network for the installs.
+// against them. Then it installs an app that pins @codemirror/state at its lowest and a
+// @codemirror/view that needs a newer one, so npm gives that view a second @codemirror/state of
+// its own, and checks that the same run reports the second copy. Needs the network for the
+// installs.
 import { execSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const typescript = '5.0.4';
+// Known not to share one @codemirror/state: this view needs state ^6.7.0.
+const mixed = { '@codemirror/state': '6.3.0', '@codemirror/view': '6.44.3' };
 
 interface Manifest {
   dependencies?: Record<string, string>;
@@ -120,20 +123,19 @@ try {
   run(`${tsc} consumer.mts`, app);
   process.stdout.write(`consumers check out with ${JSON.stringify(pinned)}\n`);
 
-  const state = { '@codemirror/state': pinned['@codemirror/state'] ?? '' };
-  const mixed = install(mixedApp, { ...state, ...passedIn(), ...tarballs });
+  const mixedInstall = install(mixedApp, { ...mixed, ...passedIn(), ...tarballs });
   let reported = false;
   try {
-    execSync(runtime, { cwd: mixed, encoding: 'utf8', stdio: 'pipe' });
+    execSync(runtime, { cwd: mixedInstall, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
     if (!(error as { stderr: string }).stderr.includes('loads its own @codemirror/state'))
       throw error;
     reported = true;
   }
   if (!reported) {
-    throw new Error(`a mixed install with ${JSON.stringify(state)} was not reported`);
+    throw new Error(`a mixed install with ${JSON.stringify(mixed)} was not reported`);
   }
-  process.stdout.write(`a mixed install is reported: ${JSON.stringify(state)}\n`);
+  process.stdout.write(`a mixed install is reported: ${JSON.stringify(mixed)}\n`);
 } finally {
   for (const folder of [packs, lowestApp, mixedApp])
     rmSync(folder, { recursive: true, force: true });
