@@ -259,3 +259,15 @@ it('parses string templates nested beyond any recursion depth', () => {
   assert.equal(parser.parse(deep).length, deep.length);
   assertEditMatches(parser, deep, { from: 10_000, to: 10_000, insert: 'a' });
 });
+
+it('parses blocks nested beyond the parse stack, also incrementally, into trees that iterate', () => {
+  // Nested CASE / WHEN beyond Lezer's stack cut built a buffer of misaligned entries.
+  const cases = `${'CASE a.\nWHEN 1.\n'.repeat(1500)}${'ENDCASE.\n'.repeat(1500)}`;
+  let count = 0;
+  parser.parse(cases).iterate({ enter: () => void count++ });
+  assert.ok(count > 3000);
+  const ifs = `${'IF a = 1.\n'.repeat(5000)}  x = 1.\n${'ENDIF.\n'.repeat(5000)}`;
+  for (const at of [ifs.indexOf('\n', 15_000), ifs.indexOf('ENDIF', 60_000)]) {
+    assertEditMatches(parser, ifs, { from: at, to: at + 1, insert: '' });
+  }
+});

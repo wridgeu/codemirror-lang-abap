@@ -950,7 +950,9 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
     : plainBlockTerm(input, entry, end);
-  return term >= 0 && misplaced(stack.context as BlockContext | null, term) ? -1 : term;
+  const context = stack.context as BlockContext | null;
+  if (term >= 0 && NODE_OF.has(term) && (context?.depth ?? 0) >= MAX_BLOCK_DEPTH) return -1;
+  return term >= 0 && misplaced(context, term) ? -1 : term;
 }
 
 /** The block term of a block word without a look ahead in CONDITIONS, or -1. */
@@ -1441,8 +1443,18 @@ interface BlockContext {
   loop: Loop;
   mask: number;
   hash: number;
+  /** Open blocks and branches, this one included. */
+  depth: number;
   parent: BlockContext | null;
 }
+
+/**
+ * Blocks open at most this deep: a block word deeper is a plain word. Lezer cuts its parse stack
+ * at about 2,800 states, a block or branch takes one, and the cut builds trees that differ by
+ * where it fell (incremental parses differ from fresh ones) or, with nested CASE / WHEN, a tree
+ * buffer that iterating throws on.
+ */
+export const MAX_BLOCK_DEPTH = 1000;
 
 // Block and branch nodes by the term that opens them (shifted once, reduced once).
 const NODE_OF: ReadonlyMap<number, number> = new Map([
@@ -1484,13 +1496,18 @@ const NODE_OF: ReadonlyMap<number, number> = new Map([
 const NODES: ReadonlySet<number> = new Set(NODE_OF.values());
 const LOOP_CODE = { loop: 1, sql: 2 } as const;
 
+/** The innermost loop inside a block opened by `opener`. */
+function loopIn(parent: BlockContext | null, opener: number): Loop {
+  if (opener === terms.LOOP) return 'loop';
+  if (opener === terms.SELECT || opener === terms.WITH) return 'sql';
+  return parent?.loop ?? null;
+}
+
 function open(parent: BlockContext | null, opener: number): BlockContext {
-  let loop: Loop = parent?.loop ?? null;
-  if (opener === terms.LOOP) loop = 'loop';
-  else if (opener === terms.SELECT || opener === terms.WITH) loop = 'sql';
+  const loop = loopIn(parent, opener);
   const mask = (parent?.mask ?? 0) | (MASK_OF.get(opener) ?? 0);
   const hash = (opener * 3 + (loop ? LOOP_CODE[loop] : 0)) * 64 + mask;
-  return { opener, loop, mask, hash, parent };
+  return { opener, loop, mask, hash, depth: (parent?.depth ?? 0) + 1, parent };
 }
 
 /**

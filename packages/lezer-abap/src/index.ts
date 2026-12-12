@@ -3,6 +3,7 @@ import { LRParser } from '@lezer/lr';
 
 import { parser as generated } from './parser.ts';
 import { reuseEnd, reuseStart } from './statement.ts';
+import { MAX_BLOCK_DEPTH } from './tokens.ts';
 
 // Incremental parses reuse nodes of the old tree only where a fresh parse would build the same.
 // Lezer checks how far tokens looked ahead, but loses that on a node a comment follows and on
@@ -101,6 +102,28 @@ function charsOf(input: Input) {
   };
 }
 
+const depths = new WeakMap<Tree, number>();
+
+/** How deep trees nest in `tree` (memo: reused subtrees keep their entry). */
+function depthOf(tree: Tree): number {
+  let depth = depths.get(tree);
+  if (depth === undefined) {
+    depth = 1;
+    for (const child of tree.children)
+      if (child instanceof Tree) depth = Math.max(depth, depthOf(child) + 1);
+    depths.set(tree, depth);
+  }
+  return depth;
+}
+
+/**
+ * Whether `tree` nests deep enough that a block word in it may have read as a plain word (tokens.ts
+ * caps how deep blocks open): its nodes read otherwise at another depth, which Lezer does not check.
+ * A block takes at least one tree level. shortcut: one paste of hundreds of nested blocks into a
+ * shallow tree is not caught; check the new tree too if that ever matters.
+ */
+const tooDeep = (tree: Tree) => depthOf(tree) > MAX_BLOCK_DEPTH / 2;
+
 /** The fragments an incremental parse may reuse nodes from. */
 function reusable(
   input: Input,
@@ -111,6 +134,7 @@ function reusable(
   const text = ranges.length > 1 ? null : charsOf(input);
   const result: TreeFragment[] = [];
   for (const f of fragments) {
+    if (tooDeep(f.tree)) return [];
     let from = f.from;
     if (f.openStart) from = text ? reuseStart(text, f.from, f.to) : f.to;
     let to = f.to;
