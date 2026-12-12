@@ -38,6 +38,7 @@ export const MINUS = 45;
 export const PERIOD = 46;
 export const SLASH = 47;
 export const COLON = 58;
+export const SEMICOLON = 59;
 export const LT = 60;
 export const EQUALS = 61;
 export const GT = 62;

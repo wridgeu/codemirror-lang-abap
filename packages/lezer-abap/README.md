@@ -87,6 +87,11 @@ The root is `Program`.
   parameter name (`IMPORTING keys FOR`, `FAILED failed`). A keyword after TYPE is a `TypeName`
   (`TYPE timestamp`).
 - `LineComment` (`"` anywhere, `*` in column 1, `"#EC` pseudo-comments) and `Pragma` (`##X[Y]`).
+- `Invalid`: text no statement can hold, skipped like a comment: a `)`, `]` or `}` that closes
+  nothing, and characters that start no token (`{`, `;`, a lone `\`, control and non-ASCII
+  characters). `MissingClose`: a zero-length node where a period ends a `ParenGroup`,
+  `BracketGroup`, `Interpolation` or `InlineDeclaration` that lacks its closing bracket. Other
+  syntax errors are Lezer's error nodes (`node.type.isError`).
 
 ## Highlighting
 
@@ -109,6 +114,7 @@ mappings:
 | `Number` / `String`, `StringTemplate` / `TemplateEscape`     | `number` / `string` / `escape`              |
 | `LineComment` / `Pragma`                                     | `lineComment` / `meta`                      |
 | `Operator` / selectors                                       | `operator` / `derefOperator`                |
+| `Invalid`                                                    | `invalid`                                   |
 
 The full list is in [`src/highlight.ts`](src/highlight.ts).
 
@@ -118,6 +124,10 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
   half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
   FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
   class that lacks its END keyword ends with the error, and the next one starts cleanly.
+- A period ends its statement whatever is open: brackets, embedded expressions and their string
+  template end before it (`MissingClose`), so a missing `)` never reaches the next statement. Text
+  that fits nowhere is skipped as `Invalid`. Neither starts Lezer's error recovery, which costs
+  far more than a token, so text that is no ABAP parses about as fast as ABAP.
 - WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
   not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
   PROCESS), where it calls a module. There these words are keywords.

@@ -33,10 +33,10 @@ describe('reuseStart', () => {
     assert.equal(restart('x " a.\ny.\n', 0), 9);
   });
 
-  it('restarts only at a period outside brackets opened in the statement of the change', () => {
-    assert.equal(restart('a = f(\nb.\nc).\nd.\n', 0), 13);
+  it('restarts at a period inside brackets too: it ends them', () => {
+    assert.equal(restart('a = f(\nb.\nc).\nd.\n', 0), 9);
     assert.equal(restart('x(.\na = 1.\nb.\n', 4), 13);
-    assert.equal(restart('f(\na.\nb.\n', 0), 9);
+    assert.equal(restart('f(\na.\nb.\n', 0), 5);
   });
 
   it('gives the end of the range when no line holds a period', () => {
@@ -186,9 +186,9 @@ describe('incremental reuse', () => {
   });
 
   it('hands Lezer no fragment between error nodes that holds no node to reuse', (t) => {
-    // Unmatched brackets are an error node each; the comment between two is a tree, but a token.
-    const closers = `x = 1${`\n)\n* ${'c'.repeat(60)}`.repeat(300)}\n`;
-    const text = `${closers}.\n${doc}${closers}.\n${doc}${closers}`;
+    // Closers without opener are an error node each; the comment between two is a tree, but a token.
+    const closers = `ENDIF.\n* ${'c'.repeat(60)}\n`.repeat(300);
+    const text = `${closers}${doc}${closers}${doc}${closers}`;
     const second = text.lastIndexOf('CLASS c');
     const at = text.lastIndexOf('x = y + 40');
     const lezer = t.mock.method(LRParser.prototype, 'createParse');
@@ -233,6 +233,20 @@ describe('incremental reuse', () => {
       starts.some((s) => s > at && s <= next + 60),
       'close behind',
     );
+  });
+
+  it('reuses the statements behind a bracket the change leaves open', () => {
+    // The period of the statement ends the bracket: the rest of the document is as it was.
+    const p = parser.configure({ bufferLength: 8 });
+    const at = doc.indexOf('y + 40');
+    for (const insert of ['f( ', 'lt[ ', '|{ ', 'VALUE #( ( ']) {
+      const { starts } = reparse(doc, at, insert, { p });
+      const next = doc.indexOf('ENDIF.', at) + 'ENDIF.'.length;
+      assert.ok(
+        starts.some((s) => s > at && s <= next + 60),
+        `close behind ${insert}`,
+      );
+    }
   });
 
   it('stops reuse before the code ahead of a change, even across comment lines', () => {

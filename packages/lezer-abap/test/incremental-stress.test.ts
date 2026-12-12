@@ -71,6 +71,10 @@ const INSERTS = [
   '##NO_TEXT ',
   '(',
   ')',
+  '[',
+  ']',
+  '{',
+  '}',
   '|',
   ' BY DATABASE FUNCTION',
   '\n  ENDMETHOD.\n',
@@ -252,6 +256,24 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
     to: typed,
     insert: 'f( g(\n',
   });
+  // An unclosed `[` typed before periods (a fuzz find, and what is left of it minimized): error
+  // recovery read the periods one way with a statement reused behind them, another way without.
+  // A period now ends the bracket, and no recovery runs.
+  const found =
+    'ENDEXEC.\n  S a,\n  CASE WHEN b = 1 THEN 2\n  ELSE 3 END AS c FROM t INTO TABLE @r.\n  !nals-comp = lo->m( )->n( zcl=>c ).O 3 TIMES. TYPES: BEGIN OF ty,\ty = COND #(\n  \n* star commentENDDO.AT NEW f(F ty.\t';
+  assertEditMatches(TINY, found, { from: 28, to: 30, insert: 'M-[' });
+  assertEditMatches(TINY, 'CASE b \n.\nomplo->m( )->n( zcl=>c ).O 3 TTYP', {
+    from: 5,
+    to: 7,
+    insert: 'M-[',
+  });
+  // The same with an embedded expression left open, and with a bracket closed that was open.
+  const template = `METHOD m.\n  x = a.\n${'  DATA b TYPE string.\n'.repeat(6)}ENDMETHOD.\n`;
+  const a = template.indexOf('a.');
+  assertEditMatches(TINY, template, { from: a, to: a, insert: '|{ ' });
+  const closed = template.replace('x = a.', 'x = f( g[ a.');
+  const g = closed.indexOf('a.') + 1;
+  assertEditMatches(TINY, closed, { from: g, to: g, insert: ' ] )' });
 });
 
 it('parses string templates nested beyond any recursion depth', () => {

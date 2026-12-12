@@ -11,6 +11,7 @@ import {
   EQUALS,
   GT,
   HEADER_LIMIT,
+  LBRACE,
   LBRACKET,
   LPAREN,
   LT,
@@ -19,8 +20,10 @@ import {
   PERIOD,
   PLUS,
   QUESTION,
+  RBRACE,
   RBRACKET,
   RPAREN,
+  SEMICOLON,
   SLASH,
   SPACE,
   STAR,
@@ -1445,6 +1448,39 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
     else readSymbol(input, ch);
   },
   { contextual: true },
+);
+
+/**
+ * Whether no token starts with `c` (`next` follows it) outside literals and comments: `{`, `;`, a
+ * `\` before no name, control and non-ASCII characters (both halves of a surrogate pair).
+ */
+function startsNoToken(c: number, next: number) {
+  if (c === BACKSLASH) return !isStart(next);
+  return c === LBRACE || c === SEMICOLON || c > TILDE || (c >= 0 && c < SPACE && !isSpace(c));
+}
+
+/**
+ * Text no statement can hold, read where Lezer would otherwise start its error recovery, which
+ * tries dozens of parses for every such token and stays undecided for many more. A fallback
+ * tokenizer: it runs only where the others gave no token the parser can use. A period inside
+ * brackets ends them (zero-length MissingClose, one each); a closing bracket that closes nothing
+ * and a run of characters that start no token are Invalid, which the grammar skips. Words and the
+ * other tokens out of place (a stray ENDIF) are left to error recovery.
+ */
+export const strayTokens: ExternalTokenizer = new ExternalTokenizer(
+  (input, stack) => {
+    const ch = input.next;
+    if (ch === PERIOD) {
+      if (stack.canShift(terms.MissingClose)) input.acceptToken(terms.MissingClose, 0);
+    } else if (ch === RPAREN || ch === RBRACKET || ch === RBRACE) {
+      input.acceptToken(terms.Invalid, 1);
+    } else {
+      let end = 0;
+      while (startsNoToken(input.peek(end), input.peek(end + 1))) end++;
+      if (end > 0) input.acceptToken(terms.Invalid, end);
+    }
+  },
+  { contextual: true, fallback: true },
 );
 
 /** The innermost loop: LOOP (AT control levels allowed directly in it) or a SELECT / WITH loop. */

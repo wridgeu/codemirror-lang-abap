@@ -5,8 +5,9 @@
 
 @top Program { (Statement | block | EventBlock)* }
 
-// `!` in front of a word only marks it as a name (!data): no node of its own.
-@skip { space | LineComment | Pragma | nameEscape }
+// `!` in front of a word only marks it as a name (!data): no node of its own. Invalid is text no
+// statement can hold (strayTokens in tokens.ts): skipped, the code around it parses as without it.
+@skip { space | LineComment | Pragma | nameEscape | Invalid }
 
 @context blockContext from "./tokens.ts"
 
@@ -113,14 +114,20 @@ StructBlock { BEGIN (token | ".")* (END | structBreak) }
 // where line-start keywords never end the statement, as part of a statement run, or back.
 groupToken { token }
 
+// A period ends its statement whatever is open: a group without its closing bracket ends before it
+// with a zero-length MissingClose (strayTokens in tokens.ts), so the next statement parses as usual.
+// The open form is a rule of its own: @detectDelim reads the brackets off the closed one.
 ParenGroup { "(" groupToken* ")" }
+OpenParenGroup[@name=ParenGroup] { "(" groupToken* MissingClose }
 BracketGroup { "[" groupToken* "]" }
+OpenBracketGroup[@name=BracketGroup] { "[" groupToken* MissingClose }
 
-// DATA(x), FINAL(x), FIELD-SYMBOL(<fs>), also after the Open SQL host marker: @DATA(x).
-InlineDeclaration { DeclarationKeyword "(" (VariableDefinition | FieldSymbol) ")" }
+// DATA(x), FINAL(x), FIELD-SYMBOL(<fs>), also after the Open SQL host marker: @DATA(x). Half-typed,
+// it holds any tokens (`DATA(`, `DATA( a b`).
+InlineDeclaration { DeclarationKeyword "(" VariableDefinition? groupToken* (")" | MissingClose) }
 
 // @lv (HostVariable), @( expression ) and @DATA( ... ).
-HostExpression { HostMarker (ParenGroup | InlineDeclaration) }
+HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration) }
 
 // Words and selectors are listed in `token` itself rather than through nested rules: every rule
 // level costs one reduction per token, and tokens are most of the parse.
@@ -128,7 +135,8 @@ token {
   Identifier | Keyword | TypeName | OperatorWord | BuiltinFunction | BuiltinConstant | Self |
   SystemVariable | StructureSelector | InstanceSelector | StaticSelector | InterfaceSelector |
   Dereference | AssociationSelector | FieldSymbol | HostVariable | Number | String | Operator | ":" |
-  "," | ParenGroup | BracketGroup | StructBlock | InlineDeclaration | HostExpression | StringTemplate
+  "," | ParenGroup | OpenParenGroup | BracketGroup | OpenBracketGroup | StructBlock |
+  InlineDeclaration | HostExpression | StringTemplate
 }
 
 opaqueToken {
@@ -139,11 +147,15 @@ opaqueToken {
   ")" | "[" | "]"
 }
 
+// An embedded expression a period ends (OpenInterpolation) ends its template too.
 @skip {} {
-  StringTemplate { templateStart (templateContent | TemplateEscape | Interpolation)* templateEnd }
+  StringTemplate {
+    templateStart (templateContent | TemplateEscape | Interpolation)* (templateEnd | OpenInterpolation)
+  }
 }
 
 Interpolation { InterpolationStart groupToken* InterpolationEnd }
+OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingClose }
 
 // Literal text ends at the line end (an unclosed template stops there); embedded expressions may
 // span lines. `\` escapes `|`, `{`, `}`, `\` and writes `\n`, `\r`, `\t`.
@@ -187,5 +199,9 @@ Interpolation { InterpolationStart groupToken* InterpolationEnd }
 
   "." "," ":" "(" ")" "[" "]"
 }
+
+// Declared after @tokens: this tokenizer runs last, and only where the others found no token the
+// parser can use (it is a `fallback`), so it costs nothing in valid code.
+@external tokens strayTokens from "./tokens.ts" { Invalid, MissingClose }
 
 @detectDelim

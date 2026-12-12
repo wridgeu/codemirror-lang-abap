@@ -15,6 +15,8 @@ it('parses any input into a tree that covers it exactly', () => {
       const tree = parser.parse(src);
       assert.equal(tree.type.name, 'Program');
       assert.equal(tree.length, src.length);
+      // Every node has a type and lies inside its parent.
+      tree.iterate({ enter: (node) => assert.ok(node.from <= node.to && node.to <= src.length) });
     }),
     { numRuns: 500 },
   );
@@ -82,6 +84,11 @@ it('parses pathological input in time comparable to ordinary code', () => {
     `x = ${'( '.repeat(5000)}1${' )'.repeat(5000)}.`,
     'IF a = 1.\n'.repeat(2000),
     `|${'a{ '.repeat(5000)}`,
+    // Text that is no ABAP: Lezer's error recovery tried dozens of parses for each such token
+    // (measured 50x for the closing brackets, 15x for the unclosed ones).
+    ') '.repeat(10_000),
+    String.raw`] } ; { \ § `.repeat(2000),
+    'x = f( g[ |{ a.\n'.repeat(1500),
   ];
   for (const src of inputs) {
     const code = ordinary(src.length);

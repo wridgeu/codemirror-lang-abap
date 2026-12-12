@@ -37,8 +37,10 @@ export type Items = string[] & { truncated?: boolean };
 
 /**
  * Offset after the string template starting at `offset` (escapes and nested `{ }` aware); its
- * literal text ends at the line end. Templates and embedded expressions nest by turns, so the
- * depth is odd in template text and even in an expression: a loop, as nesting has no bound.
+ * literal text ends at the line end, and an embedded expression at a period, which ends the
+ * statement whatever is open (MissingClose in abap.grammar). Templates and embedded expressions
+ * nest by turns, so the depth is odd in template text and even in an expression: a loop, as
+ * nesting has no bound.
  */
 function skipTemplate(input: Chars, offset: number, limit: number) {
   let depth = 1;
@@ -48,7 +50,7 @@ function skipTemplate(input: Chars, offset: number, limit: number) {
     // Past the input end, each open level steps one further (as recursion would).
     if (c === -1) return i + 1 >= limit ? i + 1 : Math.min(i + depth, limit);
     const text = depth % 2 === 1;
-    const change = text ? textDepth(c) : expressionDepth(c);
+    const change = text ? textDepth(c) : expressionDepth(c, depth);
     if (depth + change === 0) return c === PIPE ? i + 1 : i;
     depth += change;
     i = text ? i + (c === BACKSLASH ? 2 : 1) : skipInExpression(input, c, i, limit);
@@ -62,15 +64,20 @@ function textDepth(c: number) {
   return c === PIPE || c === NEWLINE ? -1 : 0;
 }
 
-/** An embedded expression (it goes on across line ends): `|` opens a template, `}` ends it. */
-function expressionDepth(c: number) {
+/**
+ * An embedded expression (it goes on across line ends): `|` opens a template, `}` ends it, and a
+ * period ends all `depth` levels.
+ */
+function expressionDepth(c: number, depth: number) {
   if (c === PIPE) return 1;
+  if (c === PERIOD) return -depth;
   return c === RBRACE ? -1 : 0;
 }
 
-/** Offset after `c` at `offset` in an embedded expression: literals are skipped whole. */
+/** Offset after `c` at `offset` in an embedded expression: literals and comments are skipped whole. */
 function skipInExpression(input: Chars, c: number, offset: number, limit: number) {
-  return c === QUOTE || c === BACKQUOTE ? skipLiteral(input, offset, limit) : offset + 1;
+  if (c === QUOTE || c === BACKQUOTE) return skipLiteral(input, offset, limit);
+  return commentAt(input, offset) ? lineEnd(input, offset, limit) : offset + 1;
 }
 
 /** Offset after the `'` or backquote literal at `offset` (doubled quotes escape). */
@@ -442,25 +449,20 @@ function count(tally: Tally, item: string): void {
   tally.prev = item;
 }
 
-/** Takes no item: for scans that only count brackets. */
-const ignore: ItemSink = () => {};
-
 /**
  * Where an incremental parse may reuse nodes again after a change that ends at `from` (absolute
  * offsets in `text`, up to `to`): after the last period of the first line after the change's that
- * holds one outside brackets. A token after it looks behind at most to the start of the line of
- * the last period before it (the statement scan above stops there; the other look behinds end at
- * the previous code character), so it reads only text the change left alone. Brackets count from
- * the start of the statement the change is in: a period inside one is a syntax error, and a node
- * reused there would end where error recovery decides otherwise (the parse reduces a reused node
- * before reading the token after it).
+ * holds one. A token after it looks behind at most to the start of the line of the last period
+ * before it (the statement scan above stops there; the other look behinds end at the previous
+ * code character), so it reads only text the change left alone. Brackets the change left open do
+ * not reach past that period either: it ends them (MissingClose in abap.grammar). The scan starts
+ * at the statement the change is in, to know the literals and comments it passes.
  */
 export function reuseStart(text: Chars, from: number, to: number): number {
   // Skip the line the change ends in, even when it ends at the line start: the change may have
   // turned a `*` comment line into code, which the old tokens behind it did not look past.
   const next = lineEnd(text, from, to) + 1;
   let found = -1;
-  let depth = 0;
   for (let i = reuseEnd(text, from); i < to;) {
     const c = text.peek(i);
     if (c === NEWLINE && found >= 0) return found + 1;
@@ -469,8 +471,7 @@ export function reuseStart(text: Chars, from: number, to: number): number {
       i = skipped;
       continue;
     }
-    if (c === PERIOD && depth === 0 && i >= next) found = i;
-    depth = bracketDepth(c, depth, ignore);
+    if (c === PERIOD && i >= next) found = i;
     i++;
   }
   return found >= 0 ? found + 1 : to;
