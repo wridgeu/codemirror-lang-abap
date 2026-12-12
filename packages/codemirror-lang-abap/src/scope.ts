@@ -148,21 +148,30 @@ function flat(node: SyntaxNode | null, out: SyntaxNode[] = []): SyntaxNode[] {
   return out;
 }
 
-/** Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`. */
+/**
+ * Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`, and
+ * `DATA c` after the period of `DATA BEGIN OF s.`, which goes on to its `DATA END OF s.`.
+ */
 function heads(prev: SyntaxNode, before: SyntaxNode | null, keyword: SyntaxNode): boolean {
   if (prev.name === ',' || prev.name === ':' || prev === keyword) return true;
-  return prev.name === 'Keyword' && before?.name === 'BEGIN';
+  return prev.name === 'Keyword' && (before?.name === 'BEGIN' || before?.name === '.');
+}
+
+/** Whether a name is that of its structure: `BEGIN OF name`. */
+function structName(node: SyntaxNode): boolean {
+  const of = prevOf(node);
+  return of?.name === 'Keyword' && (of && prevOf(of))?.name === 'BEGIN';
+}
+
+/** Whether a name is a component of a structure, between its BEGIN OF and END OF (one inside too). */
+function isComponent(node: SyntaxNode): boolean {
+  const block = node.parent;
+  return (structName(node) ? block?.parent : block)?.name === 'StructBlock';
 }
 
 /** The parameter in `VALUE(name)` / `REFERENCE(name)`, after the keyword `prev`. */
 const parenthesized = (node: SyntaxNode, prev: SyntaxNode): SyntaxNode | null =>
   node.name === 'ParenGroup' && prev.name === 'Keyword' ? node.getChild('Identifier') : null;
-
-/** Visits a name that starts a chained part: a component of BEGIN OF ... END OF is a field. */
-function visitHead(node: SyntaxNode, prev: SyntaxNode, declaring: readonly string[], visit: Visit) {
-  const component = prev.name === ',' && node.parent?.name === 'StructBlock';
-  visit(node, component ? 'variable' : (declaring[1] ?? ''), component ? '' : (declaring[0] ?? ''));
-}
 
 /** Visits a parameter: `IMPORTING p TYPE i`, `RETURNING VALUE(r) TYPE i`. */
 function visitParameter(node: SyntaxNode, prev: SyntaxNode, doc: Text, visit: Visit): void {
@@ -177,13 +186,13 @@ function visitParameter(node: SyntaxNode, prev: SyntaxNode, doc: Text, visit: Vi
  * the types after TYPE.
  */
 function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit): void {
-  const declaring = [lowerText(keyword, doc), type];
+  const declaring = lowerText(keyword, doc);
   const nodes = [keyword, ...flat(keyword.nextSibling)];
   for (const [i, node] of nodes.entries()) {
     const prev = nodes[i - 1];
     if (!prev) continue;
     if (NAMES.has(node.name) && heads(prev, nodes[i - 2] ?? null, keyword)) {
-      visitHead(node, prev, declaring, visit);
+      visit(node, type, declaring);
     } else {
       visitParameter(node, prev, doc, visit);
     }
@@ -429,8 +438,10 @@ class Recorder {
     const label = this.doc.sliceString(node.from, node.to);
     const owner = definitionOf(node);
     const inside = !owner || owner.from === this.root?.from;
+    // A structure's component is a name only after the structure's (`ls-comp`).
+    const component = isComponent(node);
     // A class or interface seen from outside: only its method names are global names.
-    if (inside || METHODS.has(keyword)) {
+    if (!component && (inside || METHODS.has(keyword))) {
       if (!this.scope.names.has(label)) this.scope.names.set(label, type);
       const key = label.toLowerCase();
       if (!this.scope.declared.has(key) && !this.ownName(node))
@@ -452,7 +463,8 @@ class Recorder {
     if (parent === 'StructBlock') this.structPart(node, label, keyword);
     else this.typing(node, label, keyword);
     if (parent === 'BlockHeader') this.header(node, label, type);
-    else if (this.definition) this.member(node, label, keyword);
+    // A component belongs to its structure, not to the class.
+    else if (this.definition && !isComponent(node)) this.member(node, label, keyword);
   }
 
   /** Records the typing of a name outside BEGIN OF ... END OF. */
@@ -466,16 +478,19 @@ class Recorder {
       (keyword === 'types' ? this.scope.types : this.scope.data).set(label.toLowerCase(), typing);
   }
 
-  /** Records a structure name or component: `BEGIN OF s, comp TYPE t, ...`. */
-  private structPart(node: SyntaxNode, label: string, keyword: string): void {
+  /**
+   * Records a structure name or component: `BEGIN OF s, comp TYPE t, ...`, also over statements
+   * (`DATA BEGIN OF s.` `DATA comp TYPE t.` ...): the StructBlock spans BEGIN OF to END OF.
+   */
+  private structPart(node: SyntaxNode, label: string, keyword: string) {
     const block = node.parent as SyntaxNode;
-    const component = prevOf(node)?.name === ',';
-    const typing: Typing = component
-      ? { ...typeClause(node, this.doc), label }
-      : { components: new Map(), label };
-    if (!component) this.structs.set(block.from, typing);
+    const own = structName(node);
+    const typing: Typing = own
+      ? { components: new Map(), label }
+      : { ...typeClause(node, this.doc), label };
+    if (own) this.structs.set(block.from, typing);
     // A component, or a structure inside another: part of the enclosing structure.
-    const outer = component ? block : block.parent;
+    const outer = own ? block.parent : block;
     const key = label.toLowerCase();
     if (outer?.name === 'StructBlock') this.structs.get(outer.from)?.components?.set(key, typing);
     else (keyword === 'types' ? this.scope.types : this.scope.data).set(key, typing);

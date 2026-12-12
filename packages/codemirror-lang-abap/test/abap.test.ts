@@ -653,9 +653,9 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     const options = complete(doc, true)?.options ?? [];
     const labels = new Set(options.filter((o) => o.type === 'variable').map((o) => o.label));
-    for (const name of ['comp', 'p_x']) assert.ok(labels.has(name), name);
-    // Parameters and attributes belong to their class.
-    for (const name of ['ty', 'c', 'm', 'x', 'i', '(rv)', 'iv_in', 'mv']) {
+    assert.ok(labels.has('p_x'));
+    // Parameters and attributes belong to their class, components to their structure.
+    for (const name of ['comp', 'ty', 'c', 'm', 'x', 'i', '(rv)', 'iv_in', 'mv']) {
       assert.ok(!labels.has(name), name);
     }
     const inClass = labelsAt(doc, doc.indexOf('ENDCLASS'));
@@ -759,11 +759,8 @@ describe('codemirror-lang-abap', () => {
     const labels = new Set(complete(doc, true)?.labels);
     for (const label of [
       'ls_s:variable',
-      'comp:variable',
       'c_s:constant',
-      'one:variable',
       'ty_s:type',
-      'a:variable',
       'lv_len:variable',
       'lv_untyped:variable',
       'lv_a:variable',
@@ -776,6 +773,34 @@ describe('codemirror-lang-abap', () => {
       assert.ok(labels.has(label), label);
     }
     for (const name of ['c', 'datum', 'any']) assert.ok(!labels.has(`${name}:variable`), name);
+    // Components are names only after their structure's.
+    for (const name of ['comp', 'one', 'a']) assert.ok(!labelsAt(doc).has(name), name);
+  });
+
+  it('completes the components of structures declared over several statements', () => {
+    const doc = [
+      'DATA BEGIN OF ls.',
+      'DATA foo TYPE i.',
+      'DATA BEGIN OF sub.',
+      'DATA deep TYPE i.',
+      'DATA END OF sub.',
+      'DATA bar TYPE i.',
+      'DATA END OF ls.',
+      'TYPES BEGIN OF ty.',
+      'INCLUDE TYPE ty_base.',
+      'TYPES: one TYPE i,',
+      '       two TYPE i.',
+      'TYPES END OF ty.',
+      'DATA lt TYPE ty.',
+      '',
+    ].join('\n');
+    assert.deepEqual(labelsAt(`${doc}ls-`), new Set(['foo', 'sub', 'bar']));
+    assert.deepEqual(labelsAt(`${doc}ls-sub-`), new Set(['deep']));
+    assert.deepEqual(labelsAt(`${doc}lt-`), new Set(['one', 'two']));
+    const names = labelsAt(`${doc}x = `);
+    for (const name of ['ls', 'ty', 'lt']) assert.ok(names.has(name), name);
+    for (const name of ['foo', 'sub', 'deep', 'bar', 'one', 'two'])
+      assert.ok(!names.has(name), name);
   });
 
   it('does not read MESSAGE ... TYPE or CREATE OBJECT ... TYPE as declarations', () => {
