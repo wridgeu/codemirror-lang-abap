@@ -58,6 +58,11 @@ describe('reuseEnd', () => {
     assert.equal(stop("a. b = '.'\nX", 'X'), 2);
   });
 
+  it('skips periods in template text after an embedded expression across lines', () => {
+    assert.equal(stop('a. b = |{ c\n}d. e|\nX', 'X'), 2);
+    assert.equal(stop('a. b = |{ c\n}d|. e\nX', 'X'), 16);
+  });
+
   it('stops at the text start', () => {
     assert.equal(stop('  X', 'X'), 0);
     assert.equal(stop('* c.\nX', 'X'), 0);

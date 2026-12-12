@@ -387,14 +387,16 @@ function lineStatementStart(input: InputStream, brk: number, end: number): numbe
 
 /**
  * Offset of the last period in the code (not literals or a comment) from `from` to `to`, or null.
- * The offsets are negative (before the input position), so -1 cannot mean "none".
+ * The offsets are negative (before the input position), so -1 cannot mean "none". A line may
+ * start inside a template's embedded expression, which goes on across lines: a `}` without its
+ * `{` ends it, and template text follows, up to the template's `|`.
  */
 function lastPeriod(input: Chars, from: number, to: number): number | null {
   let found = null;
   let i = from;
   while (i < to) {
     const c = input.peek(i);
-    const next = skipOpaque(input, c, i, to);
+    const next = c === RBRACE ? skipTemplate(input, i, to) : skipOpaque(input, c, i, to);
     if (next !== i) i = next;
     else if (c === PERIOD) found = i++;
     else i++;

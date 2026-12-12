@@ -504,3 +504,15 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Keyword,LineComment,Identifier,Keyword,TypeName,"."),ENDMETHOD,"."))
+
+# A period in template text after an embedded expression across lines ends no statement
+
+SELECT a, |{ b
+}x. y| AS c,
+CASE WHEN a = 1 THEN 2
+ELSE 3 END AS d
+FROM t INTO TABLE @r.
+
+==>
+
+Program(Statement(Keyword,Identifier,",",StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),Keyword,Identifier,",",Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
