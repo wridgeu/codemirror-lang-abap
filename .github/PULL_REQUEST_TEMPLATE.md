@@ -2,4 +2,4 @@
 
 - [ ] `npm run verify` passes
 - [ ] Tests added or updated (`test/*.txt` cases for grammar or tokenizer changes)
-- [ ] `CHANGELOG.md` updated for each affected package
+- [ ] Conventional Commit messages: release-please writes the changelogs from them
