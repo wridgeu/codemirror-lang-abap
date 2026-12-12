@@ -267,3 +267,31 @@ describe('incremental reuse', () => {
     assert.ok(reads < 20, `${reads} reads`);
   });
 });
+
+describe('Lezer fragment cursor (patched)', () => {
+  it('reuses as much after a deletion with the fragment before it as without', () => {
+    // FragmentCursor.nodeAt kept the next node start of the fragment before a deletion, which
+    // lies further on in the fragment after it (a smaller offset): it skipped the nodes between.
+    const doc = `CLASS c IMPLEMENTATION.\n${Array.from({ length: 800 }, (_, i) => method(i)).join('')}ENDCLASS.\n`;
+    // Lezer's own parse, without the fragments src/index.ts trims.
+    const lezer = parser.configure({});
+    lezer.createParse = LRParser.prototype.createParse;
+    const old = lezer.parse(doc);
+    const oldNodes = nodesOf(old);
+    const reused = (tree: Tree, from: number) =>
+      reusedRanges(tree, oldNodes)
+        .filter(([start]) => start >= from)
+        .reduce((n, [start, end]) => n + end - start, 0);
+    for (const at of [3862, 8172, 13344]) {
+      const next = doc.slice(0, at) + doc.slice(at + 2000);
+      const change = { fromA: at, toA: at + 2000, fromB: at, toB: at };
+      const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [change]);
+      const after = fragments[1]!.from;
+      assert.equal(
+        reused(lezer.parse(next, fragments), after),
+        reused(lezer.parse(next, fragments.slice(1)), after),
+        `deletion at ${at}`,
+      );
+    }
+  });
+});
