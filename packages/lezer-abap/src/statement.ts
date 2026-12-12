@@ -92,10 +92,15 @@ function skipLiteral(input: Chars, offset: number, limit: number) {
 /** Takes the depth-0 items of a statement scan, in order. */
 type ItemSink = (item: string) => void;
 
-/** Where a statement scan stands: its offset, the bracket depth there, and how it stopped. */
+/**
+ * Where a statement scan stands: its offset, the bracket depth there, the subquery it is in, and
+ * how it stopped.
+ */
 interface Scan {
   i: number;
   depth: number;
+  /** The bracket depth of the subquery the scan is in (a SELECT inside brackets), or 0. */
+  query: number;
   /** The scan reached the statement's period (or the input end): no item follows. */
   ended: boolean;
   /** Its last step skipped a literal, template or comment up to the limit, maybe cut short. */
@@ -103,7 +108,7 @@ interface Scan {
 }
 
 /** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands it on when at depth 0. */
-function readItemWord(input: InputStream, offset: number, depth: number, take: ItemSink): number {
+function readItemWord(input: InputStream, offset: number, scan: Scan, take: ItemSink): number {
   let word = '';
   let i = offset;
   for (
@@ -113,18 +118,24 @@ function readItemWord(input: InputStream, offset: number, depth: number, take: I
   ) {
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
-  if (depth === 0) take(word);
-  else if (depth === 1) takeNested(input, word, i, take);
+  if (scan.depth === 0) take(word);
+  else if (scan.query === 0) {
+    const item = nestedItem(input, word, i, scan);
+    if (item) take(item);
+  }
   return i;
 }
 
 /**
- * Hands on what a SELECT list needs from inside a bracket group: `(agg)` for an aggregate call
- * (`coalesce( MAX( a ), 0 )`), `(select)` for a subquery, whose aggregates do not count.
+ * What a SELECT list needs from a word inside brackets, at any depth: `(agg)` for an aggregate
+ * call (`coalesce( abs( MAX( a ) ), 0 )`) and `(over)` for the OVER of a window function. A
+ * subquery starts at its SELECT: nothing in it counts.
  */
-function takeNested(input: InputStream, word: string, end: number, take: ItemSink) {
-  if (word === 'select') take('(select)');
-  else if (AGGREGATES.has(word) && input.peek(end) === LPAREN) take('(agg)');
+function nestedItem(input: InputStream, word: string, end: number, scan: Scan) {
+  if (word === 'select') scan.query = scan.depth;
+  else if (word === 'over') return '(over)';
+  else if (AGGREGATES.has(word) && input.peek(end) === LPAREN) return '(agg)';
+  return null;
 }
 
 /** Depth-0 items of the statement from `offset` to its period (or `stop`). */
@@ -135,7 +146,7 @@ export function statementItems(
 ): Items {
   const items: Items = [];
   const limit = Math.min(offset + STATEMENT_LIMIT, stop);
-  const scan: Scan = { i: offset, depth: 0, ended: false, cut: false };
+  const scan: Scan = { i: offset, depth: 0, query: 0, ended: false, cut: false };
   scanItems(input, scan, limit, (item) => items.push(item));
   // A statement longer than the look-ahead bound cannot be classified (isSelectLoop says no).
   items.truncated = scan.i >= limit && limit === offset + STATEMENT_LIMIT;
@@ -148,7 +159,7 @@ export function statementItems(
  * the items a scan from its start would.
  */
 function scanItems(input: InputStream, scan: Scan, limit: number, take: ItemSink): void {
-  let { i, depth } = scan;
+  let i = scan.i;
   while (i < limit) {
     const c = input.peek(i);
     if (c === -1 || c === PERIOD) {
@@ -159,14 +170,16 @@ function scanItems(input: InputStream, scan: Scan, limit: number, take: ItemSink
     if (next !== i) {
       i = next;
       scan.cut = i >= limit;
-    } else if (isWord(c) || c === AT_SIGN || c === SLASH) i = readItemWord(input, i, depth, take);
-    else {
-      depth = bracketDepth(c, depth, take);
+    } else if (isWord(c) || c === AT_SIGN || c === SLASH) {
+      i = readItemWord(input, i, scan, take);
+    } else {
+      scan.depth = bracketDepth(c, scan.depth, take);
+      // The bracket that opened the subquery closes.
+      if (scan.depth < scan.query) scan.query = 0;
       i++;
     }
   }
   scan.i = i;
-  scan.depth = depth;
 }
 
 /**
@@ -202,16 +215,14 @@ const OLD_LIST_END: ReadonlySet<string | undefined> = new Set(['from', 'into', '
 
 /**
  * Whether the SELECT list `items[from, to)` holds an aggregate function (not a window function,
- * which OVER follows), also inside a function or CAST, but not in a subquery. Without GROUP BY that makes one result row, also in `SUM( a ) + 1`.
+ * which OVER follows), also inside functions or CAST, but not in a subquery. Without GROUP BY
+ * that makes one result row, also in `SUM( a ) + 1`.
  */
 function hasAggregate(items: Items, from: number, to: number) {
-  let subquery = false;
   for (let i = from; i < to; i++) {
     const item = items[i];
-    if (item === '()') subquery = false;
-    else if (item === '(select)') subquery = true;
-    else if (item === '(agg)' && !subquery) return true;
-    else if (AGGREGATES.has(item) && items[i + 1] === '()' && items[i + 2] !== 'over') return true;
+    if (item === '(agg)' && items[i + 1] !== '(over)') return true;
+    if (AGGREGATES.has(item) && items[i + 1] === '()' && items[i + 2] !== 'over') return true;
   }
   return false;
 }
@@ -299,6 +310,7 @@ interface Tally {
   start: number;
   at: number;
   depth: number;
+  query: number;
   ended: boolean;
   cut: boolean;
   first: string | undefined;
@@ -395,10 +407,17 @@ function tallyTo(input: InputStream, to: number): Tally {
 /** Scans the tallied statement on from where it stands up to `to`. */
 function advance(input: InputStream, tally: Tally, to: number): void {
   const base = input.pos;
-  const scan: Scan = { i: tally.at - base, depth: tally.depth, ended: false, cut: false };
+  const scan: Scan = {
+    i: tally.at - base,
+    depth: tally.depth,
+    query: tally.query,
+    ended: false,
+    cut: false,
+  };
   scanItems(input, scan, to, (item) => count(tally, item));
   tally.at = base + scan.i;
   tally.depth = scan.depth;
+  tally.query = scan.query;
   tally.ended = scan.ended;
   tally.cut = scan.cut;
 }
@@ -407,6 +426,7 @@ const newTally = (start: number): Tally => ({
   start,
   at: start,
   depth: 0,
+  query: 0,
   ended: false,
   cut: false,
   first: undefined,

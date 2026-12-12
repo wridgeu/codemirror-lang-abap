@@ -251,3 +251,15 @@ ENDSELECT.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),",",Number,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",ParenGroup("(",Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+
+# Aggregates at any bracket depth make one row; window functions there do not
+
+SELECT FROM sflight FIELDS coalesce( abs( max( price ) ), 0 ) AS largest INTO @DATA(result).
+SELECT FROM sflight FIELDS coalesce( abs( price ), 0 ) AS p INTO @DATA(r2).
+ENDSELECT.
+SELECT FROM sflight FIELDS carrid, coalesce( SUM( price ) OVER( PARTITION BY carrid ), 0 ) AS s INTO @DATA(r3).
+ENDSELECT.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,")"),",",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
