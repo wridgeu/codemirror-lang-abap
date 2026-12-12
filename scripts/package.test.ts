@@ -9,7 +9,7 @@ const subpaths = {
   'codemirror-lang-abap': ['.', './description', './lint', './sql'],
 };
 const packages = Object.keys(subpaths) as (keyof typeof subpaths)[];
-const root = new URL('../../', import.meta.url);
+const root = new URL('../packages/', import.meta.url);
 
 interface Entry {
   import: { types: string; default: string };
@@ -39,7 +39,7 @@ describe('packaging', () => {
     });
 
     it(`${name} loads every entry with require`, () => {
-      // The build (npm run build, part of verify) writes dist/: a test run without it fails here
+      // The build (npm run build, part of verify before pack:check) writes dist/: without it this fails
       // rather than skip what CommonJS consumers load.
       const built = existsSync(new URL(`${name}/dist/cjs/package.json`, root));
       assert.ok(built, `${name} has no CommonJS build: run npm run build first`);
