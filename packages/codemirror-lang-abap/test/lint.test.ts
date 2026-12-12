@@ -74,6 +74,11 @@ function brokenFile(): never {
   throw new Error('no file');
 }
 
+/** A report that writes the undeclared `name`. */
+const report = (name: string) => EditorState.create({ doc: `REPORT zfoo.\nWRITE ${name}.\n` });
+/** The messages of each check's diagnostics. */
+const messages = (results: { message: string }[][]) => results.map((r) => r.map((d) => d.message));
+
 describe('abapWorkerLinter', () => {
   const config = { rules: { check_syntax: true } };
   const doc = 'REPORT zfoo.\nSTART-OF-SELECTION.\n  WRITE lv_b.\n';
@@ -94,13 +99,43 @@ describe('abapWorkerLinter', () => {
     assert.deepEqual(await lint({ state }), abapLinter(abaplint, { config })({ state }));
   });
 
-  it('checks only the last of the documents that come while a check runs', async () => {
-    const states = ['WRITE a.', 'WRITE b.', 'WRITE c.', 'WRITE d.'].map((text) =>
-      EditorState.create({ doc: `REPORT zfoo.\n${text}\n` }),
-    );
-    const results = await Promise.all(states.map((state) => lint({ state })));
-    const names = results.map((r) => r.map((d) => d.message));
-    assert.deepEqual(names, [['"a" not found, findTop'], [], [], ['"d" not found, findTop']]);
+  it('checks only the last of the documents an editor sends while a check runs', async () => {
+    const view = { state: report('a') };
+    const results = ['a', 'b', 'c', 'd'].map((name) => {
+      view.state = report(name);
+      return lint(view);
+    });
+    assert.deepEqual(messages(await Promise.all(results)), [
+      ['"a" not found, findTop'],
+      [],
+      [],
+      ['"d" not found, findTop'],
+    ]);
+  });
+
+  it('checks the document of every editor that shares the source', async () => {
+    const [x, y] = [{ state: report('x') }, { state: report('y') }];
+    const first = lint(x);
+    const other = lint(y);
+    x.state = report('x2');
+    const second = lint(x);
+    assert.deepEqual(messages(await Promise.all([first, other, second])), [
+      ['"x" not found, findTop'],
+      ['"y" not found, findTop'],
+      ['"x2" not found, findTop'],
+    ]);
+  });
+
+  it('gives up on a worker that does not answer, and goes on checking', async () => {
+    const channel = new MessageChannel();
+    const silent = abapWorkerLinter(channel.port2, { timeout: 50 });
+    const state = EditorState.create({ doc });
+    const first = silent({ state });
+    const waiting = silent({ state: report('b') });
+    await assert.rejects(first, /no answer in 50 ms/u);
+    await assert.rejects(waiting, /no answer in 50 ms/u);
+    channel.port1.close();
+    channel.port2.close();
   });
 
   it("rejects with the worker's error and goes on checking", async () => {

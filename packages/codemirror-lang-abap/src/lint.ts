@@ -134,39 +134,78 @@ export function serveAbapLinter(abaplint: Abaplint, endpoint?: Endpoint): void {
   expose(service, endpoint);
 }
 
+/** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
+export interface AbapWorkerLinterConfig extends AbapLinterConfig {
+  /**
+   * Milliseconds the worker may take for one check before it is given up (rejected), so a worker
+   * that died or was terminated does not hold up the checks after it. Default 60 000.
+   */
+  timeout?: number;
+}
+
 /**
  * A lint source that checks the document with abaplint in a worker that runs serveAbapLinter, so
  * the editor does not wait: `linter(abapWorkerLinter(new Worker(url, { type: 'module' })))`. One
- * check runs at a time; of the documents that come meanwhile only the last is checked next (the
- * others get no diagnostics, which @codemirror/lint drops for a changed document anyway).
+ * check runs at a time, also when editors share the source; of the documents an editor sends
+ * meanwhile only its last is checked next (the others get no diagnostics, which @codemirror/lint
+ * drops for a changed document anyway). Editors take turns in the order they asked.
  */
 export function abapWorkerLinter(
   worker: Endpoint,
-  { filename = 'zcode.prog.abap', config = {} }: AbapLinterConfig = {},
+  { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): (view: { state: EditorState }) => Promise<AbapDiagnostic[]> {
   const service = wrap<LintService>(worker);
-  // Whether a check runs; it hands this on to the document waiting, if any.
+  // Whether a check runs; it hands this on to the document waiting first, if any.
   let busy = false;
-  // The document waiting for the running check to end: settled with [] when a later one replaces
-  // it, with null when it is its turn.
-  let waiting: { settle(issues: Issue[] | null): void } | null = null;
-  const check = async (state: EditorState): Promise<AbapDiagnostic[]> => {
+  // By editor, the document waiting for the running check to end: settled with true when a later
+  // one of the same editor replaces it, with false when it is its turn. Replacing keeps the turn.
+  const waiting = new Map<object, (skipped: boolean) => void>();
+  const handOn = () => {
+    const [first] = waiting;
+    if (!first) {
+      busy = false;
+      return;
+    }
+    waiting.delete(first[0]);
+    first[1](false);
+  };
+  return async (view) => {
     if (busy) {
-      const skipped = await new Promise<Issue[] | null>((settle) => {
-        waiting?.settle([]);
-        waiting = { settle };
+      const skipped = await new Promise<boolean>((settle) => {
+        waiting.get(view)?.(true);
+        waiting.set(view, settle);
       });
       if (skipped) return [];
     }
     busy = true;
+    const { doc } = view.state;
     try {
-      return diagnosticsOf(state.doc, await service.issues(state.doc.toString(), filename, config));
+      return diagnosticsOf(
+        doc,
+        await withTimeout(service.issues(doc.toString(), filename, config), timeout),
+      );
     } finally {
-      const next = waiting;
-      waiting = null;
-      if (next) next.settle(null);
-      else busy = false;
+      handOn();
     }
   };
-  return ({ state }) => check(state);
+}
+
+// The timers browsers, workers and Node share: the package compiles against the ES library only.
+declare function setTimeout(run: () => void, ms: number): unknown;
+declare function clearTimeout(timer: unknown): void;
+
+/** `promise`, or a rejection when it has not settled after `ms` milliseconds. */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: unknown;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`the abaplint worker gave no answer in ${ms} ms`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
