@@ -495,6 +495,51 @@ describe('member visibility', () => {
   });
 });
 
+describe('members by their name alone', () => {
+  it('hide no global name where the place does not see them', () => {
+    const source = [
+      'DATA qty TYPE i.',
+      'CLASS base DEFINITION.',
+      '  PRIVATE SECTION.',
+      '    DATA qty TYPE i.',
+      'ENDCLASS.',
+      'CLASS sub DEFINITION INHERITING FROM base.',
+      '  PUBLIC SECTION.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS sub IMPLEMENTATION.',
+      '  METHOD m.',
+      '    WRITE qty.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(mark(source, 'qty', 2)), '1: qty TYPE i.');
+  });
+
+  it('are only static ones in a static method, which has no me', () => {
+    const source = [
+      'DATA mv_qty TYPE i.',
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA mv_qty TYPE i.',
+      '    DATA mv_own TYPE i.',
+      '    CLASS-DATA gv_all TYPE i.',
+      '    CLASS-METHODS s.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD s.',
+      '    @@',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(put(source, 'WRITE mv_qty§.')), '1: mv_qty TYPE i.');
+    const offered = names(put(source, '§'));
+    assert.ok(offered.includes('gv_all') && !offered.includes('mv_own'), offered.join());
+    assert.equal(labels(put(source, 'me->§')), null);
+    assert.equal(declared(put(source, 'me->mv_own§ = 1.')), null);
+  });
+});
+
 describe('members by selector', () => {
   const source = [
     'CLASS lcl DEFINITION.',

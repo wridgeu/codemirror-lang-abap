@@ -28,6 +28,7 @@ import {
   type MethodAt,
   methodAt,
   methodIn,
+  methodName,
   NAMESPACES,
   type Namespace,
   type Place,
@@ -197,8 +198,7 @@ function lookupIn(place: Place, key: string, kind: Kind, namespace: Namespace) {
   }
   const parameter = kind === 'data' && namespace === 'data' ? parameterOf(place, key) : undefined;
   if (parameter) return parameter;
-  const member = memberIn(place, ownerKey(place), key, [kind, namespace]);
-  return member ?? globalName(place, key, kind, namespace);
+  return ownMember(place, key, kind, namespace) ?? globalName(place, key, kind, namespace);
 }
 
 /** The class or interface `key` itself: before `=>` or `~`. */
@@ -210,22 +210,24 @@ function classNamed(place: Place, key: string): Found {
 /** A member of a class or interface `ref` or the classes it inherits from, in its kind's namespaces. */
 function classMember(place: Place, ref: string | undefined, key: string, kind: Kind) {
   for (const namespace of LOOKUP[kind]) {
-    const found = memberIn(place, ref, key, [kind, namespace]);
-    if (found) return found;
+    for (const info of lineage(place, ref)) {
+      const found = foundIn(classLevel(place, info), key, kind, namespace);
+      if (found) return found;
+    }
   }
   return undefined;
 }
 
-/** A member of a class or interface `ref` or the classes it inherits from, in one namespace. */
-function memberIn(
-  place: Place,
-  ref: string | undefined,
-  key: string,
-  [kind, namespace]: [Kind, Namespace],
-): Found | undefined {
-  for (const info of lineage(place, ref)) {
-    const found = foundIn(classLevel(place, info), key, kind, namespace);
-    if (found) return found;
+/**
+ * A member `key` in `namespace` of the class around the place or of one it inherits from, that
+ * code there sees by its name alone (`sees`): one it does not see hides no farther name.
+ */
+function ownMember(place: Place, key: string, kind: Kind, namespace: Namespace) {
+  for (const info of lineage(place, ownerKey(place))) {
+    const level = classLevel(place, info);
+    if (!level.scope.declared[namespace].has(key)) continue;
+    const member = memberNamed(place, info, key);
+    if (!member || sees(place, info, member)) return foundIn(level, key, kind, namespace);
   }
   return undefined;
 }
@@ -247,6 +249,8 @@ function start(place: Place, part: string, after: string, kind: Kind): Found | u
   }
   const [name, how] = called(part, kind);
   if (name !== 'me' && name !== 'super') return lookup(place, name, how);
+  // A static method runs without an instance.
+  if (inStaticMethod(place)) return undefined;
   const ref = name === 'me' ? ownerKey(place) : place.owner?.parent;
   return ref === undefined ? undefined : { typing: { ref }, site: place, base: 0, at: undefined };
 }
@@ -359,11 +363,7 @@ function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boole
  * Whether code at the place sees a member `info` declares: a public one anywhere, a protected one
  * in the class and its subclasses, a private one in the class; any in friends and their subclasses.
  */
-export function visible(
-  place: Place,
-  info: ClassInfo,
-  member: Pick<Member, 'visibility'>,
-): boolean {
+function visible(place: Place, info: ClassInfo, member: Pick<Member, 'visibility'>): boolean {
   if (member.visibility === 'public') return true;
   let viewer = viewers.get(place);
   if (!viewer) viewers.set(place, (viewer = lineage(place, ownerKey(place))));
@@ -371,6 +371,40 @@ export function visible(
     return true;
   return befriended(place, viewer, info.friends);
 }
+
+/**
+ * Whether code at the place sees a member of its class, or of one that class inherits from, by
+ * the member's name alone: one it may access (`visible`), in a static method (CLASS-METHODS) only
+ * a static one. Lookups and completion of a name alone both follow it.
+ */
+export function sees(place: Place, info: ClassInfo, member: Member): boolean {
+  return visible(place, info, member) && (member.isStatic || !inStaticMethod(place));
+}
+
+// Whether the method around a place is static, per place: completion asks per member.
+const staticMethods = new WeakMap<Place, boolean>();
+
+/** Whether the method around the place is declared with CLASS-METHODS. */
+function inStaticMethod(place: Place): boolean {
+  let found = staticMethods.get(place);
+  if (found === undefined)
+    staticMethods.set(place, (found = methodMember(place)?.isStatic === true));
+  return found;
+}
+
+/** The member that declares the method around the place (`METHOD zif~m`: the interface's `m`). */
+function methodMember(place: Place): Member | undefined {
+  const name = methodName(place);
+  for (const info of name ? lineage(place, name[0]) : []) {
+    const member = memberNamed(place, info, name?.[1] ?? '');
+    if (member) return member;
+  }
+  return undefined;
+}
+
+/** The member `key` (lower case) a class or interface declares, see declaredMembers. */
+const memberNamed = (place: Place, info: ClassInfo, key: string): Member | undefined =>
+  declaredMembers(place, info).find((m) => m.option.label.toLowerCase() === key);
 
 /** The member an alias stands for (`lif~m` of `ALIASES a FOR lif~m`), if the document has it. */
 function aliased(place: Place, alias: string): Member | undefined {

@@ -22,7 +22,7 @@ import {
 } from 'lezer-abap/words';
 
 import { CHAIN, SELECTORS } from './nodes.ts';
-import { declaredMembers, membersAfter, SELECTOR_PATTERN, visible } from './resolve.ts';
+import { declaredMembers, membersAfter, SELECTOR_PATTERN, sees } from './resolve.ts';
 import {
   chainOf,
   chainStart,
@@ -313,7 +313,7 @@ function namesAt(place: Place): Completion[] {
     ...(methodAt(place)?.parameters.options ?? []),
   ];
   for (const info of lineage(place, place.owner?.label.toLowerCase())) {
-    const members = declaredMembers(place, info).filter((m) => visible(place, info, m));
+    const members = declaredMembers(place, info).filter((m) => sees(place, info, m));
     near.push(...members.map((member) => member.option));
   }
   const seen = new Set<string>();

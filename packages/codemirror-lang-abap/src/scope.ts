@@ -1153,10 +1153,19 @@ export interface MethodAt {
  * reads `zif`'s `m`, an inherited one the superclass's): its parameters and where the block is.
  */
 export function methodAt(place: Place): MethodAt | null {
-  const [owner, method] = place.method?.includes('~')
-    ? place.method.split('~')
-    : [place.owner?.label.toLowerCase(), place.method];
-  return method === undefined ? null : methodIn(place, owner, method);
+  const name = methodName(place);
+  return name && methodIn(place, ...name);
+}
+
+/**
+ * The method around the place: the class or interface that declares it and its name, lower case
+ * (`METHOD zif~m` gives `zif` and `m`, `METHOD m` the class around it and `m`).
+ */
+export function methodName(place: Place): [string | undefined, string] | null {
+  const { method } = place;
+  if (method === undefined) return null;
+  const [owner, name] = method.split('~');
+  return name === undefined ? [place.owner?.label.toLowerCase(), method] : [owner, name];
 }
 
 /**
