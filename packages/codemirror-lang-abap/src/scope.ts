@@ -329,9 +329,11 @@ function enumOf(block: SyntaxNode, doc: Text): Enumeration | null {
   return name && { name, structure: nameAfterWord(nextOf(name), 'structure', doc) };
 }
 
-/** The parameter in `VALUE(name)` / `REFERENCE(name)`, after the keyword `prev`. */
-const parenthesized = (node: SyntaxNode, prev: SyntaxNode): SyntaxNode | null =>
-  node.name === 'ParenGroup' && prev.name === 'Keyword' ? node.getChild('Identifier') : null;
+/** The parameter in `VALUE(name)` / `REFERENCE(name)`: not the class of `RAISING RESUMABLE(cx)`. */
+const parenthesized = (node: SyntaxNode, prev: SyntaxNode, doc: Text): SyntaxNode | null =>
+  node.name === 'ParenGroup' && (isWord(prev, 'value', doc) || isWord(prev, 'reference', doc))
+    ? node.getChild('Identifier')
+    : null;
 
 /** Where a METHODS or EVENTS statement's names stand: the section and whether untyped (FOR EVENT). */
 interface Section {
@@ -356,7 +358,7 @@ function nextSection(node: SyntaxNode, section: Section, doc: Text): Section {
  * `IMPORTING sender`, which has no type.
  */
 function parameterName(node: SyntaxNode, prev: SyntaxNode, section: Section, doc: Text) {
-  if (node.name !== 'Identifier') return parenthesized(node, prev);
+  if (node.name !== 'Identifier') return parenthesized(node, prev, doc);
   if (section.word && section.mode === 'handler') return node;
   return typed(node, doc) ? node : null;
 }
@@ -423,7 +425,7 @@ function statement(cursor: TreeCursor, doc: Text, visit: Visit): boolean {
 function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
   for (let node = nextOf(name), prev = name; node; prev = node, node = nextOf(node)) {
     if (isWord(node, 'raising', doc)) return;
-    const value = parenthesized(node, prev);
+    const value = parenthesized(node, prev, doc);
     const after = prev.name === 'Keyword' ? FORM_PARAMETER_AFTER.has(lowerText(prev, doc)) : true;
     if (value) visit(value, 'variable', '');
     else if (node.name === 'Identifier' && after) visit(node, 'variable', '');

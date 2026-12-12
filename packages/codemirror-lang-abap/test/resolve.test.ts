@@ -226,6 +226,38 @@ describe('namespaces', () => {
     assert.equal(declared(mark(source, 'foo', 5)), '2: foo TYPE foo.');
     assert.deepEqual(marks(mark(source, 'foo', 6)), ['2:5', '5:22', '6:6']);
   });
+
+  it('read a name where only a class stands as a class, not as data of its name', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      'ENDCLASS.',
+      'CLASS lcx DEFINITION INHERITING FROM cx_static_check.',
+      'ENDCLASS.',
+      'DATA lcl TYPE i.',
+      'DATA lcx TYPE i.',
+      'CLASS sub DEFINITION INHERITING FROM lcl FRIENDS cx_a lcl.',
+      '  PUBLIC SECTION.',
+      '    METHODS h FOR EVENT fired OF lcl RAISING lcx.',
+      '    METHODS i RAISING cx_a lcx RESUMABLE(lcx).',
+      'ENDCLASS.',
+      'FORM f RAISING cx_a lcx.',
+      '  TRY.',
+      '    CATCH lcx.',
+      '    CATCH cx_a lcx INTO DATA(e).',
+      '    CATCH BEFORE UNWIND cx_a lcx.',
+      '  ENDTRY.',
+      'ENDFORM.',
+      'DATA t TYPE STANDARD TABLE OF i WITH EMPTY KEY.',
+      'DELETE t FROM lcl.',
+      "MESSAGE 'x' TYPE 'E' RAISING lcx.",
+    ].join('\n');
+    for (const nth of [2, 3, 4])
+      assert.equal(declared(mark(source, 'lcl', nth)), '1: lcl DEFINITION.');
+    const lcx = '3: lcx DEFINITION INHERITING FROM cx_static_check.';
+    for (const nth of [2, 3, 4, 5, 6, 7, 8]) assert.equal(declared(mark(source, 'lcx', nth)), lcx);
+    assert.deepEqual(marks(mark(source, 'lcl', 1)), ['5:5', '20:14']);
+    assert.deepEqual(marks(mark(source, 'lcx', 1)), ['6:5', '21:29']);
+  });
 });
 
 describe('procedure names', () => {

@@ -10,7 +10,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, StateCommand, Text } from '@codemirror/state';
 import { IterMode, type SyntaxNode, type Tree } from '@lezer/common';
 
-import { DEFINITIONS, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
+import { DEFINITIONS, KEYWORD, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
 import {
   chainEnd,
   chainOf,
@@ -712,11 +712,18 @@ const KIND_AFTER = new Map<string, Kind>([
 const CONSTRUCTORS = new Set(
   'new value conv cast corresponding ref exact reduce filter cond switch'.split(' '),
 );
+// Keywords a list of classes and interfaces follows: `FRIENDS a b`, `RAISING a RESUMABLE(b)`,
+// `CATCH a b`, `CATCH BEFORE UNWIND a b`.
+const CLASS_LISTS = new Set(['friends', 'raising', 'catch', 'unwind']);
+// The words one class follows, a name among them as `*`: `INHERITING FROM c`, `FOR EVENT e OF c`.
+// Elsewhere FROM and OF name data or types (`SELECT FROM`, `TABLE OF`).
+const CLASS_AFTER = new Set(['inheriting from', 'event * of']);
 
 /**
  * What the name that starts a chain at `node` is looked up as, by where it stands: a block
- * header's name in its namespace, a name after `PERFORM` a procedure, a name after `TYPE` (`TYPE
- * REF TO`, `TYPE TABLE OF`) or a constructor operator a type, others data.
+ * header's name in its namespace, a name after `PERFORM` a procedure, one where only a class
+ * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) or a
+ * constructor operator a type, others data.
  */
 function kindAt(node: SyntaxNode, doc: Text): Kind {
   const header = headerNamespace(node);
@@ -725,8 +732,44 @@ function kindAt(node: SyntaxNode, doc: Text): Kind {
   const word = prev?.name === 'Keyword' ? lowerText(prev, doc) : '';
   const kind = KIND_AFTER.get(word);
   if (kind) return kind;
+  if (classAt(node, doc)) return 'class';
   if (CONSTRUCTORS.has(word)) return calls(node) ? 'type' : 'data';
   return prev && typedAfter(prev, doc) ? 'type' : 'data';
+}
+
+/**
+ * Whether a name stands where only a class or interface does: in a list after CLASS_LISTS (not
+ * `MESSAGE ... RAISING e`, a classic exception), or after CLASS_AFTER.
+ */
+function classAt(node: SyntaxNode, doc: Text): boolean {
+  if (CLASS_AFTER.has(wordsBefore(node, 2, doc)) || CLASS_AFTER.has(wordsBefore(node, 3, doc)))
+    return true;
+  const head = listHead(node, doc);
+  if (!head || !CLASS_LISTS.has(lowerText(head, doc))) return false;
+  return !isWord(head, 'raising', doc) || !isWord(head.parent?.firstChild ?? null, 'message', doc);
+}
+
+/** The `count` tokens before `node`, lower-cased and separated by spaces, a name as `*`. */
+function wordsBefore(node: SyntaxNode, count: number, doc: Text): string {
+  const words: string[] = [];
+  for (let n = prevOf(node); n && words.length < count; n = prevOf(n))
+    words.unshift(n.name === 'Identifier' ? '*' : lowerText(n, doc));
+  return words.join(' ');
+}
+
+/**
+ * The keyword a list of names that `node` is in follows: FRIENDS of `FRIENDS a b`, RAISING of
+ * `RAISING a RESUMABLE(b)` for `a` and `b`.
+ */
+function listHead(node: SyntaxNode, doc: Text): SyntaxNode | null {
+  let n: SyntaxNode | null = node;
+  if (node.parent?.name === 'ParenGroup') {
+    if (!isWord(prevOf(node.parent), 'resumable', doc)) return null;
+    n = node.parent;
+  }
+  do n = prevOf(n);
+  while (n && (n.name === 'Identifier' || n.name === 'ParenGroup' || isWord(n, 'resumable', doc)));
+  return n && KEYWORD.test(n.name) ? n : null;
 }
 
 /** Whether a call's parentheses follow the name: `t( ` of `VALUE t( )`, not `VALUE c`. */
