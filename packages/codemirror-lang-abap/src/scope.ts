@@ -18,11 +18,11 @@ export interface Typing {
   label?: string;
   /** Where the declaring name starts, relative to its scope: for structure components. */
   at?: number;
-  /** `TYPE REF TO name`, `NEW name( )`, `CAST name( )`: a class, an interface or a data type. */
+  /** `TYPE REF TO name`, `NEW name( )`, `CAST name( )`, `REF name( )`: a class, an interface or a data type. */
   ref?: string;
   /**
    * With `ref`: it names a data object, the reference points to data of its type (a table's line):
-   * `LOOP AT tab REFERENCE INTO DATA(x)`.
+   * `LOOP AT tab REFERENCE INTO DATA(x)`, `REF #( name )`.
    */
   refData?: boolean;
   /** `TYPE name`, `TYPE TABLE OF name`, `VALUE name( )`: a table type stands for its line. */
@@ -617,12 +617,28 @@ function rangeFor(node: SyntaxNode, doc: Text): Typing | undefined {
   return field && rangeOf({ like: chainText(field, doc) });
 }
 
-/** `= NEW c( )` / `= CAST c( )` (a reference to `c`), `= VALUE t( )`, `= CONV t( )` (type `t`). */
+/**
+ * `= NEW c( )` / `= CAST c( )` (a reference to `c`), `= REF t( x )` (a data reference to `t`),
+ * `= REF #( x )` (one to `x`), `= VALUE t( )`, `= CONV t( )` (type `t`).
+ */
 function constructed(keyword: SyntaxNode, doc: Text): Typing | undefined {
+  const word = lowerText(keyword, doc);
   const target = nextOf(keyword);
+  if (word === 'ref' && target && doc.sliceString(target.from, target.to) === '#')
+    return referenced(target, doc);
   if (!target || !NAMES.has(target.name)) return undefined;
   const name = chainText(target, doc);
-  return REF_OPERATORS.has(lowerText(keyword, doc)) ? { ref: name } : { type: name };
+  return REF_OPERATORS.has(word) || word === 'ref' ? { ref: name } : { type: name };
+}
+
+/** `REF #( x )` at the `#`: a reference to the data object `x`, if it is one alone. */
+function referenced(hash: SyntaxNode, doc: Text): Typing | undefined {
+  const group = nextOf(hash);
+  const open = group?.name === 'ParenGroup' ? group.firstChild : null;
+  const first = open && nextOf(open);
+  if (!first || !CHAIN.has(first.name) || SELECTORS.has(first.name)) return undefined;
+  const end = chainEnd(first);
+  return nextOf(end)?.name === ')' ? { ref: chainText(first, doc, end), refData: true } : undefined;
 }
 
 /**

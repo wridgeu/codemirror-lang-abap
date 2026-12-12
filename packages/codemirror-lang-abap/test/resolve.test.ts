@@ -549,6 +549,23 @@ describe('component completion', () => {
     assert.deepEqual(labels(put(source, 'r_v-§')), range);
     assert.deepEqual(labels(put(source, 'LOOP AT lt_r INTO DATA(l).\n  l-§')), range);
   });
+
+  it('reads REF constructors as data references', () => {
+    const source = [
+      'TYPES: BEGIN OF ty, a TYPE i, END OF ty.',
+      'DATA gs TYPE ty.',
+      'START-OF-SELECTION.',
+      '  DATA(lr) = REF ty( gs ).',
+      '  DATA(lh) = REF #( gs ).',
+      '  @@',
+    ].join('\n');
+    for (const name of ['lr', 'lh']) {
+      assert.deepEqual(labels(put(source, `${name}->§`)), ['a'], name);
+      assert.equal(declared(put(source, `WRITE ${name}->a§.`)), '1: a TYPE i, END OF ty.', name);
+      assert.equal(labels(put(source, `${name}-§`)), null, name);
+      assert.equal(declared(put(source, `WRITE ${name}-a§.`)), null, name);
+    }
+  });
 });
 
 describe('declarations', () => {
