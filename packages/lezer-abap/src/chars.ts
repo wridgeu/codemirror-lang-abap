@@ -21,7 +21,7 @@ for (let c = 0; c < 128; c++) {
 export const isWord = (c: number) => c >= 0 && c < 128 && (chars[c]! & WORD) !== 0;
 export const isStart = (c: number) => c >= 0 && c < 128 && (chars[c]! & START) !== 0;
 
-export const TAB = 9;
+const TAB = 9;
 export const NEWLINE = 10;
 const CR = 13;
 export const SPACE = 32;

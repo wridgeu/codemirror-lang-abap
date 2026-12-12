@@ -963,13 +963,7 @@ function scanPreceding(input: InputStream, from: number) {
     crossedLine = true;
     // Previous line: its last character outside a `"` comment, or skip a `*` comment line.
     const start = lineBreakBefore(input, i, i - 512) + 1;
-    if (input.peek(start) === STAR) {
-      i = start - 1;
-      continue;
-    }
-    i = codeEnd(input, start, i) - 1;
-    while (isLineSpace(input.peek(i))) i--;
-    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), at: i, crossedLine };
+    i = (input.peek(start) === STAR ? start : codeEnd(input, start, i)) - 1;
   }
 }
 
@@ -1734,7 +1728,7 @@ interface BlockContext {
   depth: number;
   parent: BlockContext | null;
   /** The class of the last token (LAST_OPEN, ...). */
-  last: number;
+  last: LastClass;
   /** This block's contexts by `last`, shared by all of them. */
   lasts: BlockContext[];
 }
@@ -1753,6 +1747,21 @@ const LAST_PAREN = 5;
 const LAST_KEPT = -1;
 // Operator: its class depends on the token before it.
 const LAST_BY_OPERATOR = -2;
+
+// Only concrete classes index the context cache and contribute to the hash.
+// The two negative instructions are resolved on shift or while walking a reused tree.
+type LastClass =
+  | typeof LAST_OPEN
+  | typeof LAST_OPERAND
+  | typeof LAST_OPERATOR
+  | typeof LAST_KEYWORD
+  | typeof LAST_OTHER
+  | typeof LAST_PAREN;
+type LastAction = LastClass | typeof LAST_KEPT | typeof LAST_BY_OPERATOR;
+
+function actionFor(term: number): LastAction {
+  return (lastByTerm?.[term] ?? LAST_KEPT) as LastAction;
+}
 
 /** The class of the last token at `stack`. */
 const lastOf = (stack: Stack) => contextOf(stack).last;
@@ -1805,7 +1814,7 @@ function lastClasses(parser: LRParser) {
     else if (OPERAND_NAMES.has(name)) classes[term] = LAST_OPERAND;
     else if (/^[A-Z]/u.test(name)) classes[term] = LAST_KEYWORD;
   }
-  const set = (list: number[], value: number) => {
+  const set = (list: number[], value: LastAction) => {
     for (const term of list) classes[term] = value;
   };
   set(OPERAND_TERMS, LAST_OPERAND);
@@ -1822,12 +1831,12 @@ function lastClasses(parser: LRParser) {
  * operand, a sign after an operator (`x = - total`). Elsewhere it is no expression operator:
  * `SELECT *`, `VALUE #`, `DATE = ISO`, `WRITE: /`.
  */
-function operatorClass(last: number) {
+function operatorClass(last: LastClass) {
   return last === LAST_OPERAND || last === LAST_OPERATOR ? LAST_OPERATOR : LAST_OTHER;
 }
 
 /** `context` with the last token's class `last`. */
-function withLast(context: BlockContext, last: number) {
+function withLast(context: BlockContext, last: LastClass) {
   if (context.last === last) return context;
   return (context.lasts[last] ??= { ...context, last });
 }
@@ -1841,7 +1850,7 @@ const STATEMENT_NODE = /^[A-Z]\w*(Block|Branch|Header)$|^Statement$/u;
  * class from the token before it. A statement (also one a repeat node ends with) or a template
  * counts as a whole.
  */
-function lastIn(node: Tree, before: number) {
+function lastIn(node: Tree, before: LastClass) {
   const cursor = node.cursor();
   let operator = false;
   for (;;) {
@@ -1857,7 +1866,7 @@ function lastLeafClass(cursor: TreeCursor) {
   for (;;) {
     if (cursor.type.isTop || STATEMENT_NODE.test(cursor.type.name)) return LAST_OPEN;
     if (cursor.type.id === terms.StringTemplate) return LAST_OPERAND;
-    if (!cursor.lastChild()) return lastByTerm?.[cursor.type.id] ?? LAST_KEPT;
+    if (!cursor.lastChild()) return actionFor(cursor.type.id);
   }
 }
 
@@ -1964,7 +1973,7 @@ export const blockContext: ContextTracker<BlockContext> = new ContextTracker<Blo
   start: ROOT,
   shift(context, term) {
     if (NODE_OF.has(term)) return open(context, term);
-    const last = lastByTerm?.[term] ?? LAST_KEPT;
+    const last = actionFor(term);
     if (last === LAST_KEPT) return context;
     return withLast(context, last === LAST_BY_OPERATOR ? operatorClass(context.last) : last);
   },

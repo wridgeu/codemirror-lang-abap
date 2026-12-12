@@ -529,3 +529,15 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,InterfaceSelector,Identifier,LineComment,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))
+
+# A line-start SQL CASE across a comment ends before a new CASE block
+
+SELECT a,
+ CASE WHEN a = 1 THEN 2
+* ignored.
+ ELSE 3 END AS b FROM t INTO TABLE @r.
+CASE x. WHEN 1. ENDCASE.
+
+==>
+
+Program(Statement(Keyword,Identifier,",",Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,LineComment,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,".")),ENDCASE,"."))

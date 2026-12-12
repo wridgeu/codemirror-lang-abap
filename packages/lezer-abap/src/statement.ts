@@ -49,7 +49,7 @@ function skipTemplate(input: Chars, offset: number, limit: number) {
   while (i < limit) {
     const c = input.peek(i);
     // Past the input end, each open level steps one further (as recursion would).
-    if (c === -1) return i + 1 >= limit ? i + 1 : Math.min(i + depth, limit);
+    if (c === -1) return Math.min(i + depth, limit);
     const text = depth % 2 === 1;
     const change = text ? textDepth(c) : expressionDepth(c, depth);
     if (depth + change === 0) return c === PIPE ? i + 1 : i;
@@ -100,10 +100,9 @@ function skipLiteral(input: Chars, offset: number, limit: number) {
 /** Takes the depth-0 items of a statement scan, in order. */
 type ItemSink = (item: string) => void;
 
-/**
- * Where a statement scan stands: its offset, the bracket depth there, the subquery or host
- * expression it is in, and how it stopped.
- */
+// A scan can resume between items. Restart after a cut inside opaque text. A period or EOF ends it.
+type ScanState = 'ready' | 'cut' | 'ended';
+
 interface Scan {
   i: number;
   depth: number;
@@ -112,10 +111,7 @@ interface Scan {
    * SELECT inside brackets) or a host expression `@( )`, ABAP whose `count( )` calls a method.
    */
   query: number;
-  /** The scan reached the statement's period (or the input end): no item follows. */
-  ended: boolean;
-  /** Its last step skipped a literal, template or comment up to the limit, maybe cut short. */
-  cut: boolean;
+  state: ScanState;
 }
 
 /** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). */
@@ -155,18 +151,14 @@ function nestedItem(input: InputStream, word: string, end: number, scan: Scan) {
   return null;
 }
 
-/** Depth-0 items of the statement from `offset` to its period (or `stop`). */
-export function statementItems(
-  input: InputStream,
-  offset: number,
-  stop: number = offset + STATEMENT_LIMIT,
-): Items {
+/** Depth-0 items of the statement from `offset` to its period or the look-ahead limit. */
+export function statementItems(input: InputStream, offset: number): Items {
   const items: Items = [];
-  const limit = Math.min(offset + STATEMENT_LIMIT, stop);
-  const scan: Scan = { i: offset, depth: 0, query: 0, ended: false, cut: false };
+  const limit = offset + STATEMENT_LIMIT;
+  const scan: Scan = { i: offset, depth: 0, query: 0, state: 'ready' };
   scanItems(input, scan, limit, (item) => items.push(item));
   // A statement longer than the look-ahead bound cannot be classified (isSelectLoop says no).
-  items.truncated = scan.i >= limit && limit === offset + STATEMENT_LIMIT;
+  items.truncated = scan.i >= limit;
   return items;
 }
 
@@ -180,13 +172,13 @@ function scanItems(input: InputStream, scan: Scan, limit: number, take: ItemSink
   while (i < limit) {
     const c = input.peek(i);
     if (c === -1 || c === PERIOD) {
-      scan.ended = true;
+      scan.state = 'ended';
       break;
     }
     const next = skipOpaque(input, c, i, limit);
     if (next !== i) {
       i = next;
-      scan.cut = i >= limit;
+      if (i >= limit) scan.state = 'cut';
     } else if (isWord(c) || c === AT_SIGN || c === SLASH) {
       i = readItemWord(input, i, scan, take);
     } else {
@@ -297,8 +289,7 @@ function selectList(items: Items, start: number): [number, number] | null {
 
 /** Whether a WITH statement's main query (after the common table expressions) opens a loop. */
 export function isWithLoop(items: Items) {
-  let main = -1;
-  for (let i = 0; i < items.length; i++) if (items[i] === 'select') main = i;
+  const main = items.lastIndexOf('select');
   return main >= 0 && !items.truncated && isSelectLoop(items.slice(main + 1));
 }
 
@@ -329,8 +320,7 @@ interface Tally {
   at: number;
   depth: number;
   query: number;
-  ended: boolean;
-  cut: boolean;
+  state: ScanState;
   first: string | undefined;
   prev: string | undefined;
   /** CASE expressions without their END. */
@@ -405,41 +395,39 @@ function lastPeriod(input: Chars, from: number, to: number): number | null {
   return found;
 }
 
-/** The tally of the open statement up to `to` (relative; a word starting before it counts). */
-function tallyTo(input: InputStream, to: number): Tally {
+/** Counts items up to the input position, including a word crossing it. */
+function currentTally(input: InputStream): Tally {
   const memo = memoOf(input);
   const base = input.pos;
   const prior = memo.tally;
   let tally =
-    prior && !prior.cut && prior.start <= base && prior.at <= base + to
+    prior && prior.state !== 'cut' && prior.start <= base && prior.at <= base
       ? prior
       : newTally(base + openStatementStart(input));
   for (;;) {
-    if (!tally.ended) advance(input, tally, to);
-    // A period before `to` closes the tallied statement: the next one starts after it.
-    if (!tally.ended || tally.at >= base + to) break;
+    advance(input, tally);
+    // A period before the input position closes the tallied statement: the next one starts after it.
+    if (tally.state !== 'ended') break;
     tally = newTally(tally.at + 1);
   }
   memo.tally = tally;
   return tally;
 }
 
-/** Scans the tallied statement on from where it stands up to `to`. */
-function advance(input: InputStream, tally: Tally, to: number): void {
+/** Scans the tallied statement on from where it stands up to the input position. */
+function advance(input: InputStream, tally: Tally): void {
   const base = input.pos;
   const scan: Scan = {
     i: tally.at - base,
     depth: tally.depth,
     query: tally.query,
-    ended: false,
-    cut: false,
+    state: 'ready',
   };
-  scanItems(input, scan, to, (item) => count(tally, item));
+  scanItems(input, scan, 0, (item) => count(tally, item));
   tally.at = base + scan.i;
   tally.depth = scan.depth;
   tally.query = scan.query;
-  tally.ended = scan.ended;
-  tally.cut = scan.cut;
+  tally.state = scan.state;
 }
 
 const newTally = (start: number): Tally => ({
@@ -447,8 +435,7 @@ const newTally = (start: number): Tally => ({
   at: start,
   depth: 0,
   query: 0,
-  ended: false,
-  cut: false,
+  state: 'ready',
   first: undefined,
   prev: undefined,
   open: 0,
@@ -559,6 +546,6 @@ function firstWord(input: InputStream, start: number) {
 }
 
 export function inSqlCase(input: InputStream): boolean {
-  const tally = tallyTo(input, 0);
+  const tally = currentTally(input);
   return SQL_STATEMENTS.has(tally.first) || tally.open > 0;
 }
