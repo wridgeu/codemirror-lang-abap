@@ -2,6 +2,8 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
+import { nextOf } from './siblings.ts';
+
 /** An entry of abapOutline: a class, interface, procedure or report event. */
 export interface AbapOutlineEntry {
   kind: 'class' | 'interface' | 'method' | 'form' | 'function' | 'module' | 'event';
@@ -31,7 +33,9 @@ function nameOf(state: EditorState, block: SyntaxNode): string {
   if (!header) return '';
   const text = (from: number) => state.doc.sliceString(from, header.to).replace(/\.$/u, '').trim();
   if (block.name === 'EventBlock') return text(header.from).replaceAll(/\s+/gu, ' ');
-  return text(header.firstChild?.to ?? header.from).split(/\s/u)[0] ?? '';
+  // The name starts at the node after the keyword, past comments (`FORM " note` / `f.`).
+  const name = header.firstChild && nextOf(header.firstChild);
+  return text(name?.from ?? header.from).split(/[\s"]/u)[0] ?? '';
 }
 
 /** The outline entries among `parent`'s children; classes get their methods as children. */

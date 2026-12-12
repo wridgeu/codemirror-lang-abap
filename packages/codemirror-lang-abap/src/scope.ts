@@ -7,6 +7,8 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Text } from '@codemirror/state';
 import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 
+import { meaningful, nextOf, prevOf } from './siblings.ts';
+
 /** What a declaration says of a name's type, as far as the document tells. Names lower-cased. */
 export interface Typing {
   /** The name as declared, for a structure component. */
@@ -131,7 +133,7 @@ const lowerText = (node: SyntaxNode, doc: Text): string =>
 
 /** Whether TYPE or LIKE follows the name: `name TYPE i`, a declared name. */
 function typed(node: SyntaxNode, doc: Text): boolean {
-  const next = node.nextSibling;
+  const next = nextOf(node);
   if (next?.name !== 'Keyword') return false;
   const text = lowerText(next, doc);
   return text === 'type' || text === 'like';
@@ -139,7 +141,7 @@ function typed(node: SyntaxNode, doc: Text): boolean {
 
 /** The nodes from `node` on, with the nodes inside BEGIN OF ... END OF in their place. */
 function flat(node: SyntaxNode | null, out: SyntaxNode[] = []): SyntaxNode[] {
-  for (; node; node = node.nextSibling) {
+  for (node = meaningful(node); node; node = nextOf(node)) {
     if (node.name === 'StructBlock') flat(node.firstChild, out);
     else out.push(node);
   }
@@ -208,7 +210,7 @@ function statement(cursor: TreeCursor, doc: Text, visit: Visit): boolean {
 
 /** The parameters of a FORM header: `USING p VALUE(q) CHANGING r TYPE i TABLES t`. */
 function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
-  for (let node = name.nextSibling, prev = name; node; prev = node, node = node.nextSibling) {
+  for (let node = nextOf(name), prev = name; node; prev = node, node = nextOf(node)) {
     if (node.name === 'Keyword' && lowerText(node, doc) === 'raising') return;
     const value = parenthesized(node, prev);
     const after = prev.name === 'Keyword' ? FORM_PARAMETER_AFTER.has(lowerText(prev, doc)) : true;
@@ -225,10 +227,9 @@ function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean):
   const first = node.firstChild;
   const type = first && HEADERS.get(first.name);
   if (!type) return true;
-  const name = first.nextSibling;
+  const name = nextOf(first);
   // `METHOD zif~m` implements an interface method: no name of its own.
-  if (!name || !NAMES.has(name.name) || name.nextSibling?.name === 'InterfaceSelector')
-    return false;
+  if (!name || !NAMES.has(name.name) || nextOf(name)?.name === 'InterfaceSelector') return false;
   visit(name, type, '');
   if (parameters && first.name === 'FORM') formParameters(name, doc, visit);
   return false;
@@ -307,7 +308,7 @@ function methodNames(cursor: TreeCursor, doc: Text, visit: Visit): void {
   cursor.parent();
   if (!keyword) return;
   let prev = keyword;
-  for (let node = keyword.nextSibling; node; node = node.nextSibling) {
+  for (let node = nextOf(keyword); node; node = nextOf(node)) {
     if (NAMES.has(node.name) && heads(prev, null, keyword)) {
       visit(node, 'method', text.toLowerCase());
     }
@@ -326,9 +327,9 @@ function definitionOf(node: SyntaxNode): SyntaxNode | null {
 
 /** The first name after `start`'s next keyword `word` among its siblings: `INHERITING FROM name`. */
 function nameAfter(start: SyntaxNode, word: string, doc: Text): SyntaxNode | null {
-  for (let node = start.nextSibling; node; node = node.nextSibling) {
+  for (let node = nextOf(start); node; node = nextOf(node)) {
     if (node.name === 'Keyword' && lowerText(node, doc) === word) {
-      const next = node.nextSibling;
+      const next = nextOf(node);
       return next && NAMES.has(next.name) ? next : null;
     }
   }
@@ -337,15 +338,15 @@ function nameAfter(start: SyntaxNode, word: string, doc: Text): SyntaxNode | nul
 
 /** The node after a name, past `(10)` (`name(10) TYPE c`) and out of `VALUE(name)`. */
 function afterName(node: SyntaxNode): SyntaxNode | null {
-  const next = (node.parent?.name === 'ParenGroup' ? node.parent : node).nextSibling;
-  return next?.name === 'ParenGroup' ? next.nextSibling : next;
+  const next = nextOf(node.parent?.name === 'ParenGroup' ? node.parent : node);
+  return next?.name === 'ParenGroup' ? nextOf(next) : next;
 }
 
 /** The type named after `TYPE` / `LIKE` (`keyword`): `REF TO c`, `TABLE OF t`, `LINE OF x`. */
 function typeTarget(keyword: SyntaxNode, how: string, doc: Text): Typing | undefined {
   let ref = false;
-  let next = keyword.nextSibling;
-  for (; next?.name === 'Keyword'; next = next.nextSibling) ref ||= lowerText(next, doc) === 'ref';
+  let next = nextOf(keyword);
+  for (; next?.name === 'Keyword'; next = nextOf(next)) ref ||= lowerText(next, doc) === 'ref';
   if (!next || !NAMES.has(next.name)) return undefined;
   const target = lowerText(next, doc);
   if (ref) return { ref: target };
@@ -361,8 +362,8 @@ function typeClause(node: SyntaxNode, doc: Text): Typing | undefined {
 
 /** `= NEW c( )` / `= CAST c( )` (a reference to `c`), `= VALUE t( )`, `= CONV t( )` (type `t`). */
 function constructed(operator: SyntaxNode, doc: Text): Typing | undefined {
-  const keyword = operator.nextSibling;
-  const target = keyword?.nextSibling;
+  const keyword = nextOf(operator);
+  const target = keyword && nextOf(keyword);
   if (keyword?.name !== 'Keyword' || !target || !NAMES.has(target.name)) return undefined;
   const name = lowerText(target, doc);
   return REF_OPERATORS.has(lowerText(keyword, doc)) ? { ref: name } : { type: name };
@@ -381,7 +382,7 @@ function tableLine(declaration: SyntaxNode, doc: Text): Typing | undefined {
 
 /** The typing of an inline declaration, from its constructor expression or table statement. */
 function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
-  const operator = declaration.nextSibling;
+  const operator = nextOf(declaration);
   return operator?.name === 'Operator' ? constructed(operator, doc) : tableLine(declaration, doc);
 }
 
@@ -442,7 +443,7 @@ class Recorder {
   private ownName(node: SyntaxNode): boolean {
     const head = node.parent;
     if (!this.root || !PROCEDURES.has(this.root.name) || head?.name !== 'BlockHeader') return false;
-    return head.parent?.from === this.root.from && HEADERS.has(node.prevSibling?.name ?? '');
+    return head.parent?.from === this.root.from && HEADERS.has(prevOf(node)?.name ?? '');
   }
 
   /** Records the typing of a name of this scope, and what it declares of a class. */
@@ -468,7 +469,7 @@ class Recorder {
   /** Records a structure name or component: `BEGIN OF s, comp TYPE t, ...`. */
   private structPart(node: SyntaxNode, label: string, keyword: string): void {
     const block = node.parent as SyntaxNode;
-    const component = node.prevSibling?.name === ',';
+    const component = prevOf(node)?.name === ',';
     const typing: Typing = component
       ? { ...typeClause(node, this.doc), label }
       : { components: new Map(), label };
@@ -484,7 +485,7 @@ class Recorder {
   private header(node: SyntaxNode, label: string, type: string): void {
     const block = node.parent?.parent;
     if (type !== 'class' && type !== 'interface') return;
-    if (!block || lowerText(node.nextSibling ?? node, this.doc) === 'implementation') return;
+    if (!block || lowerText(nextOf(node) ?? node, this.doc) === 'implementation') return;
     const parent = nameAfter(node, 'from', this.doc);
     this.scope.classes.set(label.toLowerCase(), {
       label,
@@ -590,10 +591,11 @@ export interface Place {
 
 /** The text of the name after a block's opening keyword: `METHOD zif~m` gives `zif~m`. */
 function blockName(block: SyntaxNode, doc: Text): string {
-  const name = block.firstChild?.firstChild?.nextSibling;
+  const first = block.firstChild?.firstChild;
+  const name = first && nextOf(first);
   if (!name) return '';
-  const selector = name.nextSibling;
-  const end = selector?.name === 'InterfaceSelector' ? (selector.nextSibling ?? selector) : name;
+  const selector = nextOf(name);
+  const end = selector?.name === 'InterfaceSelector' ? (nextOf(selector) ?? selector) : name;
   return doc.sliceString(name.from, end.to).toLowerCase();
 }
 

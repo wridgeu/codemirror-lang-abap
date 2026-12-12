@@ -68,3 +68,11 @@ it('starts each entry at its keyword', () => {
 it('outlines an empty document as nothing', () => {
   assert.deepEqual(abapOutline(EditorState.create({ doc: '', extensions: abap() })), []);
 });
+
+it('names an entry past a comment after its keyword', () => {
+  const text = 'FORM " note\n  my_form ##NEEDED.\nENDFORM.\nMETHOD " note\n lif~run.\nENDMETHOD.';
+  const names = abapOutline(EditorState.create({ doc: text, extensions: abap() })).map(
+    (e) => e.name,
+  );
+  assert.deepEqual(names, ['my_form', 'lif~run']);
+});

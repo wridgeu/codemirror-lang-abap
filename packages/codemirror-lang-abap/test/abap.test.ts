@@ -169,6 +169,25 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(labelsAt(`${doc}lif1~`), new Set(['b', 'lif2~c']));
   });
 
+  it('reads declarations past comments and pragmas between their tokens', () => {
+    const doc = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS: one, " note',
+      '      two ##NEEDED,',
+      '      three IMPORTING iv " note',
+      '        TYPE REF TO lcl.',
+      'ENDCLASS.',
+      'DATA lo ##NEEDED TYPE REF TO lcl.',
+      '',
+    ].join('\n');
+    assert.deepEqual(labelsAt(`${doc}lo->`), new Set(['one', 'two', 'three']));
+    const global = labelsAt(`${doc}x = `);
+    for (const name of ['one', 'two', 'three', 'lo']) assert.ok(global.has(name), name);
+    const inside = `${doc}CLASS lcl IMPLEMENTATION.\n  METHOD three.\n    iv->`;
+    assert.deepEqual(labelsAt(inside), new Set(['one', 'two', 'three']));
+  });
+
   it('folds blocks from the opening statement to the closing keyword', () => {
     const state = stateOf(SOURCE);
     assert.equal(foldText(state, 2)?.trim(), SOURCE.split('\n').slice(2, 7).join('\n').trim());

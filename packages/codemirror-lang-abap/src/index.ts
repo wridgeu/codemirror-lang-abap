@@ -27,6 +27,7 @@ import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
 
 import { abapCompletionSource, type KeywordCase } from './complete.ts';
+import { meaningful, nextOf } from './siblings.ts';
 
 export {
   abapCompletion,
@@ -197,11 +198,10 @@ function continuedStatement(cx: TreeIndentContext): SyntaxNode | null {
   return null;
 }
 
-/** Whether the last token before the line, comments aside, is a period. */
+/** Whether the last token before the line, comments and pragmas aside, is a period. */
 function afterPeriod(cx: TreeIndentContext): boolean {
-  let before = cx.node.resolveInner(cx.pos, -1).childBefore(cx.pos);
-  while (before?.name === 'LineComment') before = before.prevSibling;
-  return before?.name === '.';
+  const before = cx.node.resolveInner(cx.pos, -1).childBefore(cx.pos);
+  return meaningful(before, false)?.name === '.';
 }
 
 /**
@@ -240,7 +240,7 @@ function continuationIndent(cx: TreeIndentContext, statement = cx.node): number 
     return cx.lineIndent(previous.from, -1) + deeper;
   }
   const colon = statement.getChild(':');
-  const item = colon?.nextSibling;
+  const item = colon && nextOf(colon);
   if (item && item.from < cx.pos && cx.state.doc.lineAt(item.from).from === previous.from) {
     return cx.column(item.from, -1);
   }
