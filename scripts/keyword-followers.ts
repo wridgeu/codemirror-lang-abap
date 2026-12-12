@@ -1,7 +1,8 @@
 // Derives KEYWORD_FOLLOWERS (packages/lezer-abap/src/followers.ts) from abaplint's statement
 // matchers: for each keyword a name can follow, the keywords that can follow it. `npm run
 // generate:followers` writes the file; check-followers.test.ts keeps it in step with abaplint.
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { readsAsKeyword } from '../packages/lezer-abap/src/keywords.ts';
 import { NAME, wordPlaces } from './abaplint-grammar.ts';
@@ -109,4 +110,8 @@ ${lines.join('\n')}
 `;
 }
 
-if (import.meta.main) writeFileSync(FOLLOWERS_FILE, followersSource());
+// Run as a script, not imported by check-followers.test.ts. Not import.meta.main: Node 24.0 lacks it.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  writeFileSync(FOLLOWERS_FILE, followersSource());
+  process.stdout.write(`wrote ${fileURLToPath(FOLLOWERS_FILE)}\n`);
+}
