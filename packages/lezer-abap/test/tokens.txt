@@ -53,7 +53,7 @@ SELECT SINGLE CAST( a AS CHAR ) FROM t INTO @x.
 
 ==>
 
-Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",Identifier,")"),Operator,BuiltinConstant,Keyword,Identifier,ParenGroup("(",")"),Operator,BuiltinConstant,"."),ENDIF,"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",")"),Operator,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,HostVariable,"."))
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",Identifier,")"),Operator,BuiltinConstant,OperatorWord,Identifier,ParenGroup("(",")"),Operator,BuiltinConstant,"."),ENDIF,"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",")"),Operator,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,HostVariable,"."))
 
 # Word categories
 
@@ -69,7 +69,7 @@ z = sy-subrc.
 
 ==>
 
-Program(Statement(Identifier,Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,Keyword,Identifier,Operator,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,BuiltinFunction,ParenGroup("(",BuiltinConstant,")"),"."),Statement(Identifier,Operator,Self,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,SystemVariable,StructureSelector,Identifier,"."))
+Program(Statement(Identifier,Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,BuiltinFunction,ParenGroup("(",BuiltinConstant,")"),"."),Statement(Identifier,Operator,Self,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,SystemVariable,StructureSelector,Identifier,"."))
 
 # Comments
 
@@ -80,7 +80,7 @@ x = 1. " trailing
 
 ==>
 
-Program(LineComment,Statement(Operator,Keyword,Identifier,Keyword,Identifier,Operator,Number,"."),LineComment,LineComment)
+Program(LineComment,Statement(Operator,OperatorWord,Identifier,Keyword,Identifier,Operator,Number,"."),LineComment,LineComment)
 
 # Pragmas with parameters
 
@@ -99,7 +99,7 @@ c = 'it''s'.
 
 ==>
 
-Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Identifier,Operator,Number,InterpolationEnd),TemplateEscape,Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,String,"."))
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Number,InterpolationEnd),TemplateEscape,Interpolation(InterpolationStart,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),InterpolationEnd)),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,String,"."))
 
 # RAP derived types and field symbols
 
@@ -223,7 +223,7 @@ ENDIF.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",")"),OperatorWord,Number,Keyword,Identifier,BracketGroup("[",Number,"]"),OperatorWord,Number,Keyword,FieldSymbol,OperatorWord,Number,Keyword,String,OperatorWord,Identifier,Keyword,StringTemplate,OperatorWord,Identifier,Keyword,String,OperatorWord,Identifier,"."),ENDIF,"."))
+Program(IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",")"),OperatorWord,Number,OperatorWord,Identifier,BracketGroup("[",Number,"]"),OperatorWord,Number,OperatorWord,FieldSymbol,OperatorWord,Number,OperatorWord,String,OperatorWord,Identifier,OperatorWord,StringTemplate,OperatorWord,Identifier,OperatorWord,String,OperatorWord,Identifier,"."),ENDIF,"."))
 
 # Chained declarations named like block keywords
 
@@ -234,3 +234,100 @@ DATA: a TYPE i,
 ==>
 
 Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,"."))
+
+# Definition words used as names leave the next keyword alone
+
+TYPES: BEGIN OF ty,
+         method TYPE string,
+       END OF ty.
+DATA form TYPE string.
+APPEND method TO lt.
+METHODS m IMPORTING ir TYPE REF TO data OPTIONAL.
+CALL BADI lo->method EXPORTING x = 1.
+CALL METHOD lo->m.
+METHOD get BY DATABASE FUNCTION FOR HDB LANGUAGE SQLSCRIPT.
+ENDMETHOD.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,Keyword,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,InstanceSelector,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."))
+
+# Keywords before = in EXCEPTIONS and template format options
+
+CALL FUNCTION 'Z_X'
+  EXCEPTIONS
+    not_found = 1
+    OTHERS    = 2.
+others = 1.
+x = |{ d DATE = ISO } { n WIDTH = 10 ALIGN = RIGHT } { VALUE #( type = 1 ) }|.
+
+==>
+
+Program(Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Number,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Keyword,Operator,ParenGroup("(",Identifier,Operator,Number,")"),InterpolationEnd)),"."))
+
+# Generic types, RESUMABLE( ), HIERARCHY( ) and components of a dereference
+
+METHODS m RAISING RESUMABLE(cx_static_check).
+DATA r TYPE REF TO object.
+DATA d TYPE REF TO data.
+FIELD-SYMBOLS <x> TYPE data.
+CREATE DATA d TYPE i.
+CREATE OBJECT o.
+v = r->*-comp.
+v = r->* - 1.
+SELECT * FROM HIERARCHY( SOURCE zi CHILD TO PARENT ASSOCIATION _p START WHERE id = 1 ) INTO TABLE @DATA(lt).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,FieldSymbol,Keyword,TypeName,"."),Statement(Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,Dereference,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,Dereference,Operator,Number,"."),Statement(Keyword,Operator,Keyword,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Operator,Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Keywords used as names: declared, compared, listed and RAP parameters
+
+METHODS accept FOR MODIFY IMPORTING keys FOR ACTION travel~accept RESULT result.
+READ ENTITIES OF zi_travel IN LOCAL MODE ENTITY travel ALL FIELDS WITH CORRESPONDING #( keys )
+  RESULT DATA(travels) FAILED failed REPORTED reported.
+result = VALUE #( FOR key IN keys ( %tky = key-%tky ) ).
+METHODS m IMPORTING name TYPE string RETURNING VALUE(result) TYPE timestamp.
+DATA: include TYPE progname.
+INCLUDE TYPE ty_base.
+RAISE EXCEPTION TYPE cx_x.
+CONSTANTS c TYPE i VALUE IS INITIAL.
+IF name IS INITIAL OR id NOT IN lt OR type = 'E'.
+ENDIF.
+SELECT id object FROM t FOR ALL ENTRIES IN lt WHERE id IN @lr ORDER BY id, version INTO TABLE @rt.
+SORT lt BY name version DESCENDING.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY type name WITH NON-UNIQUE SORTED KEY k COMPONENTS key.
+CLEAR: name, key.
+x = to_upper( name ).
+CALL TRANSFORMATION id SOURCE x = y RESULT XML lv.
+SPLIT lv AT ',' INTO TABLE lt IN CHARACTER MODE.
+METHODS:
+  create IMPORTING iv TYPE i,
+  read RETURNING VALUE(rv) TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,")"),")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,OperatorWord,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Keyword,OperatorWord,Keyword,Identifier,OperatorWord,Identifier,Operator,String,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,Keyword,Keyword,Identifier,",",Keyword,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,String,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
+# Words in comments start no list of names
+
+TRY.
+  CATCH cx.
+    " remove invalid key
+    CLEAR rv_key.
+ENDTRY.
+SORT lt BY a " by key
+  name.
+
+==>
+
+Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,"."),LineComment,Statement(Keyword,Identifier,".")),ENDTRY,"."),Statement(Keyword,Identifier,Keyword,Identifier,LineComment,Identifier,"."))
+
+# Logical operators are operator words
+
+IF a = 1 AND b IS NOT INITIAL OR c BETWEEN 1 AND 2 OR d IN lt.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,Identifier,OperatorWord,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,OperatorWord,Identifier,Keyword,Identifier,"."),ENDIF,"."))

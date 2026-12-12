@@ -117,4 +117,4 @@ w = COND #( WHEN a = 1 THEN - 1 ).
 
 ==>
 
-Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,Keyword,Identifier,Operator,Number,"."),ENDIF,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Operator,Number,")"),"."))
+Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,Identifier,Operator,Number,"."),ENDIF,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Operator,Number,")"),"."))

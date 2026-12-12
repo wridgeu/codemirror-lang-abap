@@ -214,7 +214,7 @@ END-TEST-SEAM.
 
 ==>
 
-Program(ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),ProvideBlock(BlockHeader(PROVIDE,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Number,"."),ENDPROVIDE,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),TestSeamBlock(BlockHeader(TEST_SEAM,Identifier,"."),TestInjectionBlock(BlockHeader(TEST_INJECTION,Identifier,"."),END_TEST_INJECTION,"."),END_TEST_SEAM,"."))
+Program(ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),ProvideBlock(BlockHeader(PROVIDE,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,Number,OperatorWord,Number,"."),ENDPROVIDE,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),TestSeamBlock(BlockHeader(TEST_SEAM,Identifier,"."),TestInjectionBlock(BlockHeader(TEST_INJECTION,Identifier,"."),END_TEST_INJECTION,"."),END_TEST_SEAM,"."))
 
 # ENHANCEMENT and ENHANCEMENT-SECTION
 
@@ -342,7 +342,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),SqlScript,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),SqlScript,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # An AMDP method without ENDMETHOD ends its body at the next method
 
@@ -420,4 +420,21 @@ CALL FUNCTION 'Y'
 
 ==>
 
-Program(Statement(Keyword,Keyword,String,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Identifier,Operator,Number,"."))
+Program(Statement(Keyword,Keyword,String,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."))
+
+# GET node is a report event, GET TIME a statement
+
+REPORT zr.
+NODES spfli.
+START-OF-SELECTION.
+  GET TIME.
+  GET TIME STAMP FIELD lv.
+GET spfli.
+  WRITE spfli-carrid.
+GET spfli LATE.
+  WRITE 'late'.
+GET sflight FIELDS carrid connid.
+
+==>
+
+Program(Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,Identifier,".")))

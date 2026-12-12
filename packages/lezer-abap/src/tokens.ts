@@ -68,7 +68,8 @@ type Cond =
   | 'on'
   | 'exec'
   | 'of'
-  | 'process';
+  | 'process'
+  | 'get';
 
 const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
   class: 'class',
@@ -92,6 +93,9 @@ const SELF_KIND = 5;
 const SYSVAR = 6;
 const OPERATOR_WORD = 7;
 const BLOCK = 8;
+
+/** The words of a space-separated `list`, as a set. */
+const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(' '));
 
 /** The word hash `h` extended by the char code `c`. */
 const step = (h: number, c: number) => (Math.imul(h, 31) + c) | 0;
@@ -121,6 +125,8 @@ interface Entry {
   opener: boolean;
   /** PUBLIC / PROTECTED / PRIVATE. */
   section: boolean;
+  /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
+  name: boolean;
 }
 
 const table = new Map<number, Entry[]>();
@@ -143,6 +149,7 @@ function entryFor(word: string): Entry {
         declaration: false,
         opener: false,
         section: false,
+        name: false,
       }),
     );
     for (let i = word.indexOf('-'); i > 0; i = word.indexOf('-', i + 1)) {
@@ -176,7 +183,22 @@ for (const [name, term] of Object.entries(terms)) {
 }
 // PROCESS BEFORE OUTPUT / AFTER INPUT / ON ...: the events of dynpro flow logic.
 Object.assign(entryFor('process'), { kind: BLOCK, term: terms.FlowEvent, cond: 'process' });
+// GET node [LATE | FIELDS ...]: a report event; other GET statements (GET TIME) are keywords.
+Object.assign(entryFor('get'), { kind: BLOCK, term: terms.EventKeyword, cond: 'get' });
 for (const word of FUNCTIONS) entryFor(word).func = true;
+// Keywords that name fields and parameters in real code (abapGit, RAP); only these are looked up
+// in lists of names, which keeps the backward walk off the other keywords.
+const NAME_KEYWORDS = `
+type object data name version id file language package modifier time action value secondary row
+number kind key keys count component user text test task state source sort position method class
+form function date timestamp timezone code index line column order length offset program read
+save create get run handle mode size title level message node parent child root result failed
+reported mapped entities entity
+`;
+for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
+  const entry = table.get(hashOf(word))?.find((e) => e.word === word);
+  if (entry) entry.name = true;
+}
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
 // Words whose next word is the name they declare or call, never a keyword (`CLASS load`).
@@ -229,18 +251,18 @@ function readName(input: InputStream, offset: number) {
   return h;
 }
 
-/** The table entry for the `length` char codes in `codes` with hash `h`, or undefined. */
-function lookup(h: number, length: number, codes: Int32Array = buf): Entry | undefined {
+/** The table entry for the `length` char codes in `codes` from `from` with hash `h`, or undefined. */
+function lookup(h: number, length: number, codes: Int32Array = buf, from = 0): Entry | undefined {
   const list = table.get(h);
   if (!list || length > 64) return undefined;
-  for (const entry of list) if (spells(entry.word, codes, length)) return entry;
+  for (const entry of list) if (spells(entry.word, codes, length, from)) return entry;
   return undefined;
 }
 
-/** Whether `word` is the `length` char codes in `codes` (hash collisions differ here). */
-function spells(word: string, codes: Int32Array, length: number) {
+/** Whether `word` is the `length` char codes in `codes` from `from` (hash collisions differ here). */
+function spells(word: string, codes: Int32Array, length: number, from: number) {
   if (word.length !== length) return false;
-  for (let i = 0; i < length; i++) if (word.charCodeAt(i) !== codes[i]) return false;
+  for (let i = 0; i < length; i++) if (word.charCodeAt(i) !== codes[from + i]) return false;
   return true;
 }
 
@@ -249,12 +271,19 @@ function closesOperand(c: number) {
   return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
 }
 
+/** Whether an operand ends at `offset`: closesOperand, or a dereference `->*` (`ref->*-comp`). */
+function operandEndsAt(input: InputStream, offset: number) {
+  const c = input.peek(offset);
+  if (c === STAR) return input.peek(offset - 1) === GT && input.peek(offset - 2) === MINUS;
+  return closesOperand(c);
+}
+
 /** Whether the token at the input position directly follows a component selector. */
 function afterSelector(input: InputStream) {
   const c = input.peek(-1);
   if (c === TILDE || c === BACKSLASH) return true;
   if (c === GT) return input.peek(-2) === MINUS || input.peek(-2) === EQUALS;
-  return c === MINUS && closesOperand(input.peek(-2));
+  return c === MINUS && operandEndsAt(input, -2);
 }
 
 /** Whether a component selector starts at `offset` (directly after a name). */
@@ -366,29 +395,246 @@ function wordAt(input: InputStream, i: number, word: string) {
   return !isWord(input.peek(i + word.length));
 }
 
-/** Whether the word at the input position is a name declared in a chain (`DATA: if TYPE i,`). */
-function chainedName(input: InputStream, i: number) {
-  if (!wordAt(input, i, 'type') && !wordAt(input, i, 'like')) return false;
-  const { c } = precedingChar(input);
-  return c === COMMA || c === COLON;
-}
-
 /**
  * Whether a keyword at the input position, ending at `end`, is used as a name: assigned to
- * (`method = 1`), before a binary operator (`total + 1`), the last operand (`x = total.`), declared
- * in a chain (`DATA: if TYPE i,`) or named by a definition word (`CLASS load`). The text after the
- * word is read once and decides which test applies; most keywords need none of them.
+ * (`method = 1`), before a binary operator (`total + 1`) or a comparison (`name IS INITIAL`),
+ * declared (`name TYPE string`), the last operand (`x = total.`), alone in a list (`CLEAR: name,`),
+ * named by a definition word (`CLASS load`) or in a list of names (`SORT lt BY name`). The text
+ * after the word is read once and decides which test applies; most keywords need none of them.
  */
-function usedAsName(input: InputStream, end: number) {
+function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
   let i = end;
   while (input.peek(i) === SPACE) i++;
   const c = input.peek(i);
   if (c === EQUALS) {
-    if (assignmentAt(input, i)) return true;
+    if (assignmentAt(input, i)) return !keywordBeforeEquals(input, stack, entry);
   } else if (endsOperand(c)) {
-    if (operatorBefore(input)) return true;
-  } else if (i > end && nameBefore(input, i, end)) return true;
-  return nameAfterOpener(input);
+    if (operatorBefore(input) || listItem(input)) return true;
+  } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
+  return nameAfterOpener(input, stack) || inNameList(input, entry, i);
+}
+
+/** Whether a list item stands alone before the input position: after `(`, `,` or `:`. */
+function listItem(input: InputStream) {
+  const { c } = precedingChar(input);
+  return c === LPAREN || c === COMMA || c === COLON;
+}
+
+// Keywords that come before TYPE / LIKE: `CASTING TYPE`, `DISPLAY LIKE`, `NOT LIKE`.
+const KEYWORDS_BEFORE_TYPE = wordSet(
+  'casting case when shortdump display not base program extension',
+);
+// Comparisons a name comes before: `name IS INITIAL`, `id IN lt_range`, `x BETWEEN a AND b`.
+const COMPARISONS = wordSet('is in between');
+// Keywords that come before IN / IS / BETWEEN: `NOT IN`, `FOR ALL ENTRIES IN`, `DESTINATION IN
+// GROUP`, `VALUE IS INITIAL`, `ROWS BETWEEN`.
+const KEYWORDS_BEFORE_IN = wordSet('not entries destination places value rows range');
+// Words after IN that make it no comparison: `IN CHARACTER MODE`, `IN UPDATE TASK`, ...
+const IN_ADDITIONS = wordSet(
+  'character byte text binary legacy group update background program local',
+);
+// Additions after a method name: `METHODS: create IMPORTING ..., read RETURNING ...`.
+const METHOD_ADDITIONS = wordSet(
+  'importing exporting changing returning raising exceptions redefinition abstract final for',
+);
+
+/**
+ * Whether what follows at `i` makes the keyword `word` ending at `end` a name: TYPE / LIKE
+ * (`name TYPE string`), IS / IN / BETWEEN (`id IN lt`, not `NOT IN`, `ENTRIES IN`) or a binary
+ * operator.
+ */
+function nameBefore(input: InputStream, i: number, end: number, word: string) {
+  const first = input.peek(i);
+  if (!isStart(first)) return operatorAt(input, i, end);
+  const next = NEXT_WORDS.get(fold(first))?.find((w) => wordAt(input, i, w));
+  if (next) return nameBeforeWord(input, i, word, next);
+  // A method name first in a chain item: `METHODS: create IMPORTING ...`.
+  return (
+    rawListItem(input) && METHOD_ADDITIONS.has(entryAt(input, i)?.word ?? '') && listItem(input)
+  );
+}
+
+// The words nameBeforeWord looks for, by first letter, read without a table lookup.
+const NEXT_WORDS = new Map<number, string[]>([
+  [0x74, ['type']],
+  [0x6c, ['like']],
+  [0x69, ['is', 'in']],
+  [0x62, ['between']],
+]);
+
+/** Whether `(`, `,` or `:` comes before the input position, comments not skipped (cheap). */
+function rawListItem(input: InputStream) {
+  const c = input.peek(rawBefore(input, -1));
+  return c === LPAREN || c === COMMA || c === COLON;
+}
+
+/** Whether `next` (NEXT_WORDS) at `i` makes the keyword `word` before it a name (see nameBefore). */
+function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
+  const after = skipBlank(input, i + next.length, i + HEADER_LIMIT);
+  if (next === 'type' || next === 'like') {
+    return typeFollows(input, after) && !keptBeforeType(input, word);
+  }
+  return COMPARISONS.has(next) && !KEYWORDS_BEFORE_IN.has(word) && comparisonAt(input, next, after);
+}
+
+/** Whether IS / IN / BETWEEN (`next`), followed by what is at `after`, compares. */
+function comparisonAt(input: InputStream, next: string, after: number) {
+  return next !== 'in' || !IN_ADDITIONS.has(entryAt(input, after)?.word ?? '');
+}
+
+/**
+ * Whether a type or a name follows TYPE / LIKE at `i`, so they are keywords: a name, a type or a
+ * word that goes on a type (`TYPE REF TO`); not `type = 1`, `type CA 'E'`, `KEY type name`.
+ */
+function typeFollows(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (c === SLASH || c === LPAREN) return true;
+  if (c === LT) return isWord(input.peek(i + 1));
+  if (!isStart(c)) return false;
+  const entry = entryAt(input, i);
+  if (!entry) return true;
+  const word = entry.word;
+  return (
+    entry.kind === TYPE ||
+    entry.kind === WEAK_TYPE ||
+    TYPE_WORDS.has(word) ||
+    GENERIC_TYPES.has(word)
+  );
+}
+
+/**
+ * Whether the keyword `word` before TYPE / LIKE is one: `INCLUDE TYPE` (at a statement start),
+ * `RAISE EXCEPTION TYPE`, `PROGRAM TYPE` (INSERT REPORT); not as the first word of a chain item
+ * (`DATA: program TYPE`).
+ */
+function keptBeforeType(input: InputStream, word: string) {
+  const { c } = precedingChar(input);
+  if (c === COMMA || c === COLON) return false;
+  // No statement starts with a name: `INCLUDE TYPE`, `SELECT type tadir INTO`.
+  if (c === PERIOD || c === -1) return true;
+  if (word === 'exception') return previousWordIn(input, ['raise', 'resumable']);
+  return KEYWORDS_BEFORE_TYPE.has(word);
+}
+
+/** The table entry of the word (with hyphens) that starts at `i`: undefined for a name. */
+function entryAt(input: InputStream, i: number) {
+  let h = 0;
+  let length = 0;
+  for (let c = input.peek(i + length); isWord(c) || c === MINUS; c = input.peek(i + length)) {
+    c = fold(c);
+    h = step(h, c);
+    prevBuf[length++] = c;
+    if (length === 64) return undefined;
+  }
+  entryStart = i;
+  return lookup(h, length, prevBuf);
+}
+
+// Keywords after which the next keyword is a name, with the keywords that stay keywords there:
+// lists of names (`SORT lt BY name`, `WITH KEY type`, `SELECT id object FROM`) and RAP and
+// parameter names (`IMPORTING keys FOR`, `FAILED failed`, `CALL TRANSFORMATION id`).
+const NAME_AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries({
+    by: 'database primary grouping case cast',
+    key: '',
+    components: '',
+    comparing: 'all',
+    fields: 'of case cast',
+    select: 'single distinct from for case cast',
+    single: 'distinct from for case cast',
+    distinct: 'from case cast',
+    importing: 'value reference request',
+    failed: 'reported mapped',
+    reported: 'failed mapped',
+    mapped: 'failed reported',
+    result: 'xml failed reported mapped',
+    transformation: '',
+  }).map(([word, keep]) => [word, wordSet(keep)]),
+);
+// The ones whose names make a list (`BY path name version`); the others name one word. ABAP SQL
+// lists separate the names with commas (`SELECT a, name FROM`), chained statements their items.
+const LIST_HEADS = wordSet('by key components comparing fields select single distinct');
+const COMMA_HEADS = wordSet('by fields select single distinct');
+const LIST_HEAD_WORDS = [...LIST_HEADS];
+// Keywords that follow a list of names: `BY name DESCENDING`, `KEY id WITH ...`, `name FROM`.
+const AFTER_NAMES = wordSet(
+  `ascending descending as nulls into up offset appending bypassing connection union intersect
+  except having order group rows places in respecting assigning reference without where from with
+  initial alias components using transporting index binary casting step to for and or not is
+  default empty unique non-unique sorted hashed client`.replaceAll(/\s+/gu, ' '),
+);
+
+/**
+ * Whether the keyword `word` at the input position follows a word that names it (NAME_AFTER),
+ * directly or after other names of a list (`SORT lt BY path name`, `SELECT id object FROM`); what
+ * follows the word starts at `next`.
+ */
+function inNameList(input: InputStream, entry: Entry, next: number) {
+  const word = entry.word;
+  // Comment words could pass for names or a head: a raw walk finds a head, a slower one that skips
+  // comments confirms it. shortcut: a raw walk stops at a comment's `.`, missing a head before it.
+  return (
+    entry.name &&
+    !AFTER_NAMES.has(word) &&
+    walkToHead(input, word, rawBefore) &&
+    // `key TYPE string` declares; `WITH KEY type name` lists names.
+    !((word === 'type' || word === 'like') && typeFollows(input, next)) &&
+    walkToHead(input, word, codeBefore)
+  );
+}
+
+/** Offset of the last character at or before `i` after blanks, comments included. */
+function rawBefore(input: InputStream, i: number) {
+  while (isSpace(input.peek(i))) i--;
+  return i;
+}
+
+/** Offset of the last character at or before `i` outside blanks and comments. */
+const codeBefore = (input: InputStream, i: number) => precedingChar(input, i).at;
+
+/** Whether the words before the input position, read with `before`, lead to a head of `word`. */
+function walkToHead(
+  input: InputStream,
+  word: string,
+  before: (input: InputStream, i: number) => number,
+) {
+  let i = -1;
+  let commas = false;
+  for (let n = 0; n < 8; n++) {
+    i = before(input, i);
+    if (input.peek(i) === COMMA) {
+      commas = true;
+      i = before(input, i - 1);
+    }
+    const entry = entryEndingAt(input, i);
+    if (entry === null) return false;
+    if (entry) return nameHead(input, entry.word, word, n === 0 ? 'direct' : commas);
+    i = entryStart - 1;
+  }
+  return false;
+}
+
+/**
+ * Whether `head`, a word before `word`, makes it a name: `direct`ly before it, or before other
+ * names of a list, separated by commas (`true`, SQL lists only) or not.
+ */
+function nameHead(input: InputStream, head: string, word: string, list: 'direct' | boolean) {
+  const keep = NAME_AFTER.get(head);
+  if (!keep || keep.has(word)) return false;
+  if (list !== 'direct' && !(list ? COMMA_HEADS : LIST_HEADS).has(head)) return false;
+  // SELECT starts a statement or a subquery, unlike a method named `select`.
+  if (head !== 'select') return true;
+  const { c } = precedingChar(input, entryStart - 1);
+  return c === PERIOD || c === LPAREN || c === -1;
+}
+
+/**
+ * Whether a keyword before `=` stays a keyword: `EXCEPTIONS ... OTHERS = 2` (not `others = 1.`), and the format options
+ * directly in a template's `{ }` (`{ lv DATE = ISO WIDTH = 10 }`), where no assignment can stand.
+ */
+function keywordBeforeEquals(input: InputStream, stack: Stack, entry: Entry) {
+  if (entry.word === 'others') return precedingChar(input).c !== PERIOD;
+  return stack.canShift(terms.InterpolationEnd);
 }
 
 /** Whether the `=` at `i` assigns or compares (not `=>` / `==`). */
@@ -399,13 +645,6 @@ function assignmentAt(input: InputStream, i: number) {
 
 /** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
 const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
-
-/** Whether what follows at `i` makes the word ending at `end` a name: TYPE / LIKE in a chain, or a binary operator. */
-function nameBefore(input: InputStream, i: number, end: number) {
-  const lower = fold(input.peek(i));
-  // t(ype), l(ike)
-  return lower === 116 || lower === 108 ? chainedName(input, i) : operatorAt(input, i, end);
-}
 
 /** Whether the word before the input position (after spaces) is in `words`, case-insensitively. */
 function previousWordIn(input: InputStream, words: readonly string[], skip = 0) {
@@ -436,24 +675,32 @@ function typePosition(input: InputStream, end: number) {
   );
 }
 
+// Start offset of the word entryEndingAt last read.
+let entryStart = 0;
+
 /**
  * The table entry of the word (with hyphens) whose last character is at `end`: undefined for a
- * name, null when no word ends there.
+ * name, null when no word ends there. Sets entryStart.
  */
 function entryEndingAt(input: InputStream, end: number) {
   if (!isWord(input.peek(end))) return null;
-  let start = end;
-  while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
-  // !name is an escaped name, never a keyword.
-  if (input.peek(start - 1) === BANG) return;
+  // One pass backwards: the hash adds each char times 31 to the power of the chars after it (the
+  // same value `step` computes forwards), and the chars fill prevBuf from its end.
   let h = 0;
+  let power = 1;
   let length = 0;
-  for (let j = start; j <= end; j++) {
-    const c = fold(input.peek(j));
-    h = step(h, c);
-    if (length < 64) prevBuf[length++] = c;
+  let start = end;
+  for (let c = input.peek(start); isWord(c) || c === MINUS; c = input.peek(--start)) {
+    c = fold(c);
+    h = (h + Math.imul(c, power)) | 0;
+    power = Math.imul(power, 31);
+    if (length < 64) prevBuf[63 - length] = c;
+    length++;
   }
-  return lookup(h, length, prevBuf);
+  entryStart = start + 1;
+  // !name is an escaped name, never a keyword.
+  if (input.peek(start) === BANG) return;
+  return lookup(h, length, prevBuf, 64 - length);
 }
 
 /** The table entry of the word before the input position after spaces (see entryEndingAt). */
@@ -476,27 +723,54 @@ function operandEndsBefore(input: InputStream) {
   return kind !== KEYWORD && kind !== OPERATOR_WORD && kind !== BLOCK;
 }
 
-/** Whether the word at the input position is the name a definition word declares (`CLASS load`). */
-function nameAfterOpener(input: InputStream) {
+/**
+ * Whether the word at the input position is the name a definition word declares (`CLASS load`),
+ * or a module a flow logic statement calls (`FIELD a MODULE check`).
+ */
+function nameAfterOpener(input: InputStream, stack?: Stack) {
   const c = input.peek(-1);
   if (c !== SPACE && c !== TAB && c !== NEWLINE) return false;
   let i = -2;
   while (isSpace(input.peek(i))) i--;
   // Most words follow no opener: test the last letter before looking the word up.
-  return OPENER_ENDS.has(fold(input.peek(i))) && previousEntry(input)?.opener === true;
+  if (!OPENER_ENDS.has(fold(input.peek(i)))) return false;
+  const opener = previousEntry(input);
+  if (opener?.opener !== true) return false;
+  return openerStarts(input, i) || (opener.word === 'module' && inFlowLogic(stack));
+}
+
+/** Whether the parse is inside dynpro flow logic (PROCESS BEFORE OUTPUT, ...). */
+function inFlowLogic(stack: Stack | undefined) {
+  return (((stack?.context as BlockContext | null)?.mask ?? 0) & IN_FLOW_LOGIC) !== 0;
 }
 
 /**
- * The last character before the input position outside blanks and comments (-1 at the start of
- * the input or after 8 lines of comments), and whether a line break came between.
+ * Whether the opener ending at `end` starts its statement or follows CALL / CREATE (`CALL METHOD
+ * x`), so it is a keyword: `DATA method TYPE string` and `TYPE REF TO data` use it as a name.
  */
-function precedingChar(input: InputStream) {
-  let i = -1;
+function openerStarts(input: InputStream, end: number) {
+  let start = end;
+  while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
+  let i = start - 1;
+  while (isSpace(input.peek(i))) i--;
+  const word = entryEndingAt(input, i)?.word;
+  if (word === 'call' || word === 'create') return true;
+  const { c } = precedingChar(input, start - 1);
+  return c === PERIOD || c === -1;
+}
+
+/**
+ * The last character before the input position (or at and before `from`) outside blanks and
+ * comments (-1 at the start of the input or after 8 lines of comments), its offset `at`, and
+ * whether a line break came between.
+ */
+function precedingChar(input: InputStream, from = -1) {
+  let i = from;
   let crossedLine = false;
   for (let lines = 0; lines < 8; lines++) {
     while (isLineSpace(input.peek(i))) i--;
     const c = input.peek(i);
-    if (c !== NEWLINE) return { c, crossedLine };
+    if (c !== NEWLINE) return { c, at: i, crossedLine };
     crossedLine = true;
     // Previous line: its last character outside a `"` comment, or skip a `*` comment line.
     const start = lineBreakBefore(input, i, i - 512) + 1;
@@ -506,9 +780,9 @@ function precedingChar(input: InputStream) {
     }
     i = codeEnd(input, start, i) - 1;
     while (isLineSpace(input.peek(i))) i--;
-    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), crossedLine };
+    if (input.peek(i) !== NEWLINE) return { c: input.peek(i), at: i, crossedLine };
   }
-  return { c: -1, crossedLine };
+  return { c: -1, at: i, crossedLine };
 }
 
 /** Offset where the line from `start` to `end` turns into a `"` comment (literal aware), or end. */
@@ -592,6 +866,8 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     const next = nextWord(input, end).word;
     return next === 'before' || next === 'after' || next === 'on' ? term : -1;
   },
+  get: (input: InputStream, stack: Stack, term: number, end: number) =>
+    stack.canShift(term) && isGetEvent(statementItems(input, end)) ? term : -1,
   select: (input: InputStream, _stack: Stack, term: number, end: number) =>
     isSelectLoop(statementItems(input, end)) ? term : -1,
   with: (input: InputStream, _stack: Stack, term: number, end: number) =>
@@ -600,6 +876,19 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
       ? term
       : -1,
 };
+
+/** Whether the items after GET make the report event `GET node [LATE | FIELDS ...]`. */
+function isGetEvent(items: string[]) {
+  const node = items[0];
+  if (
+    !node ||
+    !/^[a-z_/][\w/]*$/u.test(node) ||
+    table.get(hashOf(node))?.some((e) => e.word === node)
+  ) {
+    return false;
+  }
+  return items.length === 1 || (items[1] === 'late' && items.length === 2) || items[1] === 'fields';
+}
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
@@ -876,9 +1165,54 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (kind === OPERATOR_WORD) return operatorWordTerm(input, end);
   if (entry.section && sectionStart(input, stack, end)) return terms.SectionKeyword;
   if (kind === BLOCK) return blockWordTerm(input, stack, entry, end);
-  if (kind !== KEYWORD) return terms.Identifier;
-  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+  return kind === KEYWORD ? keywordTerm(input, stack, entry, end) : terms.Identifier;
 }
+
+/**
+ * A keyword's token: a keyword, a logical operator (AND, IS, ...), a name, or a type: generic in
+ * type position (`TYPE REF TO data`), a dictionary type named like a keyword after TYPE (`TYPE
+ * timestamp`).
+ */
+function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  const word = entry.word;
+  if (
+    GENERIC_TYPES.has(word) ? typePosition(input, end) : afterType(input) && !TYPE_WORDS.has(word)
+  ) {
+    return terms.TypeName;
+  }
+  if (usedAsName(input, stack, entry, end)) return terms.Identifier;
+  return LOGICAL_OPERATORS.has(word) ? terms.OperatorWord : terms.Keyword;
+}
+
+// Logical operators and comparison words, highlighted like EQ / LT: `a = 1 AND b IS INITIAL`.
+const LOGICAL_OPERATORS = wordSet('and or not equiv is between');
+
+/**
+ * Whether the word before the input position is the keyword TYPE (`TYPE timestamp`), read back
+ * cheaply; not a name in a list (`WITH KEY type name`).
+ */
+function afterType(input: InputStream) {
+  let i = -1;
+  while (input.peek(i) === SPACE) i--;
+  // e, p, y, t: TYPE backwards.
+  return (
+    i < -1 &&
+    fold(input.peek(i)) === 101 &&
+    fold(input.peek(i - 1)) === 112 &&
+    fold(input.peek(i - 2)) === 121 &&
+    fold(input.peek(i - 3)) === 116 &&
+    !isWord(input.peek(i - 4)) &&
+    input.peek(i - 4) !== MINUS &&
+    !previousWordIn(input, LIST_HEAD_WORDS, 1)
+  );
+}
+
+// Keywords that are also the generic types `TYPE data`, `TYPE REF TO object`.
+const GENERIC_TYPES = new Set(['data', 'object']);
+// Keywords that follow TYPE: `TYPE REF TO`, `TYPE STANDARD TABLE OF`, `CASE TYPE OF`, ...
+const TYPE_WORDS = wordSet(
+  'ref table standard sorted hashed any index line range structure response request of handle',
+);
 
 /** EQ, LT, MOD, ...: operators after an operand, names otherwise. */
 function operatorWordTerm(input: InputStream, end: number) {
@@ -891,13 +1225,15 @@ function operatorWordTerm(input: InputStream, end: number) {
 function blockWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const block = blockToken(input, stack, entry, end);
   if (block >= 0) return block;
-  return usedAsName(input, end) ? terms.Identifier : terms.Keyword;
+  return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
 }
 
-// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`.
-const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference']);
-// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`.
-const SQL_CALL_KEYWORDS = new Set(['cast', 'over']);
+// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`,
+// `RAISING RESUMABLE(cx)`.
+const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference', 'resumable']);
+// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
+// `FROM HIERARCHY( SOURCE ... )`.
+const SQL_CALL_KEYWORDS = new Set(['cast', 'over', 'hierarchy']);
 
 /**
  * Whether a keyword written directly before `(` is a name, as ABAP reads it: keywords stand
@@ -953,7 +1289,7 @@ function readWord(input: InputStream, stack: Stack) {
 
 /** `-`, `->`, `->*`, `=>` and `~` directly after an operand select a component. */
 function readSelector(input: InputStream, ch: number) {
-  const afterOperand = closesOperand(input.peek(-1));
+  const afterOperand = operandEndsAt(input, -1);
   if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (input.peek(1) === GT && afterOperand && selectorAt(input, 0)) {
