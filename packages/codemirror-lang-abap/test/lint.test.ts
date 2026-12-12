@@ -500,19 +500,22 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
       }, 80);
     });
     const errors: unknown[] = [];
+    // Every message the editor ever shows: the display may fall back to one answer right after
+    // showing both (the earlier run's partial batch, see the README), too briefly to poll for.
+    const seen = new Set<string>();
     const view = editor(
       report('a'),
       [
         abapWorkerLinter(channel.port2, { config: { one: 1 }, timeout: 40 }),
         abapWorkerLinter(channel.port2, { config: { two: 2 }, timeout: 40 }),
         linter(null, { delay: 10 }),
+        EditorView.updateListener.of((u) => forEachDiagnostic(u.state, (d) => seen.add(d.message))),
       ],
       errors,
     );
     forceLinting(view);
-    // Both late answers show: each source got its turn, and no check went twice. (The display may
-    // fall back to one of them after: the earlier run's partial batch, see the README.)
-    await until(() => shown(view).length === 2);
+    // Both late answers show: each source got its turn, and no check went twice.
+    await until(() => seen.size === 2, performance.now() + 30_000);
     await sleep(300);
     assert.equal(checks.length, 2);
     view.destroy();
