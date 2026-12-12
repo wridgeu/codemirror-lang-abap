@@ -478,3 +478,33 @@ z = a BIT-AND BIT-NOT b.
 ==>
 
 Program(Statement(Identifier,Operator,OperatorWord,Identifier,"."),Statement(Identifier,Operator,Identifier,OperatorWord,OperatorWord,Identifier,"."))
+
+# A statement goes on past any number of comment lines
+
+x = a +
+* 1
+* 2
+* 3
+* 4
+* 5
+  " 6
+  " 7
+* 8
+* 9
+  method.
+IF a = 1 AND
+* 1
+* 2
+* 3
+* 4
+* 5
+* 6
+* 7
+* 8
+* 9
+  data = 2.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Operator,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,LineComment,Identifier,Operator,Number,"."),ENDIF,"."))

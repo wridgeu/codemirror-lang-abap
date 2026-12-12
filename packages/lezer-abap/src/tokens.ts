@@ -907,8 +907,8 @@ function openerStarts(input: InputStream, end: number) {
 
 /**
  * The last character before the input position (or at and before `from`) outside blanks and
- * comments (-1 at the start of the input or after 8 lines of comments), its offset `at`, and
- * whether a line break came between.
+ * comments (-1 at the start of the input), its offset `at`, and whether a line break came between.
+ * No line bound: a run of comment lines is crossed only for the words right after it.
  */
 function precedingChar(input: InputStream, from = -1): Omit<Preceding, 'pos'> {
   if (from !== -1) return scanPreceding(input, from);
@@ -924,7 +924,8 @@ function precedingChar(input: InputStream, from = -1): Omit<Preceding, 'pos'> {
 function scanPreceding(input: InputStream, from: number) {
   let i = from;
   let crossedLine = false;
-  for (let lines = 0; lines < 8; lines++) {
+  // Ends: every pass moves `i` back, and the input start reads as -1, not a line break.
+  for (;;) {
     while (isLineSpace(input.peek(i))) i--;
     const c = input.peek(i);
     if (c !== NEWLINE) return { c, at: i, crossedLine };
@@ -939,7 +940,6 @@ function scanPreceding(input: InputStream, from: number) {
     while (isLineSpace(input.peek(i))) i--;
     if (input.peek(i) !== NEWLINE) return { c: input.peek(i), at: i, crossedLine };
   }
-  return { c: -1, at: i, crossedLine };
 }
 
 /** Offset where the line from `start` to `end` turns into a `"` comment (literal aware), or end. */
