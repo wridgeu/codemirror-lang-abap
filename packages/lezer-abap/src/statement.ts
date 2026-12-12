@@ -541,6 +541,17 @@ function lastPeriod(input: Chars, from: number, to: number): number | null {
 }
 
 /**
+ * Offset where the line from `start` to its line break `end` turns into a comment (a `"` one, or
+ * the whole line for a `*` one), read as readLine reads it, or `end`: a read stops before the
+ * comment that runs to `end`, and before nothing else that is a comment.
+ */
+export function codeEnd(input: Chars, start: number, end: number): number {
+  const read: LineRead = { i: start, period: null };
+  readLine(input, read, end);
+  return read.i < end && commentAt(input, read.i) ? read.i : end;
+}
+
+/**
  * Offset of the last period from `from` to `to` (readLine) that ends a statement however the line
  * starts, in code or in an embedded expression (where a period ends the statement too), or null:
  * one before the first `}` without its `{`, the only character the two read differently. Reuse

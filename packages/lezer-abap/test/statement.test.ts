@@ -99,3 +99,17 @@ it('reads a template on one line once, not from its `|` for each keyword in it',
   const ratio = template(400) / template(200);
   assert.ok(ratio < 2.5, `${ratio.toFixed(2)}x the chunks`);
 });
+
+it('keeps CALL and METHOD on the next line one statement, reading the line before as code', () => {
+  const call = 'Program(Statement(Keyword,Keyword,Identifier,"."))';
+  const commented = 'Statement(Keyword,LineComment,Keyword,Identifier,".")';
+  assert.equal(parser.parse('CALL\nMETHOD foo.').toString(), call);
+  // An escaped `|` in a template before CALL, and lines longer than any look-behind bound.
+  const cases = {
+    'x = |a\\||. CALL "foo\nMETHOD foo.': `Program(Statement(Identifier,Operator,StringTemplate(TemplateEscape),"."),${commented})`,
+    [`CALL "${'a'.repeat(600)}\nMETHOD foo.`]: `Program(${commented})`,
+    [`CALL\n*${'a'.repeat(600)}\nMETHOD foo.`]: `Program(${commented})`,
+  };
+  for (const [text, tree] of Object.entries(cases))
+    assert.equal(parser.parse(text).toString(), tree);
+});

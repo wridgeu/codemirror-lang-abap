@@ -50,6 +50,7 @@ import { KEYWORD_FOLLOWERS } from './followers.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
+  codeEnd,
   inSqlCase,
   isSelectLoop,
   isWithLoop,
@@ -982,23 +983,9 @@ function scanPreceding(input: InputStream, from: number) {
     const c = input.peek(i);
     if (c !== NEWLINE) return { c, at: i, crossedLine };
     crossedLine = true;
-    // Previous line: its last character outside a `"` comment, or skip a `*` comment line.
-    const start = lineBreakBefore(input, i, i - 512) + 1;
-    i = (input.peek(start) === STAR ? start : codeEnd(input, start, i)) - 1;
+    // Previous line: its last character outside a comment, read as statements read it.
+    i = codeEnd(input, lineBreakBefore(input, i, -input.pos - 1) + 1, i) - 1;
   }
-}
-
-/** Offset where the line from `start` to `end` turns into a `"` comment (literal aware), or end. */
-function codeEnd(input: InputStream, start: number, end: number) {
-  let quote = 0;
-  for (let j = start; j < end; j++) {
-    const d = input.peek(j);
-    if (quote) {
-      if (d === quote) quote = 0;
-    } else if (isQuote(d)) quote = d;
-    else if (d === DQUOTE) return j;
-  }
-  return end;
 }
 
 /** The open blocks at `stack` (blockContext). */
