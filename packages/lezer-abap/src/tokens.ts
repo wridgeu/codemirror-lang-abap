@@ -124,6 +124,8 @@ interface Entry {
   opener: boolean;
   /** PUBLIC / PROTECTED / PRIVATE. */
   section: boolean;
+  /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
+  name: boolean;
 }
 
 const table = new Map<number, Entry[]>();
@@ -146,6 +148,7 @@ function entryFor(word: string): Entry {
         declaration: false,
         opener: false,
         section: false,
+        name: false,
       }),
     );
     for (let i = word.indexOf('-'); i > 0; i = word.indexOf('-', i + 1)) {
@@ -180,6 +183,19 @@ for (const [name, term] of Object.entries(terms)) {
 // GET node [LATE | FIELDS ...]: a report event; other GET statements (GET TIME) are keywords.
 Object.assign(entryFor('get'), { kind: BLOCK, term: terms.EventKeyword, cond: 'get' });
 for (const word of FUNCTIONS) entryFor(word).func = true;
+// Keywords that name fields and parameters in real code (abapGit, RAP); only these are looked up
+// in lists of names, which keeps the backward walk off the other keywords.
+const NAME_KEYWORDS = `
+type object data name version id file language package modifier time action value secondary row
+number kind key keys count component user text test task state source sort position method class
+form function date timestamp timezone code index line column order length offset program read
+save create get run handle mode size title level message node parent child root result failed
+reported mapped entities entity
+`;
+for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
+  const entry = table.get(hashOf(word))?.find((e) => e.word === word);
+  if (entry) entry.name = true;
+}
 for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const word of ['data', 'final', 'field-symbol']) entryFor(word).declaration = true;
 // Words whose next word is the name they declare or call, never a keyword (`CLASS load`).
@@ -232,18 +248,18 @@ function readName(input: InputStream, offset: number) {
   return h;
 }
 
-/** The table entry for the `length` char codes in `codes` with hash `h`, or undefined. */
-function lookup(h: number, length: number, codes: Int32Array = buf): Entry | undefined {
+/** The table entry for the `length` char codes in `codes` from `from` with hash `h`, or undefined. */
+function lookup(h: number, length: number, codes: Int32Array = buf, from = 0): Entry | undefined {
   const list = table.get(h);
   if (!list || length > 64) return undefined;
-  for (const entry of list) if (spells(entry.word, codes, length)) return entry;
+  for (const entry of list) if (spells(entry.word, codes, length, from)) return entry;
   return undefined;
 }
 
-/** Whether `word` is the `length` char codes in `codes` (hash collisions differ here). */
-function spells(word: string, codes: Int32Array, length: number) {
+/** Whether `word` is the `length` char codes in `codes` from `from` (hash collisions differ here). */
+function spells(word: string, codes: Int32Array, length: number, from: number) {
   if (word.length !== length) return false;
-  for (let i = 0; i < length; i++) if (word.charCodeAt(i) !== codes[i]) return false;
+  for (let i = 0; i < length; i++) if (word.charCodeAt(i) !== codes[from + i]) return false;
   return true;
 }
 
@@ -392,7 +408,7 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   } else if (endsOperand(c)) {
     if (operatorBefore(input) || listItem(input)) return true;
   } else if (i > end && nameBefore(input, i, end, entry.word)) return true;
-  return nameAfterOpener(input) || inNameList(input, entry.word, i);
+  return nameAfterOpener(input) || inNameList(input, entry, i);
 }
 
 /** Whether a list item stands alone before the input position: after `(`, `,` or `:`. */
@@ -418,10 +434,6 @@ const IN_ADDITIONS = wordSet(
 const METHOD_ADDITIONS = wordSet(
   'importing exporting changing returning raising exceptions redefinition abstract final for',
 );
-// First letters of the words nameBefore looks for.
-const NEXT_FIRST = new Set(
-  [...COMPARISONS, ...METHOD_ADDITIONS, 'type', 'like'].map((word) => word.charCodeAt(0)),
-);
 
 /**
  * Whether what follows at `i` makes the keyword `word` ending at `end` a name: TYPE / LIKE
@@ -429,17 +441,32 @@ const NEXT_FIRST = new Set(
  * operator.
  */
 function nameBefore(input: InputStream, i: number, end: number, word: string) {
-  const first = fold(input.peek(i));
+  const first = input.peek(i);
   if (!isStart(first)) return operatorAt(input, i, end);
-  // Most keywords are followed by none of the words below: test the first letter.
-  return NEXT_FIRST.has(first) && nameBeforeWord(input, i, word);
+  const next = NEXT_WORDS.get(fold(first))?.find((w) => wordAt(input, i, w));
+  if (next) return nameBeforeWord(input, i, word, next);
+  // A method name first in a chain item: `METHODS: create IMPORTING ...`.
+  return (
+    rawListItem(input) && METHOD_ADDITIONS.has(entryAt(input, i)?.word ?? '') && listItem(input)
+  );
 }
 
-/** Whether the word at `i` makes the keyword `word` before it a name (see nameBefore). */
-function nameBeforeWord(input: InputStream, i: number, word: string) {
-  const next = entryAt(input, i)?.word;
-  if (!next) return false;
-  if (METHOD_ADDITIONS.has(next)) return listItem(input);
+// The words nameBeforeWord looks for, by first letter, read without a table lookup.
+const NEXT_WORDS = new Map<number, string[]>([
+  [0x74, ['type']],
+  [0x6c, ['like']],
+  [0x69, ['is', 'in']],
+  [0x62, ['between']],
+]);
+
+/** Whether `(`, `,` or `:` comes before the input position, comments not skipped (cheap). */
+function rawListItem(input: InputStream) {
+  const c = input.peek(rawBefore(input, -1));
+  return c === LPAREN || c === COMMA || c === COLON;
+}
+
+/** Whether `next` (NEXT_WORDS) at `i` makes the keyword `word` before it a name (see nameBefore). */
+function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
   const after = skipBlank(input, i + next.length, i + HEADER_LIMIT);
   if (next === 'type' || next === 'like') {
     return typeFollows(input, after) && !keptBeforeType(input, word);
@@ -539,13 +566,18 @@ const AFTER_NAMES = wordSet(
  * directly or after other names of a list (`SORT lt BY path name`, `SELECT id object FROM`); what
  * follows the word starts at `next`.
  */
-function inNameList(input: InputStream, word: string, next: number) {
-  if (AFTER_NAMES.has(word)) return false;
-  // `key TYPE string` declares; `WITH KEY type name` lists names.
-  if ((word === 'type' || word === 'like') && typeFollows(input, next)) return false;
+function inNameList(input: InputStream, entry: Entry, next: number) {
+  const word = entry.word;
   // Comment words could pass for names or a head: a raw walk finds a head, a slower one that skips
   // comments confirms it. shortcut: a raw walk stops at a comment's `.`, missing a head before it.
-  return walkToHead(input, word, rawBefore) && walkToHead(input, word, codeBefore);
+  return (
+    entry.name &&
+    !AFTER_NAMES.has(word) &&
+    walkToHead(input, word, rawBefore) &&
+    // `key TYPE string` declares; `WITH KEY type name` lists names.
+    !((word === 'type' || word === 'like') && typeFollows(input, next)) &&
+    walkToHead(input, word, codeBefore)
+  );
 }
 
 /** Offset of the last character at or before `i` after blanks, comments included. */
@@ -649,19 +681,23 @@ let entryStart = 0;
  */
 function entryEndingAt(input: InputStream, end: number) {
   if (!isWord(input.peek(end))) return null;
-  let start = end;
-  while (isWord(input.peek(start - 1)) || input.peek(start - 1) === MINUS) start--;
-  entryStart = start;
-  // !name is an escaped name, never a keyword.
-  if (input.peek(start - 1) === BANG) return;
+  // One pass backwards: the hash adds each char times 31 to the power of the chars after it (the
+  // same value `step` computes forwards), and the chars fill prevBuf from its end.
   let h = 0;
+  let power = 1;
   let length = 0;
-  for (let j = start; j <= end; j++) {
-    const c = fold(input.peek(j));
-    h = step(h, c);
-    if (length < 64) prevBuf[length++] = c;
+  let start = end;
+  for (let c = input.peek(start); isWord(c) || c === MINUS; c = input.peek(--start)) {
+    c = fold(c);
+    h = (h + Math.imul(c, power)) | 0;
+    power = Math.imul(power, 31);
+    if (length < 64) prevBuf[63 - length] = c;
+    length++;
   }
-  return lookup(h, length, prevBuf);
+  entryStart = start + 1;
+  // !name is an escaped name, never a keyword.
+  if (input.peek(start) === BANG) return;
+  return lookup(h, length, prevBuf, 64 - length);
 }
 
 /** The table entry of the word before the input position after spaces (see entryEndingAt). */
