@@ -78,7 +78,7 @@ export function commentAt(input: Chars, offset: number) {
  * text forward from a position, so a backward scan fetches a new chunk for every character in
  * CodeMirror's line-chunked input.
  */
-export function lineBreakBefore(input: InputStream, offset: number, min: number) {
+export function lineBreakBefore(input: Chars, offset: number, min: number) {
   let to = offset;
   for (let size = 64; to > min; size *= 2) {
     const from = Math.max(to - size, min);

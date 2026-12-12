@@ -32,6 +32,9 @@ import {
  */
 export type Items = string[] & { truncated?: boolean };
 
+// A tally follows a single stream as its input position changes.
+type StatementInput = Pick<InputStream, 'pos' | 'peek'>;
+
 // SELECT / WITH statements, and the open statement before a line-start CASE / WHEN / ELSE: the
 // statement is read once up to its period into depth-0 items (lower-case words and `()` for a
 // bracket group), skipping literals, templates and comments.
@@ -115,7 +118,7 @@ interface Scan {
 }
 
 /** Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). */
-function readItemWord(input: InputStream, offset: number, scan: Scan, take: ItemSink): number {
+function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink): number {
   let word = '';
   let i = offset;
   for (
@@ -133,7 +136,7 @@ function readItemWord(input: InputStream, offset: number, scan: Scan, take: Item
 }
 
 /** The item of a word outside a subquery or host expression: the word at depth 0, or null. */
-function itemOf(input: InputStream, word: string, end: number, scan: Scan) {
+function itemOf(input: Chars, word: string, end: number, scan: Scan) {
   // `@(` opens a host expression: ABAP, no item comes from it.
   if (word === '@' && input.peek(end) === LPAREN) scan.query = scan.depth + 1;
   return scan.depth === 0 ? word : nestedItem(input, word, end, scan);
@@ -144,7 +147,7 @@ function itemOf(input: InputStream, word: string, end: number, scan: Scan) {
  * call (`coalesce( abs( MAX( a ) ), 0 )`) and `(over)` for the OVER of a window function. A
  * subquery starts at its SELECT: nothing in it counts.
  */
-function nestedItem(input: InputStream, word: string, end: number, scan: Scan) {
+function nestedItem(input: Chars, word: string, end: number, scan: Scan) {
   if (word === 'select') scan.query = scan.depth;
   else if (word === 'over') return '(over)';
   else if (AGGREGATES.has(word) && input.peek(end) === LPAREN) return '(agg)';
@@ -152,7 +155,7 @@ function nestedItem(input: InputStream, word: string, end: number, scan: Scan) {
 }
 
 /** Depth-0 items of the statement from `offset` to its period or the look-ahead limit. */
-export function statementItems(input: InputStream, offset: number): Items {
+export function statementItems(input: Chars, offset: number): Items {
   const items: Items = [];
   const limit = offset + STATEMENT_LIMIT;
   const scan: Scan = { i: offset, depth: 0, query: 0, state: 'ready' };
@@ -167,7 +170,7 @@ export function statementItems(input: InputStream, offset: number): Items {
  * `take`, and leaves `scan` where it stopped. Continuing a scan that is not `cut` reads exactly
  * the items a scan from its start would.
  */
-function scanItems(input: InputStream, scan: Scan, limit: number, take: ItemSink): void {
+function scanItems(input: Chars, scan: Scan, limit: number, take: ItemSink): void {
   let i = scan.i;
   while (i < limit) {
     const c = input.peek(i);
@@ -339,9 +342,9 @@ interface Memo {
   tally: Tally | null;
 }
 
-const memos = new WeakMap<InputStream, Memo>();
+const memos = new WeakMap<StatementInput, Memo>();
 
-function memoOf(input: InputStream): Memo {
+function memoOf(input: StatementInput): Memo {
   let memo = memos.get(input);
   if (!memo) memos.set(input, (memo = { starts: new Map(), tally: null }));
   return memo;
@@ -351,7 +354,7 @@ function memoOf(input: InputStream): Memo {
  * Offset (negative or 0) where the open statement before the input position starts: after the
  * last period outside literals and comments, or the input start.
  */
-function openStatementStart(input: InputStream): number {
+function openStatementStart(input: StatementInput): number {
   const starts = memoOf(input).starts;
   const base = input.pos;
   let key: number | null = null;
@@ -369,7 +372,7 @@ function openStatementStart(input: InputStream): number {
 }
 
 /** The statement start (absolute) in the line after `brk` up to `end`, if it holds one. */
-function lineStatementStart(input: InputStream, brk: number, end: number): number | undefined {
+function lineStatementStart(input: StatementInput, brk: number, end: number): number | undefined {
   const lineStart = brk + 1;
   const period = input.peek(lineStart) === STAR ? null : lastPeriod(input, lineStart, end);
   if (period !== null) return input.pos + period + 1;
@@ -396,7 +399,7 @@ function lastPeriod(input: Chars, from: number, to: number): number | null {
 }
 
 /** Counts items up to the input position, including a word crossing it. */
-function currentTally(input: InputStream): Tally {
+function currentTally(input: StatementInput): Tally {
   const memo = memoOf(input);
   const base = input.pos;
   const prior = memo.tally;
@@ -415,7 +418,7 @@ function currentTally(input: InputStream): Tally {
 }
 
 /** Scans the tallied statement on from where it stands up to the input position. */
-function advance(input: InputStream, tally: Tally): void {
+function advance(input: StatementInput, tally: Tally): void {
   const base = input.pos;
   const scan: Scan = {
     i: tally.at - base,
@@ -499,14 +502,14 @@ export function reuseEnd(text: Chars, to: number): number {
 }
 
 // The last statementWord answer per parse, and the (absolute) code offset it was asked at.
-const words = new WeakMap<InputStream, { at: number; word: string }>();
+const words = new WeakMap<StatementInput, { at: number; word: string }>();
 
 /**
  * The open statement's first word, lower case, up to a hyphen (`selection` for SELECTION-SCREEN),
  * or ''. Asked again later on the same line, it reads only the text since: a long line of keywords
  * would otherwise be read from its start for each.
  */
-export function statementWord(input: InputStream): string {
+export function statementWord(input: StatementInput): string {
   const last = words.get(input);
   const base = input.pos;
   if (last && last.at <= base && sameStatementLine(input, last.at - base)) {
@@ -519,7 +522,7 @@ export function statementWord(input: InputStream): string {
 }
 
 /** Whether the code from `from` (relative) to the input position holds no line break or period. */
-function sameStatementLine(input: InputStream, from: number) {
+function sameStatementLine(input: Chars, from: number) {
   for (let i = from; i < 0;) {
     const c = input.peek(i);
     if (c === NEWLINE || c === PERIOD) return false;
@@ -530,7 +533,7 @@ function sameStatementLine(input: InputStream, from: number) {
 }
 
 /** The word at `start` (relative) after blanks and comments, up to a hyphen, or ''. */
-function firstWord(input: InputStream, start: number) {
+function firstWord(input: Chars, start: number) {
   let i = start;
   for (;;) {
     if (i >= 0) return '';
@@ -545,7 +548,7 @@ function firstWord(input: InputStream, start: number) {
   return word;
 }
 
-export function inSqlCase(input: InputStream): boolean {
+export function inSqlCase(input: StatementInput): boolean {
   const tally = currentTally(input);
   return SQL_STATEMENTS.has(tally.first) || tally.open > 0;
 }
