@@ -336,6 +336,23 @@ describe('procedure names', () => {
     assert.deepEqual(marks(mark(inline, '<fs>', 3)), ['11:30', '12:8']);
   });
 
+  it('count from the end of their item, so their own typing reads a farther name', () => {
+    const own = [
+      `DATA: ${struct('foo', 'aa')}`,
+      'FORM run.',
+      '  DATA foo LIKE foo.',
+      '  DATA: bar LIKE foo, baz LIKE bar.',
+      '  WRITE: foo, baz-aa.',
+      'ENDFORM.',
+    ].join('\n');
+    assert.match(declared(mark(own, 'foo', 3)) ?? '', /^1: foo, aa TYPE i/u);
+    assert.deepEqual(marks(mark(own, 'foo', 3)), ['1:15', '1:38', '3:16']);
+    assert.deepEqual(marks(mark(own, 'foo', 2)), ['3:7', '4:17', '5:9']);
+    // A chained item sees the items before it, and is typed as they are.
+    assert.equal(declared(mark(own, 'bar', 1)), '4: bar LIKE foo, baz LIKE bar.');
+    assert.match(declared(mark(own, 'baz-aa')) ?? '', /^1: aa TYPE i/u);
+  });
+
   it('are offered from their declaration on', () => {
     const offered = names(put(source, 'DATA m TYPE i.\n  §'));
     assert.deepEqual(

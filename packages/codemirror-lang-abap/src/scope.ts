@@ -110,8 +110,9 @@ export interface Scope {
    */
   declared: Record<Namespace, Map<string, number>>;
   /**
-   * Where code starts to see an inline declaration's name (`DATA(x)`), by its start in `declared`:
-   * after its statement, relative like `declared`. Other names are seen from their start on.
+   * Where code starts to see a name, by its start in `declared`, relative like `declared`: an
+   * inline declaration's (`DATA(x)`) after its statement, a declaring statement's after its item
+   * (`DATA x LIKE x`). Block headers' names are seen from their start on.
    */
   visible: Map<number, number>;
   /** Classes `declared` has from a forward declaration (`CLASS c DEFINITION DEFERRED`) only. */
@@ -686,6 +687,18 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
   return n;
 }
 
+/**
+ * Where the item of a declaring statement that declares `node` ends, at its `,` or `.`: `DATA x
+ * LIKE x` reads another x, `DATA: a TYPE i, b LIKE a` the a before.
+ */
+function itemEnd(node: SyntaxNode): number | undefined {
+  const around = statementOf(node);
+  if (!around) return undefined;
+  let end = nextOf(node);
+  while (end && end.name !== ',' && end.name !== '.') end = nextOf(end);
+  return end ? end.from : around.to;
+}
+
 /** The statement or block header a node is in. */
 function statementAround(node: SyntaxNode): SyntaxNode | null {
   let n = node.parent;
@@ -835,8 +848,9 @@ class Recorder {
     const at = node.from - this.base;
     declare(this.scope, key, at, where);
     // `DATA(x) = x + 1` reads another x; `LOOP AT t INTO DATA(x)` gives x to the loop's body.
-    const around = node.parent?.name === 'InlineDeclaration' ? statementAround(node) : null;
-    if (around) this.scope.visible.set(at, around.to - this.base);
+    const inline = node.parent?.name === 'InlineDeclaration';
+    const end = inline ? statementAround(node)?.to : itemEnd(node);
+    if (end !== undefined) this.scope.visible.set(at, end - this.base);
   }
 
   /** Whether `node` names the block that is this scope (`FORM f`, `CLASS c`): no name in it. */
@@ -1129,7 +1143,7 @@ export function localDeclared(place: Place, key: string, namespace: Namespace): 
 
 /**
  * Where code starts to see the name a procedure's scope declares at `at`, relative to the
- * procedure: an inline declaration after its statement (`visible`), others from their start.
+ * procedure: after its statement or item (`visible`), a block header's from its start.
  */
 export const visibleFrom = (scope: Scope, at: number): number => scope.visible.get(at) ?? at;
 
