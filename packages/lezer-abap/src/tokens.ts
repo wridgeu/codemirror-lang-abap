@@ -986,8 +986,9 @@ function wordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
 }
 
 /**
- * A keyword's token: a keyword, a name, or a type: generic in type position (`TYPE REF TO data`),
- * a dictionary type named like a keyword after TYPE (`TYPE timestamp`).
+ * A keyword's token: a keyword, a logical operator (AND, IS, ...), a name, or a type: generic in
+ * type position (`TYPE REF TO data`), a dictionary type named like a keyword after TYPE (`TYPE
+ * timestamp`).
  */
 function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const word = entry.word;
@@ -996,8 +997,12 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
   ) {
     return terms.TypeName;
   }
-  return usedAsName(input, stack, entry, end) ? terms.Identifier : terms.Keyword;
+  if (usedAsName(input, stack, entry, end)) return terms.Identifier;
+  return LOGICAL_OPERATORS.has(word) ? terms.OperatorWord : terms.Keyword;
 }
+
+// Logical operators and comparison words, highlighted like EQ / LT: `a = 1 AND b IS INITIAL`.
+const LOGICAL_OPERATORS = wordSet('and or not equiv is between');
 
 /**
  * Whether the word before the input position is the keyword TYPE (`TYPE timestamp`), read back

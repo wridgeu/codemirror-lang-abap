@@ -214,7 +214,7 @@ END-TEST-SEAM.
 
 ==>
 
-Program(ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),ProvideBlock(BlockHeader(PROVIDE,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Number,"."),ENDPROVIDE,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),TestSeamBlock(BlockHeader(TEST_SEAM,Identifier,"."),TestInjectionBlock(BlockHeader(TEST_INJECTION,Identifier,"."),END_TEST_INJECTION,"."),END_TEST_SEAM,"."))
+Program(ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),ProvideBlock(BlockHeader(PROVIDE,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,OperatorWord,Number,OperatorWord,Number,"."),ENDPROVIDE,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),TestSeamBlock(BlockHeader(TEST_SEAM,Identifier,"."),TestInjectionBlock(BlockHeader(TEST_INJECTION,Identifier,"."),END_TEST_INJECTION,"."),END_TEST_SEAM,"."))
 
 # ENHANCEMENT and ENHANCEMENT-SECTION
 
