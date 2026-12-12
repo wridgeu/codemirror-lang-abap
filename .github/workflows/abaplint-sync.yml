@@ -42,7 +42,7 @@ jobs:
           ABAPGIT_SHA: 961459fa13caaed3bce04faa51b017dabd3e92c4
         run: |
           curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
-          npm run compare:parse -- zabapgit.abap 2>&1 | tee parse.log
+          npm run compare:parse -- --require-structure zabapgit.abap 2>&1 | tee parse.log
 
       - name: Open or update the issue
         if: ${{ failure() }}

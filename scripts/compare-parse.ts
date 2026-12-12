@@ -1,9 +1,12 @@
 // Test oracle: parses ABAP files with lezer-abap and with abaplint and compares the blocks (IF,
 // LOOP, METHOD, ...) by where they start, then lists lezer-abap's error nodes. Exits with 1 on
-// any difference. Usage: node --conditions=abap-source scripts/compare-parse.ts <file or folder>...
-// (folders: their .abap files, in subfolders too).
+// any difference. With --require-structure it also exits with 1 when abaplint gives a file no
+// structure (its blocks go unchecked). Usage: node --conditions=abap-source
+// scripts/compare-parse.ts [--require-structure] <file or folder>... (folders: their .abap files,
+// in subfolders too).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
@@ -119,16 +122,38 @@ function abapFiles(path: string): string[] {
 
 // Files abaplint gives no structure for: only their error nodes are compared.
 const unchecked: string[] = [];
-const files = process.argv.slice(2).flatMap(abapFiles);
-if (!files.length) {
-  // Comparing nothing would report 0 differences.
-  process.stderr.write('compare:parse: give the .abap files or folders to compare.\n');
+
+/** Exits 2 with `problem` and the usage. */
+function usage(problem: string): never {
+  process.stderr.write(
+    `compare:parse: ${problem}\nusage: compare:parse [--require-structure] <file or folder>...\n`,
+  );
   process.exit(2);
 }
+
+function parse() {
+  try {
+    return parseArgs({
+      options: { 'require-structure': { type: 'boolean' } },
+      allowPositionals: true,
+    });
+  } catch (error) {
+    return usage((error as Error).message);
+  }
+}
+
+const { values, positionals } = parse();
+const files = positionals.flatMap(abapFiles);
+// Comparing nothing would report 0 differences.
+if (!files.length) usage('give the .abap files or folders to compare.');
 const differences = files.flatMap(compare);
 for (const path of unchecked)
   process.stdout.write(`no abaplint structure, blocks unchecked: ${path}\n`);
 process.stdout.write(`${files.length} files, ${unchecked.length} without abaplint structure\n`);
 for (const line of differences) process.stdout.write(`${line}\n`);
 process.stdout.write(`${differences.length} differences\n`);
-process.exitCode = differences.length ? 1 : 0;
+// A file abaplint cannot read would otherwise pass with only its error nodes compared.
+const missingStructure = values['require-structure'] === true && unchecked.length > 0;
+if (missingStructure)
+  process.stdout.write('files without abaplint structure (--require-structure)\n');
+process.exitCode = differences.length || missingStructure ? 1 : 0;
