@@ -260,7 +260,7 @@ const OPENER_ENDS = new Set(
     .map((word) => word.charCodeAt(word.length - 1)),
 );
 
-/** `<name>` or a `/namespace/` prefix length at `offset`, or 0. */
+/** A `/namespace/` prefix length at `offset`, or 0. */
 function namespaceLength(input: InputStream, offset: number) {
   let i = offset + 1;
   while (isWord(input.peek(i))) i++;
@@ -278,17 +278,17 @@ let nameEnd = 0;
 const prevBuf = new Int32Array(64);
 
 /** Reads a name (optional namespace, word chars) at `offset` into `buf` / `nameEnd`; its hash. */
-function readName(input: InputStream, offset: number) {
+function readName(input: InputStream, offset: number, prefix: number) {
   let i = offset;
   let h = 0;
   bufLen = 0;
-  const ns = input.peek(i) === SLASH ? namespaceLength(input, i) : 0;
-  for (const end = i + ns; i < end; i++) {
-    const c = fold(input.peek(i));
-    h = step(h, c);
-    if (bufLen < 64) buf[bufLen++] = c;
-  }
-  for (let c = input.peek(i); isWord(c); c = input.peek(++i)) {
+  // The caller already checked the namespace. Include both slashes in the hash.
+  const end = offset + prefix;
+  for (
+    let c = offset ? input.peek(offset) : input.next;
+    i < end || isWord(c);
+    c = input.peek(++i)
+  ) {
     c = fold(c);
     h = step(h, c);
     if (bufLen < 64) buf[bufLen++] = c;
@@ -324,22 +324,18 @@ function operandEndsAt(input: InputStream, offset: number) {
   return closesOperand(c);
 }
 
-/** Whether the token starting at `at` (default: the input position) follows a component selector. */
-function afterSelector(input: InputStream, at = 0) {
-  const c = input.peek(at - 1);
-  if (c === TILDE || c === BACKSLASH) return true;
-  if (c === PLUS) return operandEndsAt(input, at - 2);
-  if (c === GT) return input.peek(at - 2) === MINUS || input.peek(at - 2) === EQUALS;
-  return c === MINUS && operandEndsAt(input, at - 2);
-}
-
 /**
  * Whether the word starting at `start` can only be a name, whatever it spells: an escaped `!name`
  * or a component after a selector (`lo->data`, `zif~final`). The forward reader and every look
  * back at an earlier word share this rule.
  */
 function nameOnlyAt(input: InputStream, start: number) {
-  return input.peek(start - 1) === BANG || afterSelector(input, start);
+  const c = input.peek(start - 1);
+  if (c === BANG || c === TILDE || c === BACKSLASH) return true;
+  if (c === PLUS || c === MINUS) return operandEndsAt(input, start - 2);
+  if (c !== GT) return false;
+  const before = input.peek(start - 2);
+  return before === MINUS || before === EQUALS;
 }
 
 /** Whether a component selector starts at `offset` (directly after a name). */
@@ -783,18 +779,18 @@ function walkToHead(
   before: (input: InputStream, i: number) => number,
 ) {
   let i = -1;
-  let commas = false;
+  let list: 'spaced' | 'comma' = 'spaced';
   for (let n = 0; n < 8; n++) {
     i = before(input, i);
     if (input.peek(i) === COMMA) {
-      commas = true;
+      list = 'comma';
       i = before(input, i - 1);
     }
     const entry = entryEndingAt(input, i);
     if (entry === null) return false;
     // A keyword that names fields is one more name of the list (`BY vepname version function`).
     if (entry && !(entry.name && !NAME_AFTER.has(entry.word))) {
-      return nameHead(input, entry.word, word, n === 0 ? 'direct' : commas);
+      return nameHead(input, entry.word, word, n === 0 ? 'direct' : list);
     }
     i = entryStart - 1;
   }
@@ -803,12 +799,17 @@ function walkToHead(
 
 /**
  * Whether `head`, a word before `word`, makes it a name: `direct`ly before it, or before other
- * names of a list, separated by commas (`true`, SQL lists only) or not.
+ * names of a list, separated by commas (SQL lists only) or spaces.
  */
-function nameHead(input: InputStream, head: string, word: string, list: 'direct' | boolean) {
+function nameHead(
+  input: InputStream,
+  head: string,
+  word: string,
+  list: 'direct' | 'comma' | 'spaced',
+) {
   const keep = NAME_AFTER.get(head);
   if (!keep || keep.has(word)) return false;
-  if (list !== 'direct' && !(list ? COMMA_HEADS : LIST_HEADS).has(head)) return false;
+  if (list !== 'direct' && !(list === 'comma' ? COMMA_HEADS : LIST_HEADS).has(head)) return false;
   // SELECT starts a statement or a subquery, unlike a method named `select`.
   if (head !== 'select') return true;
   const { c } = precedingChar(input, entryStart - 1);
@@ -1570,8 +1571,8 @@ function sectionStart(input: InputStream, stack: Stack, end: number) {
 }
 
 /** A word: name, keyword, block keyword or one of the other word kinds. */
-function readWord(input: InputStream, stack: Stack) {
-  const h = readName(input, 0);
+function readWord(input: InputStream, stack: Stack, prefix: number) {
+  const h = readName(input, 0, prefix);
   if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
   // Only `(` comes before a declared name: other words skip reading back past comments.
   if (lastOf(stack) === LAST_PAREN && declaredName(input)) {
@@ -1629,8 +1630,9 @@ function readOffset(input: InputStream, afterOperand: boolean) {
 function readHost(input: InputStream) {
   const next = input.peek(1);
   if (next === LPAREN) return input.acceptToken(terms.HostMarker, 1);
-  if (!isStart(next) && !(next === SLASH && namespaceLength(input, 1))) return;
-  const h = readName(input, 1);
+  const prefix = next === SLASH ? namespaceLength(input, 1) : 0;
+  if (!prefix && !isStart(next)) return;
+  const h = readName(input, 1, prefix);
   const entry = input.peek(nameEnd) === LPAREN ? lookup(h, bufLen) : undefined;
   if (entry?.declaration) input.acceptToken(terms.HostMarker, 1);
   else input.acceptToken(terms.HostVariable, nameEnd);
@@ -1671,7 +1673,8 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
     if (contextOf(stack).opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
       if (readSqlScript(input)) return;
     }
-    if (isStart(ch) || (ch === SLASH && namespaceLength(input, 0))) readWord(input, stack);
+    const prefix = ch === SLASH ? namespaceLength(input, 0) : 0;
+    if (prefix || isStart(ch)) readWord(input, stack, prefix);
     else readSymbol(input, ch);
   },
   { contextual: true },

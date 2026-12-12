@@ -536,3 +536,11 @@ x = VALUE #( FOR w IN keys WHERE ( id IN r ) ( w ) ).
 ==>
 
 Program(Statement(Keyword,Identifier,OffsetSelector,Number,ParenGroup("(",Number,")"),Keyword,FieldSymbol,"."),Statement(Identifier,Operator,Identifier,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,ParenGroup("(",String,")"),Operator,Number,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd)),"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,Keyword,Keyword,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),ParenGroup("(",Identifier,")"),")"),"."))
+
+# Namespaced names and host variables may end in keywords
+
+/abc/if=>method( @/abc/data ).
+
+==>
+
+Program(Statement(Identifier,StaticSelector,Identifier,ParenGroup("(",HostVariable,")"),"."))
