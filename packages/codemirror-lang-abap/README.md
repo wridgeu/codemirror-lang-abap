@@ -152,8 +152,8 @@ const extensions = [
 ];
 ```
 
-- `config`: abaplint configuration (`abaplint.json` contents). Its top-level keys replace those of
-  abaplint's defaults, so `{ rules: {...} }` alone picks the rules and
+- `config`: abaplint configuration (`abaplint.json` contents), a JSON object. Its top-level keys
+  replace those of abaplint's defaults, so `{ rules: {...} }` alone picks the rules and
   `{ syntax: { version: 'Cloud' } }` the ABAP version. Without it all of abaplint's default rules
   run.
 - `filename`: the name abaplint reads the document under (default `zcode.prog.abap`). abaplint
@@ -191,10 +191,8 @@ worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default mini
 
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
-instead, and the worker runs `serveAbapLinter(abaplint)`. One check runs at a time, also when
-several editors share the source; of the documents an editor sends while a check runs, only its
-last is checked next. Several sources may share one worker (or `MessagePort`). The worker stays
-yours: the package never closes it, so terminate it when no editor needs it any more.
+instead, and the worker runs `serveAbapLinter(abaplint)`. It returns the whole extension, the
+`linter` included, so it needs `@codemirror/lint` installed (an optional peer dependency).
 
 ```js
 // abaplint.worker.js
@@ -209,29 +207,41 @@ serveAbapLinter(abaplint);
 ```
 
 ```js
-import { linter } from '@codemirror/lint';
 import { abap } from 'codemirror-lang-abap';
 import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
 
 const worker = new Worker(new URL('./abaplint.worker.js', import.meta.url), { type: 'module' });
 const extensions = [
   abap(),
-  linter(abapWorkerLinter(worker, { config: { rules: { check_syntax: true } } })),
+  abapWorkerLinter(worker, { config: { rules: { check_syntax: true } } }),
 ];
 ```
 
 `@abaplint/core` then loads in the worker only. Import it statically: bundlers build workers as
 classic scripts by default (Vite's `worker.format` is `iife`), which allow no top-level `await`.
 Checks sent while the worker still loads wait until `serveAbapLinter` runs. The options are those
-of `abapLinter`, and `timeout`: the milliseconds a check may take (default 60 000) before it is
-rejected, so the editor does not wait on a worker that died or was terminated. Later checks are
-not sent before the worker answers: each editor's last waits, and is checked as soon as a late
-worker answers. A worker that terminated never answers: to check again, terminate it, start a
-new worker and give the editor a new `abapWorkerLinter` for it, through a `Compartment`. An answer
-the old worker still sends is dropped, as the editor no longer runs its source.
+of `abapLinter` (the configuration goes to the worker as JSON) and `timeout`. Lint options such as
+the delay go in a `linter(null, { delay })` of their own.
+
+- Endpoint: a `Worker`, a `MessagePort` or a `SharedWorker`'s `port`. In a shared worker, serve each
+  connection: `onconnect = (event) => serveAbapLinter(abaplint, event.ports[0])`. Several sources
+  and editors may share one endpoint; it stays yours: the package never closes or terminates it.
+- Schedule: the sources on an endpoint send one check at a time. Of the documents an editor sends
+  while a check runs, only its last is checked next; the others resolve with no diagnostics, which
+  `@codemirror/lint` drops, as their document changed. Editors take turns in the order they asked.
+- Timeout: every check settles within `timeout` milliseconds (default 60 000), counted from the
+  lint run that asked, the wait for its turn included; then it is rejected, and `@codemirror/lint`
+  reports the error (to `EditorView.exceptionSink`, or the console). No new check goes to a worker
+  that has not answered its last one; once it answers, editors whose checks timed out before they
+  were sent lint again.
+- Cancellation: when the extension leaves an editor (a `Compartment` reconfigured) or the editor is
+  destroyed, its waiting checks resolve with no diagnostics at once, and an answer the worker still
+  sends is dropped, so it never shows over the diagnostics of what replaced the extension.
+
+A worker that terminated never answers. To check again, terminate it, start a new worker and give
+the editor a new `abapWorkerLinter` for it, through a `Compartment`:
 
 ```js
-import { linter } from '@codemirror/lint';
 import { Compartment } from '@codemirror/state';
 import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
 
@@ -239,13 +249,13 @@ const startWorker = () =>
   new Worker(new URL('./abaplint.worker.js', import.meta.url), { type: 'module' });
 const lint = new Compartment();
 let worker = startWorker();
-const extensions = [lint.of(linter(abapWorkerLinter(worker)))];
+const extensions = [lint.of(abapWorkerLinter(worker))];
 
 /** Replaces the editor's worker, for one that died or hangs. */
 function restartLinter(view) {
   worker.terminate();
   worker = startWorker();
-  view.dispatch({ effects: lint.reconfigure(linter(abapWorkerLinter(worker))) });
+  view.dispatch({ effects: lint.reconfigure(abapWorkerLinter(worker)) });
 }
 ```
 
