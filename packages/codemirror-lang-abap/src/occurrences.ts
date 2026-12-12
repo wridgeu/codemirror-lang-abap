@@ -8,7 +8,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 
-import { nameAt, occurrences } from './scope.ts';
+import { nameAt, occurrences } from './resolve.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
 
@@ -47,10 +47,10 @@ const theme = EditorView.baseTheme({
 });
 
 /**
- * Highlights the other occurrences of the name at the cursor: in its procedure if the method,
- * form, function module or dialog module declares it, else in the whole document except
- * procedures that declare their own. Keywords, literals and comments are never names. The marks
- * have the class `cm-abap-occurrence`.
+ * Highlights the other occurrences of the name at the cursor: the names that refer to the same
+ * declaration, a name alone looked up where it stands (procedure, method parameters, class, global
+ * names) and one after a selector in what the chain before it is (`lo->attr`, `ls-comp`).
+ * Keywords, literals and comments are never names. The marks have the class `cm-abap-occurrence`.
  */
 export function abapOccurrences(): Extension {
   return [plugin, theme];

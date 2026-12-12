@@ -8,7 +8,7 @@ import { EditorState } from '@codemirror/state';
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
-import { declarationOf, nameAt, occurrences } from '../src/scope.ts';
+import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
 
 const doc = [
   'REPORT zdemo.', // 0

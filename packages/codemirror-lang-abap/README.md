@@ -242,10 +242,15 @@ for (let level = abapOutline(view.state); level.length;) {
 
 ### Occurrence highlighting
 
-`abapOccurrences()` highlights the occurrences of the name at the cursor, scope-aware: a name
-declared in a method, form, function module or dialog module is highlighted in that procedure
-only; any other name in the whole document, except in procedures that declare their own name of
-the same spelling. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
+`abapOccurrences()` highlights the occurrences of the name at the cursor: the names that refer
+to the same declaration. A name alone is looked up where it stands: in the enclosing method,
+form, function module or dialog module, the method's parameters, the members of its class and
+the classes that class inherits from, then the global names; the nearer declaration wins. A name
+after a selector (`lo->attr`, `ls-comp`, `lcl=>const`, `lif~meth`) is looked up in what the chain
+before it is: a class's members or a structure's components. A method's parameter is highlighted
+in its declaration, the method's implementations (redefinitions and `METHOD lif~m` too) and calls
+that name it (`lo->m( p = 1 )`). Names the document does not declare match the names that do not
+resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
 templates and comments never match. The marks have the class `cm-abap-occurrence`, with a light
 and a dark default background you can override in your theme.
 
@@ -257,18 +262,19 @@ const extensions = [abap(), abapOccurrences()];
 
 Names are declared as completion reads them: by DATA, TYPES, FIELD-SYMBOLS, CONSTANTS and the
 other declaring statements (chains and untyped `DATA x.` included), inline declarations
-(`DATA(name)`, `FIELD-SYMBOL(<name>)`) and FORM parameters. Method parameters and class
-attributes are declared in the class definition, so they count as global names. Components
-(`ls_row-name`, `lo_obj->name`) match by name like any other word.
+(`DATA(name)`, `FIELD-SYMBOL(<name>)`), FORM and method parameters (event handlers' too),
+structure components (INCLUDE TYPE and INCLUDE STRUCTURE included), enumerations and macros
+(DEFINE). A class or interface is declared by its definition, not by `DEFINITION DEFERRED`.
 
 ### Declaration on hover
 
 `abapHover()` shows, when the pointer rests on a name the document declares, the line that
 declares it: `DATA lv_total TYPE p DECIMALS 2.` over a use of `lv_total`,
 `METHODS run IMPORTING iv_n TYPE i.` over a call of `run`, the `FORM` line over a `PERFORM`, the
-`CLASS ... DEFINITION` line over a class name. It finds declarations by the scope rules of
-`abapOccurrences()` and shows nothing on the declaration itself or on names declared elsewhere
-(DDIC types, global classes). The tooltip has the class `cm-abap-hover`.
+`CLASS ... DEFINITION` line over a class name, the component's line over `ls-comp`. It finds
+declarations by the rules of `abapOccurrences()` and shows nothing on the declaration itself or
+on names declared elsewhere (DDIC types, global classes). The tooltip has the class
+`cm-abap-hover`.
 
 ```js
 import { abap, abapHover } from 'codemirror-lang-abap';
@@ -322,17 +328,24 @@ Completion offers:
 - names the document declares, typed by their declaration: classes and interfaces, methods
   (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
   `CONSTANTS` (`constant`), and as variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`,
-  `DATA(name)`), parameters, select-options, ranges, field symbols, events and aliases. Offered are
-  the global ones and those of the enclosing method, form, function module or module. In a method,
-  also its parameters (from the METHODS declaration) and the members of its class and of the
-  superclasses the document defines. Attributes, parameters and types of a class stay in its
-  definition and methods; its method names are global. A nearer name hides a farther one;
+  `DATA(name)`), parameters (event handlers' too), select-options, ranges, field symbols, events,
+  aliases, enumerations (`BEGIN OF ENUM`: its values as constants) and macros (`DEFINE`, as
+  `function`). Offered are the global ones and those of the enclosing method, form, function
+  module or module. In a method, also its parameters (from the METHODS declaration) and the
+  members of its class and of the superclasses the document defines that it sees. Attributes,
+  parameters and types of a class stay in its definition and methods; its method names are
+  global. A nearer name hides a farther one of the same name in any case;
 - after `me->`, `super->`, `lcl=>`, `lif~` or `ref->` (`ref` declared `TYPE REF TO lcl`,
-  `NEW lcl( )` or `CAST lcl( )`): the members of a class or interface the document defines, with
-  those of its superclasses and, as `lif~name`, of the interfaces it implements; only static ones
-  after `=>`. After `ls-` (`ls` typed by `TYPES` / `DATA BEGIN OF`, a table type's line, `LIKE LINE
-  OF`, `LOOP AT tab INTO DATA(ls)`): the components, also nested (`ls-sub-`). Otherwise nothing
-  after a selector.
+  `NEW lcl( )`, `CAST lcl( )` or from a method's RETURNING parameter, `DATA(ref) = lcl=>create(
+  )`): the members of a class or interface the document defines that the cursor sees (public
+  ones outside the class, protected ones in subclasses too, all in the class and its friends),
+  with those of its superclasses and, as `lif~name`, of the interfaces it implements; only static
+  ones after `=>`. After `ls-` (`ls` typed by `TYPES` / `DATA BEGIN OF` with INCLUDE TYPE and
+  INCLUDE STRUCTURE, a table type's line, `TYPE lcl=>ty` / `lif~ty`, `LIKE LINE OF`, `LOOP AT tab
+  INTO DATA(ls)`, `DATA(ls) = gs`, select-options, ranges and `TYPE RANGE OF`): the components,
+  also nested (`ls-sub-`), even where a keyword starts with the name and a dash (`top-`). After a
+  data reference, `lr->` or `lr->*-`: the components of what it points to. Otherwise nothing after
+  a selector.
 
 It offers nothing in comments, literals, string templates and pragmas, or while the name of an
 inline declaration is typed (`DATA(na`).

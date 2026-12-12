@@ -21,15 +21,8 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import {
-  classScope,
-  lineage,
-  membersAfter,
-  methodAt,
-  type Place,
-  placeAt,
-  type Scope,
-} from './scope.ts';
+import { membersAfter, visible } from './resolve.ts';
+import { classScope, lineage, methodAt, type Place, placeAt, type Scope } from './scope.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
@@ -210,8 +203,8 @@ const NO_COMPLETION = new Set([
 ]);
 // The name of an inline declaration being typed: `DATA(na`, `@DATA(na`, `FIELD-SYMBOL(<na`.
 const NEW_NAME = /(?<![\w-])(?:data|final|field-symbol)\(<?[\w%$/]*/iu;
-// Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `name`.
-const PATH = /(?:<?[\w%$/]+>?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
+// Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `lr->*-`, `name`.
+const PATH = /(?:<?[\w%$/]+>?(?:->\*)?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
 // A selector or `>` right before a path: it follows a call or table expression (`get( )->`).
 const AFTER_SELECTOR = /[->~]$/u;
 // Keywords with a dash up to each dash (`CLASS-`, `END-OF-`): `class-me` is a keyword being typed.
@@ -243,21 +236,26 @@ export function abapCompletionPath(context: CompletionContext): AbapCompletionPa
   if (!match) return null;
   if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from)))
     return null;
-  const parts = match.text.split(/(->|=>|~|-)/u);
+  const split = splitPath(match.text);
+  const head = match.text.slice(0, match.text.length - split.name.length);
+  return DASH_PREFIXES.has(head.toUpperCase()) ? { path: [], name: match.text } : split;
+}
+
+/** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
+function splitPath(text: string): AbapCompletionPath {
+  const parts = text.split(/(->|=>|~|-)/u);
   const name = parts.pop() ?? '';
-  const head = match.text.slice(0, match.text.length - name.length);
-  if (!parts.length || DASH_PREFIXES.has(head.toUpperCase())) return { path: [], name: match.text };
   return { path: parts, name };
 }
 
 // Name options per scope, made once.
-const optionsByScope = new WeakMap<Scope, Completion[]>();
+const optionsByScope = new WeakMap<Scope, [string, Completion][]>();
 
-/** Completion options of a scope's declared names. */
-function nameOptions(scope: Scope): Completion[] {
+/** Completion options of a scope's declared names, with their lower-cased names. */
+function nameOptions(scope: Scope): [string, Completion][] {
   let list = optionsByScope.get(scope);
   if (!list) {
-    list = [...scope.names].map(([label, type]) => ({ label, type, boost: 1 }));
+    list = [...scope.names].map(([key, { label, type }]) => [key, { label, type, boost: 1 }]);
     optionsByScope.set(scope, list);
   }
   return list;
@@ -265,20 +263,37 @@ function nameOptions(scope: Scope): Completion[] {
 
 /**
  * The names declared where the cursor is, nearest first: the procedure's own, the method's
- * parameters, the members of the class and the classes it inherits from, then the global names.
- * A nearer name hides a farther one of the same name.
+ * parameters, the members of the class and the classes it inherits from that it sees, then the
+ * global names. A nearer name hides a farther one of the same name, in any case.
  */
 function namesAt(place: Place): Completion[] {
-  const lists = [
-    place.local ? nameOptions(place.local) : [],
-    methodAt(place)?.parameters.options ?? [],
+  const near = [
+    ...(place.local ? nameOptions(place.local).map(([, option]) => option) : []),
+    ...(methodAt(place)?.parameters.options ?? []),
   ];
   for (const info of lineage(place, place.owner?.label.toLowerCase())) {
-    lists.push(classScope(place, info).members.map((member) => member.option));
+    const members = classScope(place, info).members.filter((m) => visible(place, info, m));
+    near.push(...members.map((member) => member.option));
   }
-  lists.push(nameOptions(place.global));
   const seen = new Set<string>();
-  return lists.flat().filter((option) => !seen.has(option.label) && seen.add(option.label));
+  const names = near.filter((o) => {
+    const key = o.label.toLowerCase();
+    return !seen.has(key) && seen.add(key);
+  });
+  // The global names are many: their keys are lower case already.
+  for (const [key, option] of nameOptions(place.global)) if (!seen.has(key)) names.push(option);
+  return names;
+}
+
+/**
+ * The path completion completes at: `abapCompletionPath`'s, but a dash after a structure's name
+ * selects a component even where it would continue a keyword (`line-` for LINE-COUNT).
+ */
+function pathAt(context: CompletionContext, place: Place): AbapCompletionPath | null {
+  const path = abapCompletionPath(context);
+  if (!path || path.path.length || !path.name.includes('-')) return path;
+  const split = splitPath(path.name);
+  return membersAfter(place, split.path)?.length ? split : path;
 }
 
 /**
@@ -299,13 +314,15 @@ export type AbapCompletionSource = (context: CompletionContext) => CompletionRes
 
 /**
  * Whether the options still fit what is typed: a word, and a `-` in it only where an option has
- * one (MOVE-CORRESPONDING). Elsewhere the `-` selects a component (`ls-`): ask again.
+ * one (MOVE-CORRESPONDING) and it does not follow a structure's name. Elsewhere the `-` selects a
+ * component (`ls-`): ask again.
  */
-function continues(text: string, offered: readonly Completion[]): boolean {
+function continues(text: string, offered: readonly Completion[], place: Place): boolean {
   if (!/^<?[\w%$/-]*$/u.test(text)) return false;
   if (!text.includes('-')) return true;
   const typed = text.toLowerCase();
-  return offered.some((o) => o.label.toLowerCase().startsWith(typed));
+  if (!offered.some((o) => o.label.toLowerCase().startsWith(typed))) return false;
+  return !membersAfter(place, splitPath(text).path)?.length;
 }
 
 // One source per keyword case, so abap() registers the same function each time.
@@ -318,10 +335,10 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
     // A new name: nothing to complete it from.
     if (context.matchBefore(NEW_NAME)) return null;
-    const path = abapCompletionPath(context);
+    const place = placeAt(tree, context.pos, context.state.doc);
+    const path = pathAt(context, place);
     if (!path) return null;
     const from = context.pos - path.name.length;
-    const place = placeAt(tree, context.pos, context.state.doc);
     if (path.path.length) {
       const members = membersAfter(place, path.path);
       return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;
@@ -332,7 +349,7 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     const statementWord = statementWordAt(tree, from, context.state.doc);
     const words = rankedWords(lowerCase(keywordCase, path.name), statementWord);
     const offered = [...names, ...words];
-    return { from, options: offered, validFor: (text) => continues(text, offered) };
+    return { from, options: offered, validFor: (text) => continues(text, offered, place) };
   };
 }
 
