@@ -26,8 +26,9 @@ interface Fixture {
   declaration: string | null;
   /** Where the occurrences of the name at the cursor start, as `line:column`. */
   occurrences: string[];
-  /** Names completion offers at the cursor, and names it does not (keywords aside). */
-  offers?: string[];
+  /** Options completion offers at the cursor, as `label:type` (one at least). */
+  offers: string[];
+  /** Labels it does not offer there. */
   lacks?: string[];
 }
 
@@ -49,6 +50,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '9:5',
     occurrences: ['9:5', '11:8'],
+    offers: ['lcl:class'],
   },
   {
     name: 'a global DATA before a class wins over a method of its name',
@@ -63,6 +65,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '1:5',
     occurrences: ['1:5', '7:8'],
+    offers: ['lcl:class'],
   },
   {
     name: 'a static method does not see an instance method by its name alone',
@@ -80,7 +83,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: null,
     occurrences: ['8:10'],
-    offers: ['st'],
+    offers: ['st:method'],
     lacks: ['run'],
   },
   {
@@ -100,6 +103,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '3:12',
     occurrences: ['3:12', '6:9', '9:4'],
+    offers: ['lcl:class'],
   },
   {
     name: 'a variable is not the method of its name',
@@ -118,6 +122,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '7:9',
     occurrences: ['7:9', '8:4'],
+    offers: ['lcl:class'],
   },
   {
     name: 'a declaration types itself with a farther name of its own',
@@ -130,6 +135,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '1:5',
     occurrences: ['1:5', '3:16'],
+    offers: ['run:function'],
   },
   {
     name: 'a selector does not reach a private attribute from outside',
@@ -146,7 +152,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: null,
     occurrences: ['9:13'],
-    offers: ['pub'],
+    offers: ['pub:property'],
     lacks: ['secret'],
   },
   {
@@ -160,7 +166,7 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '1:20',
     occurrences: ['1:20', '5:12'],
-    offers: ['a'],
+    offers: ['a:property'],
   },
   ...['CONV lcl=>ty§( 1 )', 'VALUE lcl=>ty§( )', 'REF lcl=>ty§( gv )'].map((operand) => ({
     name: `a qualified constructor type names the class's type: ${operand.split(' ')[0]}`,
@@ -175,7 +181,27 @@ const fixtures: Fixture[] = [
     ].join('\n'),
     declaration: '3:10',
     occurrences: ['3:10', `7:${operand.indexOf('ty') + 12}`],
+    offers: ['ty:type'],
   })),
+  {
+    name: "a class attribute's own typing reads the global name: its components",
+    source: [
+      'DATA: BEGIN OF foo, x TYPE i, END OF foo.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA foo LIKE foo.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    WRITE foo-x§.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n'),
+    declaration: '1:20',
+    occurrences: ['1:20', '9:14'],
+    offers: ['x:property'],
+  },
 ];
 
 /** An editor on `doc` with the cursor at `cursor`, its document parsed. */
@@ -210,10 +236,12 @@ function hover(view: EditorView, pos: number): string | null {
   return view.dom.querySelector('.cm-abap-hover')?.textContent ?? null;
 }
 
-/** The labels completion offers at `pos`, keywords aside. */
+/** The options completion offers at `pos`, as `label:type`, keywords aside. */
 function offered(view: EditorView, pos: number): string[] {
   const result = abapCompletion(new CompletionContext(view.state, pos, true));
-  return result?.options.filter((o) => o.type !== 'keyword').map((o) => o.label) ?? [];
+  return (
+    result?.options.filter((o) => o.type !== 'keyword').map((o) => `${o.label}:${o.type}`) ?? []
+  );
 }
 
 describe('cross-feature fixtures', () => {
@@ -229,9 +257,11 @@ describe('cross-feature fixtures', () => {
       const line = fixture.declaration?.split(':')[0];
       const expected = line ? view.state.doc.line(Number(line)).text.trim() : null;
       assert.equal(hover(view, pos - 1), expected, 'hover');
-      const labels = offered(view, pos);
-      for (const label of fixture.offers ?? []) assert.ok(labels.includes(label), label);
-      for (const label of fixture.lacks ?? []) assert.ok(!labels.includes(label), label);
+      const options = offered(view, pos);
+      assert.ok(fixture.offers.length, 'a completion expectation');
+      for (const option of fixture.offers) assert.ok(options.includes(option), option);
+      const labels = new Set(options.map((option) => option.split(':')[0]));
+      for (const label of fixture.lacks ?? []) assert.ok(!labels.has(label), label);
       view.destroy();
     });
   }
