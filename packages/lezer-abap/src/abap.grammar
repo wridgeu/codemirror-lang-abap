@@ -15,7 +15,8 @@
 // ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
 body { (Statement | controlBlock)* }
 
-// Class parts: sections (definition) or methods (implementation); interfaces hold statements.
+// Class parts: sections (definition) or methods (implementation); interfaces and sections hold
+// statements and enhancements.
 classBody {
   (Statement | MethodBlock | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* SectionBlock*
 }
@@ -59,9 +60,13 @@ EventBlock {
 }
 
 ClassBlock { BlockHeader<CLASS> classBody ENDCLASS "." }
-InterfaceBlock { BlockHeader<INTERFACE> Statement* ENDINTERFACE "." }
+InterfaceBlock {
+  BlockHeader<INTERFACE> (Statement | EnhancementBlock | EnhancementSectionBlock)* ENDINTERFACE "."
+}
 // PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
-SectionBlock { BlockHeader<SectionKeyword> Statement* }
+SectionBlock {
+  BlockHeader<SectionKeyword> (Statement | EnhancementBlock | EnhancementSectionBlock)*
+}
 
 // AMDP: a METHOD header with BY DATABASE PROCEDURE / FUNCTION / ... (AmdpMethod, named METHOD) has
 // an SQLScript body, one opaque SqlScript token up to ENDMETHOD.

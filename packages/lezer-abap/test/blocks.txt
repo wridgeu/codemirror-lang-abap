@@ -660,3 +660,25 @@ CALL:
 ==>
 
 Program(Statement(Keyword,":",Keyword,Identifier,"."),Statement(Keyword,":",Keyword,Identifier,",",Keyword,Identifier,"."),Statement(Keyword,":",Keyword,Identifier,",",Keyword,Identifier,"."))
+
+# Enhancements inside class sections and interfaces
+
+CLASS cl DEFINITION.
+  PUBLIC SECTION.
+    ENHANCEMENT 1 z_enh.
+      METHODS foo.
+    ENDENHANCEMENT.
+ENDCLASS.
+
+INTERFACE zif.
+  ENHANCEMENT 1 z_enh.
+    METHODS bar.
+  ENDENHANCEMENT.
+  ENHANCEMENT-SECTION z_sec SPOTS z_spot.
+    METHODS baz.
+  END-ENHANCEMENT-SECTION.
+ENDINTERFACE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Keyword,Identifier,"."),ENDENHANCEMENT,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Keyword,Identifier,"."),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),END_ENHANCEMENT_SECTION,"."),ENDINTERFACE,"."))

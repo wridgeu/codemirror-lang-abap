@@ -544,3 +544,24 @@ Program(Statement(Keyword,Identifier,OffsetSelector,Number,ParenGroup("(",Number
 ==>
 
 Program(Statement(Identifier,StaticSelector,Identifier,ParenGroup("(",HostVariable,")"),"."))
+
+# Keyword-named method after a comment in a METHODS chain
+
+METHODS:
+  a,
+  " comment
+  create IMPORTING x TYPE i.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,",",LineComment,Identifier,Keyword,Identifier,Keyword,TypeName,"."))
+
+# Method additions after open paren do not turn preceding keywords into names
+
+IF ( NOT final ).
+ENDIF.
+DATA(x) = VALUE #( FOR final IN itab ( final ) ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,ParenGroup("(",OperatorWord,Identifier,")"),"."),ENDIF,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),")"),"."))
