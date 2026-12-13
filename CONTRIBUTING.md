@@ -22,9 +22,9 @@ npm run verify
 ```
 
 This is the gate CI runs on every pull request. It lints, checks formatting, runs the tests and
-the word list check, type-checks, builds both packages and dry-runs `npm pack`. Each step also has
-its own script in the root `package.json` if you want to run only one. `npm run format` fixes
-formatting.
+the word list check, type-checks, builds both packages and checks their exports with `publint` and
+`attw`. Each step also has its own script in the root `package.json` if you want to run only one.
+`npm run format` fixes formatting.
 
 ## Commits
 
@@ -84,8 +84,8 @@ code, and check the report in `reports/mutation/index.html` for surviving mutant
 
 [release-please](https://github.com/googleapis/release-please) reads the Conventional Commits on
 `main` and keeps one release pull request open for both packages. It bumps the versions and writes
-each package's `CHANGELOG.md`: `feat` raises the minor version, `fix` and `perf` the patch version
-(while the packages are below 1.0). Other commit types do not start a release. Merging the release
+each package's `CHANGELOG.md`: `feat` raises the minor version, `fix`, `perf` and `revert` the
+patch version (while the packages are below 1.0). Other commit types do not start a release. Merging the release
 pull request tags each released package (`lezer-abap-v0.1.0`), creates the GitHub releases and
 publishes to npm with provenance, `lezer-abap` first.
 If only some packages of a release reach npm, run the Release workflow by hand with one of the

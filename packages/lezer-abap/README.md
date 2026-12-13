@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/lezer-abap)](https://www.npmjs.com/package/lezer-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#install)
+[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#install)
 
 </div>
 
@@ -21,8 +21,7 @@ CodeMirror. For an editor, use [`codemirror-lang-abap`](../codemirror-lang-abap)
 npm install lezer-abap
 ```
 
-ES modules and CommonJS (`require`), each with TypeScript declarations. TypeScript declarations need TypeScript 5.0 or later with `moduleResolution` `bundler`, `node16` or
-`nodenext`. It depends on
+ES modules with TypeScript declarations (`moduleResolution` `bundler`, `node16` or `nodenext`). It depends on
 `@lezer/common`, `@lezer/lr` and `@lezer/highlight` 1.x and works with their unpatched releases
 (see [the repository's patches](../../patches/README.md)).
 

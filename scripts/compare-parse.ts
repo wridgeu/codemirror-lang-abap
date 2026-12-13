@@ -5,7 +5,7 @@
 // scripts/compare-parse.ts [--require-structure] <file or folder>... (folders: their .abap files,
 // in subfolders too).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import abaplint from '@abaplint/core';
@@ -47,14 +47,20 @@ const BLOCKS: Readonly<Record<string, string>> = {
   Module: 'ModuleBlock',
 };
 
+const BLOCK_NAMES = new Set(Object.values(BLOCKS));
+
 type Node = abaplint.INode;
+
+// Object files abaplint reads by their own rules; others are read as a program.
+const OBJECT_FILE = /\.(prog|clas|intf|fugr)\.abap$/u;
 
 /**
  * Blocks by start as `line:column` (1-based, as abaplint counts) from abaplint's structure, or
  * null when abaplint gives none (a statement it cannot read anywhere in the file).
  */
-function abaplintBlocks(source: string) {
-  const file = new abaplint.MemoryFile('zcheck.prog.abap', source);
+function abaplintBlocks(path: string, source: string) {
+  const name = OBJECT_FILE.test(path) ? basename(path) : 'zcheck.prog.abap';
+  const file = new abaplint.MemoryFile(name, source);
   const obj = new abaplint.Registry().addFile(file).parse().getFirstObject();
   const blocks = new Map<string, string>();
   const walk = (node: Node) => {
@@ -73,9 +79,12 @@ function abaplintBlocks(source: string) {
 /** Blocks by start as `line:column`, and the error positions, from lezer-abap's tree. */
 function lezerBlocks(source: string) {
   const lineStarts = [0];
-  for (const m of source.matchAll(/\n/gu)) lineStarts.push(m.index + 1);
+  for (let pos = source.indexOf('\n'); pos !== -1; pos = source.indexOf('\n', pos + 1)) {
+    lineStarts.push(pos + 1);
+  }
+  let line = 0;
   const position = (offset: number) => {
-    const line = lineStarts.findLastIndex((start) => start <= offset);
+    while (line + 1 < lineStarts.length && lineStarts[line + 1]! <= offset) line++;
     return `${line + 1}:${offset - (lineStarts[line] ?? 0) + 1}`;
   };
   const blocks = new Map<string, string>();
@@ -83,8 +92,7 @@ function lezerBlocks(source: string) {
   parser.parse(source).iterate({
     enter(node) {
       if (node.type.isError) errors.push(position(node.from));
-      else if (Object.values(BLOCKS).includes(node.name))
-        blocks.set(position(node.from), node.name);
+      else if (BLOCK_NAMES.has(node.name)) blocks.set(position(node.from), node.name);
     },
   });
   return { blocks, errors };
@@ -93,7 +101,7 @@ function lezerBlocks(source: string) {
 /** The differences for one file, one line each. */
 function compare(path: string) {
   const source = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-  const theirs = abaplintBlocks(source);
+  const theirs = abaplintBlocks(path, source);
   const { blocks: ours, errors } = lezerBlocks(source);
   const lines = source.split('\n');
   const show = (at: string) => `${path}:${at} ${lines[Number.parseInt(at, 10) - 1]?.trim()}`;

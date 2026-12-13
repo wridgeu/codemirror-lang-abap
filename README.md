@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node.js >= 24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#packages)
+[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#packages)
 
 </div>
 
@@ -27,9 +27,9 @@ syntax; use [abaplint](https://abaplint.org) for that.
 | [`lezer-abap`](packages/lezer-abap)                     | ABAP grammar for the [Lezer](https://lezer.codemirror.net/) parser, with highlighting tags and word lists.                                                                                                                                                                         |
 | [`codemirror-lang-abap`](packages/codemirror-lang-abap) | CodeMirror 6 support on top of `lezer-abap`: highlighting, folding, indentation, keyword matching, completion with class members and structure components; opt-in abaplint linting, SQL in EXEC SQL and AMDP bodies, hover, occurrence highlighting, outline and a pretty printer. |
 
-Both ship ES modules and CommonJS (`require`), each with TypeScript declarations (TypeScript 5.0
-or later). `codemirror-lang-abap` takes `@codemirror/state`, `view`, `language` and
-`autocomplete` as peer dependencies, so an app keeps one copy of each. To try changes not yet
+Both ship ES modules with TypeScript declarations. `codemirror-lang-abap` takes `@codemirror/state`, `view`, `language` and
+`autocomplete` as peer dependencies (plus `@codemirror/lint` as an optional peer dependency for
+`codemirror-lang-abap/lint`), so an app keeps one copy of each. To try changes not yet
 released, see [Using a local checkout](#using-a-local-checkout).
 
 ### Built on Lezer and CodeMirror
@@ -106,8 +106,7 @@ npm run verify
 ```
 
 `npm run verify` is the full gate that CI runs on Node 24 and 26: format check (oxfmt), build,
-lint (oxlint, after the build that generates the parser), type check, tests, the abaplint word check (`npm run test:words`) and a pack dry
-run. Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
+lint (oxlint, after the build that generates the parser), type check, tests, the abaplint word check (`npm run test:words`) and package export checks (`publint` and `attw`). Each step is its own script in the root `package.json`, next to `format`, `lint:fix`,
 `compare:parse`, `compare:tokens`, `check:consumers` and `test:mutation`. `npm run compare:parse -- <files or folders>`
 compares the blocks of `.abap` files with abaplint's; files abaplint cannot structure are listed,
 and only their error nodes are checked. `npm run compare:tokens -- <files or folders>` compares,
@@ -116,12 +115,12 @@ statement, most frequent first. With `--max <n>` it fails on more than `n` misma
 last count, so the number can only go down.
 
 `npm run check:consumers` packs both packages and installs them into a temporary app with the
-lowest versions their dependency and peer ranges allow, and TypeScript 5.0. It checks that the
-app keeps one copy of `@codemirror/state`, builds an `EditorView` (on happy-dom) from both module
-formats, and type-checks strict CommonJS (`.cts`) and ES module (`.mts`) code with `node16`
-resolution. A second app pins only `@codemirror/state`, at its lowest, so npm adds the newest
-`@codemirror/view` with a second state; the check must report that copy. It needs the network, so
-it is not part of `verify`: run it when you change a dependency or peer range.
+lowest versions their dependency and peer ranges allow, plus TypeScript 7 (`tsc`) and TypeScript 6
+(`tsc6`). It checks that the app keeps one copy of `@codemirror/state`, builds an `EditorView` (on
+happy-dom), and type-checks strict ES module (`.mts`) code with `node16` resolution. A second app
+pins only `@codemirror/state`, at its lowest, so npm adds the newest `@codemirror/view` with a
+second state; the check must report that copy. It needs the network, so it is not part of `verify`:
+run it when you change a dependency or peer range.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
 `.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint
@@ -129,8 +128,8 @@ checks before each commit; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Inside the repository the export condition `abap-source` resolves both packages to their
 TypeScript sources: tests run with `node --conditions=abap-source`, and `tsconfig.json` sets it as
-a custom condition. Published packages contain the compiled `dist/` (ES modules) and `dist/cjs/`
-(CommonJS, built from the same sources by `tsconfig.cjs.json`), and `src/` for source maps.
+a custom condition. Published packages contain the compiled `dist/` (ES modules) and `src/` for
+source maps.
 
 `npm install` also applies the patches in [`patches/`](patches) (three `@lezer/lr` bugs,
 documented there) to this repository's dependencies. Published packages do not depend on them:
@@ -185,6 +184,8 @@ export default defineConfig({
       '@codemirror/state',
       '@codemirror/view',
       '@codemirror/language',
+      '@codemirror/autocomplete',
+      // Add '@codemirror/lint' when using codemirror-lang-abap/lint.
       '@lezer/common',
       '@lezer/lr',
       '@lezer/highlight',

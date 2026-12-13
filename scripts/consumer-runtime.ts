@@ -1,9 +1,9 @@
 // The runtime half of `npm run check:consumers`: check-consumers.ts copies it into the temporary
 // app, where it runs on the packed packages, as `node runtime.mts <happy-dom's URL>`. It checks
-// that every CodeMirror package finds the app's one @codemirror/state, then, in both module
-// formats (the ES modules are other instances than the CommonJS ones): an editor with abap(), the
-// lezer-abap/words entry, the lazily loaded abapDescription, SQL in EXEC SQL through abapWithSql
-// with @codemirror/lang-sql, and a worker lint round trip with @abaplint/core over a MessageChannel.
+// that every CodeMirror package finds the app's one @codemirror/state, then runs an editor with
+// abap(), the lezer-abap/words entry, the lazily loaded abapDescription, SQL in EXEC SQL through
+// abapWithSql with @codemirror/lang-sql, and a worker lint round trip with @abaplint/core over a
+// MessageChannel.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { setInterval as every } from 'node:timers/promises';
@@ -40,6 +40,7 @@ interface Modules {
   abap: typeof import('codemirror-lang-abap');
   description: typeof import('codemirror-lang-abap/description');
   abapLint: typeof import('codemirror-lang-abap/lint');
+  abapLintWorker: typeof import('codemirror-lang-abap/lint-worker');
   abapSql: typeof import('codemirror-lang-abap/sql');
   words: typeof import('lezer-abap/words');
 }
@@ -54,13 +55,14 @@ const ids: Record<keyof Modules, string> = {
   abap: 'codemirror-lang-abap',
   description: 'codemirror-lang-abap/description',
   abapLint: 'codemirror-lang-abap/lint',
+  abapLintWorker: 'codemirror-lang-abap/lint-worker',
   abapSql: 'codemirror-lang-abap/sql',
   words: 'lezer-abap/words',
 };
 
-/** Every module, loaded by `get`. */
-async function modules(get: (id: string) => unknown): Promise<Modules> {
-  const entries = Object.entries(ids).map(async ([key, id]) => [key, await get(id)] as const);
+/** Every module, loaded as ES modules. */
+async function modules(): Promise<Modules> {
+  const entries = Object.entries(ids).map(async ([key, id]) => [key, await import(id)] as const);
   return Object.fromEntries(await Promise.all(entries)) as unknown as Modules;
 }
 
@@ -76,8 +78,9 @@ async function until(condition: () => boolean): Promise<void> {
 
 /** A worker lint round trip: abaplint serves on one port, an editor lints through the other. */
 async function workerLint(m: Modules, parent: HTMLElement): Promise<void> {
+  assert.equal(m.abapLint.serveAbapLinter, m.abapLintWorker.serveAbapLinter);
   const { port1, port2 } = new MessageChannel();
-  m.abapLint.serveAbapLinter(m.abaplint, port1);
+  m.abapLintWorker.serveAbapLinter(m.abaplint, port1);
   const config = { rules: { check_syntax: true } };
   const view = new m.view.EditorView({
     doc: 'REPORT zfoo.\nWRITE lv_b.\n',
@@ -129,6 +132,5 @@ Object.assign(globalThis, {
   MutationObserver: window.MutationObserver,
 });
 const parent = window.document.body as unknown as HTMLElement;
-await check(await modules(load), parent);
-await check(await modules((id) => import(id)), parent);
+await check(await modules(), parent);
 await window.happyDOM.close();

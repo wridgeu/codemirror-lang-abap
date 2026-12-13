@@ -37,11 +37,15 @@ const SKIPPED = new Set(['Unknown', 'MacroCall', 'MacroContent', 'NativeSQL', 'C
 // Object files abaplint reads by their own rules; others are read as a program.
 const OBJECT_FILE = /\.(prog|clas|intf|fugr)\.abap$/u;
 
-const isKeyword = (name: string) =>
-  /^[A-Z_]+$/u.test(name) ||
-  ['Keyword', 'OperatorWord', 'EventKeyword', 'SectionKeyword', 'DeclarationKeyword'].includes(
-    name,
-  );
+const KEYWORD_NODES = new Set([
+  'Keyword',
+  'OperatorWord',
+  'EventKeyword',
+  'SectionKeyword',
+  'DeclarationKeyword',
+]);
+
+const isKeyword = (name: string) => /^[A-Z_]+$/u.test(name) || KEYWORD_NODES.has(name);
 
 /** Mismatches by `abaplint->ours word [statement]`, with a count and the first example. */
 const tally = new Map<string, { count: number; example: string }>();
@@ -111,7 +115,9 @@ function compareStatement(file: Source, statement: abaplint.Nodes.StatementNode,
 function compare(path: string) {
   const text = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
   const lineStarts = [0];
-  for (const m of text.matchAll(/\n/gu)) lineStarts.push(m.index + 1);
+  for (let pos = text.indexOf('\n'); pos !== -1; pos = text.indexOf('\n', pos + 1)) {
+    lineStarts.push(pos + 1);
+  }
   const file = { path, lines: text.split('\n'), lineStarts, ours: ourTokens(text) };
   for (const statement of abaplintStatements(path, text)) {
     const kind = statement.get().constructor.name;
