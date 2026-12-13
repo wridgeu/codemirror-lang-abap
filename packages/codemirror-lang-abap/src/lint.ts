@@ -1,6 +1,6 @@
 // abaplint for @codemirror/lint: abapLinter on the editor's thread, abapWorkerLinter in a worker
 // that runs serveAbapLinter. The wire protocol is in lint-protocol.ts, the endpoint's schedule in
-// lint-client.ts; this file holds the abaplint calls and the editor's side of the lifecycle.
+// lint-client.ts, and the worker entrypoint in lint-worker.ts; this file holds the editor's side.
 import { linter } from '@codemirror/lint';
 import { type EditorState, type Extension, StateEffect, type Text } from '@codemirror/state';
 import { type EditorView, ViewPlugin } from '@codemirror/view';
@@ -12,47 +12,11 @@ import {
   type LintClient,
   NoAnswer,
 } from './lint-client.ts';
-import {
-  answer,
-  type Answer,
-  dataOf,
-  HELLO,
-  type Issue,
-  readCheck,
-  READY,
-  type Severity,
-} from './lint-protocol.ts';
+import { type Abaplint, configJson, issuesOf } from './lint-core.ts';
+import type { Issue } from './lint-protocol.ts';
 
 export type { AbapLintEndpoint } from './lint-client.ts';
-
-// The parts of @abaplint/core the linter uses. The caller passes the module in (as
-// @codemirror/lang-javascript's esLint takes eslint), so it is no dependency of this package.
-
-/** A position in an abaplint issue: 1-based row and column. */
-interface AbaplintPosition {
-  getRow(): number;
-  getCol(): number;
-}
-
-/** An abaplint issue. */
-interface AbaplintIssue {
-  getKey(): string;
-  getMessage(): string;
-  getSeverity(): string;
-  getStart(): AbaplintPosition;
-  getEnd(): AbaplintPosition;
-}
-
-/** The `@abaplint/core` module, or any object with the same Registry, MemoryFile and Config. */
-export interface Abaplint {
-  Registry: new (config: never) => {
-    addFile(file: never): unknown;
-    parse(): unknown;
-    findIssues(): readonly AbaplintIssue[];
-  };
-  MemoryFile: new (filename: string, raw: string) => unknown;
-  Config: (new (json: string) => unknown) & { getDefault(): { get(): object } };
-}
+export { type Abaplint, serveAbapLinter } from './lint-worker.ts';
 
 /** A JSON value: what an abaplint configuration is made of, and what can reach a worker. */
 export type AbapLintJson =
@@ -89,24 +53,6 @@ export interface AbapDiagnostic {
 
 const SEVERITY = { Error: 'error', Warning: 'warning', Info: 'info' } as const;
 
-/** abaplint's severity of an issue; one it does not name is an error. */
-const severityOf = (severity: string): Severity =>
-  Object.hasOwn(SEVERITY, severity) ? (severity as Severity) : 'Error';
-
-/** The issues abaplint finds in `text`, read as `filename` with the configuration `json`. */
-function issuesOf(abaplint: Abaplint, text: string, filename: string, json: string): Issue[] {
-  const registry = new abaplint.Registry(new abaplint.Config(json) as never);
-  registry.addFile(new abaplint.MemoryFile(filename, text) as never);
-  registry.parse();
-  return registry.findIssues().map((issue) => ({
-    key: issue.getKey(),
-    message: issue.getMessage(),
-    severity: severityOf(issue.getSeverity()),
-    start: [issue.getStart().getRow(), issue.getStart().getCol()],
-    end: [issue.getEnd().getRow(), issue.getEnd().getCol()],
-  }));
-}
-
 /** The document offset of an abaplint row and column, kept inside the document. */
 function offset(doc: Text, [row, col]: [number, number]): number {
   const line = doc.line(Math.min(Math.max(row, 1), doc.lines));
@@ -126,10 +72,6 @@ function diagnosticsOf(doc: Text, issues: readonly Issue[]): AbapDiagnostic[] {
   });
 }
 
-/** The abaplint configuration of `config` over abaplint's defaults, as JSON. */
-const configJson = (abaplint: Abaplint, config: object) =>
-  JSON.stringify({ ...abaplint.Config.getDefault().get(), ...config });
-
 /**
  * A lint source that checks the document with abaplint. Pass it to @codemirror/lint's `linter`:
  * `linter(abapLinter(abaplint))`, with `import * as abaplint from '@abaplint/core'`. It runs on
@@ -139,53 +81,9 @@ export function abapLinter(
   abaplint: Abaplint,
   { filename = 'zcode.prog.abap', config = {} }: AbapLinterConfig = {},
 ): (view: { state: EditorState }) => AbapDiagnostic[] {
-  const json = configJson(abaplint, config);
+  const parsed = new abaplint.Config(configJson(abaplint, config));
   return ({ state }) =>
-    diagnosticsOf(state.doc, issuesOf(abaplint, state.doc.toString(), filename, json));
-}
-
-/** The configuration a check carries, over abaplint's defaults; it throws unless an object. */
-function configOf(abaplint: Abaplint, json: string): string {
-  const config: unknown = JSON.parse(json);
-  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
-    throw new TypeError('the abaplint configuration is no JSON object');
-  }
-  return configJson(abaplint, config);
-}
-
-/** The answer to the message `data`, when it is a check. */
-function answerTo(abaplint: Abaplint, data: unknown): Answer | undefined {
-  const received = readCheck(data);
-  if (!received) return undefined;
-  if ('malformed' in received) return answer(received.malformed, { error: 'malformed check' });
-  const { text, filename, config } = received;
-  try {
-    return answer(received, {
-      issues: issuesOf(abaplint, text, filename, configOf(abaplint, config)),
-    });
-  } catch (error) {
-    return answer(received, { error: error instanceof Error ? error.message : String(error) });
-  }
-}
-
-/**
- * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
- * `serveAbapLinter(abaplint)` with `import * as abaplint from '@abaplint/core'`. `endpoint` is
- * the worker's global scope unless given: a MessagePort, say, or in a SharedWorker each connected
- * port (`onconnect = (event) => serveAbapLinter(abaplint, event.ports[0])`). Messages that are not
- * checks are ignored; a malformed check gets an error answer.
- */
-export function serveAbapLinter(
-  abaplint: Abaplint,
-  endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
-): void {
-  endpoint.addEventListener('message', (event) => {
-    const data = dataOf(event);
-    const reply = data === HELLO ? READY : answerTo(abaplint, data);
-    if (reply) endpoint.postMessage(reply);
-  });
-  endpoint.start?.();
-  endpoint.postMessage(READY);
+    diagnosticsOf(state.doc, issuesOf(abaplint, state.doc.toString(), filename, parsed));
 }
 
 /** Options of abapWorkerLinter: those of abapLinter, and how long a check may take. */
@@ -198,7 +96,7 @@ export interface AbapWorkerLinterConfig extends AbapLinterConfig {
 }
 
 /** Asks the editor's linters to run again: a worker that missed checks serves again. */
-const relint = StateEffect.define<null>();
+const relint = /*@__PURE__*/ StateEffect.define<null>();
 
 /** abapWorkerLinter's extension in one editor: the slot its checks take in the client's queue. */
 class Installed {
@@ -234,7 +132,12 @@ class Installed {
  * resolve with no diagnostics (their document changed, so @codemirror/lint drops them). Every
  * check settles: it is rejected after `timeout`, and a check still waiting when the extension
  * leaves an editor (a Compartment reconfigured, the view destroyed) resolves with no diagnostics
- * at once, so it can never show over its successor's. An answer that came before stays with the
+ * at once, so it can never show over its successor's (note: due to @codemirror/lint's private
+ * batching, resolving with `[]` on `Compartment.reconfigure([])` while in flight still causes
+ * @codemirror/lint to dispatch `setDiagnostics(state, [])` on the next microtask, which re-enables
+ * its internal lint extensions and can overwrite diagnostics set synchronously in the same turn;
+ * leaving the promise unsettled would break multi-linter batching, and rejecting would log an
+ * exception). An answer that came before stays with the
  * lint run that asked: @codemirror/lint shows a run's results once all its sources settled, or 200
  * ms after the last that did, checking only that the document is unchanged. So while a sibling
  * source of that run is still pending, or after one failed, the old run's results can replace

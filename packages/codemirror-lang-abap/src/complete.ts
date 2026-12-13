@@ -2,6 +2,7 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  type CompletionSource,
   snippetCompletion as snippet,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
@@ -172,6 +173,12 @@ function fit(keyword: string, statementWord: string | null): number {
   return STATEMENT_STARTS.has(keyword) ? 2 : 0;
 }
 
+/** Returns `option` with its statement-context boost, if any. */
+function rankOption(option: Completion, statementWord: string | null): Completion {
+  const boost = option.type === 'keyword' ? fit(option.label.toUpperCase(), statementWord) : 0;
+  return boost ? { ...option, boost } : option;
+}
+
 /**
  * The word options, the keywords that fit ranked first: at a statement's start (no statement word)
  * the statement keywords, the common ones before the rare ones; the statement's additions inside
@@ -183,10 +190,7 @@ function rankedWords(lower: boolean, statementWord: string | null): Completion[]
   const key = `${lower}:${statementWord}`;
   let ranked = rankedByStatement.get(key);
   if (!ranked) {
-    ranked = words.map((option) => {
-      const boost = option.type === 'keyword' ? fit(option.label.toUpperCase(), statementWord) : 0;
-      return boost ? Object.assign({}, option, { boost }) : option;
-    });
+    ranked = words.map((option) => rankOption(option, statementWord));
     rankedByStatement.set(key, ranked);
   }
   return ranked;
@@ -445,6 +449,7 @@ function completeWord(
 
 /**
  * The completion source `abap()` registers: keywords in the case typed (upper case until a lower
- * case letter is typed), see abapCompletionSource.
+ * case letter is typed), built-in types, functions and constants, block snippets, declared names,
+ * and after `->`, `=>`, `~` or `-` the members of a class or the components of a structure.
  */
-export const abapCompletion: AbapCompletionSource = abapCompletionSource('auto');
+export const abapCompletion: CompletionSource = abapCompletionSource('auto');

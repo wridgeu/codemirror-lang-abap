@@ -24,8 +24,8 @@ const ANSWER = 'abap-lint:answer';
 
 /**
  * Who sent a check, and its number. `client` tells apart the editor-side clients on one endpoint
- * (two bundles, or the ES module and CommonJS builds, each with its own numbering): every worker
- * message reaches them all, and each takes only the answers to its own checks.
+ * (for example, two separate bundles, each with its own numbering): every worker message reaches
+ * them all, and each takes only the answers to its own checks.
  */
 interface Address {
   client: string;

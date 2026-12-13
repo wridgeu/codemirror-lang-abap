@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type Completion, CompletionContext } from '@codemirror/autocomplete';
+import {
+  type Completion,
+  CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete';
 import {
   ensureSyntaxTree,
   foldable,
@@ -33,9 +37,13 @@ function stateOf(doc: string, config?: Parameters<typeof abap>[0]): EditorState 
   return state.update({}).state;
 }
 
+/** Calls abapCompletion synchronously. */
+const completeAt = (state: EditorState, pos: number, explicit: boolean) =>
+  abapCompletion(new CompletionContext(state, pos, explicit)) as CompletionResult | null;
+
 /** Completions at the end of `doc`, with `label:type` strings for each option, or null. */
 function complete(doc: string, explicit = false) {
-  const result = abapCompletion(new CompletionContext(stateOf(doc), doc.length, explicit));
+  const result = completeAt(stateOf(doc), doc.length, explicit);
   return result && { ...result, labels: result.options.map((o) => `${o.label}:${o.type}`) };
 }
 
@@ -72,7 +80,9 @@ const path = (doc: string) =>
 function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
   const state = stateOf(doc, config);
   const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
-  const result = source?.(new CompletionContext(state, doc.length, true));
+  const result = source?.(
+    new CompletionContext(state, doc.length, true),
+  ) as CompletionResult | null;
   return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));
 }
 
@@ -90,7 +100,7 @@ function parsedTops(code: string): string {
 
 /** Labels of the options completion offers at `pos` of `doc` (explicitly), as a set. */
 function labelsAt(doc: string, pos = doc.length): Set<string> {
-  const result = abapCompletion(new CompletionContext(stateOf(doc), pos, true));
+  const result = completeAt(stateOf(doc), pos, true);
   return new Set(result?.options.map((o) => o.label));
 }
 
@@ -162,7 +172,7 @@ ENDCLASS.`;
 
 /** The validFor test of the completion at the end of `doc`. */
 function reuseTest(doc: string): (typed: string) => boolean {
-  const result = abapCompletion(new CompletionContext(stateOf(doc), doc.length, true));
+  const result = completeAt(stateOf(doc), doc.length, true);
   return result?.validFor as (typed: string) => boolean;
 }
 
@@ -419,6 +429,18 @@ describe('codemirror-lang-abap', () => {
     }
   });
 
+  it('keeps branch, section and event indentation after trailing comments', () => {
+    const cases: [string, number, number][] = [
+      ['START-OF-SELECTION.\n  x = 1.\n" note\n', 4, 2],
+      ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    DATA a TYPE i.\n" note\n\nENDCLASS.', 5, 4],
+      ['CASE a.\n  WHEN 1.\n    b = 1.\n" note\n\n  WHEN 2.\nENDCASE.', 5, 4],
+    ];
+    for (const [doc, line, expected] of cases) {
+      const state = stateOf(doc);
+      assert.equal(getIndentation(state, state.doc.line(line).from), expected, doc);
+    }
+  });
+
   it('indents the line Enter opens after a statement or header', () => {
     // [document, text the cursor follows, expected indentation]
     const cases: [string, string, number][] = [
@@ -519,19 +541,16 @@ describe('codemirror-lang-abap', () => {
       'ENDCLASS.',
     ].join('\n');
     const pos = doc.indexOf('x = lv') + 'x = lv'.length;
-    const result = abapCompletion(new CompletionContext(stateOf(doc), pos, false));
+    const result = completeAt(stateOf(doc), pos, false);
     assert.ok(result);
     const labels = new Set(result.options.map((o) => o.label));
     assert.ok(labels.has('lv_in_b'));
     assert.ok(labels.has('gv_count'));
     assert.ok(!labels.has('lv_in_a'));
     const shadowing = doc.replace('DATA(lv_in_b)', 'DATA(gv_count)');
-    const shadowed = abapCompletion(new CompletionContext(stateOf(shadowing), pos, false));
+    const shadowed = completeAt(stateOf(shadowing), pos, false);
     assert.equal(shadowed?.options.filter((o) => o.label === 'gv_count').length, 1);
-    assert.equal(
-      abapCompletion(new CompletionContext(stateOf(String.raw`x = |a\n`), 8, true)),
-      null,
-    );
+    assert.equal(completeAt(stateOf(String.raw`x = |a\n`), 8, true), null);
   });
 
   it('offers each snippet as code that parses into its block, statement or expression', () => {
@@ -670,7 +689,7 @@ describe('codemirror-lang-abap', () => {
     assert.ok(labelsAt(doc, doc.indexOf('ENDMODULE')).has('lv_module'));
     assert.ok(labelsAt(doc, doc.indexOf('ENDFORM')).has('lv_form'));
     assert.ok(!labelsAt(doc, doc.indexOf('FORM f.')).has('lv_form'));
-    const options = abapCompletion(new CompletionContext(stateOf(doc), doc.length, true))?.options;
+    const options = completeAt(stateOf(doc), doc.length, true)?.options;
     assert.ok(options?.every((o) => typeof o.label === 'string' && o.label !== ''));
   });
 
@@ -752,9 +771,9 @@ describe('codemirror-lang-abap', () => {
     for (const name of ['changed', 'run_alias', 'ty_id', 'c_max']) {
       assert.ok(![...labels].some((label) => label.startsWith(`${name}:`)), name);
     }
-    const method = abapCompletion(
-      new CompletionContext(stateOf(doc), doc.indexOf('ENDMETHOD'), true),
-    )?.options.map((o) => `${o.label}:${o.type}`);
+    const method = completeAt(stateOf(doc), doc.indexOf('ENDMETHOD'), true)?.options.map(
+      (o) => `${o.label}:${o.type}`,
+    );
     for (const label of [
       'changed:event',
       'run_alias:method',
@@ -891,9 +910,7 @@ describe('codemirror-lang-abap', () => {
     const at = (text: string) => {
       const doc = `${before}${text}${after}`;
       const state = stateOf(doc);
-      const result = abapCompletion(
-        new CompletionContext(state, before.length + text.length, false),
-      );
+      const result = completeAt(state, before.length + text.length, false);
       return result && new Set(result.options.map((o) => `${o.label}:${o.type}`));
     };
     const instance = [
@@ -1277,7 +1294,7 @@ describe('codemirror-lang-abap', () => {
       assert.ok(!labels.has(other), `${doc} ${other}`);
     }
     // Snippets follow the keyword case, and still parse.
-    const lower = abapCompletion(new CompletionContext(stateOf('lo'), 2, true))?.options;
+    const lower = completeAt(stateOf('lo'), 2, true)?.options;
     const snippet = lower?.find((o) => o.label === 'loop' && o.apply);
     assert.ok(snippet);
     const code = expand(snippet);
@@ -1288,7 +1305,7 @@ describe('codemirror-lang-abap', () => {
   it('ranks statement keywords first at a statement start, the fitting additions inside one', () => {
     /** The boost of the keyword `label` offered at the end of `doc` (explicitly). */
     const boost = (doc: string, label: string) =>
-      abapCompletion(new CompletionContext(stateOf(doc), doc.length, true))?.options.find(
+      completeAt(stateOf(doc), doc.length, true)?.options.find(
         (o) => o.label === label && o.type === 'keyword' && !o.apply,
       )?.boost;
     for (const doc of [
@@ -1322,9 +1339,8 @@ describe('codemirror-lang-abap', () => {
     // An assignment ranks no keyword first; names keep their boost.
     assert.equal(boost('x = a IN', 'INTO'), undefined);
     assert.equal(
-      abapCompletion(new CompletionContext(stateOf('DATA lv TYPE i.\nl'), 17, true))?.options.find(
-        (o) => o.label === 'lv',
-      )?.boost,
+      completeAt(stateOf('DATA lv TYPE i.\nl'), 17, true)?.options.find((o) => o.label === 'lv')
+        ?.boost,
       1,
     );
   });
@@ -1341,6 +1357,26 @@ describe('codemirror-lang-abap', () => {
       for (const word of additions) assert.ok(offered.has(word), `${statement}: ${word}`);
     }
     for (const word of COMMON_STATEMENTS) assert.ok(offered.has(word), word);
+  });
+
+  it('dedents top-level blocks and dynpro or GET events after an EventBlock', () => {
+    const cases = [
+      'PROCESS BEFORE OUTPUT.',
+      'PROCESS AFTER INPUT.',
+      'PROCESS ON HELP-REQUEST.',
+      'PROCESS ON VALUE-REQUEST.',
+      'GET spfli.',
+      'INTERFACE lif.',
+      'FUNCTION z_fn.',
+      'FORM f.',
+      'CLASS lcl DEFINITION.',
+      'MODULE m OUTPUT.',
+    ];
+    for (const next of cases) {
+      const doc = `START-OF-SELECTION.\n  WRITE 1.\n${next}`;
+      const state = stateOf(doc);
+      assert.equal(getIndentation(state, doc.indexOf(next)), 0, next);
+    }
   });
 
   it('adds the completion source to the language data', () => {

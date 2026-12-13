@@ -239,9 +239,8 @@ function hover(view: EditorView, pos: number): string | null {
 /** The options completion offers at `pos`, as `label:type`, keywords aside. */
 function offered(view: EditorView, pos: number): string[] {
   const result = abapCompletion(new CompletionContext(view.state, pos, true));
-  return (
-    result?.options.filter((o) => o.type !== 'keyword').map((o) => `${o.label}:${o.type}`) ?? []
-  );
+  if (!result || result instanceof Promise) return [];
+  return result.options.filter((o) => o.type !== 'keyword').map((o) => `${o.label}:${o.type}`);
 }
 
 describe('cross-feature fixtures', () => {

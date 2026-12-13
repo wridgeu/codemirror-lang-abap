@@ -25,10 +25,9 @@ function bodyOf(block: SyntaxNode, from: number, closer: string): Range {
   return end ? { from, to: end.from } : { from, to: block.to, open: true };
 }
 
-/** The body of an AMDP method (`node` its SqlScript) or of EXEC SQL, if `node` is one. */
-function sqlBody(node: SyntaxNode): Range | null {
+/** The body of an AMDP method (`node` its SqlScript) or of EXEC SQL. */
+function sqlBody(node: SyntaxNode): Range {
   if (node.name === 'SqlScript') return bodyOf(node.parent ?? node, node.from, 'ENDMETHOD');
-  if (node.name !== 'ExecSqlBlock') return null;
   return bodyOf(node, node.firstChild?.to ?? node.to, 'ENDEXEC');
 }
 
@@ -40,9 +39,8 @@ function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower') {
     // Read the ABAP tree even when abapWithSql mounts SQL trees on the bodies.
     mode: IterMode.IgnoreMounts,
     enter(node) {
-      const body = sqlBody(node.node);
-      if (body) {
-        sql.push(body);
+      if (node.name === 'SqlScript' || node.name === 'ExecSqlBlock') {
+        sql.push(sqlBody(node.node));
         // Visit EXEC SQL's header and ENDEXEC, but leave the SQL between them alone.
         return node.name === 'ExecSqlBlock' ? undefined : false;
       }

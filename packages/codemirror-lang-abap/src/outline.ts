@@ -7,16 +7,21 @@ import { meaningful, nextOf } from './siblings.ts';
 
 /** An entry of abapOutline: a class, interface, procedure or report event. */
 export interface AbapOutlineEntry {
+  /** The kind of block or declaration. */
   kind: 'class' | 'interface' | 'method' | 'form' | 'function' | 'module' | 'event';
   /** The name as written (`lcl_app`, `zif_a~run`), or the event's words (`START-OF-SELECTION`). */
   name: string;
   /**
-   * The whole block, from its keyword to its end; for a method of a class definition, its
-   * declaration from the name to the `,` or `.` after it.
+   * The start of the block, from its keyword; for a method of a class or interface definition, the
+   * start of its name.
    */
   from: number;
+  /**
+   * The end of the block; for a method of a class or interface definition, the end of the `,` or
+   * `.` after its declaration.
+   */
   to: number;
-  /** The methods of a class: those declared in a definition, those implemented in an implementation. */
+  /** The methods of a class or interface: those declared in a definition, those implemented in an implementation. */
   children: AbapOutlineEntry[];
 }
 
@@ -72,17 +77,18 @@ function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutline
   return out;
 }
 
-/** The methods a class definition declares, section by section. */
+/** The methods a class or interface definition declares. */
 function definedMethods(state: EditorState, block: SyntaxNode): AbapOutlineEntry[] {
-  return block
-    .getChildren('SectionBlock')
-    .flatMap((section) => section.getChildren('Statement'))
-    .flatMap((statement) => declaredMethods(state, statement));
+  const statements =
+    block.name === 'InterfaceBlock'
+      ? block.getChildren('Statement')
+      : block.getChildren('SectionBlock').flatMap((section) => section.getChildren('Statement'));
+  return statements.flatMap((statement) => declaredMethods(state, statement));
 }
 
 /**
- * The outline entries among `parent`'s children; classes get their methods as children: the
- * method blocks of an implementation, the declarations of a definition.
+ * The outline entries among `parent`'s children; classes and interfaces get their methods as
+ * children: the method blocks of an implementation, the declarations of a definition.
  */
 function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
   const out: AbapOutlineEntry[] = [];
@@ -90,8 +96,9 @@ function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
     const kind = KINDS[node.name];
     if (!kind) continue;
     const { from, to } = node;
-    const children =
-      kind === 'class' ? [...entries(state, node), ...definedMethods(state, node)] : [];
+    let children: AbapOutlineEntry[] = [];
+    if (kind === 'class') children = [...entries(state, node), ...definedMethods(state, node)];
+    else if (kind === 'interface') children = definedMethods(state, node);
     out.push({ kind, name: nameOf(state, node), from, to, children });
   }
   return out;

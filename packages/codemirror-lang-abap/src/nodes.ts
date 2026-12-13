@@ -1,6 +1,7 @@
 // The categories of lezer-abap's syntax nodes the editor features read, by node name, defined
 // once: scope.ts, resolve.ts and pretty.ts read the tree through them, and a test checks each
 // name against the parser's node types, so a renamed node fails there and not silently here.
+import type { LRParser } from '@lezer/lr';
 
 /**
  * Keyword nodes: plain and operator keywords, event, section and declaration keywords, and the
@@ -44,3 +45,21 @@ export const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 
 
 /** Class and interface definitions (and implementations): their declarations are members. */
 export const DEFINITIONS = new Set(['ClassBlock', 'InterfaceBlock']);
+
+/** Constructor operators: the name a call's parentheses follow names a type (`VALUE t( )`). */
+export const CONSTRUCTORS = new Set(
+  'new value conv cast corresponding ref exact reduce filter cond switch'.split(' '),
+);
+
+// LRParser.configure copies the parser with Object.assign onto a new object, which V8 keeps in
+// dictionary mode, and every parse step reads the parser's fields. A copy made inside a
+// constructor stays in fast mode and parses about a third faster (measured 10.6 against 14.8 ms
+// for 2000 lines).
+function FastCopy(this: object, source: object): void {
+  Object.assign(this, source);
+}
+
+/** Returns a fast-mode copy of a configured LRParser. */
+export function fastCopyParser(parser: LRParser): LRParser {
+  return Reflect.construct(FastCopy, [parser], parser.constructor);
+}

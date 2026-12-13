@@ -10,13 +10,22 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, StateCommand, Text } from '@codemirror/state';
 import { IterMode, type SyntaxNode, type Tree } from '@lezer/common';
 
-import { DEFINITIONS, KEYWORD, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
+import {
+  CONSTRUCTORS,
+  DEFINITIONS,
+  KEYWORD,
+  NAME_TOKENS,
+  nameFrom,
+  PROCEDURES,
+  SELECTORS,
+} from './nodes.ts';
 import {
   chainEnd,
   chainOf,
   chainStart,
   type ClassInfo,
   classScope,
+  emptyScope,
   globalPart,
   headerName,
   headerNamespace,
@@ -210,6 +219,16 @@ function classNamed(place: Place, key: string): Found {
   return { typing: { ref: key }, site: place, base: 0, at };
 }
 
+/** For a redefined method with no own signature, its inherited RETURNING parameter's typing. */
+function inheritedReturn(place: Place, info: ClassInfo, key: string, found: Found): Found {
+  if (found.typing) return found;
+  const method = methodIn(place, info.label.toLowerCase(), key);
+  const returning = method?.parameters.returning;
+  const typing = returning === undefined ? undefined : method?.parameters.data.get(returning);
+  if (!method || !typing) return found;
+  return { typing, site: classSite(place, method.info), base: method.info.from, at: found.at };
+}
+
 /**
  * A member of a class or interface `ref` or the classes it inherits from, in its kind's
  * namespaces, if code at `viewer` may access it (`visible`): through a reference also an
@@ -219,8 +238,10 @@ function classMember(viewer: Place, ref: string | undefined, key: string, kind: 
   for (const namespace of LOOKUP[kind]) {
     for (const info of lineage(viewer, ref)) {
       const found = foundIn(classLevel(viewer, info), key, kind, namespace);
-      const member = found && memberNamed(viewer, info, key);
-      if (found) return !member || visible(viewer, info, member) ? found : undefined;
+      if (!found) continue;
+      const member = memberNamed(viewer, info, key);
+      if (member && !visible(viewer, info, member)) return undefined;
+      return kind === 'call' ? inheritedReturn(viewer, info, key, found) : found;
     }
   }
   return undefined;
@@ -235,7 +256,10 @@ function ownMember(place: Place, key: string, kind: Kind, namespace: Namespace) 
     const level = classLevel(place, info);
     if (!level.scope.declared[namespace].has(key)) continue;
     const member = memberNamed(place, info, key);
-    if (!member || sees(place, info, member)) return foundIn(level, key, kind, namespace);
+    if (!member || sees(place, info, member)) {
+      const found = foundIn(level, key, kind, namespace);
+      return found && kind === 'call' ? inheritedReturn(place, info, key, found) : found;
+    }
   }
   return undefined;
 }
@@ -452,21 +476,72 @@ function methodMember(place: Place): Member | undefined {
   return undefined;
 }
 
+/** A class or interface's members after resolving aliases, as a list and indexed by lower-cased name. */
+interface ResolvedMembers {
+  list: Member[];
+  byName: Map<string, Member>;
+}
+
+const resolvedMembersCache = new WeakMap<Scope, Map<number, ResolvedMembers>>();
+
 /** The member `key` (lower case) a class or interface declares, see declaredMembers. */
 const memberNamed = (place: Place, info: ClassInfo, key: string): Member | undefined =>
-  declaredMembers(place, info).find((m) => m.option.label.toLowerCase() === key);
+  resolvedMembers(place, info).byName.get(key);
 
 /** The member an alias stands for (`lif~m` of `ALIASES a FOR lif~m`), if the document has it. */
 function aliased(place: Place, alias: string): Member | undefined {
   const parts = alias.split('~');
   const name = parts.pop();
-  for (const info of lineage(place, parts.pop())) {
-    const found = classScope(place, info).members.find(
-      (m) => m.option.label.toLowerCase() === name,
-    );
-    if (found) return found;
+  const owner = parts.pop();
+  if (name === undefined) return undefined;
+  return nested(() => {
+    for (const info of lineage(place, owner)) {
+      const found = memberNamed(place, info, name);
+      if (found) return found;
+    }
+    return undefined;
+  });
+}
+
+const resolvingMembers = new Set<number>();
+
+/** Applies a class's alias target metadata to `member`, if `member` is an alias. */
+function resolveMemberAlias(place: Place, scope: Scope, member: Member, key: string): Member {
+  const alias = scope.aliases.get(key);
+  const target = alias === undefined ? undefined : aliased(place, alias);
+  if (!target) return member;
+  return {
+    ...member,
+    option: { ...member.option, type: target.option.type ?? 'method' },
+    isStatic: target.isStatic,
+  };
+}
+
+/** Resolves aliases on a class's members once per `(place.global, info.from)`. */
+function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
+  const scope = classScope(place, info);
+  if (!scope.aliases.size || resolvingMembers.has(info.from))
+    return { list: scope.members, byName: scope.membersByName };
+  let byClass = resolvedMembersCache.get(place.global);
+  if (!byClass) resolvedMembersCache.set(place.global, (byClass = new Map()));
+  const cached = byClass.get(info.from);
+  if (cached) return cached;
+  resolvingMembers.add(info.from);
+  const byName = new Map<string, Member>();
+  const list: Member[] = [];
+  try {
+    for (const member of scope.members) {
+      const key = member.option.label.toLowerCase();
+      const resolved = resolveMemberAlias(place, scope, member, key);
+      if (!byName.has(key)) byName.set(key, resolved);
+      list.push(resolved);
+    }
+  } finally {
+    resolvingMembers.delete(info.from);
   }
-  return undefined;
+  const entry = { list, byName };
+  if (depth === 0) byClass.set(info.from, entry);
+  return entry;
 }
 
 /**
@@ -474,15 +549,7 @@ function aliased(place: Place, alias: string): Member | undefined {
  * static method, an attribute, a constant) and its own name and section.
  */
 export function declaredMembers(place: Place, info: ClassInfo): Member[] {
-  const scope = classScope(place, info);
-  if (!scope.aliases.size) return scope.members;
-  return scope.members.map((member) => {
-    const alias = scope.aliases.get(member.option.label.toLowerCase());
-    const target = alias === undefined ? undefined : aliased(place, alias);
-    if (!target) return member;
-    const option = Object.assign({}, member.option, { type: target.option.type ?? 'method' });
-    return Object.assign({}, member, { option, isStatic: target.isStatic });
-  });
+  return resolvedMembers(place, info).list;
 }
 
 /** A request for the members of a class or interface: see classMembers. */
@@ -495,6 +562,10 @@ interface Expansion {
   /** The members of those read already, by lower-cased name: composed interfaces share them. */
   done: Map<string, Completion[]>;
 }
+
+/** Prefixes an interface member with `prefix~` unless it already carries a component interface. */
+const prefixMember = (option: Completion, prefix: string): Completion =>
+  option.label.includes('~') ? option : { ...option, label: `${prefix}~${option.label}` };
 
 /**
  * The members a class or interface declares that the place sees, with those of its interfaces as
@@ -512,11 +583,7 @@ function ownMembers(request: Expansion, info: ClassInfo): Completion[] {
   const implemented = seen.flatMap(({ name }) => {
     const prefix = place.global.classes.get(name)?.label ?? name;
     const members = classMembers(request, name) ?? [];
-    return members.map((option) =>
-      option.label.includes('~')
-        ? option
-        : Object.assign({}, option, { label: `${prefix}~${option.label}` }),
-    );
+    return members.map((option) => prefixMember(option, prefix));
   });
   return [...own, ...implemented];
 }
@@ -658,27 +725,56 @@ const CREATING = new Set([
   'raise shortdump',
 ]);
 
+/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `LET x = 1 y = 2 IN ...`). */
+function isBinder(node: SyntaxNode, doc: Text): boolean {
+  const prev = prevOf(node);
+  if (prev && (isWord(prev, 'for', doc) || isWord(prev, 'let', doc))) return true;
+  if (node.parent?.name !== 'ParenGroup') return false;
+  for (let cur = prev; cur; cur = prevOf(cur)) {
+    if (cur.name === 'Keyword') {
+      const word = lowerText(cur, doc);
+      if (word === 'let') return true;
+      if (word === 'in') return false;
+    }
+  }
+  return false;
+}
+
 /** The call whose formal parameter (or component) `node` names, before its `=`. */
 function callOf(node: SyntaxNode, doc: Text): Call | null {
-  const operator = nextOf(node);
+  const end = chainEnd(node);
+  const operator = nextOf(end);
   if (operator?.name !== 'Operator' || lowerText(operator, doc) !== '=') return null;
-  return node.parent?.name === 'Statement' ? statementCall(node, doc) : groupCall(node, doc);
+  const first = chainStart(node);
+  if (isBinder(first, doc)) return null;
+  const call = node.parent?.name === 'Statement' ? statementCall(node, doc) : groupCall(node, doc);
+  if (!call) return null;
+  // Only component constructors (VALUE, CORRESPONDING) take component chains (`sub-comp = 1`).
+  return first.from < end.from && !COMPONENT_OPERATORS.has(call.operator) ? null : call;
 }
 
-/** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`. */
+/** The callee name of a `ParenGroup`, or of an enclosing `ParenGroup` for table rows `VALUE tt( ( ... ) )`. */
+function groupCallee(group: SyntaxNode): { name: SyntaxNode; nested: boolean } | null {
+  const direct = calleeOf(group);
+  if (direct) return { name: direct, nested: false };
+  const outer = group.parent?.name === 'ParenGroup' ? calleeOf(group.parent) : null;
+  return outer ? { name: outer, nested: true } : null;
+}
+
+/** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`, `VALUE tt( ( c = 1 ) )`. */
 function groupCall(node: SyntaxNode, doc: Text): Call | null {
-  const name = calleeName(node);
-  const callee = name && chainAt(name, doc);
-  if (!name || !callee) return null;
-  const keyword = constructorOf(chainStart(name), callee, doc);
-  const constructs = keyword === 'new' || COMPONENT_OPERATORS.has(keyword);
-  return { callee, operator: constructs ? keyword : '' };
+  const group = node.parent;
+  const hit = group?.name === 'ParenGroup' ? groupCallee(group) : null;
+  const callee = hit && chainAt(hit.name, doc);
+  if (!hit || !callee) return null;
+  const keyword = constructorOf(chainStart(hit.name), callee, doc);
+  const isComponent = COMPONENT_OPERATORS.has(keyword);
+  if (hit.nested && !isComponent) return null;
+  return { callee, operator: keyword === 'new' || isComponent ? keyword : '' };
 }
 
-/** The name the parentheses around `node` follow: `m` of `m( p = 1 )`. */
-function calleeName(node: SyntaxNode): SyntaxNode | null {
-  const group = node.parent;
-  if (group?.name !== 'ParenGroup') return null;
+/** The name `group` follows without space: `m` of `m( ... )`. */
+function calleeOf(group: SyntaxNode): SyntaxNode | null {
   const name = group.prevSibling;
   return name?.name === 'Identifier' && name.to === group.from ? name : null;
 }
@@ -694,8 +790,12 @@ function statementCall(node: SyntaxNode, doc: Text): Call | null {
   if (!head) return null;
   const [words, second] = head;
   if (CALLING.has(words)) return callAt(targetOf(node, second), '', doc);
-  const target = nextOf(second);
-  return target && CREATING.has(words) ? creation(target, words === 'create object', doc) : null;
+  if (!CREATING.has(words)) return null;
+  const target = targetOf(node, second);
+  const after = nextOf(second);
+  if (after && isWord(after, 'type', doc) && nextOf(after)?.name === ':')
+    return callAt(target, 'new', doc);
+  return creation(target, words === 'create object', doc);
 }
 
 /** The first two words of a statement, lower-cased and separated by a space, and its second word. */
@@ -737,7 +837,11 @@ function callAt(node: SyntaxNode, operator: string, doc: Text): Call | null {
  * c EXPORTING ...`): undefined without TYPE, null for one the document cannot tell (`TYPE (name)`).
  */
 function typeAfter(node: SyntaxNode, doc: Text): SyntaxNode | null | undefined {
-  for (let n: SyntaxNode | null = node; n && !isWord(n, 'exporting', doc); n = nextOf(n)) {
+  for (
+    let n: SyntaxNode | null = node;
+    n && n.name !== ',' && n.name !== '.' && !isWord(n, 'exporting', doc);
+    n = nextOf(n)
+  ) {
     if (!isWord(n, 'type', doc)) continue;
     const type = nextOf(n);
     return type?.name === 'Identifier' ? type : null;
@@ -745,13 +849,26 @@ function typeAfter(node: SyntaxNode, doc: Text): SyntaxNode | null | undefined {
   return undefined;
 }
 
-/** What a formal parameter or component `key` of a call resolves to. */
-function argument(place: Place, call: Call, key: string): Found | undefined {
-  const { callee, operator } = call;
-  if (COMPONENT_OPERATORS.has(operator)) {
-    const type = resolve(resolvePath(place, callee, 'type'));
-    return type && component(type, key);
+/** Resolves a component chain (`sub-comp`) starting from a constructed type (`callee`). */
+function componentChain(
+  place: Place,
+  callee: readonly string[],
+  parts: readonly string[],
+): Found | undefined {
+  let found: Found | undefined = resolve(resolvePath(place, callee, 'type'));
+  for (let i = 0; found && i < parts.length; i += 2) {
+    if (i > 0 && parts[i - 1] !== '-') return undefined;
+    const resolved: Resolved | undefined = i === 0 ? (found as Resolved) : resolve(found);
+    found = resolved && component(resolved, parts[i] ?? '');
   }
+  return found;
+}
+
+/** What a formal parameter or component chain `parts` of a call resolves to. */
+function argument(place: Place, call: Call, parts: readonly string[]): Found | undefined {
+  const { callee, operator } = call;
+  if (COMPONENT_OPERATORS.has(operator)) return componentChain(place, callee, parts);
+  const key = parts[0] ?? '';
   let ref: string | undefined;
   if (operator === 'new') ref = callee.join('');
   else if (operator === 'object') ref = resolve(resolvePath(place, callee, 'data'))?.typing.ref;
@@ -790,10 +907,6 @@ const KIND_AFTER = new Map<string, Kind>([
   ['interface', 'class'],
   ['interfaces', 'class'],
 ]);
-// Constructor operators: the name a call's parentheses follow names a type (`VALUE t( )`).
-const CONSTRUCTORS = new Set(
-  'new value conv cast corresponding ref exact reduce filter cond switch'.split(' '),
-);
 // Keywords a list of classes and interfaces follows: `FRIENDS a b`, `RAISING a RESUMABLE(b)`,
 // `CATCH a b`, `CATCH BEFORE UNWIND a b`.
 const CLASS_LISTS = new Set(['friends', 'raising', 'catch', 'unwind']);
@@ -838,6 +951,12 @@ function constructorOf(first: SyntaxNode, chain: string[], doc: Text): string {
 /** A constructor's operand: its type before its parentheses (`VALUE t( )`), data else (`VALUE c`). */
 const constructedKind = (node: SyntaxNode): Kind => (calls(node) ? 'type' : 'data');
 
+/** The kind of a `BlockHeader` name, including `METHOD m.` as a call rather than a parameter. */
+function headerKind(node: SyntaxNode, prev: SyntaxNode | null): Kind | undefined {
+  if (node.parent?.name === 'BlockHeader' && prev?.name === 'METHOD') return 'call';
+  return headerNamespace(node);
+}
+
 /**
  * What the name that starts a chain at `node` is looked up as, by where it stands: a block
  * header's name in its namespace, a name after `PERFORM` a procedure, one where only a class
@@ -845,11 +964,10 @@ const constructedKind = (node: SyntaxNode): Kind => (calls(node) ? 'type' : 'dat
  * others data. A constructor's operand: see constructorOf.
  */
 function kindAt(node: SyntaxNode, doc: Text): Kind {
-  const header = headerNamespace(node);
-  if (header) return header;
   const prev = prevOf(node);
-  const word = prev?.name === 'Keyword' ? lowerText(prev, doc) : '';
-  const kind = KIND_AFTER.get(word);
+  const header = headerKind(node, prev);
+  if (header) return header;
+  const kind = prev?.name === 'Keyword' ? KIND_AFTER.get(lowerText(prev, doc)) : undefined;
   if (kind) return kind;
   if (classAt(node, doc)) return 'class';
   return prev && typedAfter(prev, doc) ? 'type' : 'data';
@@ -930,6 +1048,7 @@ class Resolver {
   private readonly tree: Tree;
   private readonly doc: Text;
   private readonly memo = new Map<string, Identity>();
+  private readonly homes = new Map<number, Home>();
 
   constructor(state: EditorState) {
     this.tree = syntaxTree(state);
@@ -948,7 +1067,11 @@ class Resolver {
     if (home.scope.declaring.has(node.from - home.node.from)) return node.from;
     const call = callOf(node, this.doc);
     if (call) {
-      const callee = `${call.operator} ${call.callee.join('')}( ${nameText(node, this.doc)}`;
+      const arg =
+        COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
+          ? (chainAt(node, this.doc)?.join('') ?? nameText(node, this.doc))
+          : nameText(node, this.doc);
+      const callee = `${call.operator} ${call.callee.join('')}( ${arg}`;
       const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
       return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
     }
@@ -987,7 +1110,11 @@ class Resolver {
   /** What a formal parameter of a call resolves to, see identity. */
   private argument(node: SyntaxNode, call: Call): Identity {
     const place = placeAt(this.tree, node.to, this.doc);
-    return argument(place, call, nameText(node, this.doc))?.at ?? '?(';
+    const parts =
+      COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
+        ? chainAt(node, this.doc)
+        : null;
+    return argument(place, call, parts ?? [nameText(node, this.doc)])?.at ?? '?(';
   }
 
   /** What a name a chain ends with resolves to, see identity, as the chain's start's `kind`. */
@@ -1008,11 +1135,20 @@ class Resolver {
   private home(node: SyntaxNode): Home {
     let top = node;
     for (let n = node.parent; n?.parent; n = n.parent) {
-      if (PROCEDURES.has(n.name) || (DEFINITIONS.has(n.name) && !this.implementation(n)))
-        return { node: n, scope: scopeOf(this.tree, n, this.doc) };
+      if (PROCEDURES.has(n.name) || (DEFINITIONS.has(n.name) && !this.implementation(n))) {
+        let home = this.homes.get(n.from);
+        if (!home)
+          this.homes.set(n.from, (home = { node: n, scope: scopeOf(this.tree, n, this.doc) }));
+        return home;
+      }
       top = n;
     }
-    return { node: top, scope: globalPart(top, this.doc) };
+    let home = this.homes.get(top.from);
+    if (!home) {
+      const scope = top.name === 'LineComment' ? emptyScope() : globalPart(top, this.doc);
+      this.homes.set(top.from, (home = { node: top, scope }));
+    }
+    return home;
   }
 
   /** Whether a class block is an implementation: it declares no names outside its methods. */

@@ -28,6 +28,7 @@ import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
 
 import { abapCompletionSource, type KeywordCase } from './complete.ts';
+import { fastCopyParser } from './nodes.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 export {
@@ -121,19 +122,21 @@ const CLOSING = [...CLOSERS]
   .join('|');
 const BRANCH = String.raw`else(?:if)?|catch|cleanup`;
 const SECTION = String.raw`(?:public|protected|private)\s+section`;
-// Report events: the lezer-abap word list plus AT SELECTION-SCREEN / LINE-SELECTION / ... / PFnn.
-const EVENT = String.raw`${EVENTS.join('|')}|at\s+(?:selection-screen|line-selection|user-command|pf\d\d?)`;
+// Report and dynpro events: the lezer-abap word list plus AT SELECTION-SCREEN / ... / PFnn,
+// PROCESS BEFORE OUTPUT / AFTER INPUT / ON ..., and GET.
+const EVENT = String.raw`${EVENTS.join('|')}|at\s+(?:selection-screen|line-selection|user-command|pf\d\d?)|process\s+(?:before\s+output|after\s+input|on\s+(?:help-request|value-request))|get`;
+const TOP_BLOCK = String.raw`form|class|interface|function|module|define|test-seam|test-injection|enhancement(?:-section)?`;
 // A keyword ends at a blank, a period or the line end: `cleanup( )`, `endif-x` and `when_x` are names.
 const WORD_END = String.raw`(?=[\s.]|$)`;
 const blockEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH})${WORD_END}`, 'iu');
 const branchEnd = new RegExp(`^\\s*(?:${CLOSING}|${BRANCH}|when)${WORD_END}`, 'iu');
 const sectionEnd = new RegExp(`^\\s*(?:${SECTION}|endclass)${WORD_END}`, 'iu');
-const eventEnd = new RegExp(`^\\s*(?:${EVENT}|form|class|module)${WORD_END}`, 'iu');
+const eventEnd = new RegExp(`^\\s*(?:${EVENT}|${TOP_BLOCK})${WORD_END}`, 'iu');
 // Lines to reindent as they are typed: a closer, branch, section or event keyword alone on its line
 // once the blank or period after it is typed (so a name such as `endif_flag` is never reindented),
 // or `)` / `]`. Anchored at the end, so typing on after the keyword does not reindent again.
 const reindentOnInput = new RegExp(
-  `^\\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT}|form|class|module)[\\s.]|[)\\]])$`,
+  `^\\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT}|${TOP_BLOCK})[\\s.]|[)\\]])$`,
   'iu',
 );
 /** An indentation function, as indentNodeProp takes it. */
@@ -163,7 +166,7 @@ function endOf(name: string): RegExp {
  * its last statement. Null when no such child comes before the line.
  */
 function openChildIndent(cx: TreeIndentContext): number | null {
-  const child = cx.node.childBefore(cx.pos);
+  const child = meaningful(cx.node.childBefore(cx.pos), false);
   if (!child || !openEnded(child.name) || endOf(child.name).test(cx.textAfter)) return null;
   return cx.lineIndent(child.from) + cx.unit;
 }
@@ -368,15 +371,6 @@ function baseIndentFor(type: NodeType): IndentRule | undefined {
   return name.endsWith('Block') ? continuingChild(indentBy(blockEnd)) : undefined;
 }
 
-// LRParser.configure copies the parser with Object.assign onto a new object, which V8 keeps in
-// dictionary mode, and every parse step reads the parser's fields. A copy made inside a
-// constructor stays in fast mode and parses about a third faster (measured 10.6 against 14.8 ms
-// for 2000 lines). Only `language.parser` gets the copy: a consumer's own
-// `abapLanguage.configure(...)` or `parser.configure(...)` works but takes the slower path.
-function FastCopy(this: object, source: object): void {
-  Object.assign(this, source);
-}
-
 const language = LRLanguage.define({
   name: 'abap',
   parser: parser.configure({
@@ -404,11 +398,7 @@ const language = LRLanguage.define({
   },
 });
 // `parser` is read-only in the types; the copy is the same parser, so it is replaced in place.
-(language as { parser: LRParser }).parser = Reflect.construct(
-  FastCopy,
-  [language.parser],
-  language.parser.constructor,
-);
+(language as { parser: LRParser }).parser = fastCopyParser(language.parser);
 
 /** The ABAP language: syntax tree, highlighting, folding, indentation and keyword-pair matching. */
 export const abapLanguage: LRLanguage = language;
@@ -486,7 +476,6 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const line = state.doc.lineAt(range.head);
   // A comment or pragma after the opening statement stays on its line.
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
-  if (!range.empty || /\S/u.test(state.sliceDoc(range.head, line.to))) return null;
   const end = codeEndBefore(state, tree, line, pos);
   const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
   if (!block) return null;
@@ -512,6 +501,27 @@ function closingLine(state: EditorState, header: SyntaxNode, closerName: string)
 // Milliseconds Enter may spend parsing the rest of the document before it decides.
 const CLOSE_PARSE_BUDGET = 50;
 
+/** Whether Enter at `range` could be at the end of a period-ended opening statement. */
+function mayCloseBlock(state: EditorState, range: SelectionRange): boolean {
+  if (!range.empty) return false;
+  const line = state.doc.lineAt(range.head);
+  if (
+    /\S/u.test(state.sliceDoc(range.head, line.to)) ||
+    !state.sliceDoc(line.from, range.head).includes('.')
+  )
+    return false;
+  const local = ensureSyntaxTree(state, range.head, 5);
+  if (!local) return true;
+  const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
+  const header = headerAt(local, codeEndBefore(state, local, line, pos));
+  return (
+    !!header?.firstChild &&
+    !!header.parent &&
+    closerOf.has(header.firstChild.name) &&
+    !openEnded(header.parent.name)
+  );
+}
+
 /**
  * Enter at the end of a block's opening statement that nothing closes yet (`IF a.`): opens an
  * indented line and adds the closing statement (`ENDIF.`) below it. Otherwise it does nothing,
@@ -519,7 +529,8 @@ const CLOSE_PARSE_BUDGET = 50;
  */
 const insertNewlineCloseBlock: Command = (view) => {
   const { state } = view;
-  if (state.readOnly) return false;
+  if (state.readOnly || !state.selection.ranges.every((range) => mayCloseBlock(state, range)))
+    return false;
   // Only the whole document's tree tells that nothing closes the block: the closer may lie past
   // what the editor has parsed. Without it in time, Enter only breaks the line.
   const tree = ensureSyntaxTree(state, state.doc.length, CLOSE_PARSE_BUDGET);
