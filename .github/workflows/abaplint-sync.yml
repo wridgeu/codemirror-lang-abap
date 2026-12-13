@@ -24,28 +24,29 @@ jobs:
         # Explicit bash adds -o pipefail: without it `npm run ... | tee` reports tee's exit code.
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm install --no-save @abaplint/core@latest
+      - id: setup
+        env:
+          # abapGit/build at 2026-12-11; a pinned corpus keeps differences down to abaplint and us.
+          ABAPGIT_SHA: 961459fa13caaed3bce04faa51b017dabd3e92c4
+        run: |
+          npm install --no-save --ignore-scripts @abaplint/core@latest
+          curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
 
       - name: Word lists
         run: npm run test:words 2>&1 | tee words.log
 
       - name: Block structure on abapGit (about 165,000 lines)
-        if: ${{ !cancelled() }}
-        env:
-          # abapGit/build at 2026-12-11; a pinned corpus keeps differences down to abaplint and us.
-          ABAPGIT_SHA: 961459fa13caaed3bce04faa51b017dabd3e92c4
-        run: |
-          curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
-          npm run compare:parse -- --require-structure zabapgit.abap 2>&1 | tee parse.log
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: npm run compare:parse -- --require-structure zabapgit.abap 2>&1 | tee parse.log
 
       - name: Open or update the issue
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.setup.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -56,7 +57,7 @@ jobs:
             echo "Checked against @abaplint/core $version: $RUN_URL"
             for log in words.log parse.log; do
               if [ -f "$log" ]; then
-                printf '\n<details><summary>%s</summary>\n\n```\n%s\n```\n</details>\n' "$log" "$(tail -n 150 "$log")"
+                printf '\n<details><summary>%s</summary>\n\n~~~~\n%s\n~~~~\n</details>\n' "$log" "$(tail -n 150 "$log")"
               fi
             done
           } > body.md
