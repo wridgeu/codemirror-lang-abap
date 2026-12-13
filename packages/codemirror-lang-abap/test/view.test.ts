@@ -1,7 +1,7 @@
 // The editor extensions in a real EditorView, on happy-dom's document. It has no layout: the
 // view's viewport stays at the document's start.
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
@@ -11,13 +11,20 @@ import { declarationTooltip } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
 import { parent } from './dom.ts';
 
-/** An editor on `doc` with the cursor at `cursor`, its document parsed. */
-function editor(doc: string, cursor: number, extensions: Extension = []): EditorView {
+/** An editor on `doc` with the cursor at `cursor`, its document parsed; destroyed on teardown. */
+function editor(
+  t: TestContext,
+  doc: string,
+  cursor: number,
+  extensions: Extension = [],
+): EditorView {
   const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
   // A new state parses for at most 20 ms, which a busy machine may not give a small document.
   ensureSyntaxTree(created, doc.length, 5000);
   const state = created.update({}).state;
-  return new EditorView({ state, parent });
+  const view = new EditorView({ state, parent });
+  t.after(() => view.destroy());
+  return view;
 }
 
 /** The ranges the occurrence marks cover, as `from-to`. */
@@ -38,49 +45,45 @@ describe('abapOccurrences in an editor', () => {
   const doc = 'DATA lv TYPE i.\nDATA other TYPE i.\nlv = lv + other.';
   const extensions = [abap(), abapOccurrences()];
 
-  it('marks the occurrences of the name at the cursor', () => {
-    const view = editor(doc, doc.indexOf('lv ='), extensions);
+  it('marks the occurrences of the name at the cursor', (t) => {
+    const view = editor(t, doc, doc.indexOf('lv ='), extensions);
     assert.deepEqual(marked(view), each(doc, 'lv'));
-    view.destroy();
   });
 
-  it('follows the cursor, and marks nothing on a keyword or for a selection', () => {
-    const view = editor(doc, doc.indexOf('lv ='), extensions);
+  it('follows the cursor, and marks nothing on a keyword or for a selection', (t) => {
+    const view = editor(t, doc, doc.indexOf('lv ='), extensions);
     view.dispatch({ selection: { anchor: doc.indexOf('other') + 1 } });
     assert.deepEqual(marked(view), each(doc, 'other'));
     view.dispatch({ selection: { anchor: 1 } });
     assert.deepEqual(marked(view), []);
     view.dispatch({ selection: { anchor: doc.indexOf('lv ='), head: doc.indexOf('lv =') + 2 } });
     assert.deepEqual(marked(view), []);
-    view.destroy();
   });
 
-  it('marks again when the document changes', () => {
-    const view = editor(doc, doc.indexOf('lv ='), extensions);
+  it('marks again when the document changes', (t) => {
+    const view = editor(t, doc, doc.indexOf('lv ='), extensions);
     view.dispatch({ changes: { from: doc.length, insert: '\nWRITE lv.' } });
     const changed = view.state.doc.toString();
     assert.deepEqual(marked(view), each(changed, 'lv'));
-    view.destroy();
   });
 
-  it('marks only what the editor shows', () => {
+  it('marks only what the editor shows', (t) => {
     const long = `DATA lv TYPE i.\n${'lv = lv + 1.\n'.repeat(5000)}WRITE lv.`;
-    const view = editor(long, 5, extensions);
+    const view = editor(t, long, 5, extensions);
     const shown = view.visibleRanges.at(-1)?.to ?? 0;
     assert.ok(shown > 0 && shown < long.length / 2, `${shown}`);
     assert.deepEqual(marked(view), each(long.slice(0, shown), 'lv'));
     // With the cursor on the name at the end, out of view, the marks stay in what the editor shows.
     view.dispatch({ selection: { anchor: long.lastIndexOf('lv') } });
     assert.deepEqual(marked(view), each(long.slice(0, shown), 'lv'));
-    view.destroy();
   });
 });
 
 describe('abapHover in an editor', () => {
   const doc = 'DATA lv TYPE i. " the counter\nlv = 1.';
 
-  it('shows the declaration line of the name under the pointer', () => {
-    const view = editor(doc, 0, [abap(), abapHover()]);
+  it('shows the declaration line of the name under the pointer', (t) => {
+    const view = editor(t, doc, 0, [abap(), abapHover()]);
     const pos = doc.lastIndexOf('lv') + 1;
     const tooltip = declarationTooltip(view, pos);
     assert.deepEqual(tooltip && [tooltip.pos, tooltip.end, tooltip.above], [
@@ -93,15 +96,13 @@ describe('abapHover in an editor', () => {
     assert.equal(dom?.textContent, 'DATA lv TYPE i. " the counter');
     assert.equal(dom?.title, 'Line 1');
     assert.equal(declarationTooltip(view, 1), null);
-    view.destroy();
   });
 
-  it('registers the tooltip as the hover source', () => {
-    const view = editor(doc, 0, [abap(), abapHover()]);
+  it('registers the tooltip as the hover source', (t) => {
+    const view = editor(t, doc, 0, [abap(), abapHover()]);
     activateHover(view, doc.lastIndexOf('lv') + 1, 1);
     assert.ok(hasHoverTooltips(view.state));
     const shown = view.dom.querySelector('.cm-abap-hover');
     assert.equal(shown?.textContent, 'DATA lv TYPE i. " the counter');
-    view.destroy();
   });
 });

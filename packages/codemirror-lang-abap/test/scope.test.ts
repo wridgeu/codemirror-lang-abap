@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CompletionContext } from '@codemirror/autocomplete';
+import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 
@@ -230,7 +230,9 @@ function answers(s: EditorState) {
     },
   });
   const labels = (pos: number) =>
-    abapCompletion(new CompletionContext(s, pos, true))?.options.map((o) => o.label);
+    (abapCompletion(new CompletionContext(s, pos, true)) as CompletionResult | null)?.options.map(
+      (o) => o.label,
+    );
   const method = s.doc.toString().indexOf('lv_three = ') + 3;
   return { names, inMethod: labels(method), members: labels(s.doc.length) };
 }
@@ -286,7 +288,11 @@ describe('scopes after an edit', () => {
 
 /** The labels completion offers at `pos` (explicitly). */
 const labels = (s: EditorState, pos: number) =>
-  new Set(abapCompletion(new CompletionContext(s, pos, true))?.options.map((o) => o.label));
+  new Set(
+    (abapCompletion(new CompletionContext(s, pos, true)) as CompletionResult | null)?.options.map(
+      (o) => o.label,
+    ),
+  );
 
 it('types a parameter by the method that declares it', () => {
   const text = [

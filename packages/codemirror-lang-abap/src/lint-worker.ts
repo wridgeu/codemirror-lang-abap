@@ -1,0 +1,70 @@
+// The worker side of abapWorkerLinter: runs abaplint behind serveAbapLinter with no @codemirror/*
+// imports, so worker bundles stay small and do not pull in editor code.
+import type { AbapLintEndpoint } from './lint-client.ts';
+import { type Abaplint, configOf, issuesOf } from './lint-core.ts';
+import { answer, type Answer, dataOf, HELLO, readCheck, READY } from './lint-protocol.ts';
+
+export type { AbapLintEndpoint } from './lint-client.ts';
+export type { Abaplint } from './lint-core.ts';
+
+const MAX_CONFIG_CACHE = 16;
+
+/** The answer to the message `data`, when it is a check. */
+function answerTo(
+  abaplint: Abaplint,
+  data: unknown,
+  getConfig: (json: string) => unknown,
+): Answer | undefined {
+  const received = readCheck(data);
+  if (!received) return undefined;
+  if ('malformed' in received) return answer(received.malformed, { error: 'malformed check' });
+  const { text, filename, config } = received;
+  try {
+    return answer(received, {
+      issues: issuesOf(abaplint, text, filename, getConfig(config)),
+    });
+  } catch (error) {
+    return answer(received, { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/**
+ * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
+ * `serveAbapLinter(abaplint)` with `import * as abaplint from '@abaplint/core'`. `endpoint` is
+ * the worker's global scope unless given: a MessagePort, say, or in a SharedWorker each connected
+ * port (`onconnect = (event) => serveAbapLinter(abaplint, event.ports[0])`). Messages that are not
+ * checks are ignored; a malformed check gets an error answer. Returns a disposer that removes its
+ * message listener from `endpoint`.
+ */
+export function serveAbapLinter(
+  abaplint: Abaplint,
+  endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
+): () => void {
+  const configs = new Map<string, unknown>();
+  const getConfig = (json: string): unknown => {
+    if (configs.has(json)) return configs.get(json);
+    const parsed = configOf(abaplint, json);
+    if (configs.size >= MAX_CONFIG_CACHE) {
+      const oldest = configs.keys().next().value;
+      if (oldest !== undefined) configs.delete(oldest);
+    }
+    configs.set(json, parsed);
+    return parsed;
+  };
+  const onMessage = (event: object): void => {
+    const data = dataOf(event);
+    const reply = data === HELLO ? READY : answerTo(abaplint, data, getConfig);
+    if (reply) endpoint.postMessage(reply);
+  };
+  endpoint.addEventListener('message', onMessage);
+  try {
+    endpoint.start?.();
+    endpoint.postMessage(READY);
+  } catch (error) {
+    endpoint.removeEventListener('message', onMessage);
+    throw error;
+  }
+  return () => {
+    endpoint.removeEventListener('message', onMessage);
+  };
+}

@@ -13,12 +13,14 @@ import { type Diagnostic, forceLinting, forEachDiagnostic, linter } from '@codem
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
+  type Abaplint,
   abapLinter,
   type AbapLinterConfig,
   abapWorkerLinter,
   serveAbapLinter,
 } from 'codemirror-lang-abap/lint';
 
+import { serveAbapLinter as serveAbapLinterWorker } from '../src/lint-worker.ts';
 import { parent } from './dom.ts';
 
 const check = (doc: string, config?: AbapLinterConfig) =>
@@ -72,24 +74,83 @@ describe('abapLinter', () => {
     }
   });
 
-  it('is a lint source for @codemirror/lint', async () => {
+  it('is a lint source for @codemirror/lint', async (t) => {
     // Type-checked: the diagnostics are @codemirror/lint's and the module fits `Abaplint`.
     const expected: readonly Diagnostic[] = check('IF a = 1.\n');
     assert.ok(expected.length > 0);
-    const view = editor('IF a = 1.\n', linter(abapLinter(abaplint)));
+    const view = editor(t, 'IF a = 1.\n', linter(abapLinter(abaplint)));
     forceLinting(view);
     await until(() => shown(view).length > 0);
     assert.deepEqual(
       shown(view),
       expected.map((d) => d.message),
     );
-    view.destroy();
+  });
+
+  it('falls back to error for unknown severities and clamps inverted ranges', () => {
+    const fakeAbaplint = stubAbaplint({
+      issues: [
+        {
+          getKey: () => 'custom_rule',
+          getMessage: () => 'inverted',
+          getSeverity: () => 'UnknownSeverity',
+          getStart: () => ({ getRow: () => 1, getCol: () => 6 }),
+          getEnd: () => ({ getRow: () => 1, getCol: () => 2 }),
+        },
+      ],
+    });
+    const [diag] = abapLinter(fakeAbaplint)({ state: EditorState.create({ doc: 'WRITE 1.' }) });
+    assert.deepEqual(diag, {
+      from: 5,
+      to: 5,
+      severity: 'error',
+      message: 'inverted',
+      source: 'abaplint:custom_rule',
+    });
+  });
+
+  it('constructs abaplint.Config once across repeated lint passes', () => {
+    let configCalls = 0;
+    const fakeAbaplint = stubAbaplint({ onConfig: () => configCalls++ });
+    const source = abapLinter(fakeAbaplint);
+    source({ state: EditorState.create({ doc: 'WRITE 1.' }) });
+    source({ state: EditorState.create({ doc: 'WRITE 2.' }) });
+    assert.equal(configCalls, 1);
   });
 });
+
+function StubMemoryFile() {}
+
+function stubAbaplint(
+  options: { onConfig?: () => void; issues?: readonly unknown[] } = {},
+): Abaplint {
+  function Config() {
+    options.onConfig?.();
+  }
+  return {
+    Config: Object.assign(Config as unknown as Abaplint['Config'], {
+      getDefault: () => ({ get: () => ({}) }),
+    }),
+    MemoryFile: StubMemoryFile as unknown as Abaplint['MemoryFile'],
+    Registry: class {
+      addFile() {}
+      parse() {}
+      findIssues() {
+        return (options.issues ?? []) as ReturnType<
+          InstanceType<Abaplint['Registry']>['findIssues']
+        >;
+      }
+    },
+  };
+}
 
 /** A MemoryFile that cannot be made: called with new, a function that throws. */
 function brokenFile(): never {
   throw new Error('no file');
+}
+
+function throwString(): never {
+  throw 'string failure';
 }
 
 /** Resolves once `condition` holds, checked every millisecond; fails after 5 s. */
@@ -136,11 +197,19 @@ describe('serveAbapLinter', () => {
       filename: 'zcode.prog.abap',
       config: '[]',
     });
-    channel.port2.postMessage({ type: 'abap-lint:check', id: 2 });
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      ...address,
+      id: 2,
+      text: '',
+      filename: 'zcode.prog.abap',
+      config: '{bad',
+    });
+    channel.port2.postMessage({ type: 'abap-lint:check', id: 3 });
     channel.port2.postMessage({ type: 'abap-lint:answer', ...address, issues: [] });
     channel.port2.postMessage('abap-lint:hello');
-    await until(() => answers.length === 4);
-    assert.deepEqual(answers.slice(1), [
+    await until(() => answers.length === 5);
+    assert.deepEqual(answers.slice(1, 3), [
       { type: 'abap-lint:answer', ...address, error: 'malformed check' },
       {
         type: 'abap-lint:answer',
@@ -148,18 +217,107 @@ describe('serveAbapLinter', () => {
         id: 1,
         error: 'the abaplint configuration is no JSON object',
       },
-      'abap-lint:ready',
     ]);
+    assert.match(String((answers[3] as { error?: string })?.error), /JSON|property name/iu);
+    assert.equal(answers[4], 'abap-lint:ready');
+  });
+
+  it('stringifies non-Error throws from abaplint', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    serveAbapLinterWorker({ ...abaplint, MemoryFile: throwString } as never, channel.port1);
+    const answers = received(channel.port2);
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      client: 'c',
+      id: 0,
+      text: 'REPORT z.',
+      filename: 'zcode.prog.abap',
+      config: '{}',
+    });
+    await until(() => answers.length === 2);
+    assert.deepEqual(answers[1], {
+      type: 'abap-lint:answer',
+      client: 'c',
+      id: 0,
+      error: 'string failure',
+    });
+  });
+
+  it('returns a disposer that removes its message listener and stops replying', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const dispose = serveAbapLinterWorker(abaplint, channel.port1);
+    assert.equal(getEventListeners(channel.port1, 'message').length, 1);
+    const answers = received(channel.port2);
+    await until(() => answers.length === 1);
+    dispose();
+    assert.equal(getEventListeners(channel.port1, 'message').length, 0);
+    channel.port2.postMessage('abap-lint:hello');
+    await turns(10);
+    assert.deepEqual(answers, ['abap-lint:ready']);
+  });
+
+  it('caches parsed Config across repeated checks with the same config', async (t) => {
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    let configCalls = 0;
+    serveAbapLinterWorker(stubAbaplint({ onConfig: () => configCalls++ }), channel.port1);
+    const answers = received(channel.port2);
+    for (let id = 0; id < 2; id++) {
+      channel.port2.postMessage({
+        type: 'abap-lint:check',
+        client: 'c',
+        id,
+        text: 'REPORT z.',
+        filename: 'zcode.prog.abap',
+        config: '{}',
+      });
+    }
+    await until(() => answers.length === 3);
+    assert.equal(configCalls, 1);
+  });
+
+  it('removes its message listener if start() or postMessage(READY) throws', () => {
+    for (const failOn of ['start', 'postMessage'] as const) {
+      let listeners = 0;
+      const endpoint = {
+        addEventListener() {
+          listeners++;
+        },
+        removeEventListener() {
+          listeners--;
+        },
+        start() {
+          if (failOn === 'start') throw new Error('start failed');
+        },
+        postMessage() {
+          if (failOn === 'postMessage') throw new Error('post failed');
+        },
+      };
+      assert.throws(
+        () => serveAbapLinterWorker(abaplint, endpoint),
+        new RegExp(`${failOn}|failed`, 'u'),
+      );
+      assert.equal(listeners, 0);
+    }
   });
 });
 
-/** An editor on `doc` with `extensions`; the errors of its lint runs go to `errors`. */
-function editor(doc: string, extensions: Extension, errors: unknown[] = []): EditorView {
-  return new EditorView({
+/** An editor on `doc` with `extensions`; destroyed on test teardown. */
+function editor(
+  t: TestContext,
+  doc: string,
+  extensions: Extension,
+  errors: unknown[] = [],
+): EditorView {
+  const view = new EditorView({
     doc,
     extensions: [extensions, EditorView.exceptionSink.of((error) => errors.push(error))],
     parent,
   });
+  t.after(() => view.destroy());
+  return view;
 }
 
 /** The messages of the diagnostics the editor shows. */
@@ -190,10 +348,9 @@ describe('abapWorkerLinter', () => {
       transferList: [port2],
     });
     const doc = 'REPORT zfoo.\nSTART-OF-SELECTION.\n  WRITE lv_b.\n';
-    const view = editor(doc, abapWorkerLinter(port1, { config }));
+    const view = editor(t, doc, abapWorkerLinter(port1, { config }));
     // A failed assertion must not leave the worker running: the test process would never exit.
     t.after(async () => {
-      view.destroy();
       port1.close();
       await worker.terminate();
     });
@@ -204,7 +361,7 @@ describe('abapWorkerLinter', () => {
     assert.deepEqual(shown(view), expected);
   });
 
-  it('posts nothing until it lints, so an endpoint that throws harms no one', async () => {
+  it('posts nothing until it lints, so an endpoint that throws harms no one', async (t) => {
     let posted = 0;
     const throwing = {
       postMessage() {
@@ -215,20 +372,19 @@ describe('abapWorkerLinter', () => {
       removeEventListener() {},
     };
     const errors: unknown[] = [];
-    const view = editor(report('a'), abapWorkerLinter(throwing), errors);
+    const view = editor(t, report('a'), abapWorkerLinter(throwing), errors);
     await tick();
     assert.equal(posted, 0);
     forceLinting(view);
     await until(() => errors.length > 0);
     assert.match(String(errors[0]), /closed/u);
-    view.destroy();
   });
 
   it('shows the answers of every source the editor runs', async (t) => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     serveAbapLinter(abaplint, channel.port1);
-    const view = editor('REPORT zfoo.\nwrite lv_b.\n', [
+    const view = editor(t, 'REPORT zfoo.\nwrite lv_b.\n', [
       abapWorkerLinter(channel.port2, { config }),
       abapWorkerLinter(channel.port2, { config: { rules: { keyword_case: true } } }),
     ]);
@@ -238,7 +394,6 @@ describe('abapWorkerLinter', () => {
       notFound('lv_b'),
       'Keyword should be upper case: "write"',
     ]);
-    view.destroy();
   });
 
   it('checks each editor that shares an endpoint, one check at a time', async (t) => {
@@ -246,7 +401,7 @@ describe('abapWorkerLinter', () => {
     t.after(() => channel.port1.close());
     const checks = received(channel.port1);
     const lint = abapWorkerLinter(channel.port2, { config });
-    const views = ['x', 'y', 'z'].map((name) => editor(report(name), lint));
+    const views = ['x', 'y', 'z'].map((name) => editor(t, report(name), lint));
     for (const view of views) forceLinting(view);
     rename(views[0]!, 'x2');
     forceLinting(views[0]!);
@@ -255,7 +410,6 @@ describe('abapWorkerLinter', () => {
     assert.deepEqual(views.map(shown), [[notFound('x2')], [notFound('y')], [notFound('z')]]);
     // x's first document was replaced before its turn: it was never sent.
     assert.equal(checks.filter(isCheck).length, 3);
-    for (const view of views) view.destroy();
   });
 
   it("rejects with the worker's error and goes on checking", async (t) => {
@@ -263,14 +417,13 @@ describe('abapWorkerLinter', () => {
     t.after(() => channel.port1.close());
     serveAbapLinter({ ...abaplint, MemoryFile: brokenFile } as never, channel.port1);
     const errors: unknown[] = [];
-    const view = editor(report('a'), abapWorkerLinter(channel.port2), errors);
+    const view = editor(t, report('a'), abapWorkerLinter(channel.port2), errors);
     forceLinting(view);
     await until(() => errors.length === 1);
     rename(view, 'b');
     forceLinting(view);
     await until(() => errors.length === 2);
     assert.deepEqual(errors.map(String), ['Error: no file', 'Error: no file']);
-    view.destroy();
   });
 
   it('asks a worker that started serving before the editor listened', async (t) => {
@@ -279,11 +432,10 @@ describe('abapWorkerLinter', () => {
     serveAbapLinter(abaplint, channel.port1);
     // The worker's first READY reaches nobody: the editor is not listening yet.
     assert.deepEqual(await once(channel.port2, 'message'), ['abap-lint:ready']);
-    const view = editor(report('a'), abapWorkerLinter(channel.port2, { config }));
+    const view = editor(t, report('a'), abapWorkerLinter(channel.port2, { config }));
     forceLinting(view);
     await until(() => shown(view).length > 0);
     assert.deepEqual(shown(view), [notFound('a')]);
-    view.destroy();
   });
 
   it('keeps the endpoint for the next source when one leaves', async (t) => {
@@ -291,7 +443,11 @@ describe('abapWorkerLinter', () => {
     t.after(() => channel.port1.close());
     serveAbapLinter(abaplint, channel.port1);
     const compartment = new Compartment();
-    const view = editor(report('a'), compartment.of(abapWorkerLinter(channel.port2, { config })));
+    const view = editor(
+      t,
+      report('a'),
+      compartment.of(abapWorkerLinter(channel.port2, { config })),
+    );
     forceLinting(view);
     await until(() => shown(view).length > 0);
     view.dispatch({
@@ -301,7 +457,6 @@ describe('abapWorkerLinter', () => {
     forceLinting(view);
     await until(() => shown(view)[0] === notFound('b'));
     assert.equal(getEventListeners(channel.port2, 'message').length, 1);
-    view.destroy();
   });
 });
 
@@ -340,7 +495,7 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     const compartment = new Compartment();
     const lint = abapWorkerLinter(channel.port2, { config });
     const errors: unknown[] = [];
-    const view = editor(report('old'), compartment.of(lint), errors);
+    const view = editor(t, report('old'), compartment.of(lint), errors);
     forceLinting(view);
     const worker = scripted(channel.port1, channel.port2);
     await until(() => worker.checks.length === 1);
@@ -356,7 +511,6 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     await worker.answer(0, 'OLD');
     assert.deepEqual(shown(view), ['NEW']);
     assert.deepEqual(errors, []);
-    view.destroy();
   });
 
   it("never shows an answered source's run over its replacement's once the run settled", async (t) => {
@@ -365,7 +519,7 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     const compartment = new Compartment();
     const sibling = linter(() => [{ from: 0, to: 1, severity: 'info', message: 'OLD sibling' }]);
     const lint = [abapWorkerLinter(channel.port2, { config }), sibling];
-    const view = editor(report('old'), compartment.of(lint));
+    const view = editor(t, report('old'), compartment.of(lint));
     forceLinting(view);
     const worker = scripted(channel.port1, channel.port2);
     await worker.answer(0, 'OLD worker');
@@ -377,7 +531,6 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     // Past @codemirror/lint's 200 ms for a partial run: nothing of the old run comes back.
     await sleep(250);
     assert.deepEqual(shown(view), ['NEW']);
-    view.destroy();
   });
 
   it('shows nothing of a source removed with its linter', async (t) => {
@@ -386,12 +539,11 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     await worker.answer(0, 'OLD');
     assert.deepEqual(shown(view), []);
     assert.deepEqual(errors, []);
-    view.destroy();
   });
 
   it('sends nothing for a destroyed editor', async (t) => {
     const { view, lint, errors, worker } = await waiting(t);
-    const other = editor(report('other'), lint);
+    const other = editor(t, report('other'), lint);
     forceLinting(other);
     other.destroy();
     await worker.answer(0, 'OLD');
@@ -413,7 +565,6 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     await worker.answer(1, 'NEW');
     assert.equal(worker.checks[1]?.text, report('new'));
     assert.deepEqual(shown(view), ['NEW']);
-    view.destroy();
   });
 
   it('checks the current document once a worker that timed out answers', async (t) => {
@@ -422,6 +573,7 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     t.after(() => channel.port1.close());
     const errors: unknown[] = [];
     const view = editor(
+      t,
       report('first'),
       abapWorkerLinter(channel.port2, { config, timeout: 50 }),
       errors,
@@ -435,7 +587,6 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     serveAbapLinter(abaplint, channel.port1);
     await until(() => shown(view).length > 0);
     assert.deepEqual(shown(view), [notFound('second')]);
-    view.destroy();
   });
 
   it('lints again once a worker serves that missed every check', async (t) => {
@@ -445,17 +596,17 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     t.after(() => channel.port1.close());
     const errors: unknown[] = [];
     const lint = abapWorkerLinter(channel.port2, { config, timeout: 5000 });
-    const view = editor(report('first'), lint, errors);
+    const view = editor(t, report('first'), lint, errors);
     forceLinting(view);
     const worker = scripted(channel.port1, channel.port2);
     await until(() => worker.checks.length === 1);
     rename(view, 'second');
     forceLinting(view);
-    // The worker never answers the first check, and the second waits for it: both give up.
+    // The first check was superseded by the edit, and only the second times out waiting for it.
     t.mock.timers.tick(5000);
-    await until(() => errors.length === 2);
+    await until(() => errors.length === 1);
     const noAnswer = 'Error: the abaplint worker gave no answer in 5000 ms';
-    assert.deepEqual(errors.map(String), [noAnswer, noAnswer]);
+    assert.deepEqual(errors.map(String), [noAnswer]);
     // The worker answers at last, and serves: the editor lints again after its delay.
     serveAbapLinter(abaplint, channel.port1);
     await worker.answer(0, 'OLD');
@@ -464,7 +615,6 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
       return shown(view).length > 0;
     });
     assert.deepEqual(shown(view), [notFound('second')]);
-    view.destroy();
   });
 
   it('does not check again a document a slow worker answers late', async (t) => {
@@ -472,7 +622,7 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     const errors: unknown[] = [];
-    const view = editor(report('a'), abapWorkerLinter(channel.port2, { timeout: 50 }), errors);
+    const view = editor(t, report('a'), abapWorkerLinter(channel.port2, { timeout: 50 }), errors);
     forceLinting(view);
     const worker = scripted(channel.port1, channel.port2);
     await until(() => worker.checks.length === 1);
@@ -481,43 +631,47 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
     await worker.answer(0, 'late');
     await turns(10, () => t.mock.timers.tick(1000));
     assert.equal(worker.checks.length, 1);
-    view.destroy();
   });
 
   it('checks each source of an editor once when the worker always answers late', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
-    // A worker that answers every check after 80 ms, twice the time a check may take.
-    const checks: { client: string; id: number; config: string }[] = [];
-    channel.port1.on('message', (data: unknown) => {
-      if (data === 'abap-lint:hello') channel.port1.postMessage('abap-lint:ready');
-      if (!isCheck(data)) return;
-      const { client, id, config: json } = data as (typeof checks)[number];
-      checks.push({ client, id, config: json });
-      const issue = { key: 'k', message: json, severity: 'Error', start: [1, 1], end: [1, 2] };
-      setTimeout(() => {
-        channel.port1.postMessage({ type: 'abap-lint:answer', client, id, issues: [issue] });
-      }, 80);
-    });
     const errors: unknown[] = [];
-    // Every message the editor ever shows: the display may fall back to one answer right after
-    // showing both (the earlier run's partial batch, see the README), too briefly to poll for.
     const seen = new Set<string>();
     const view = editor(
+      t,
       report('a'),
       [
-        abapWorkerLinter(channel.port2, { config: { one: 1 }, timeout: 40 }),
-        abapWorkerLinter(channel.port2, { config: { two: 2 }, timeout: 40 }),
+        abapWorkerLinter(channel.port2, { config: { one: 1 }, timeout: 50 }),
+        abapWorkerLinter(channel.port2, { config: { two: 2 }, timeout: 50 }),
         linter(null, { delay: 10 }),
         EditorView.updateListener.of((u) => forEachDiagnostic(u.state, (d) => seen.add(d.message))),
       ],
       errors,
     );
     forceLinting(view);
-    // Both late answers show: each source got its turn, and no check went twice.
-    await until(() => seen.size === 2, performance.now() + 30_000);
-    await sleep(300);
-    assert.equal(checks.length, 2);
-    view.destroy();
+    const worker = scripted(channel.port1, channel.port2);
+    await until(() => worker.checks.length === 1);
+    // Both sources time out waiting on the first check.
+    t.mock.timers.tick(50);
+    await until(() => errors.length === 2);
+    // First check answers late: cached for source 1, relint triggers check for source 2.
+    await worker.answer(0, 'one');
+    await until(() => {
+      if (worker.checks.length < 2) t.mock.timers.tick(10);
+      return worker.checks.length === 2;
+    });
+    // Second check times out, then answers late: cached for source 2, relint shows both.
+    t.mock.timers.tick(50);
+    await until(() => errors.length === 3);
+    await worker.answer(1, 'two');
+    await until(() => {
+      t.mock.timers.tick(10);
+      return seen.size === 2;
+    });
+    await turns(10, () => t.mock.timers.tick(1000));
+    assert.deepEqual([...seen].toSorted(), ['one', 'two']);
+    assert.equal(worker.checks.length, 2);
   });
 });

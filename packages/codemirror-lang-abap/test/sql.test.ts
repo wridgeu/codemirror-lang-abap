@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CompletionContext } from '@codemirror/autocomplete';
+import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { PLSQL, sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
@@ -159,7 +159,7 @@ describe('abapWithSql', () => {
     assert.ok(!keys(state).includes('Enter'));
     const at = exec.indexOf('IF');
     const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', at);
-    const result = source?.(new CompletionContext(state, at, true));
+    const result = source?.(new CompletionContext(state, at, true)) as CompletionResult | null;
     assert.ok(result?.options.some((o) => o.label === 'endif'));
     assert.ok(!result?.options.some((o) => o.label === 'ENDIF'));
   });

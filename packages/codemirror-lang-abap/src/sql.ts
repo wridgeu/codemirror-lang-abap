@@ -1,7 +1,9 @@
 import { type Language, LanguageSupport, type LRLanguage } from '@codemirror/language';
 import { type Input, parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
+import type { LRParser } from '@lezer/lr';
 
 import { abap, type AbapConfig, abapLanguage } from './index.ts';
+import { fastCopyParser } from './nodes.ts';
 
 /** The ranges of native SQL in an EXEC SQL block: its body without ABAP comment lines. */
 function execSqlRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
@@ -50,6 +52,7 @@ function sqlInside(sql: Parser) {
 export function abapWithSql(sql: LanguageSupport | Language, config?: AbapConfig): LanguageSupport {
   const sqlLanguage = sql instanceof LanguageSupport ? sql.language : sql;
   const language: LRLanguage = abapLanguage.configure({ wrap: sqlInside(sqlLanguage.parser) });
+  (language as { parser: LRParser }).parser = fastCopyParser(language.parser);
   return new LanguageSupport(language, [
     abap(config).support,
     sql instanceof LanguageSupport ? sql.support : [],

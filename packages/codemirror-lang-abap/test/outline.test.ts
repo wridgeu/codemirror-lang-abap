@@ -54,6 +54,7 @@ it('lists classes with their methods, procedures and events with their ranges', 
   const state = parsed(doc);
   assert.deepEqual(show(abapOutline(state)), [
     'interface lif "INTERFACE lif. METHODS run. ENDINTERFACE."',
+    '  method run "run."',
     'class lcl "ENDCLASS."',
     'class lcl "ENDCLASS."',
     '  method lif~run "  ENDMETHOD."',
@@ -69,11 +70,11 @@ it('lists classes with their methods, procedures and events with their ranges', 
 it('starts each entry at its keyword', () => {
   const state = parsed(doc);
   const entries = abapOutline(state).flatMap((e) => [e].concat(e.children));
-  assert.equal(entries.length, 10);
+  assert.equal(entries.length, 11);
   for (const entry of entries) {
     assert.match(
       doc.slice(entry.from),
-      /^(?:CLASS|INTERFACE|METHOD|method|FORM|FUNCTION|MODULE|AT|START)/u,
+      /^(?:CLASS|INTERFACE|METHOD|method|FORM|FUNCTION|MODULE|AT|START|run\.)/u,
     );
   }
 });
@@ -98,6 +99,26 @@ it('lists the methods a class definition declares, chained ones too', () => {
       'method go "go,"',
       'method stop "stop RETURNING VALUE(r) TYPE i."',
       'method lif~run "lif~run REDEFINITION."',
+    ],
+  );
+});
+
+it('lists the methods an interface declares, chained ones too', () => {
+  const text = [
+    'INTERFACE lif.',
+    '  METHODS run IMPORTING a TYPE i.',
+    '  CLASS-METHODS: go,',
+    '    stop RETURNING VALUE(r) TYPE i.',
+    '  DATA mv TYPE i.',
+    'ENDINTERFACE.',
+  ].join('\n');
+  const [iface] = abapOutline(parsed(text));
+  assert.deepEqual(
+    iface?.children.map((e) => `${e.kind} ${e.name} "${text.slice(e.from, e.to)}"`),
+    [
+      'method run "run IMPORTING a TYPE i."',
+      'method go "go,"',
+      'method stop "stop RETURNING VALUE(r) TYPE i."',
     ],
   );
 });

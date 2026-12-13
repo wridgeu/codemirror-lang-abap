@@ -29,7 +29,7 @@ function at(source: string): { state: EditorState; pos: number } {
 /** What completion offers at the mark. */
 function complete(source: string): CompletionResult | null {
   const { state, pos } = at(source);
-  return abapCompletion(new CompletionContext(state, pos, true));
+  return abapCompletion(new CompletionContext(state, pos, true)) as CompletionResult | null;
 }
 
 /** The labels completion offers at the mark. */
@@ -722,7 +722,9 @@ describe('member visibility', () => {
   it('offers public members outside, protected ones in subclasses, all to friends', () => {
     const outside = put(classes, '', '@s@');
     const { state } = at(`${outside}§`);
-    const result = abapCompletion(new CompletionContext(state, state.doc.length, true));
+    const result = abapCompletion(
+      new CompletionContext(state, state.doc.length, true),
+    ) as CompletionResult | null;
     assert.deepEqual(
       result?.options.map((o) => o.label),
       ['pub'],
@@ -1305,5 +1307,360 @@ describe('goToAbapDeclaration', () => {
         false,
       );
     }
+  });
+});
+
+describe('class implementation header resolution', () => {
+  it('links CLASS IMPLEMENTATION to CLASS DEFINITION in either order', () => {
+    const defFirst = [
+      'CLASS lcl DEFINITION.',
+      'ENDCLASS.',
+      'CLASS lcl§ IMPLEMENTATION.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(defFirst), '1: lcl DEFINITION.');
+    const defAt = at(defFirst);
+    assert.equal(declarationHover(defAt.state, defAt.pos)?.text, 'CLASS lcl DEFINITION.');
+    assert.deepEqual(marks(defFirst), ['1:6', '3:6']);
+
+    const implFirst = [
+      'CLASS lcl§ IMPLEMENTATION.',
+      'ENDCLASS.',
+      'CLASS lcl DEFINITION.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(implFirst), '3: lcl DEFINITION.');
+    const implAt = at(implFirst);
+    assert.equal(declarationHover(implAt.state, implAt.pos)?.text, 'CLASS lcl DEFINITION.');
+    assert.deepEqual(marks(implFirst), ['1:6', '3:6']);
+  });
+});
+
+describe('redefined methods', () => {
+  const source = [
+    'CLASS lcl_item DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    DATA mv_val TYPE i.',
+    'ENDCLASS.',
+    'CLASS lcl_base DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS get RETURNING VALUE(ro) TYPE REF TO lcl_item.',
+    'ENDCLASS.',
+    'CLASS lcl_sub DEFINITION INHERITING FROM lcl_base.',
+    '  PUBLIC SECTION.',
+    '    METHODS get REDEFINITION.',
+    '    METHODS run.',
+    'ENDCLASS.',
+    'CLASS lcl_sub IMPLEMENTATION.',
+    '  METHOD run.',
+    '    @in@',
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+    'DATA lo_sub TYPE REF TO lcl_sub.',
+    'START-OF-SELECTION.',
+    '  @out@',
+  ].join('\n');
+
+  it('inherit their RETURNING parameter typing for chained calls, completion and inline DATA', () => {
+    assert.equal(
+      declared(put(source, 'WRITE lo_sub->get( )->mv_val§.', '@out@')),
+      '3: mv_val TYPE i.',
+    );
+    assert.deepEqual(labels(put(source, 'lo_sub->get( )->§', '@out@')), ['mv_val']);
+    assert.equal(
+      declared(put(source, 'DATA(x) = lo_sub->get( ).\n  WRITE x->mv_val§.', '@out@')),
+      '3: mv_val TYPE i.',
+    );
+    assert.deepEqual(labels(put(source, 'DATA(x) = lo_sub->get( ).\n  x->§', '@out@')), ['mv_val']);
+    assert.equal(declared(put(source, 'WRITE get( )->mv_val§.', '@in@')), '3: mv_val TYPE i.');
+  });
+});
+
+describe('FORM parameters and METHOD headers', () => {
+  it('does not register qualified type RHS as FORM local parameters', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES ty_a TYPE i.',
+      'ENDCLASS.',
+      'TYPES: BEGIN OF ty_s,',
+      '  comp TYPE i,',
+      'END OF ty_s.',
+      'FORM f USING iv_a TYPE lcl=>ty_a iv_b TYPE ty_s-comp.',
+      '  §',
+      'ENDFORM.',
+    ].join('\n');
+    const offered = names(source);
+    assert.ok(offered.includes('iv_a'));
+    assert.ok(offered.includes('iv_b'));
+    assert.ok(!offered.includes('ty_a'));
+    assert.ok(!offered.includes('comp'));
+    assert.equal(declared(source.replace('ty_a ', 'ty_a§ ')), '3: ty_a TYPE i.');
+    assert.equal(declared(source.replace('-comp.', '-comp§.')), '6: comp TYPE i,');
+  });
+
+  it('skips multi-column table key fields in FORM parameters', () => {
+    const source = [
+      'TYPES: BEGIN OF ty_s,',
+      '  c1 TYPE i,',
+      '  c2 TYPE i,',
+      'END OF ty_s.',
+      'FORM f USING it_t TYPE STANDARD TABLE OF ty_s WITH NON-UNIQUE KEY c1 c2 iv_x TYPE i',
+      '       CHANGING cv_y TYPE i.',
+      '  §',
+      'ENDFORM.',
+    ].join('\n');
+    const offered = names(source);
+    assert.ok(offered.includes('it_t'));
+    assert.ok(offered.includes('iv_x'));
+    assert.ok(offered.includes('cv_y'));
+    assert.ok(!offered.includes('c1'));
+    assert.ok(!offered.includes('c2'));
+  });
+
+  it('does not record interface prefix as a method member on METHODS lif~m REDEFINITION', () => {
+    const source = [
+      'INTERFACE lif_a.',
+      '  METHODS run.',
+      'ENDINTERFACE.',
+      'CLASS lcl_base DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif_a.',
+      'ENDCLASS.',
+      'CLASS lcl_sub DEFINITION INHERITING FROM lcl_base.',
+      '  PUBLIC SECTION.',
+      '    METHODS lif_a~run REDEFINITION.',
+      '    METHODS own.',
+      'ENDCLASS.',
+      'DATA lo TYPE REF TO lcl_sub.',
+      'START-OF-SELECTION.',
+      '  lo->§',
+    ].join('\n');
+    assert.deepEqual(options(source), ['own:method', 'lif_a~run:method']);
+    assert.ok(!names(source.replace('lo->§', '§')).includes('lif_a~run'));
+    const globalNames = placeAt(
+      syntaxTree(at(source).state),
+      source.length,
+      at(source).state.doc,
+    ).global;
+    assert.ok(!globalNames.methods.has('lif_a'));
+  });
+
+  it('resolves METHOD m. to the method declaration even when m has a parameter named m', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING m TYPE i.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD m§.',
+      '    WRITE m.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(source), '3: m IMPORTING m TYPE i.');
+    assert.deepEqual(marks(source), ['3:12', '6:9']);
+    const bodyParam = source.replace('m§.', 'm.').replace('WRITE m.', 'WRITE m§.');
+    assert.equal(declared(bodyParam), '3: m TYPE i.');
+    assert.deepEqual(marks(bodyParam), ['3:24', '7:10']);
+  });
+
+  it('only enters event-handler mode on FOR EVENT, not a method named event', () => {
+    const source = [
+      'TYPES ty_x TYPE i.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS event IMPORTING iv_x TYPE ty_x§.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD event.',
+      '    @body@',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(source), '1: ty_x TYPE i.');
+    const body = put(source.replace('§', ''), '§', '@body@');
+    assert.ok(names(body).includes('iv_x'));
+    assert.ok(names(body).includes('ty_x'));
+    assert.equal(
+      declared(put(source.replace('§', ''), 'WRITE ty_x§.', '@body@')),
+      '1: ty_x TYPE i.',
+    );
+  });
+});
+
+describe('inline typing and expressions', () => {
+  it('handles VALUE ty_s( )-comp and NEW lcl( )->get( ) + 1 without mistyping', () => {
+    const source = [
+      'TYPES: BEGIN OF ty_inner,',
+      '  leaf TYPE i,',
+      'END OF ty_inner.',
+      'TYPES: BEGIN OF ty_s,',
+      '  num TYPE i,',
+      '  inner TYPE ty_inner,',
+      'END OF ty_s.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA mv TYPE i.',
+      '    METHODS get RETURNING VALUE(rv) TYPE i.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.equal(labels(put(source, 'DATA(x) = VALUE ty_s( )-num.\n  x-§')), null);
+    assert.deepEqual(labels(put(source, 'DATA(x) = VALUE ty_s( )-inner.\n  x-§')), ['leaf']);
+    assert.equal(labels(put(source, 'DATA(x) = NEW lcl( )->get( ) + 1.\n  x->§')), null);
+  });
+
+  it('types LIKE REF TO data objects against the data namespace', () => {
+    const source = [
+      'CLASS ls DEFINITION. PUBLIC SECTION. DATA wrong TYPE i. ENDCLASS.',
+      'DATA: BEGIN OF ls,',
+      '  comp TYPE i,',
+      'END OF ls.',
+      'DATA lr LIKE REF TO ls.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.deepEqual(labels(put(source, 'lr->§')), ['comp']);
+    assert.deepEqual(labels(put(source, 'lr->*-§')), ['comp']);
+    assert.equal(declared(put(source, 'WRITE lr->comp§.')), '3: comp TYPE i,');
+  });
+
+  it('types CATCH lcx INTO DATA(lx) and DATA(ls) = lt_tab[ 1 ]', () => {
+    const source = [
+      'CLASS lcx DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA mv_msg TYPE string.',
+      'ENDCLASS.',
+      'TYPES: BEGIN OF ty_row,',
+      '  id TYPE i,',
+      'END OF ty_row.',
+      'DATA lt_tab TYPE TABLE OF ty_row.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.deepEqual(
+      labels(put(source, 'TRY.\n  CATCH lcx INTO DATA(lx).\n    lx->§\n  ENDTRY.')),
+      ['mv_msg'],
+    );
+    assert.deepEqual(
+      labels(put(source, 'TRY.\n  CATCH BEFORE UNWIND lcx INTO DATA(lx).\n    lx->§\n  ENDTRY.')),
+      ['mv_msg'],
+    );
+    assert.deepEqual(labels(put(source, 'DATA(ls) = lt_tab[ 1 ].\n  ls-§')), ['id']);
+    assert.equal(labels(put(source, 'DATA(lv) = lt_tab[ 1 ]-id.\n  lv-§')), null);
+  });
+
+  it('resolves constructor parameters in chained CREATE OBJECT: and RAISE EXCEPTION:', () => {
+    const source = [
+      'CLASS lcl1 DEFINITION. PUBLIC SECTION. METHODS constructor IMPORTING p1 TYPE i. ENDCLASS.',
+      'CLASS lcl2 DEFINITION. PUBLIC SECTION. METHODS constructor IMPORTING p2 TYPE i. ENDCLASS.',
+      'DATA lo1 TYPE REF TO lcl1.',
+      'DATA lo2 TYPE REF TO lcl2.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.equal(
+      declared(put(source, 'CREATE OBJECT: lo1 EXPORTING p1 = 1, lo2 EXPORTING p2§ = 2.')),
+      '2: p2 TYPE i. ENDCLASS.',
+    );
+    assert.equal(
+      declared(
+        put(source, 'RAISE EXCEPTION: TYPE lcl1 EXPORTING p1 = 1, TYPE lcl2 EXPORTING p2§ = 2.'),
+      ),
+      '2: p2 TYPE i. ENDCLASS.',
+    );
+  });
+
+  it('resolves table line components inside VALUE tt_s( ( comp = 1 ) )', () => {
+    const source = [
+      'TYPES: BEGIN OF ty_s,',
+      '  comp TYPE i,',
+      'END OF ty_s.',
+      'TYPES tt_s TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.',
+      'START-OF-SELECTION.',
+      '  DATA(lt) = VALUE tt_s( ( comp§ = 1 ) ).',
+    ].join('\n');
+    assert.equal(declared(source), '2: comp TYPE i,');
+  });
+
+  it('resolves component chains in VALUE and ignores FOR/LET variables', () => {
+    const source = [
+      'TYPES: BEGIN OF ty_sub,',
+      '  comp TYPE i,',
+      'END OF ty_sub.',
+      'TYPES: BEGIN OF ty_s,',
+      '  i TYPE i,',
+      '  sub TYPE ty_sub,',
+      'END OF ty_s.',
+      'TYPES tt_s TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    const loop = 'DATA(lt) = VALUE tt_s( FOR i = 1 UNTIL i > 10 ( sub-comp = i ) ).';
+    assert.equal(declared(put(source, mark(loop, 'i'))), null);
+    assert.equal(declared(put(source, mark(loop, 'sub'))), '6: sub TYPE ty_sub,');
+    assert.equal(declared(put(source, mark(loop, 'comp'))), '2: comp TYPE i,');
+    const letExpr = 'DATA(ls) = VALUE ty_s( LET i = 1 IN sub-comp = i ).';
+    assert.equal(declared(put(source, mark(letExpr, 'i'))), null);
+    assert.equal(declared(put(source, mark(letExpr, 'comp'))), '2: comp TYPE i,');
+  });
+
+  it('only infers constructor typing for constructor keywords after =', () => {
+    const source = [
+      'TYPES: BEGIN OF fn,',
+      '  comp TYPE i,',
+      'END OF fn.',
+      'START-OF-SELECTION.',
+      '  @@',
+    ].join('\n');
+    assert.equal(labels(put(source, 'DATA(x) = NOT fn( ).\n  x-§')), null);
+    assert.equal(labels(put(source, 'DATA(x) += VALUE fn( ).\n  x-§')), null);
+  });
+
+  it('resolves chained interface aliases through declaredMembers', () => {
+    const source = [
+      'INTERFACE lif_a.',
+      '  CONSTANTS c TYPE i VALUE 1.',
+      'ENDINTERFACE.',
+      'INTERFACE lif_b.',
+      '  INTERFACES lif_a.',
+      '  ALIASES c FOR lif_a~c.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif_b.',
+      '    ALIASES c FOR lif_b~c.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  lcl=>§',
+    ].join('\n');
+    assert.deepEqual(options(source), ['c:constant', 'lif_b~c:constant', 'lif_a~c:constant']);
+  });
+
+  it('handles cyclic aliases without hanging and skips multi-binding LET variables as components', () => {
+    const cyclic = [
+      'INTERFACE lif_a.',
+      '  INTERFACES lif_a.',
+      '  ALIASES m FOR lif_a~m.',
+      'ENDINTERFACE.',
+      'START-OF-SELECTION.',
+      '  DATA lo TYPE REF TO lif_a.',
+      '  lo->§',
+    ].join('\n');
+    assert.deepEqual(options(cyclic), ['m:method']);
+
+    const letSource = [
+      'TYPES: BEGIN OF ty_s, x TYPE i, y TYPE i, comp TYPE i, END OF ty_s,',
+      '       tt_s TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.',
+      'START-OF-SELECTION.',
+      '  DATA(lt) = VALUE tt_s( LET x = 1 y = 2 IN ( comp = y ) ).',
+    ].join('\n');
+    assert.equal(declared(letSource.replace('y = 2', 'y§ = 2')), null);
+    assert.equal(
+      declared(letSource.replace('comp = y', 'comp§ = y')),
+      '1: comp TYPE i, END OF ty_s,',
+    );
   });
 });

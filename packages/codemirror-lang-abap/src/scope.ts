@@ -6,7 +6,15 @@ import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree, TreeCursor } from '@lezer/common';
 
-import { CHAIN, DEFINITIONS, nameFrom, NAMES, PROCEDURES, SELECTORS } from './nodes.ts';
+import {
+  CHAIN,
+  CONSTRUCTORS,
+  DEFINITIONS,
+  nameFrom,
+  NAMES,
+  PROCEDURES,
+  SELECTORS,
+} from './nodes.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 /**
@@ -134,6 +142,8 @@ export interface Scope {
   classes: Map<string, ClassInfo>;
   /** Class scope: the members. */
   members: Member[];
+  /** Class scope: the members, by lower-cased name (first declaration kept). */
+  membersByName: Map<string, Member>;
   /** Class scope: the interfaces it implements (INTERFACES), lower-cased, with their section. */
   interfaces: { name: string; visibility: Visibility }[];
   /** Class scope: what its aliases stand for, by lower-cased name: `ALIASES a FOR lif~m`, `lif~m`. */
@@ -361,13 +371,13 @@ interface Section {
 const INITIAL_SECTION: Section = { word: '', mode: 'typed' };
 
 /** Follows a declaring statement's keyword or `,` into the section it opens. */
-function nextSection(node: SyntaxNode, section: Section, doc: Text): Section {
+function nextSection(node: SyntaxNode, prev: SyntaxNode, section: Section, doc: Text): Section {
   if (node.name === ',') return INITIAL_SECTION;
   // The parser may read a section's keyword as a name: `IMPORTING is TYPE t`.
   const word = node.name === 'Keyword' || node.name === 'Identifier' ? lowerText(node, doc) : '';
   if (SECTIONS.has(word)) return { ...section, word };
   if (word === 'raising' || word === 'exceptions') return { ...section, word: '' };
-  return word === 'event' ? { ...section, mode: 'handler' } : section;
+  return word === 'event' && isWord(prev, 'for', doc) ? { ...section, mode: 'handler' } : section;
 }
 
 /**
@@ -396,6 +406,10 @@ function visitEnum(begin: SyntaxNode, doc: Text, visit: Visit): void {
   if (enumeration?.structure) visit(enumeration.structure, 'constant', 'constants');
 }
 
+/** Whether `node` is the interface prefix of `METHODS lif~m REDEFINITION`. */
+const isInterfaceMethodPrefix = (declaring: string, node: SyntaxNode): boolean =>
+  METHODS.has(declaring) && nextOf(node)?.name === 'InterfaceSelector';
+
 /**
  * The names a declaring statement declares: the first name of each chained part (`DATA: a, b`,
  * `BEGIN OF s`, `DATA x(10)`), parameters (`IMPORTING p TYPE i`, `RETURNING VALUE(r)`), the
@@ -403,15 +417,15 @@ function visitEnum(begin: SyntaxNode, doc: Text, visit: Visit): void {
  */
 function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit): void {
   const declaring = lowerText(keyword, doc);
-  const nodes = [keyword, ...flat(keyword.nextSibling)];
+  const nodes = flat(keyword.nextSibling, [keyword]);
   let section = INITIAL_SECTION;
   for (const [i, node] of nodes.entries()) {
     const prev = nodes[i - 1];
     if (!prev) continue;
-    section = nextSection(node, section, doc);
+    section = nextSection(node, prev, section, doc);
     visitPart(node, doc, visit);
     if (NAMES.has(node.name) && heads(prev, nodes[i - 2] ?? null, keyword)) {
-      visit(node, type, declaring);
+      if (!isInterfaceMethodPrefix(declaring, node)) visit(node, type, declaring);
       continue;
     }
     const parameter = parameterName(node, prev, section, doc);
@@ -440,12 +454,27 @@ function statement(cursor: TreeCursor, doc: Text, visit: Visit): boolean {
 
 /** The parameters of a FORM header: `USING p VALUE(q) CHANGING r TYPE i TABLES t`. */
 function formParameters(name: SyntaxNode, doc: Text, visit: Visit): void {
+  let inKey = false;
   for (let node = nextOf(name), prev = name; node; prev = node, node = nextOf(node)) {
     if (isWord(node, 'raising', doc)) return;
+    if (node.name === 'Keyword') {
+      inKey = lowerText(node, doc) === 'key';
+      continue;
+    }
     const value = parenthesized(node, prev, doc);
-    const after = prev.name === 'Keyword' ? FORM_PARAMETER_AFTER.has(lowerText(prev, doc)) : true;
-    if (value) visit(value, 'variable', '');
-    else if (node.name === 'Identifier' && after) visit(node, 'variable', '');
+    if (value) {
+      inKey = false;
+      visit(value, 'variable', '');
+      continue;
+    }
+    if (node.name !== 'Identifier') continue;
+    if (inKey && !typed(node, doc)) continue;
+    inKey = false;
+    const after =
+      prev.name === 'Keyword'
+        ? FORM_PARAMETER_AFTER.has(lowerText(prev, doc))
+        : !SELECTORS.has(prev.name);
+    if (after) visit(node, 'variable', '');
   }
 }
 
@@ -459,6 +488,15 @@ export function headerName(head: SyntaxNode | null | undefined): SyntaxNode | nu
   return name && NAMES.has(name.name) ? name : null;
 }
 
+/** Whether a block header names an implementation rather than declaring a new symbol. */
+function isImplementationHeader(first: SyntaxNode, name: SyntaxNode, doc: Text): boolean {
+  const after = nextOf(name);
+  return (
+    after?.name === 'InterfaceSelector' ||
+    (first.name === 'CLASS' && isWord(after, 'implementation', doc))
+  );
+}
+
 /**
  * Visits the name a block header declares (CLASS, INTERFACE, METHOD, FORM, FUNCTION, MODULE,
  * DEFINE), and with `parameters` those of a FORM. Whether to look inside it (other headers:
@@ -469,8 +507,7 @@ function header(node: SyntaxNode, doc: Text, visit: Visit, parameters: boolean):
   const type = first && HEADERS.get(first.name)?.[0];
   if (!type) return true;
   const name = headerName(node);
-  // `METHOD zif~m` implements an interface method: no name of its own.
-  if (!name || nextOf(name)?.name === 'InterfaceSelector') return false;
+  if (!name || isImplementationHeader(first, name, doc)) return false;
   visit(name, type, '');
   if (parameters && first.name === 'FORM') formParameters(name, doc, visit);
   return false;
@@ -550,7 +587,11 @@ function methodNames(cursor: TreeCursor, doc: Text, visit: Visit): void {
   if (!keyword) return;
   let prev = keyword;
   for (let node = nextOf(keyword); node; node = nextOf(node)) {
-    if (NAMES.has(node.name) && heads(prev, null, keyword)) {
+    if (
+      NAMES.has(node.name) &&
+      heads(prev, null, keyword) &&
+      nextOf(node)?.name !== 'InterfaceSelector'
+    ) {
       visit(node, 'method', text.toLowerCase());
     }
     prev = node;
@@ -599,6 +640,13 @@ function rangeOf(line: Typing): Typing {
   };
 }
 
+/** Builds a `Typing` from a parsed target name and `TYPE`/`LIKE`/`REF`/`RANGE` flags. */
+function makeTyping(target: string, like: boolean, ref: boolean, range: boolean): Typing {
+  if (ref) return like ? { ref: target, refData: true } : { ref: target };
+  const typing = like ? { like: target } : { type: target };
+  return range ? rangeOf(typing) : typing;
+}
+
 /** The type named after `TYPE` / `LIKE` (`keyword`): `REF TO c`, `TABLE OF t`, `RANGE OF x`. */
 function typeTarget(keyword: SyntaxNode, how: string, doc: Text): Typing | undefined {
   let ref = false;
@@ -610,10 +658,7 @@ function typeTarget(keyword: SyntaxNode, how: string, doc: Text): Typing | undef
     range ||= word === 'range';
   }
   if (!next || !NAMES.has(next.name)) return undefined;
-  const target = chainText(next, doc);
-  if (ref) return { ref: target };
-  const typing = how === 'like' ? { like: target } : { type: target };
-  return range ? rangeOf(typing) : typing;
+  return makeTyping(chainText(next, doc), how === 'like', ref, range);
 }
 
 /** What follows TYPE or LIKE after a name: `TYPE REF TO c`, `TYPE TABLE OF t`, `LIKE LINE OF x`. */
@@ -629,34 +674,54 @@ function rangeFor(node: SyntaxNode, doc: Text): Typing | undefined {
   return field && rangeOf({ like: chainText(field, doc) });
 }
 
-/**
- * `= NEW c( )` / `= CAST c( )` (a reference to `c`), `= REF t( x )` (a data reference to `t`),
- * `= REF #( x )` (one to `x`), `= VALUE t( )`, `= CONV t( )` (type `t`).
- */
-function constructed(keyword: SyntaxNode, doc: Text): Typing | undefined {
-  const word = lowerText(keyword, doc);
-  const target = nextOf(keyword);
-  if (word === 'ref' && target && doc.sliceString(target.from, target.to) === '#')
-    return referenced(target, doc);
-  if (!target || !NAMES.has(target.name)) return undefined;
-  const name = chainText(target, doc);
-  return REF_OPERATORS.has(word) || word === 'ref' ? { ref: name } : { type: name };
+/** Whether a call's parentheses sit inside the chain from `first` to `last`, before a selector. */
+function hasChainCall(first: SyntaxNode, last: SyntaxNode): boolean {
+  for (let n: SyntaxNode | null = first; n && n.to <= last.to; n = n.nextSibling) {
+    if (n.name === 'ParenGroup') return n.to < last.to;
+  }
+  return false;
+}
+
+/** Whether `node` starts a data-object chain (not a bare selector). */
+function startsChain(node: SyntaxNode | null): node is SyntaxNode {
+  return Boolean(node && CHAIN.has(node.name) && !SELECTORS.has(node.name));
 }
 
 /** `REF #( x )` at the `#`: a reference to the data object `x`, if it is one alone. */
 function referenced(hash: SyntaxNode, doc: Text): Typing | undefined {
   const group = nextOf(hash);
-  const open = group?.name === 'ParenGroup' ? group.firstChild : null;
-  const first = open && nextOf(open);
-  if (!first || !CHAIN.has(first.name) || SELECTORS.has(first.name)) return undefined;
+  if (group?.name !== 'ParenGroup') return undefined;
+  const after = nextOf(group);
+  if (after && after.name !== '.') return undefined;
+  const first = group.firstChild && nextOf(group.firstChild);
+  if (!startsChain(first)) return undefined;
   const end = chainEnd(first);
   return nextOf(end)?.name === ')' ? { ref: chainText(first, doc, end), refData: true } : undefined;
 }
 
+/** The typing of a chained constructor call (`NEW c( )->m( )`, `VALUE s( )-comp`). */
+function chainedConstructed(word: string, text: string): Typing | undefined {
+  if (REF_OPERATORS.has(word)) return { like: text };
+  return word === 'ref' ? undefined : { type: text.replace('( )', '') };
+}
+
+/** The typing of a constructor expression (`word target( ... )` or chained `target( )->...`). */
+function constructed(word: string, target: SyntaxNode, doc: Text): Typing | undefined {
+  if (word === 'ref' && doc.sliceString(target.from, target.to) === '#')
+    return referenced(target, doc);
+  const end = NAMES.has(target.name) ? aloneOperand(target) : null;
+  if (!end) return undefined;
+  if (hasChainCall(target, end)) return chainedConstructed(word, chainText(target, doc, end));
+  if (end.name !== 'ParenGroup') return undefined;
+  const name = chainText(target, doc);
+  return REF_OPERATORS.has(word) || word === 'ref' ? { ref: name } : { type: name };
+}
+
 /**
- * The typing of what follows `=`: a constructor expression, or a data object or method call
- * alone (`= gs`, `= lo->attr`, `= lcl=>create( )`, `= NEW lcl( )->get( )`). Undefined for other
- * expressions.
+ * The typing of what follows `=`: a constructor expression (`NEW c( )`, `CAST c( )`, `REF t( x )`,
+ * `REF #( x )`, `VALUE t( )`, `CONV t( )`), or a data object, table expression or method call
+ * alone (`= gs`, `= lt[ 1 ]`, `= lo->attr`, `= lcl=>create( )`, `= NEW lcl( )->get( )`).
+ * Undefined for other expressions.
  */
 function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
   const first = nextOf(operator);
@@ -664,20 +729,32 @@ function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
     const end = first && aloneOperand(first);
     return end ? { like: chainText(first, doc, end) } : undefined;
   }
-  // `NEW lcl( )->get( )`: what the chain after the constructor gives.
-  const target = nextOf(first);
-  const chained =
-    target && REF_OPERATORS.has(lowerText(first, doc)) && chainEnd(target).to > target.to;
-  const end = chained ? aloneOperand(target) : null;
-  return target && end ? { like: chainText(target, doc, end) } : constructed(first, doc);
+  const word = lowerText(first, doc);
+  const target = CONSTRUCTORS.has(word) ? nextOf(first) : null;
+  return target ? constructed(word, target, doc) : undefined;
 }
 
-/** The end of the operand at `first` (`get( )` with its call) if it is all that is left of the statement. */
+/**
+ * The end of the operand at `first` (`get( )` with its call, `lt[ 1 ]` before its brackets) if it
+ * is all that is left of the statement.
+ */
 function aloneOperand(first: SyntaxNode): SyntaxNode | null {
   if (!CHAIN.has(first.name) || SELECTORS.has(first.name)) return null;
   const end = operandEnd(first);
-  const after = nextOf(end);
+  const next = end.nextSibling;
+  const after = next?.name === 'BracketGroup' && next.from === end.to ? nextOf(next) : nextOf(end);
   return !after || after.name === '.' ? end : null;
+}
+
+/** `CATCH [BEFORE UNWIND] cx INTO DATA(lx)`: a reference to `cx` when one class is caught. */
+function caught(declaration: SyntaxNode, doc: Text): Typing | undefined {
+  const first = declaration.parent?.firstChild;
+  if (first?.name !== 'CATCH' || !isWord(prevOf(declaration), 'into', doc)) return undefined;
+  const classes: SyntaxNode[] = [];
+  for (let node = nextOf(first); node && !isWord(node, 'into', doc); node = nextOf(node)) {
+    if (NAMES.has(node.name)) classes.push(node);
+  }
+  return classes.length === 1 ? { ref: lowerText(classes[0] as SyntaxNode, doc) } : undefined;
 }
 
 /**
@@ -701,10 +778,12 @@ function referenceInto(declaration: SyntaxNode, doc: Text): boolean {
   return isWord(into, 'into', doc) && isWord(into && prevOf(into), 'reference', doc);
 }
 
-/** The typing of an inline declaration, from its constructor expression or table statement. */
+/** The typing of an inline declaration, from its constructor expression, table or CATCH statement. */
 function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const operator = nextOf(declaration);
-  return operator?.name === 'Operator' ? assigned(operator, doc) : tableLine(declaration, doc);
+  if (operator?.name === 'Operator' && doc.sliceString(operator.from, operator.to) === '=')
+    return assigned(operator, doc);
+  return tableLine(declaration, doc) ?? caught(declaration, doc);
 }
 
 /** The statement a declared name belongs to (through `VALUE( )` and BEGIN OF ... END OF). */
@@ -771,7 +850,7 @@ function visibilityOf(node: SyntaxNode, doc: Text): Visibility {
 }
 
 /** An empty scope. */
-const emptyScope = (): Scope => ({
+export const emptyScope = (): Scope => ({
   names: new Map(),
   methods: new Map(),
   declared: { data: new Map(), type: new Map(), class: new Map(), procedure: new Map() },
@@ -783,12 +862,18 @@ const emptyScope = (): Scope => ({
   bases: new Map(),
   classes: new Map(),
   members: [],
+  membersByName: new Map(),
   interfaces: [],
   aliases: new Map(),
   parameters: new Map(),
 });
 
-/** Adds a name's completion option unless one of the same name is there. Its lower-cased name. */
+/** Keeps the first typing recorded for `key` in `map`. */
+function setFirst(map: Map<string, Typing>, key: string, typing: Typing): void {
+  if (!map.has(key)) map.set(key, typing);
+}
+
+/** Records a name's completion option unless one of the same name is there. Its lower-cased name. */
 function addOption(options: Map<string, Completion>, label: string, type: string): string {
   const key = label.toLowerCase();
   if (!options.has(key)) options.set(key, { label, type, boost: 1 });
@@ -922,7 +1007,11 @@ class Recorder {
     else if (RANGES.has(keyword)) typing = rangeFor(node, this.doc);
     else typing = typeClause(node, this.doc);
     if (typing)
-      (keyword === 'types' ? this.scope.types : this.scope.data).set(label.toLowerCase(), typing);
+      setFirst(
+        keyword === 'types' ? this.scope.types : this.scope.data,
+        label.toLowerCase(),
+        typing,
+      );
   }
 
   /**
@@ -941,7 +1030,7 @@ class Recorder {
     const outer = own ? block.parent : block;
     const key = label.toLowerCase();
     if (outer?.name === 'StructBlock') this.structs.get(outer.from)?.components?.set(key, typing);
-    else (keyword === 'types' ? this.scope.types : this.scope.data).set(key, typing);
+    else setFirst(keyword === 'types' ? this.scope.types : this.scope.data, key, typing);
   }
 
   /**
@@ -971,7 +1060,7 @@ class Recorder {
     const at = node.from - this.base;
     const block = node.parent as SyntaxNode;
     if (node.from === enumeration.name.from) {
-      this.scope.types.set(key, { label, at });
+      setFirst(this.scope.types, key, { label, at });
       if (this.definition) this.member(node, label, 'types');
       return;
     }
@@ -985,7 +1074,7 @@ class Recorder {
       struct.components?.set(key, typing);
       return;
     }
-    this.scope.data.set(key, typing);
+    setFirst(this.scope.data, key, typing);
     if (this.definition) this.member(node, label, 'constants');
   }
 
@@ -993,7 +1082,7 @@ class Recorder {
   private header(node: SyntaxNode, label: string, type: string): void {
     const block = node.parent?.parent;
     if (type !== 'class' && type !== 'interface') return;
-    if (!block || isWord(nextOf(node), 'implementation', this.doc)) return;
+    if (!block) return;
     const [parent] = namesAfter(node, 'from', this.doc);
     this.scope.classes.set(label.toLowerCase(), {
       label,
@@ -1010,7 +1099,10 @@ class Recorder {
     if (kind) {
       const option = { label, type: kind[0], boost: 1 };
       const at = node.from - this.base;
-      this.scope.members.push({ option, isStatic: kind[1], visibility, at });
+      const member: Member = { option, isStatic: kind[1], visibility, at };
+      this.scope.members.push(member);
+      const key = label.toLowerCase();
+      if (!this.scope.membersByName.has(key)) this.scope.membersByName.set(key, member);
     }
     if (keyword === 'interfaces')
       this.scope.interfaces.push({ name: label.toLowerCase(), visibility });
@@ -1103,8 +1195,14 @@ function mergeTypings(
 
 /** The global scope: the parts of the top-level nodes, in document order. */
 function globalScope(tree: Tree, doc: Text): Scope {
-  const scope = emptyScope();
+  const recorder = new Recorder(null, doc, 0);
+  const { scope } = recorder;
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name === 'LineComment' || node.name === 'Pragma') continue;
+    if (node.tree === null) {
+      walk(node, false, doc, recorder.visit);
+      continue;
+    }
     const part = globalPart(node, doc);
     for (const [key, option] of part.names) if (!scope.names.has(key)) scope.names.set(key, option);
     for (const [key, option] of part.methods)
@@ -1115,6 +1213,8 @@ function globalScope(tree: Tree, doc: Text): Scope {
     for (const [key, info] of part.classes)
       scope.classes.set(key, { ...info, from: node.from + info.from });
   }
+  scope.declaring.clear();
+  scope.visible.clear();
   return scope;
 }
 
