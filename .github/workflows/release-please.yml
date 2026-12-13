@@ -28,7 +28,34 @@ jobs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
       - id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+      # release-please's node-workspace plugin bumps workspace package.json versions and
+      # inter-workspace dependency ranges without updating the root package-lock.json, which
+      # breaks strict `npm ci` on the release PR, on main after merge, and in the publish job.
+      # Sync the lockfile on the release PR branch whenever release-please creates or updates it.
+      - name: Checkout release PR branch
+        if: ${{ steps.release.outputs.pr != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+      - name: Setup Node for lockfile sync
+        if: ${{ steps.release.outputs.pr != '' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Sync package-lock.json on release PR
+        if: ${{ steps.release.outputs.pr != '' }}
+        env:
+          HEAD_BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          if ! git diff --quiet package-lock.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add package-lock.json
+            git commit -m 'chore: sync package-lock.json'
+            git push origin "HEAD:${HEAD_BRANCH}"
+          fi
 
   publish:
     needs: release-please
@@ -46,8 +73,8 @@ jobs:
           echo "Dispatch the recovery on the release's tag, not on $GITHUB_REF" >&2
           exit 1
       # The commit the run is on: the pushed one, or the dispatched tag's.
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org

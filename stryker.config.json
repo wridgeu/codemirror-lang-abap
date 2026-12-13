@@ -1,13 +1,10 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "mutate": [
-    "packages/lezer-abap/src/index.ts",
-    "packages/lezer-abap/src/tokens.ts",
-    "packages/lezer-abap/src/statement.ts",
-    "packages/lezer-abap/src/chars.ts",
-    "packages/codemirror-lang-abap/src/index.ts",
-    "packages/codemirror-lang-abap/src/complete.ts",
-    "packages/codemirror-lang-abap/src/scope.ts"
+    "packages/*/src/*.ts",
+    "!packages/lezer-abap/src/parser*.ts",
+    "!packages/lezer-abap/src/followers.ts",
+    "!packages/lezer-abap/src/words.ts"
   ],
   "testRunner": "tap",
   "reporters": ["clear-text", "progress", "html"],
