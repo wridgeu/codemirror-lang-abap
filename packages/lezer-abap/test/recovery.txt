@@ -452,3 +452,41 @@ ENDTRY.
 ==>
 
 Program(TryBlock(BlockHeader(TRY,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),ENDTRY,"."))
+
+# Backslash before newline in unclosed string template does not hide END before ELSE
+
+IF a = 1.
+  x = CASE b |abc\
+  END
+  ELSE.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Keyword,Identifier,StringTemplate,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+
+# Unclosed AMDP method ends before an interface method header
+
+CLASS cl IMPLEMENTATION.
+  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+    SELECT 1 FROM dummy;
+  METHOD zif~b.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,InterfaceSelector,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Unclosed AMDP method ends before a method header with a pragma
+
+CLASS cl IMPLEMENTATION.
+  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+    SELECT 1 FROM dummy;
+  METHOD b ##NEEDED.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,Pragma,"."),ENDMETHOD,"."),ENDCLASS,"."))

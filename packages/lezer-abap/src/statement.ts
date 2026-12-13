@@ -88,7 +88,9 @@ function goOnInTemplate(input: Chars, read: TemplateRead, limit: number): number
 function templateStep(input: Chars, read: TemplateRead, c: number, limit: number) {
   const i = read.i;
   const skipped =
-    read.depth % 2 === 1 ? i + (c === BACKSLASH ? 2 : 0) : skipCode(input, c, i, limit);
+    read.depth % 2 === 1
+      ? i + (c === BACKSLASH && input.peek(i + 1) !== NEWLINE && input.peek(i + 1) !== -1 ? 2 : 0)
+      : skipCode(input, c, i, limit);
   if (skipped === i) return i + 1;
   return skipped < limit ? skipped : null;
 }
@@ -371,8 +373,12 @@ function selectList(items: Items, start: number): [number, number] | null {
 
 /** Whether a WITH statement's main query (after the common table expressions) opens a loop. */
 export function isWithLoop(items: Items) {
-  const main = items.lastIndexOf('select');
-  return main >= 0 && !items.truncated && isSelectLoop(items.slice(main + 1));
+  if (items.truncated) return false;
+  const main = items.findIndex((item, i) => {
+    const after = items[i + 1] === '()' ? i + 2 : i + 1;
+    return item === 'select' && !(items[after] === 'as' && items[after + 1] === '()');
+  });
+  return main >= 0 && isSelectLoop(items.slice(main + 1));
 }
 
 // CASE / WHEN / ELSE starting a line: in an SQL statement or an open CASE expression they go on

@@ -76,27 +76,51 @@ function part(f: TreeFragment, p: Part, out: TreeFragment[]) {
   }
 }
 
+/** Error ranges and reusable-stretch positions cached per immutable Tree. */
+interface TreeErrors {
+  errors: readonly number[];
+  held: ReadonlySet<number>;
+}
+
+const treeErrors = new WeakMap<Tree, TreeErrors>();
+
+function errorsOf(tree: Tree): TreeErrors {
+  let cached = treeErrors.get(tree);
+  if (!cached) {
+    const errors: number[] = [];
+    const held = new Set<number>();
+    addErrors(tree, 0, errors, held);
+    // A tree without errors is one stretch.
+    if (!errors.length) held.add(0);
+    cached = { errors, held };
+    treeErrors.set(tree, cached);
+  }
+  return cached;
+}
+
 /**
  * `f` over `range`, without the error nodes of its tree and without the stretches between them
  * that hold no node to reuse. Lezer walks the old tree from the top for every fragment, so
  * thousands of them (unmatched brackets, pasted text that is no ABAP) cost more than a fresh parse.
  */
 function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out: TreeFragment[]) {
-  const errors: number[] = [];
-  const held = new Set<number>();
-  addErrors(f.tree, 0, errors, held);
-  // A tree without errors is one stretch.
-  if (!errors.length) held.add(0);
+  const { errors, held } = errorsOf(f.tree);
   let from = range.from;
   let errorStart = false;
   for (let i = 0; i < errors.length; i += 2) {
     const start = errors[i]! - f.offset;
-    if (held.has(i)) {
-      const to = Math.min(start, range.to);
-      part(f, { from, to, errorStart, errorEnd: start <= range.to }, out);
+    const end = errors[i + 1]! - f.offset;
+    if (end < from) continue;
+    if (start >= range.to) {
+      if (held.has(i)) {
+        part(f, { from, to: range.to, errorStart, errorEnd: start === range.to }, out);
+      }
+      return;
     }
-    from = Math.max(from, errors[i + 1]! - f.offset);
+    if (held.has(i)) part(f, { from, to: start, errorStart, errorEnd: true }, out);
+    from = Math.max(from, end);
     errorStart = true;
+    if (from >= range.to) return;
   }
   if (held.has(errors.length)) part(f, { from, to: range.to, errorStart, errorEnd: false }, out);
 }
@@ -157,7 +181,7 @@ function reusable(
     if (f.openStart) from = text ? reuseStart(text, f.from, f.to) : f.to;
     let to = f.to;
     if (f.openEnd) to = text ? reuseEnd(text, f.to, from) : from;
-    splitAtErrors(f, { from, to }, result);
+    if (from < to) splitAtErrors(f, { from, to }, result);
   }
   return result;
 }

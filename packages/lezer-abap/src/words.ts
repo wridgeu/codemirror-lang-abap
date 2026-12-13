@@ -5,8 +5,10 @@
 /** The words of a whitespace-separated list, frozen. */
 const words = (list: string): readonly string[] => Object.freeze(list.trim().split(/\s+/u));
 
-// ABAP keywords (statement and addition words). Hyphenated ones are matched before `-` splits a
-// name into a component selector.
+/**
+ * ABAP keywords (statement and addition words). Hyphenated ones are matched before `-` splits a
+ * name into a component selector.
+ */
 export const KEYWORDS = words(`
 abap-source abbreviated abstract accept accepting according activation actual add add-corresponding
 adjacent after alias aliases align all allocate alpha analysis analyzer and append appendage
@@ -86,29 +88,33 @@ count left right lines escape authorization permissions features determine deter
 validation precheck numbering substring sign
 `);
 
-// Keywords of rare statements that are everyday names (`flag`, `val`, `depth`): completion offers
-// them, the tokenizer reads them as names.
+/**
+ * Keywords of rare statements that are everyday names (`flag`, `val`, `depth`): completion offers
+ * them, the tokenizer reads them as names.
+ */
 export const CONTEXT_KEYWORDS = words(`
 augmenting auto bitfield bool break cache changes cid clone constant containing cycle declare
 dependent depth did early expose fill flag force forwarding fractional informix merge objmgr orphan
 product queueonly relating required retain scalar simulation val workspace
 `);
 
-// Built-in types that are never names in practice.
+/** Built-in types that are never names in practice. */
 export const TYPES = words(`
 string xstring decfloat decfloat16 decfloat34 int8 utclong abap_bool any clike csequence numeric
 simple xsequence
 `);
 
-// Single-letter and dictionary types: types only after TYPE / LIKE / AS / TABLE OF / REF TO or
-// right after a constructor operator (CONV i( ... )), otherwise names (`b( ).`, `DATA i TYPE i.`).
+/**
+ * Single-letter and dictionary types: types only after TYPE / LIKE / AS / TABLE OF / REF TO or
+ * right after a constructor operator (CONV i( ... )), otherwise names (`b( ).`, `DATA i TYPE i.`).
+ */
 export const TYPE_POSITION_TYPES = words(`
 b c d f i n p s t x accp char clnt cuky curr datn dats d16d d16n d16r d34d d34n d34r dec df16_dec
 df16_raw df16_scl df34_dec df34_raw df34_scl fltp geom_ewkb int1 int2 int4 lang lchr lraw numc prec
 quan raw rawstring sstring timn tims unit utcl varc
 `);
 
-// Built-in functions (ABAP and ABAP SQL): functions only when `(` follows directly.
+/** Built-in functions (ABAP and ABAP SQL): functions only when `(` follows directly. */
 export const FUNCTIONS = words(`
 abs acos asin atan bit-set boolc boolx ceil char_off charlen cmax cmin concat_lines_of condense
 contains contains_any_not_of contains_any_of cos cosh count count_any_not_of count_any_of dbmaxlen
@@ -133,17 +139,24 @@ greatest hierarchy_composite_id initcap is_masked is_valid lang_to_char least ln
 monthname power utctolocal weekday
 `);
 
+/** Built-in ABAP constants (`abap_true`, `space`, ...). */
 export const CONSTANTS = words('abap_true abap_false abap_undefined abap_on abap_off space');
+
+/** Object self-reference keywords (`me`, `super`). */
 export const SELF = words('me super');
+
+/** Built-in ABAP system structures and variables (`sy`, `syst`, `screen`, `table_line`). */
 export const SYSTEM_VARIABLES = words('sy syst screen table_line');
 
-// Comparison and arithmetic words: operators only after an operand (`IF a LT b`, not `LOOP AT lt`).
+/**
+ * Comparison and arithmetic words: operators only after an operand (`IF a LT b`, not `LOOP AT lt`).
+ */
 export const OPERATOR_WORDS = words(`
 div mod bit-and bit-not bit-or bit-xor bt byte-ca byte-cn byte-co byte-cs byte-na byte-ns ca cn co
 cp cs eq ge gt le lt na nb ne np ns m o z
 `);
 
-// Report event keywords; AT SELECTION-SCREEN / LINE-SELECTION / USER-COMMAND / PFnn via `at`.
+/** Report event keywords; AT SELECTION-SCREEN / LINE-SELECTION / USER-COMMAND / PFnn via `at`. */
 export const EVENTS = words(
   'initialization start-of-selection end-of-selection top-of-page end-of-page load-of-program',
 );

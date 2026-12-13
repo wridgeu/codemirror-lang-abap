@@ -309,3 +309,46 @@ SELECT COUNT( * ) FROM scarr INTO union.
 ==>
 
 Program(Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,"."))
+
+# Backslash before newline in unclosed string template ends the template
+
+SELECT a FROM t WHERE b = |abc\
+INTO TABLE @DATA(r).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,StringTemplate,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# WITH main query with UNION and aggregate still opens a loop
+
+WITH +cte AS ( SELECT a FROM t ) SELECT a FROM +cte UNION SELECT MAX( a ) FROM t INTO @DATA(r).
+ENDWITH.
+
+==>
+
+Program(WithBlock(BlockHeader(WITH,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDWITH,"."))
+
+# WITH main query with a column named select still opens a loop
+
+WITH +cte AS ( SELECT a FROM t ) SELECT a FROM +cte INTO @DATA(r) WHERE select = 1.
+ENDWITH.
+
+==>
+
+Program(WithBlock(BlockHeader(WITH,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Identifier,Operator,Number,"."),ENDWITH,"."))
+
+# WITH main query with INTO TABLE before UNION does not open a loop
+
+WITH +cte AS ( SELECT a FROM t ) SELECT a FROM +cte INTO TABLE @DATA(r) UNION SELECT b FROM t.
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Keyword,Identifier,Keyword,Identifier,"."))
+
+# WITH CTE named select with column list before AS does not open a loop
+
+WITH +select( a ) AS ( SELECT a FROM t ) SELECT SINGLE a FROM +select INTO @DATA(x).
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Identifier,Keyword,Operator,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))

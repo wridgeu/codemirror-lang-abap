@@ -121,3 +121,17 @@ it('keeps CALL and METHOD on the next line one statement, reading the line befor
   for (const [text, tree] of Object.entries(cases))
     assert.equal(parser.parse(text).toString(), tree);
 });
+
+it('does not close an AMDP SQLScript body on ENDMETHOD followed by 256 spaces and a quote', () => {
+  const text = [
+    'CLASS cl IMPLEMENTATION.',
+    '  METHOD a BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+    `    ENDMETHOD${' '.repeat(256)}"note"`,
+    '  ENDMETHOD.',
+    'ENDCLASS.',
+  ].join('\n');
+  assert.equal(
+    parser.parse(text).toString(),
+    'Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))',
+  );
+});
