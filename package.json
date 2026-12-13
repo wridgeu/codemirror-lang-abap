@@ -22,7 +22,7 @@
     "pretest": "npm run generate",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
     "pretest:words": "npm run generate",
-    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts scripts/pack-files.test.ts",
+    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts",
     "pregenerate:followers": "npm run generate",
     "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",
     "pretest:mutation": "npm run generate",
@@ -31,13 +31,14 @@
     "compare:parse": "node --conditions=abap-source scripts/compare-parse.ts",
     "precompare:tokens": "npm run generate",
     "compare:tokens": "node --conditions=abap-source scripts/compare-tokens.ts",
-    "pack:check": "node scripts/check-pack.ts && node --test scripts/package.test.ts",
+    "pack:check": "publint --strict packages/lezer-abap && publint --strict packages/codemirror-lang-abap && attw --pack packages/lezer-abap --profile esm-only && attw --pack packages/codemirror-lang-abap --profile esm-only",
     "precheck:consumers": "npm run build",
     "check:consumers": "node scripts/check-consumers.ts",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },
   "devDependencies": {
     "@abaplint/core": "^2.120.143",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@codemirror/lang-sql": "^6.10.0",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
@@ -50,6 +51,7 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "patch-package": "^8.0.1",
+    "publint": "^0.3.25",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "overrides": {

@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM and CommonJS](https://img.shields.io/badge/module-ESM%20%2B%20CJS-F7DF1E)](#install)
+[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#install)
 
 </div>
 
@@ -17,8 +17,7 @@ structured like `@codemirror/lang-javascript`. Part of the
 
 ## Install
 
-ES modules and CommonJS (`require`), each with TypeScript declarations. TypeScript declarations need TypeScript 5.0 or later with `moduleResolution` `bundler`, `node16` or
-`nodenext`.
+ES modules with TypeScript declarations (`moduleResolution` `bundler`, `node16` or `nodenext`).
 
 `@codemirror/state` (6.3 or later), `@codemirror/view` (6.13), `@codemirror/language` (6.9) and
 `@codemirror/autocomplete` (6.8) are peer dependencies, so the editor and this package share one
@@ -47,8 +46,8 @@ new EditorView({
 });
 ```
 
-Completion writes keywords (and the keywords of snippets) in the case you type: `if` offers
-`loop`, `IF` or an explicit completion with nothing typed offers `LOOP`. To always use one case,
+Completion writes keywords (and the keywords of snippets) in the case you type: `lo` offers
+`loop`, `LO` or an explicit completion with nothing typed offers `LOOP`. To always use one case,
 for a team that writes lower-case keywords, pass `keywordCase`:
 
 ```js
@@ -191,9 +190,10 @@ worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default mini
 
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
-instead, and the worker runs `serveAbapLinter(abaplint)`. It returns the whole extension, the
-`linter` included, so it needs `@codemirror/lint` 6.5 or later installed (an optional peer
-dependency).
+instead, and the worker runs `serveAbapLinter(abaplint)` from `codemirror-lang-abap/lint-worker`
+(which has no `@codemirror/*` imports and works without `@codemirror/lint` installed).
+`abapWorkerLinter` returns the whole extension, the `linter` included, so the main thread needs
+`@codemirror/lint` 6.5 or later installed (an optional peer dependency).
 
 ```js
 // abaplint.worker.js
@@ -201,7 +201,7 @@ dependency).
 import { Buffer } from 'buffer';
 
 import * as abaplint from '@abaplint/core';
-import { serveAbapLinter } from 'codemirror-lang-abap/lint';
+import { serveAbapLinter } from 'codemirror-lang-abap/lint-worker';
 
 globalThis.Buffer = Buffer;
 serveAbapLinter(abaplint);

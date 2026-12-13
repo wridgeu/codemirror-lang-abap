@@ -1,12 +1,11 @@
 // `npm run check:consumers`: installs the packed packages into a temporary app with the lowest
-// versions their ranges allow (CodeMirror and Lezer packages, TypeScript 5.0), with
-// @codemirror/lang-sql and @abaplint/core, runs consumer-runtime.ts there on both module formats
-// (one copy of @codemirror/state, an editor on happy-dom's document, the subpath entries, SQL and a
-// worker lint round trip), and type-checks strict CommonJS (.cts) and ES module (.mts) code
-// against them. Then it installs an app that pins @codemirror/state at its lowest and a
-// @codemirror/view that needs a newer one, so npm gives that view a second @codemirror/state of
-// its own, and checks that the same run reports the second copy. Needs the network for the
-// installs.
+// versions their ranges allow (CodeMirror and Lezer packages), with TypeScript 7 (`tsc`),
+// TypeScript 6 (`tsc6`), @codemirror/lang-sql and @abaplint/core, runs consumer-runtime.ts there
+// (one copy of @codemirror/state, an editor on happy-dom's document, the subpath entries, SQL and
+// a worker lint round trip), and type-checks strict ES module (.mts) code against them. Then it
+// installs an app that pins @codemirror/state at its lowest and a @codemirror/view that needs a
+// newer one, so npm gives that view a second @codemirror/state of its own, and checks that the
+// same run reports the second copy. Needs the network for the installs.
 import { execSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const typescript = '5.0.4';
+const typescript = { typescript: '7.0.2', '@typescript/typescript6': '6.0.2' };
 // Known not to share one @codemirror/state: this view needs state ^6.7.0.
 const mixed = { '@codemirror/state': '6.3.0', '@codemirror/view': '6.44.3' };
 
@@ -36,7 +35,13 @@ function passedIn(): Record<string, string> {
     readFileSync(join(root, 'package.json'), 'utf8'),
   ) as RootManifest;
   const names = ['@codemirror/lang-sql', '@abaplint/core'];
-  return Object.fromEntries(names.map((name) => [name, devDependencies[name] ?? '']));
+  return Object.fromEntries(
+    names.map((name) => {
+      const range = devDependencies[name];
+      if (!range) throw new Error(`root devDependencies lacks ${name}`);
+      return [name, range];
+    }),
+  );
 }
 
 /** The lowest version a caret range allows: `^6.3.0` gives `6.3.0`. */
@@ -65,6 +70,7 @@ const run = (command: string, cwd: string): void => {
 const consumer = `import { abap } from 'codemirror-lang-abap';
 import { abapDescription } from 'codemirror-lang-abap/description';
 import { abapWorkerLinter, serveAbapLinter } from 'codemirror-lang-abap/lint';
+import { serveAbapLinter as serveAbapLinterWorker } from 'codemirror-lang-abap/lint-worker';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 import { parser } from 'lezer-abap';
 import { KEYWORDS } from 'lezer-abap/words';
@@ -79,7 +85,15 @@ export const linters = (worker: Worker, port: MessagePort, shared: SharedWorker)
   abapWorkerLinter(shared.port),
   linter(null, { delay: 100 }),
 ];
-export const checked = [state.doc.length, abapDescription, abapWithSql, parser, KEYWORDS, serveAbapLinter];
+export const checked = [
+  state.doc.length,
+  abapDescription,
+  abapWithSql,
+  parser,
+  KEYWORDS,
+  serveAbapLinter,
+  serveAbapLinterWorker,
+];
 `;
 
 /** Makes an app in `folder` that depends on `dependencies`, and installs it. */
@@ -87,7 +101,6 @@ function install(folder: string, dependencies: Record<string, string>): string {
   const app = join(folder, 'app');
   mkdirSync(app);
   writeFileSync(join(app, 'package.json'), JSON.stringify({ private: true, dependencies }));
-  writeFileSync(join(app, 'consumer.cts'), consumer);
   writeFileSync(join(app, 'consumer.mts'), consumer);
   copyFileSync(join(root, 'scripts/consumer-runtime.ts'), join(app, 'runtime.mts'));
   run('npm install --no-audit --no-fund --ignore-scripts', app);
@@ -102,7 +115,7 @@ const packs = temporary();
 const lowestApp = temporary();
 const mixedApp = temporary();
 try {
-  const packed: { filename: string }[] = JSON.parse(
+  const packed: { name: string; filename: string }[] = JSON.parse(
     execSync(`npm pack --ignore-scripts --workspaces --json --pack-destination "${packs}"`, {
       cwd: root,
       encoding: 'utf8',
@@ -110,17 +123,14 @@ try {
     }),
   );
   const tarballs = Object.fromEntries(
-    packed.map(({ filename }) => [
-      filename.replace(/-\d+\.\d+\.\d+\.tgz$/u, ''),
-      `file:${join(packs, filename)}`,
-    ]),
+    packed.map(({ name, filename }) => [name, `file:${join(packs, filename)}`]),
   );
-  const pinned: Record<string, string> = { ...lowestVersions(), typescript };
+  const pinned: Record<string, string> = { ...lowestVersions(), ...typescript };
   const app = install(lowestApp, { ...pinned, ...passedIn(), ...tarballs });
   run(runtime, app);
-  const tsc = 'npx tsc --noEmit --strict --module node16 --moduleResolution node16';
-  run(`${tsc} consumer.cts`, app);
-  run(`${tsc} consumer.mts`, app);
+  const flags = '--noEmit --strict --module node16 --moduleResolution node16 consumer.mts';
+  run(`npx tsc ${flags}`, app);
+  run(`npx tsc6 ${flags}`, app);
   process.stdout.write(`consumers check out with ${JSON.stringify(pinned)}\n`);
 
   const mixedInstall = install(mixedApp, { ...mixed, ...passedIn(), ...tarballs });
@@ -128,7 +138,9 @@ try {
   try {
     execSync(runtime, { cwd: mixedInstall, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
-    if (!(error as { stderr: string }).stderr.includes('loads its own @codemirror/state'))
+    const stderr =
+      typeof error === 'object' && error !== null && 'stderr' in error ? error.stderr : undefined;
+    if (typeof stderr !== 'string' || !stderr.includes('loads its own @codemirror/state'))
       throw error;
     reported = true;
   }
