@@ -116,7 +116,7 @@ const endsArgument = (c: number) => c === RBRACKET || c === NEWLINE || c === -1;
 const noBracketLine = new WeakMap<object, { from: number; to: number }>();
 
 /**
- * Offset after the pragma at `offset`, as the Pragma token reads it (abap.grammar: `##`, a name
+ * Offset after the pragma at `offset`, as `readPragma` in tokens.ts reads it (`##`, a name
  * of at least one `[a-zA-Z0-9_]`, then `[argument]`s without `]` or a line break), or `offset`
  * when none starts there. A pragma never crosses its line end; `limit` is returned when the read
  * reaches it before the pragma ends (the caller reads again with a further limit).
@@ -138,6 +138,7 @@ const posOf = (input: Chars) => ('pos' in input && typeof input.pos === 'number'
 function findBracketClose(input: Chars, start: number, limit: number, pos: number): number | null {
   let i = start;
   while (i < limit && !endsArgument(input.peek(i))) i++;
+  if (i >= limit) return limit;
   const c = input.peek(i);
   if (c === RBRACKET) return i + 1;
   if (c === NEWLINE || c === -1) {

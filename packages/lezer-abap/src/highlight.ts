@@ -29,6 +29,7 @@ export const abapHighlighting = styleTags({
   TemplateEscape: t.escape,
   'InterpolationStart InterpolationEnd': t.special(t.brace),
   LineComment: t.lineComment,
+  SqlComment: t.comment,
   Pragma: t.meta,
   Operator: t.operator,
   'StructureSelector OffsetSelector InterfaceSelector': t.derefOperator,

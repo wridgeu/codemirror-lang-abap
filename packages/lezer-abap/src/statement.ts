@@ -4,20 +4,26 @@ import {
   AT_SIGN,
   BACKQUOTE,
   BACKSLASH,
+  BANG,
   COLON,
+  EQUALS,
   GT,
   HASH,
   LBRACE,
+  LBRACKET,
   LPAREN,
   LT,
   MINUS,
   NEWLINE,
   PERIOD,
   PIPE,
+  PLUS,
   QUOTE,
   RBRACE,
+  RBRACKET,
   RPAREN,
   SLASH,
+  STAR,
   STATEMENT_LIMIT,
   TILDE,
   type Chars,
@@ -759,4 +765,129 @@ export function chainWord(input: StatementInput): string | undefined {
 export function inSqlCase(input: StatementInput): boolean {
   const tally = currentTally(input);
   return SQL_STATEMENTS.has(tally.first) || tally.open > 0;
+}
+
+const OPERAND_JOIN = new Set([MINUS, GT, TILDE, AT_SIGN, LT, STAR, SLASH, PLUS, BACKSLASH, BANG]);
+
+interface InScanFrame {
+  cond: boolean;
+  operand: boolean;
+}
+
+/** Reads a lower-cased ASCII word starting at `i`, up to `0`. */
+function readLowerWord(input: Chars, i: number) {
+  let word = '';
+  let end = i;
+  for (let c = input.peek(end); end < 0 && isWord(c); c = input.peek(++end)) {
+    word += String.fromCharCode(fold(c));
+  }
+  return { word, end };
+}
+
+/** Updates the top `comparisonInContext` frame for a word token. */
+function stepInWord(
+  top: InScanFrame,
+  word: string,
+  spaced: boolean,
+  conditionWords: ReadonlySet<string>,
+): void {
+  if (!top.operand || spaced) {
+    if (conditionWords.has(word)) {
+      top.cond = true;
+      top.operand = false;
+    } else {
+      if (top.operand) top.cond = false;
+      top.operand = true;
+    }
+  }
+}
+
+const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH]);
+
+/** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
+function stepInBracket(frames: InScanFrame[], c: number): boolean {
+  if (c === LPAREN || c === LBRACKET) {
+    frames.push({ cond: c === LPAREN, operand: false });
+    return true;
+  }
+  if (c !== RPAREN && c !== RBRACKET) return false;
+  if (frames.length > 1) {
+    frames.pop();
+    frames.at(-1)!.operand = true;
+  } else {
+    const top = frames[0]!;
+    top.cond = false;
+    top.operand = false;
+  }
+  return true;
+}
+
+const isStaticSelectorAt = (input: Chars, i: number, c: number) =>
+  c === EQUALS && input.peek(i + 1) === GT;
+
+/** Updates the `comparisonInContext` frame stack for a non-word, non-literal symbol. */
+function stepInSymbol(input: Chars, i: number, frames: InScanFrame[], spaced: boolean): number {
+  const c = input.peek(i);
+  if (stepInBracket(frames, c)) return i + 1;
+  const top = frames.at(-1)!;
+  if (!spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
+  if ((!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c))) {
+    top.operand = true;
+    return i + 1;
+  }
+  top.cond = false;
+  top.operand = false;
+  return i + 1;
+}
+
+/** Skips a string or template literal at `i` in `comparisonInContext`, or returns `i`. */
+function skipInLiteral(input: Chars, c: number, i: number): number {
+  if (c === QUOTE || c === BACKQUOTE) return skipCode(input, c, i, 0);
+  if (c === PIPE) return skipTemplate(input, i, 0);
+  return i;
+}
+
+/**
+ * Whether the token immediately before the input position (0) is a single operand following a
+ * condition keyword (e.g. `IF`, `WHERE`, `AND`) or `(`, using forward lexical scanning over
+ * comments, pragmas, literals, nested templates, and balanced groups.
+ */
+export function comparisonInContext(
+  input: StatementInput,
+  conditionWords: ReadonlySet<string>,
+): boolean {
+  let i = openStatementStart(input);
+  if (i < -STATEMENT_LIMIT) return false;
+  const frames: InScanFrame[] = [{ cond: false, operand: false }];
+  let spaced = true;
+  while (i < 0) {
+    const afterBlank = skipBlank(input, i, 0);
+    if (afterBlank > i) {
+      spaced = true;
+      i = afterBlank;
+      continue;
+    }
+    const c = input.peek(i);
+    const afterPragma = c === HASH ? pragmaEnd(input, i, 0) : i;
+    if (afterPragma > i) {
+      spaced = true;
+      i = afterPragma;
+      continue;
+    }
+    const top = frames.at(-1)!;
+    const afterLiteral = skipInLiteral(input, c, i);
+    if (afterLiteral > i) {
+      i = afterLiteral;
+      top.operand = true;
+    } else if (isWord(c)) {
+      const { word, end } = readLowerWord(input, i);
+      stepInWord(top, word, spaced, conditionWords);
+      i = end;
+    } else {
+      i = stepInSymbol(input, i, frames, spaced);
+    }
+    spaced = false;
+  }
+  const top = frames.at(-1)!;
+  return top.cond && top.operand;
 }

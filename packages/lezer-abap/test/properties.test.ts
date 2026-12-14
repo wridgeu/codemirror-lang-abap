@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { TreeFragment } from '@lezer/common';
 import * as fc from 'fast-check';
 
+import { argumentEnd } from '../src/chars.ts';
 import { parser } from '../src/index.ts';
 import { abapSource, editOf } from './arbitraries.ts';
 
@@ -122,4 +123,26 @@ it('parses pathological input in time comparable to ordinary code', () => {
     const ratio = parseTime(src) / baseline;
     assert.ok(ratio < limit, `${ratio.toFixed(0)}x for ${JSON.stringify(src.slice(0, 30))}`);
   }
+});
+
+it('matches fresh parse after editing /* or */ inside an EXEC SQL block', () => {
+  const pad = 'abc '.repeat(500);
+  const old = `EXEC SQL.\n/*\nx.\n${pad}ENDEXEC.\n${pad}\n*/\nENDEXEC.\n${'WRITE x.\n'.repeat(100)}`;
+  const openAt = old.indexOf('/*');
+  const next = `${old.slice(0, openAt)}  ${old.slice(openAt + 2)}`;
+  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(old)), [
+    { fromA: openAt, toA: openAt + 2, fromB: openAt, toB: openAt + 2 },
+  ]);
+  assert.equal(parser.parse(next, fragments).toString(), parser.parse(next).toString());
+  const reinserted = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(next)), [
+    { fromA: openAt, toA: openAt + 2, fromB: openAt, toB: openAt + 2 },
+  ]);
+  assert.equal(parser.parse(old, reinserted).toString(), parser.parse(old).toString());
+});
+
+it('does not scan pragma arguments past their exclusive limit', () => {
+  const text = '[abc]';
+  const input = { peek: (i: number) => (i >= 0 && i < text.length ? text.charCodeAt(i) : -1) };
+  assert.equal(argumentEnd(input, 0, 4), 4);
+  assert.equal(argumentEnd(input, 0, 5), 5);
 });

@@ -111,7 +111,7 @@ EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> body end<END_ENHANCEM
 
 // Macro bodies and native SQL are opaque token runs: no blocks, groups or structures inside.
 DefineBlock { BlockHeader<DEFINE> (opaqueToken | ".")* END_OF_DEFINITION "." }
-ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | ".")* ENDEXEC "." }
+ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | SqlComment | ".")* ENDEXEC "." }
 
 // BEGIN OF ... END OF in TYPES / DATA / CONSTANTS / SELECTION-SCREEN, chained or not. A
 // half-typed structure ends (zero-length structBreak) before a block keyword at a line start.
@@ -187,7 +187,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript,
+  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript, SqlComment,
   FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord]
 }
 

@@ -723,7 +723,7 @@ ENDEXEC.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Operator,Keyword,".",Keyword,Identifier,Keyword,Identifier,Keyword,":",Identifier,ENDEXEC,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),SqlComment,Keyword,Identifier,Keyword,Identifier,Keyword,":",Identifier,ENDEXEC,"."))
 
 # AMDP header trailing comment and chained BEGIN OF without space
 
@@ -749,4 +749,29 @@ ENDIF.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Operator,Keyword,".",Operator,Keyword,Identifier,".",Keyword,Identifier,Identifier,Keyword,Operator,Operator,Operator,ENDEXEC,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),SqlComment,Keyword,Identifier,".",Keyword,Identifier,Identifier,Keyword,SqlComment,ENDEXEC,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))
+
+# Native SQL first-line block comment, header comment, and quoted column
+
+EXEC SQL. " header
+  /*
+  ENDEXEC.
+  */
+  -- ENDEXEC.
+  SELECT endexec."ID" FROM tab endexec
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),LineComment,SqlComment,SqlComment,Keyword,Identifier,".",LineComment,ENDEXEC,"."))
+
+# AMDP trailing comment with quotes after completed SQLScript statement
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  x = 1;
+ENDMETHOD." done "ok"
+WRITE x.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),LineComment,Statement(Keyword,Identifier,"."))

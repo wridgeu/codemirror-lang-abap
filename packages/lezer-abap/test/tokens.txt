@@ -586,3 +586,13 @@ ENDIF.
 ==>
 
 Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,BracketGroup("[",Identifier,Operator,String,"]"),StructureSelector,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Comparison IN after comments inside calls and nested string templates
+
+IF strlen( a " .
+ ) IN r AND |{ strlen( '|' ) }| IN r.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,BuiltinFunction,ParenGroup("(",Identifier,LineComment,")"),OperatorWord,Identifier,OperatorWord,StringTemplate(Interpolation(InterpolationStart,BuiltinFunction,ParenGroup("(",String,")"),InterpolationEnd)),OperatorWord,Identifier,"."),ENDIF,"."))

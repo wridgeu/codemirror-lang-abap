@@ -26,7 +26,6 @@ import {
   MINUS,
   NEWLINE,
   PERIOD,
-  PIPE,
   PLUS,
   QUESTION,
   QUOTE,
@@ -60,6 +59,7 @@ import {
   CASE_ADDITION,
   chainWord,
   codeEnd,
+  comparisonInContext,
   inSqlCase,
   isSelectLoop,
   isWithLoop,
@@ -1109,76 +1109,25 @@ function isGetEvent(items: ReturnType<typeof statementItems>) {
   return items.length === rest || items[rest] === 'fields';
 }
 
-/** Offset right after `EXEC SQL.` on `line`, or null if `line` does not start `EXEC SQL`. */
-function execSqlHeaderEnd(input: InputStream, line: number): number | null {
-  let i = line;
-  while (isLineSpace(input.peek(i))) i++;
-  const first = nextWord(input, i);
-  if (first.word !== 'exec' || nextWord(input, first.end).word !== 'sql') return null;
-  while (i < 0 && input.peek(i) !== PERIOD && input.peek(i) !== NEWLINE) i++;
-  return input.peek(i) === PERIOD ? i + 1 : lineEnd(input, i, 0);
-}
-
-/** Finds the start of the enclosing `EXEC SQL.` body within `STATEMENT_LIMIT`, else current line. */
-function execSqlBodyStart(input: InputStream) {
-  const min = Math.max(-STATEMENT_LIMIT, -input.pos);
-  const currentLine = lineBreakBefore(input, 0, min) + 1;
-  let line = currentLine;
-  while (line >= min) {
-    const body = execSqlHeaderEnd(input, line);
-    if (body !== null) return body;
-    if (line <= min) break;
-    const prev = lineBreakBefore(input, line - 2, min) + 1;
-    if (prev >= line) break;
-    line = prev;
-  }
-  return currentLine;
-}
-
-/** Whether `input` stands inside a native SQL `--` line comment or `/* ... *\/` block comment. */
-function inSqlComment(input: InputStream) {
-  const state: SqlScanState = { inBlockComment: false, quote: 0 };
-  let inLineComment = false;
-  for (let i = execSqlBodyStart(input); i < 0;) {
-    const c = input.peek(i);
-    if (c === NEWLINE) {
-      inLineComment = false;
-      i++;
-      continue;
-    }
-    if (inLineComment) {
-      i++;
-      continue;
-    }
-    if (!state.inBlockComment && !state.quote && c === MINUS && input.peek(i + 1) === MINUS) {
-      inLineComment = true;
-      i += 2;
-      continue;
-    }
-    i = stepSqlScript(input, i, c, state);
-  }
-  return state.inBlockComment || inLineComment;
-}
-
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   // `method = 'GET'.`, `at = 1.`, `catch = 1.` assign to a variable named like a block word.
   if (assignmentFollows(input, end)) return -1;
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
-    : plainBlockTerm(input, stack, entry, end);
+    : plainBlockTerm(input, entry, end);
   const context = contextOf(stack);
   if (term >= 0 && NODE_OF[term] && context.depth >= MAX_BLOCK_DEPTH) return -1;
   return term >= 0 && misplaced(context, term) ? -1 : term;
 }
 
 /** The block term of a block word without a look ahead in CONDITIONS, or -1. */
-function plainBlockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
-    // `:endexec` is a native SQL host variable; `endexec` in SQL comments or columns is not a closer.
-    if (input.peek(-1) === COLON || !closesHere(input, end, false)) return -1;
-    return contextOf(stack).opener === terms.EXEC && inSqlComment(input) ? -1 : term;
+    // `:endexec` is a native SQL host variable; `endexec.col` / `endexec."ID"` is a qualified name.
+    if (input.peek(-1) === COLON || !closesHere(input, end, true, atLineStart(input))) return -1;
+    return term;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
@@ -1253,8 +1202,13 @@ function byDatabase(input: InputStream, end: number) {
 const periodAfter = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PERIOD;
 
-/** Whether `"` at `pos` opens a SQLScript double-quoted identifier (`"COL"` with a closing `"` on the line). */
-function isSqlQuotedIdentifier(input: InputStream, pos: number) {
+/**
+ * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"` with a closing `"` on the
+ * line). When `lineStart` is true, a space immediately after `"` (`ENDEXEC." comment "ok"`) is
+ * treated as an ABAP trailing comment rather than a quoted SQL identifier.
+ */
+function isSqlQuotedIdentifier(input: InputStream, pos: number, lineStart = false) {
+  if (lineStart && isLineSpace(input.peek(pos + 1))) return false;
   let i = pos + 1;
   const max = pos + HEADER_LIMIT;
   while (i < max) {
@@ -1266,23 +1220,29 @@ function isSqlQuotedIdentifier(input: InputStream, pos: number) {
   return false;
 }
 
-/**
- * Whether ENDMETHOD / ENDCLASS / METHOD name / ENDEXEC ending at `end` is a statement: its period
- * follows, also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them).
- * Total look ahead is capped at STATEMENT_LIMIT.
- */
-const closesHere = (input: InputStream, end: number, sqlQuoted = true) => {
-  const limit = end + STATEMENT_LIMIT;
+/** Skips blanks and pragmas from `end` up to `limit`, returning the offset of the next character. */
+function skipPragmas(input: InputStream, end: number, limit: number): number {
   let i = skipBlank(input, end, end + HEADER_LIMIT);
   while (i < limit) {
     const after = pragmaEnd(input, i, limit);
     if (after === i) break;
     i = skipBlank(input, after, Math.min(after + HEADER_LIMIT, limit));
   }
-  if (input.peek(i) !== PERIOD) return false;
+  return i;
+}
+
+/**
+ * Whether ENDMETHOD / ENDCLASS / METHOD name / ENDEXEC ending at `end` is a statement: its period
+ * follows, also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them).
+ * Total look ahead is capped at STATEMENT_LIMIT.
+ */
+const closesHere = (input: InputStream, end: number, sqlQuoted = true, lineStart = false) => {
+  const limit = end + STATEMENT_LIMIT;
+  const i = skipPragmas(input, end, limit);
+  if (i >= limit || input.peek(i) !== PERIOD) return false;
   const after = input.peek(i + 1);
   if (isWord(after) || after === STAR) return false;
-  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1);
+  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, lineStart);
 };
 
 /**
@@ -1290,14 +1250,20 @@ const closesHere = (input: InputStream, end: number, sqlQuoted = true) => {
  * `ENDCLASS.`, or (when the ENDMETHOD is missing) `METHOD name.` / `METHOD name BY` / `CLASS name
  * DEFINITION|IMPLEMENTATION`, not an SQLScript column or alias named like them (`method,`).
  */
-const SQL_SCRIPT_ENDS: ReadonlyMap<string, (input: InputStream, end: number) => boolean> = new Map([
-  ['endmethod', closesHere],
-  ['endclass', closesHere],
+const SQL_SCRIPT_ENDS: ReadonlyMap<
+  string,
+  (input: InputStream, end: number, inStatement: boolean) => boolean
+> = new Map([
+  ['endmethod', (input, end, inStatement) => closesHere(input, end, inStatement)],
+  ['endclass', (input, end, inStatement) => closesHere(input, end, inStatement)],
   [
     'method',
-    (input, end) => {
+    (input, end, inStatement) => {
       const after = methodNameEnd(input, end);
-      return after >= 0 && (closesHere(input, after) || nextWord(input, after).word === 'by');
+      return (
+        after >= 0 &&
+        (closesHere(input, after, inStatement) || nextWord(input, after).word === 'by')
+      );
     },
   ],
   [
@@ -1311,16 +1277,17 @@ const SQL_SCRIPT_ENDS: ReadonlyMap<string, (input: InputStream, end: number) => 
 ]);
 
 /** Whether the line from `i` ends an AMDP method's SQLScript body (SQL_SCRIPT_ENDS). */
-function endsSqlScript(input: InputStream, i: number) {
+function endsSqlScript(input: InputStream, i: number, inStatement: boolean) {
   // A quoted SQLScript name (`"SCHEMA"."T"`) starts no ABAP word: nextWord would skip it as a comment.
   if (!isStart(input.peek(i))) return false;
   const { word, end } = nextWord(input, i);
-  return SQL_SCRIPT_ENDS.get(word)?.(input, end) === true;
+  return SQL_SCRIPT_ENDS.get(word)?.(input, end, inStatement) === true;
 }
 
 interface SqlScanState {
   inBlockComment: boolean;
   quote: number;
+  inStatement: boolean;
 }
 
 /** Advances one step inside an SQLScript block comment or quoted string. */
@@ -1338,6 +1305,18 @@ function stepSqlEnclosed(input: InputStream, i: number, c: number, state: SqlSca
   return i + 1;
 }
 
+/** Updates `state` for a non-comment SQLScript character `c`. */
+function stepSqlChar(c: number, state: SqlScanState): void {
+  if (c === QUOTE || c === DQUOTE) {
+    state.quote = c;
+    state.inStatement = true;
+  } else if (c === SEMICOLON) {
+    state.inStatement = false;
+  } else if (!isLineSpace(c)) {
+    state.inStatement = true;
+  }
+}
+
 /** Advances one step in an SQLScript line, updating `state` and returning the next offset. */
 function stepSqlScript(input: InputStream, i: number, c: number, state: SqlScanState): number {
   if (state.inBlockComment || state.quote) return stepSqlEnclosed(input, i, c, state);
@@ -1348,7 +1327,7 @@ function stepSqlScript(input: InputStream, i: number, c: number, state: SqlScanS
     state.inBlockComment = true;
     return i + 2;
   }
-  if (c === QUOTE || c === DQUOTE) state.quote = c;
+  stepSqlChar(c, state);
   return i + 1;
 }
 
@@ -1381,12 +1360,12 @@ const isHeaderComment = (input: InputStream) => input.peek(0) === DQUOTE && !atL
 function readSqlScript(input: InputStream) {
   if (isHeaderComment(input)) return false;
   let line = 0;
-  const state: SqlScanState = { inBlockComment: false, quote: 0 };
+  const state: SqlScanState = { inBlockComment: false, quote: 0, inStatement: false };
   for (;;) {
     let i = line;
     while (isLineSpace(input.peek(i))) i++;
     if (input.peek(i) === -1) break;
-    if (!state.inBlockComment && !state.quote && endsSqlScript(input, i)) break;
+    if (!state.inBlockComment && !state.quote && endsSqlScript(input, i, state.inStatement)) break;
     i = scanSqlLine(input, i, state);
     if (input.peek(i) === -1) {
       line = i;
@@ -1397,6 +1376,28 @@ function readSqlScript(input: InputStream) {
   if (line === 0) return false;
   input.acceptToken(terms.SqlScript, line);
   return true;
+}
+
+/** Reads a native SQL `--` line comment or `/* ... *\/` block comment inside `ExecSqlBlock`. */
+function readSqlComment(input: InputStream, ch: number): boolean {
+  if (ch === MINUS && input.peek(1) === MINUS) {
+    input.acceptToken(terms.SqlComment, lineEnd(input, 2, Number.MAX_SAFE_INTEGER));
+    return true;
+  }
+  if (ch !== SLASH || input.peek(1) !== STAR) return false;
+  let i = 2;
+  for (;;) {
+    const c = input.peek(i);
+    if (c === -1) {
+      input.acceptToken(terms.SqlComment, i);
+      return true;
+    }
+    if (c === STAR && input.peek(i + 1) === SLASH) {
+      input.acceptToken(terms.SqlComment, i + 2);
+      return true;
+    }
+    i++;
+  }
 }
 
 /** Whether the parser can use a block term the word stands for, tested before any look ahead. */
@@ -1688,88 +1689,6 @@ const CONDITION_WORDS = wordSet(
   'if elseif while check assert where and or equiv not until having on when',
 );
 
-const OPERAND_SYMBOLS = new Set([
-  MINUS,
-  LT,
-  GT,
-  TILDE,
-  AT_SIGN,
-  STAR,
-  SLASH,
-  EQUALS,
-  BACKSLASH,
-  PLUS,
-  BANG,
-]);
-const operandChar = (c: number) => isWord(c) || OPERAND_SYMBOLS.has(c);
-
-const isClosingGroup = (c: number) => c === RPAREN || c === RBRACKET;
-const isOpeningGroup = (c: number) => c === LPAREN || c === LBRACKET;
-
-/** Skips backward over a literal (`'...'`, `` `...` ``, or `|...|`) ending at `i`. */
-function skipQuoteBack(input: InputStream, i: number, min: number, quote: number): number | null {
-  let pos = i - 1;
-  while (pos > min) {
-    const c = input.peek(pos);
-    if (c === quote) {
-      const escaped =
-        quote === PIPE ? input.peek(pos - 1) === BACKSLASH : input.peek(pos - 1) === quote;
-      if (escaped) {
-        pos -= 2;
-        continue;
-      }
-      return pos;
-    }
-    if (c === -1 || c === NEWLINE) return null;
-    pos--;
-  }
-  return null;
-}
-
-/** Walks backwards past a balanced `(...)` or `[...]` group ending at `i`, or returns null. */
-function skipGroupBack(input: InputStream, i: number, min: number): number | null {
-  let pos = i - 1;
-  let depth = 1;
-  while (pos > min && depth > 0) {
-    const c = input.peek(pos);
-    if (isQuote(c)) {
-      const quoteStart = skipQuoteBack(input, pos, min, c);
-      if (quoteStart === null) return null;
-      pos = quoteStart - 1;
-      continue;
-    }
-    if (isClosingGroup(c)) depth++;
-    else if (isOpeningGroup(c)) depth--;
-    else if (c === -1 || c === PERIOD) return null;
-    pos--;
-  }
-  return depth === 0 ? pos : null;
-}
-
-/** Walks backwards over an operand before `IN` (names, selectors, literals, balanced calls/brackets). */
-function scanOperandBack(input: InputStream, end: number): number | null {
-  const min = end - HEADER_LIMIT;
-  let i = end;
-  while (i > min) {
-    const c = input.peek(i);
-    if (isQuote(c)) {
-      const quoteStart = skipQuoteBack(input, i, min, c);
-      if (quoteStart === null) return null;
-      i = quoteStart - 1;
-      continue;
-    }
-    if (isClosingGroup(c)) {
-      const before = skipGroupBack(input, i, min);
-      if (before === null) return null;
-      i = before;
-      continue;
-    }
-    if (!operandChar(c)) break;
-    i--;
-  }
-  return i < end ? i : null;
-}
-
 /**
  * Whether IN compares an operand with a range table, like EQ: after NOT (`a NOT IN r`) or after an
  * operand right after a condition word or `(`. Elsewhere it is a keyword: `FOR x IN itab`, `FIND x
@@ -1778,12 +1697,7 @@ function scanOperandBack(input: InputStream, end: number): number | null {
 function comparisonIn(input: InputStream, stack: Stack) {
   if (previousEntry(input)?.word === 'not') return true;
   if (lastOf(stack) !== LAST_OPERAND) return false;
-  const before = scanOperandBack(input, precedingChar(input).at);
-  if (before === null) return false;
-  const { c, at } = precedingChar(input, before);
-  if (c === LPAREN) return true;
-  const word = entryEndingAt(input, at)?.word;
-  return word !== undefined && CONDITION_WORDS.has(word);
+  return comparisonInContext(input, CONDITION_WORDS);
 }
 
 /** Whether TYPE / LIKE after a name spelled `type` is the keyword: `type TYPE string`. */
@@ -2024,12 +1938,18 @@ function readSymbol(input: InputStream, ch: number) {
   else if (ch === BANG) readNameEscape(input);
 }
 
+/** Reads an embedded SQL body or comment token when the active block expects one. */
+function readEmbeddedSql(input: InputStream, stack: Stack, ch: number): boolean {
+  const opener = contextOf(stack).opener;
+  if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) return readSqlScript(input);
+  if (opener === terms.EXEC && stack.canShift(terms.SqlComment)) return readSqlComment(input, ch);
+  return false;
+}
+
 /** The token at the input position, which starts with `ch`, no space. */
 function readToken(input: InputStream, stack: Stack, ch: number) {
   lastByTerm ??= lastClasses(stack.parser);
-  if (contextOf(stack).opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
-    if (readSqlScript(input)) return;
-  }
+  if (readEmbeddedSql(input, stack, ch)) return;
   const prefix = ch === SLASH ? namespaceLength(input, 0) : 0;
   if (prefix || isStart(ch)) readWord(input, stack, prefix);
   else readSymbol(input, ch);
@@ -2184,7 +2104,13 @@ const OTHER_TERMS = [
   terms.HostMarker,
   terms.MacroParameter,
 ];
-const KEPT_TERMS = [terms.LineComment, terms.Pragma, terms.nameEscape, terms.Invalid];
+const KEPT_TERMS = [
+  terms.LineComment,
+  terms.SqlComment,
+  terms.Pragma,
+  terms.nameEscape,
+  terms.Invalid,
+];
 const OPEN_TERMS = [
   terms.implicitPeriod,
   terms.structBreak,
