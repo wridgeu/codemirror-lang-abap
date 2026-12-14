@@ -778,6 +778,7 @@ interface InScanFrame {
   cond: boolean;
   operand: boolean;
   afterParen?: boolean;
+  maybeCond?: boolean;
   template?: boolean;
 }
 
@@ -807,18 +808,23 @@ function stepInWord(
   conditionWords: ReadonlySet<string>,
 ): void {
   if (top.operand && !spaced) return;
-  if (top.cond && !top.operand && !top.afterParen && word !== 'not') {
+  const isCond = conditionWords.has(word);
+  if (top.cond && !top.operand && word !== 'not') {
     top.operand = true;
+    top.maybeCond = Boolean(top.afterParen && isCond);
+    top.afterParen = false;
     return;
   }
   top.afterParen = false;
-  if (conditionWords.has(word)) {
+  if (isCond) {
     top.cond = true;
     top.operand = false;
-  } else {
-    if (top.operand) top.cond = false;
-    top.operand = true;
+    top.maybeCond = false;
+    return;
   }
+  if (top.operand && !top.maybeCond) top.cond = false;
+  top.operand = true;
+  top.maybeCond = false;
 }
 
 const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH]);

@@ -1205,9 +1205,12 @@ const periodAfter = (input: InputStream, end: number) =>
 
 /**
  * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"` with a closing `"` on the
- * line, within `limit`). When `lineStart` is true, a space immediately after `"`
- * (`ENDEXEC." comment "ok"`) is treated as an ABAP trailing comment rather than a SQL identifier.
+ * line, within `limit`). When `lineStart` is true, an ABAP trailing comment (`ENDEXEC." done "ok"`
+ * or `ENDEXEC."done "ok"`) is distinguished from a SQL quoted identifier (`"ID" FROM ...`).
  */
+const closesQuotedSql = (input: InputStream, i: number, max: number, lineStart: boolean) =>
+  !lineStart || i + 1 >= max || !isWord(input.peek(i + 1));
+
 function isSqlQuotedIdentifier(
   input: InputStream,
   pos: number,
@@ -1215,13 +1218,11 @@ function isSqlQuotedIdentifier(
   limit = pos + HEADER_LIMIT,
 ) {
   if (lineStart && isLineSpace(input.peek(pos + 1))) return false;
-  let i = pos + 1;
   const max = Math.min(pos + HEADER_LIMIT, limit);
-  while (i < max) {
+  for (let i = pos + 1; i < max; i++) {
     const c = input.peek(i);
-    if (c === DQUOTE) return true;
+    if (c === DQUOTE) return closesQuotedSql(input, i, max, lineStart);
     if (c === NEWLINE || c === -1) return false;
-    i++;
   }
   return false;
 }
@@ -1246,6 +1247,7 @@ const closesHere = (input: InputStream, end: number, sqlQuoted = true, lineStart
   const limit = end + STATEMENT_LIMIT;
   const i = skipPragmas(input, end, limit);
   if (i >= limit || input.peek(i) !== PERIOD) return false;
+  if (i + 1 >= limit) return true;
   const after = input.peek(i + 1);
   if (isWord(after) || after === STAR) return false;
   return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, lineStart, limit);
@@ -1355,13 +1357,13 @@ function atLineStart(input: InputStream) {
   return c === NEWLINE || c === -1;
 }
 
-/** Walks backward across a `/* ... *\/` comment ending at `i` on the same line, or returns null. */
+/** Walks backward across a `/* ... *\/` comment ending at `i` (including multiline), or null. */
 function skipSqlCommentBack(input: InputStream, i: number, min: number): number | null {
   if (input.peek(i) !== SLASH || input.peek(i - 1) !== STAR) return null;
   let pos = i - 2;
   while (pos > min) {
     const c = input.peek(pos);
-    if (c === NEWLINE || c === -1) return null;
+    if (c === -1) return null;
     if (c === STAR && input.peek(pos - 1) === SLASH) return pos - 2;
     pos--;
   }
@@ -1729,6 +1731,7 @@ const CONDITION_WORDS = wordSet(
  * IN text`, `IN BYTE MODE`.
  */
 function comparisonIn(input: InputStream, stack: Stack) {
+  if (contextOf(stack).opener === terms.EXEC) return false;
   if (previousEntry(input)?.word === 'not') return true;
   if (lastOf(stack) !== LAST_OPERAND) return false;
   return comparisonInContext(input, CONDITION_WORDS);

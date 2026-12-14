@@ -778,6 +778,22 @@ WRITE x.
 
 Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,".",Identifier,Keyword,Identifier,Keyword,SqlComment,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
 
+# Native SQL multiline comment before ENDEXEC and trailing comment without space
+
+EXEC SQL.
+  SELECT a FROM t
+  /* hello
+  */ ENDEXEC." done "ok"
+WRITE x.
+EXEC SQL.
+  SELECT a FROM t
+ENDEXEC."done "ok"
+WRITE y.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
+
 # AMDP trailing comment with quotes after completed SQLScript statement
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
