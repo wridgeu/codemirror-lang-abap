@@ -79,9 +79,9 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
 
 /**
  * A command that formats the whole document as SAP's pretty printer does: keywords in upper (or
- * lower) case and every line reindented. Names, literals, string templates, comments, pragmas,
- * native SQL and AMDP bodies keep their text, and the lines of native SQL and AMDP bodies their
- * indentation. Bind it in a keymap: `{ key: 'Shift-F1', run: prettyPrint() }`.
+ * lower) case and every line reindented. Names, literals, template literal text (outside `{ ... }`
+ * interpolations), comments, pragmas, native SQL and AMDP bodies keep their text, and the lines of
+ * native SQL and AMDP bodies their indentation. Bind it in a keymap: `{ key: 'Shift-F1', run: prettyPrint() }`.
  */
 export function prettyPrint({ keywordCase = 'upper' }: PrettyPrintOptions = {}): StateCommand {
   return ({ state, dispatch }) => {

@@ -18,7 +18,7 @@ const SEVERITIES: readonly unknown[] = ['Error', 'Warning', 'Info'] satisfies Se
 // abaplint, say), so the editor sends checks only once the worker said READY: the worker says it
 // when it starts serving and again on each HELLO, so the editor hears it whichever comes first.
 export const HELLO = 'abap-lint:hello';
-export const READY = 'abap-lint:ready';
+const READY = 'abap-lint:ready';
 const CHECK = 'abap-lint:check';
 const ANSWER = 'abap-lint:answer';
 
@@ -45,7 +45,7 @@ export interface Check extends Address {
 export type Answer = Address & { type: typeof ANSWER } & ({ issues: Issue[] } | { error: string });
 
 /** Worker readiness announcement, carrying a per-worker `session` ID to detect restarts. */
-export interface ReadyMessage {
+interface ReadyMessage {
   type: typeof READY;
   session: string;
 }

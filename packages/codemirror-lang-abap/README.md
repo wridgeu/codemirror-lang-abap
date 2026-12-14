@@ -285,14 +285,15 @@ const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
 
 It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
 `Language`. The language it returns is a fast-mode copy of `abapLanguage` with the SQL overlay
-mounted on `ExecSqlBlock` and `SqlScript` nodes.
+mounted on `ExecSqlBlock` and AMDP `MethodBlock` (`SqlScript`) nodes.
 
 ### Pretty printer
 
 `prettyPrint({ keywordCase })` is a command that formats the whole document as SAP's pretty
 printer does: keywords in upper case (`keywordCase: 'lower'` for lower case) and every line
 reindented. It changes only the case of keyword tokens and the indentation at line starts: names,
-literals, string templates, comments, pragmas and native SQL keep their text. Bind it in a keymap:
+literals, template literal text (outside `{ ... }` interpolations), comments, pragmas and native
+SQL keep their text. Bind it in a keymap:
 
 ```js
 import { keymap } from '@codemirror/view';
@@ -352,7 +353,7 @@ p = 1 )`, `CREATE OBJECT lo [TYPE lcl] EXPORTING p = 1` and `RAISE EXCEPTION TYP
 statement, `lo->lif~run` to the interface's METHODS, while what the alias returns, its parameters
 and its kind are those of the interface's method. Names the document does not declare match the
 names that do not resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
-templates and comments never match. The marks have the class `cm-abap-occurrence`, with a light
+template literal text and comments never match. The marks have the class `cm-abap-occurrence`, with a light
 and a dark default background you can override in your theme.
 
 ```js
@@ -464,8 +465,8 @@ Completion offers:
   data reference, `lr->` or `lr->*-`: the components of what it points to. Otherwise nothing after
   a selector.
 
-It offers nothing in comments, literals, string templates and pragmas, or while the name of an
-inline declaration is typed (`DATA(na`).
+It offers nothing in comments, literals, template literal text (outside `{ ... }` interpolations)
+and pragmas, or while the name of an inline declaration is typed (`DATA(na`).
 
 ## Limitations
 

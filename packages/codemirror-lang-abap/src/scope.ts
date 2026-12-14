@@ -330,12 +330,12 @@ function closedStruct(node: SyntaxNode, isEnum: boolean): SyntaxNode | null {
 }
 
 /** The name a structure's `END OF name` or `END OF ENUM name` closes: the one after its BEGIN OF. */
-export function openingName(node: SyntaxNode, doc?: Text): SyntaxNode | null {
+export function openingName(node: SyntaxNode, doc: Text): SyntaxNode | null {
   const prev = prevOf(node);
-  const isEnum = Boolean(prev && doc && isWord(prev, 'enum', doc));
+  const isEnum = Boolean(prev && isWord(prev, 'enum', doc));
   const block = closedStruct(node, isEnum);
   if (!block) return null;
-  if (isEnum) return enumOf(block, doc!)?.name ?? null;
+  if (isEnum) return enumOf(block, doc)?.name ?? null;
   const opening = nextOf(block.firstChild as SyntaxNode);
   const name = opening && nextOf(opening);
   return name && structName(name) ? name : null;
@@ -1408,20 +1408,27 @@ export function methodName(place: Place): [string | undefined, string] | null {
  * The method `method` of the class or interface `owner` or of those it inherits from, as the one
  * that declares it gives it; through an alias (`ALIASES a FOR lif~m`) the interface's method.
  */
-export function methodIn(
-  place: Place,
-  owner: string | undefined,
-  method: string,
-  depth = 0,
-): MethodAt | null {
-  for (const info of lineage(place, owner)) {
-    const scope = classScope(place, info);
-    const parameters = scope.parameters.get(method);
-    if (parameters) return { parameters, info };
-    // `lif1~lif2~m`: the method of the last interface. Aliases of aliases end, cycles too.
-    const target = depth < 8 ? scope.aliases.get(method)?.split('~') : undefined;
-    if (target && target.length > 1)
-      return methodIn(place, target.at(-2), target.at(-1) as string, depth + 1);
+export function methodIn(place: Place, owner: string | undefined, method: string): MethodAt | null {
+  const visited = new Set<string>();
+  let currentOwner = owner;
+  let currentMethod = method;
+  for (;;) {
+    const key = `${currentOwner ?? ''}~${currentMethod}`;
+    if (visited.has(key)) return null;
+    visited.add(key);
+    let nextTarget: string[] | undefined;
+    for (const info of lineage(place, currentOwner)) {
+      const scope = classScope(place, info);
+      const parameters = scope.parameters.get(currentMethod);
+      if (parameters) return { parameters, info };
+      const alias = scope.aliases.get(currentMethod);
+      if (alias !== undefined) {
+        nextTarget = alias.split('~');
+        break;
+      }
+    }
+    if (!nextTarget || nextTarget.length < 2) return null;
+    currentOwner = nextTarget.at(-2);
+    currentMethod = nextTarget.at(-1)!;
   }
-  return null;
 }

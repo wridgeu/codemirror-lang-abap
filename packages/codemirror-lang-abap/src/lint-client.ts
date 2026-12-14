@@ -49,7 +49,7 @@ export class NoAnswer extends Error {
 }
 
 /** The text and file name to check, and the configuration as JSON. */
-export interface Document {
+interface Document {
   text: string;
   filename: string;
   config: string;
@@ -147,17 +147,31 @@ export class LintClient {
     if (known && same(known.document, document)) {
       const sentPending = this.#detachSent(slot);
       const queuedPending = this.#detachQueued(slot);
-      if (sentPending) settle(sentPending, (waiting) => waiting.resolve(undefined));
-      if (queuedPending) settle(queuedPending, (waiting) => waiting.resolve(undefined));
-      caller.resolve(known.issues);
+      const failures: unknown[] = [];
+      for (const pending of [sentPending, queuedPending]) {
+        if (!pending) continue;
+        try {
+          settle(pending, (waiting) => waiting.resolve(undefined));
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      try {
+        caller.resolve(known.issues);
+      } catch (error) {
+        failures.push(error);
+      }
+      rethrow(failures, 'lint callers failed');
       return;
     }
     const sentState = this.#joinOrSupersedeSent(slot, document, caller, ms);
     if (sentState === 'joined') return;
     this.#enqueue(slot, document, caller, ms);
-    if (sentState) settle(sentState, (waiting) => waiting.resolve(undefined));
-    if (!this.#greet()) return;
-    this.#pump();
+    try {
+      if (sentState) settle(sentState, (waiting) => waiting.resolve(undefined));
+    } finally {
+      if (this.#greet()) this.#pump();
+    }
   }
 
   #joinOrSupersedeSent(
@@ -198,19 +212,27 @@ export class LintClient {
   }
 
   #schedule(pending: Pending, caller: Caller, ms: number): unknown {
-    if (!Number.isFinite(ms)) return undefined;
-    return setTimeout(
-      () => this.#expire(pending, caller, ms),
-      Math.min(Math.max(0, ms), MAX_TIMEOUT),
-    );
+    if (ms === Number.POSITIVE_INFINITY) return undefined;
+    const delay = Number.isFinite(ms) ? Math.min(Math.max(0, ms), MAX_TIMEOUT) : 0;
+    return setTimeout(() => this.#expire(pending, caller, ms), delay);
   }
 
   /** Settles the callers of `slot` with undefined; an answer the worker still sends is dropped. */
   cancel(slot: object): void {
-    this.#unqueue(slot);
+    const queuedPending = this.#detachQueued(slot);
     this.#serving.delete(slot);
     this.#results.delete(slot);
-    this.#unsent(slot);
+    const sentPending = this.#detachSent(slot);
+    const failures: unknown[] = [];
+    for (const pending of [queuedPending, sentPending]) {
+      if (!pending) continue;
+      try {
+        settle(pending, (caller) => caller.resolve(undefined));
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    rethrow(failures, 'lint callers failed');
   }
 
   /**
@@ -235,12 +257,6 @@ export class LintClient {
     const queued = this.#queue.get(slot);
     this.#queue.delete(slot);
     return queued;
-  }
-
-  /** Drops the check `slot` has in flight: its callers get undefined. */
-  #unsent(slot: object): void {
-    const pending = this.#detachSent(slot);
-    if (pending) settle(pending, (caller) => caller.resolve(undefined));
   }
 
   /** Drops the check `slot` has queued: its callers get undefined. */
