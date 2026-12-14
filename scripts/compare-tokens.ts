@@ -64,7 +64,8 @@ function ourTokens(source: string) {
 
 /** abaplint's statements of the file at `path` with text `source`. */
 function abaplintStatements(path: string, source: string) {
-  const name = OBJECT_FILE.test(path) ? basename(path) : 'zcheck.prog.abap';
+  const base = basename(path);
+  const name = OBJECT_FILE.test(base) ? base.toLowerCase() : 'zcheck.prog.abap';
   const file = new abaplint.Registry()
     .addFile(new abaplint.MemoryFile(name, source))
     .parse()
@@ -95,24 +96,28 @@ interface Source {
   seen: Set<number>;
 }
 
+/** Compares one abaplint token node against our token at the same source offset. */
+function compareToken(file: Source, token: abaplint.Nodes.TokenNode, kind: string) {
+  const word = token.getFirstToken();
+  if (word.getStart() instanceof abaplint.VirtualPosition) return;
+  const row = word.getRow();
+  const offset = (file.lineStarts[row - 1] ?? 0) + word.getCol() - 1;
+  if (file.seen.has(offset)) return;
+  const mine = file.ours.get(offset);
+  if (!mine || !/^[A-Za-z_][\w-]*$/u.test(word.getStr())) return;
+  file.seen.add(offset);
+  compared++;
+  const theirs = token instanceof abaplint.Nodes.TokenNodeRegex ? 'name' : 'kw';
+  if (theirs === ourKind(mine) || (theirs === 'kw' && BUILTINS.has(mine))) return;
+  record(
+    `${theirs}->${mine} ${word.getStr().toLowerCase()} [${kind}]`,
+    () => `${file.path}:${row} ${file.lines[row - 1]?.trim().slice(0, 90)}`,
+  );
+}
+
 /** Compares the words of one abaplint statement of `kind`. */
 function compareStatement(file: Source, statement: abaplint.Nodes.StatementNode, kind: string) {
-  for (const token of statement.getTokenNodes()) {
-    const word = token.getFirstToken();
-    const row = word.getRow();
-    const offset = (file.lineStarts[row - 1] ?? 0) + word.getCol() - 1;
-    if (file.seen.has(offset)) continue;
-    const mine = file.ours.get(offset);
-    if (!mine || !/^[A-Za-z_][\w-]*$/u.test(word.getStr())) continue;
-    file.seen.add(offset);
-    compared++;
-    const theirs = token instanceof abaplint.Nodes.TokenNodeRegex ? 'name' : 'kw';
-    if (theirs === ourKind(mine) || (theirs === 'kw' && BUILTINS.has(mine))) continue;
-    record(
-      `${theirs}->${mine} ${word.getStr().toLowerCase()} [${kind}]`,
-      () => `${file.path}:${row} ${file.lines[row - 1]?.trim().slice(0, 90)}`,
-    );
-  }
+  for (const token of statement.getTokenNodes()) compareToken(file, token, kind);
 }
 
 /** Compares the words of one file. */

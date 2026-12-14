@@ -2,8 +2,8 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Matches an abapGit object filename (`name.(prog|clas|intf|fugr).abap`, case-insensitive). */
-export const OBJECT_FILE = /\.(prog|clas|intf|fugr)\.abap$/iu;
+/** Matches a complete abapGit object basename (`name.(prog|clas|intf|fugr).abap`, case-insensitive). */
+export const OBJECT_FILE = /^[^.]+\.(prog|clas|intf|fugr)\.abap$/iu;
 
 /** The .abap files a path names: itself, or those in the folder and its subfolders. */
 export function abapFiles(path: string): string[] {

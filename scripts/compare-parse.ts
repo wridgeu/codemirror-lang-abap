@@ -60,7 +60,8 @@ type Node = abaplint.INode;
  * null when abaplint gives none (a statement it cannot read anywhere in the file).
  */
 function abaplintBlocks(path: string, source: string) {
-  const name = OBJECT_FILE.test(path) ? basename(path) : 'zcheck.prog.abap';
+  const base = basename(path);
+  const name = OBJECT_FILE.test(base) ? base.toLowerCase() : 'zcheck.prog.abap';
   const file = new abaplint.MemoryFile(name, source);
   const obj = new abaplint.Registry().addFile(file).parse().getFirstObject();
   const blocks = new Map<string, string>();
@@ -69,7 +70,9 @@ function abaplintBlocks(path: string, source: string) {
     const block = BLOCKS[node.get().constructor.name];
     if (block) {
       const start = node.getFirstToken().getStart();
-      blocks.set(`${start.getRow()}:${start.getCol()}`, block);
+      if (!(start instanceof abaplint.VirtualPosition)) {
+        blocks.set(`${start.getRow()}:${start.getCol()}`, block);
+      }
     }
     for (const child of node.getChildren()) walk(child);
   };
