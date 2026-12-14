@@ -64,6 +64,7 @@ import {
   comparisonInContext,
   inSqlCase,
   isSelectLoop,
+  isTypeChar,
   isWithLoop,
   statementItems,
   statementWord,
@@ -559,10 +560,6 @@ function constructorFollows(input: InputStream, end: number) {
   while (i < max && (isWord(input.peek(i)) || isTypeChar(input.peek(i)))) i++;
   return i > start && i < max && input.peek(i) === LPAREN;
 }
-
-/** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
-const isTypeChar = (c: number) =>
-  c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
 
 /**
  * Whether a binary operator word (EQ, CS, MOD, ...) with an operand after it starts at `i`, so
@@ -1218,7 +1215,7 @@ function findSqlQuoteClose(input: InputStream, pos: number, max: number): number
       i++;
       continue;
     }
-    return i;
+    return i === pos + 1 ? -1 : i;
   }
   return -1;
 }
@@ -1708,7 +1705,7 @@ function keywordTerm(input: InputStream, stack: Stack, entry: Entry, end: number
 
 // Words a condition starts after: `IF a IN r`, `WHERE a NOT IN @r`, `AND b IN r`.
 const CONDITION_WORDS = wordSet(
-  'if elseif while check assert where and or equiv not until having on when',
+  'if elseif while check assert condition where and or equiv not until having on when',
 );
 
 /**
@@ -1974,6 +1971,7 @@ function readSqlQuotedIdentifier(input: InputStream): boolean {
         i += 2;
         continue;
       }
+      if (i === 1) return false;
       input.acceptToken(terms.Identifier, i + 1);
       return true;
     }

@@ -10,6 +10,7 @@ import {
   EQUALS,
   GT,
   HASH,
+  HEADER_LIMIT,
   LBRACE,
   LBRACKET,
   LPAREN,
@@ -315,7 +316,7 @@ function selectClauses(items: Items) {
     else if (tableTarget && pairAt(items, i, 'package', 'size')) packageSize = true;
     else if (pairAt(items, i, 'group', 'by')) groupBy = true;
   }
-  return { tableTarget: tableTarget && !packageSize, groupBy };
+  return { tableTarget: tableTarget && !packageSize, packageSize, groupBy };
 }
 
 /** Whether the INTO / APPENDING target from `i` is [CORRESPONDING FIELDS OF] TABLE. */
@@ -361,9 +362,9 @@ function setOperation(items: Items, k: number) {
  */
 export function isSelectLoop(items: Items) {
   if (items.truncated || !items.includes('from') || items[0] === 'single') return false;
-  const { tableTarget, groupBy } = selectClauses(items);
+  const { tableTarget, packageSize, groupBy } = selectClauses(items);
   if (tableTarget) return false;
-  if (groupBy || items.some((_, k) => setOperation(items, k))) return true;
+  if (packageSize || groupBy || items.some((_, k) => setOperation(items, k))) return true;
   const list = selectList(items, items[0] === 'distinct' ? 1 : 0);
   return !list || !hasAggregate(items, list[0], list[1]);
 }
@@ -817,18 +818,32 @@ const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH]);
 const UNARY_SIGNS = new Set([PLUS, MINUS]);
 
 /** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
-const isCtorTypeChar = (c: number) =>
+export const isTypeChar = (c: number) =>
   c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
+
+const isTypeWordChar = (c: number) => isWord(c) || isTypeChar(c);
 
 /** Whether `#` or a type directly before `(` follows a constructor operator ending at `end` (<= 0). */
 function constructorFollowsBeforeZero(input: Chars, end: number): boolean {
   const start = skipBlank(input, end, 0);
-  if (start >= 0) return false;
-  if (input.peek(start) === HASH) return true;
+  if (start <= end || start >= 0) return false;
+  const first = input.peek(start);
+  if (first === HASH) return true;
+  if (!isWord(first) && first !== SLASH) return false;
   let i = start;
-  const max = Math.min(start + 256, 0);
-  while (i < max && (isWord(input.peek(i)) || isCtorTypeChar(input.peek(i)))) i++;
+  const max = Math.min(start + HEADER_LIMIT, 0);
+  while (i < max && isTypeWordChar(input.peek(i))) i++;
   return i > start && i < 0 && input.peek(i) === LPAREN;
+}
+
+/** Reads a lower-cased word in `comparisonInContext`, including hyphenated `BIT-*` operators. */
+function readInWord(input: Chars, i: number): InWordToken {
+  const first = readLowerWord(input, i);
+  if (first.word === 'bit' && first.end + 1 < 0 && input.peek(first.end) === MINUS) {
+    const rest = readLowerWord(input, first.end + 1);
+    if (rest.word) return { word: `bit-${rest.word}`, end: rest.end };
+  }
+  return first;
 }
 
 interface InWordToken {
@@ -865,7 +880,11 @@ function stepInWord(
   const top = scan.frames.at(-1)!;
   if (top.operand && !scan.spaced) return;
   const isCond = conditionWords.has(token.word);
-  if (top.cond && !top.operand && token.word !== 'not') {
+  if (top.cond && !top.operand) {
+    if (token.word === 'not' || token.word === 'bit-not') {
+      top.afterParen = false;
+      return;
+    }
     stepInCondOperand(input, token, top, isCond);
     return;
   }
@@ -1003,7 +1022,7 @@ function stepInCode(
     return i + 1;
   }
   if (isWord(c)) {
-    const token = readLowerWord(input, i);
+    const token = readInWord(input, i);
     stepInWord(input, token, scan, conditionWords);
     scan.spaced = false;
     return token.end;

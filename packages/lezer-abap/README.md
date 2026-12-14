@@ -62,7 +62,8 @@ The root is `Program`.
   and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
 - `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
   `AT USER-COMMAND`, `AT PFnn`, `GET node [LATE]` and the other report events, and the dynpro flow
-  logic events (`PROCESS BEFORE OUTPUT`, ...). No closer; it ends at the next event or block.
+  logic events (`PROCESS BEFORE OUTPUT`, ...). No closer; it ends at the next event, procedure,
+  class, interface, or EOF (control blocks nest inside).
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
 - AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`
   token up to `ENDMETHOD`.
@@ -151,8 +152,9 @@ The full list is in
   A block word followed by `=` is a name (`method = 'GET'.`).
 - A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
   SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
-  PACKAGE SIZE, or has an aggregate function in its select list (not a window function with OVER)
-  with no GROUP BY and no set operation (`UNION`, `INTERSECT`, `EXCEPT`). Only the statement's top
+  PACKAGE SIZE, or (without PACKAGE SIZE) has an aggregate function in its select list (not a
+  window function with OVER) with no GROUP BY and no set operation (`UNION`, `INTERSECT`,
+  `EXCEPT`). Only the statement's top
   level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
   query. Statement classification stops at a 4000-character budget (finishing a word that crosses
   the bound, up to 32 characters); a longer statement is not a loop.

@@ -793,10 +793,16 @@ EXEC SQL.
   SELECT a FROM t
 ENDEXEC."done "!"
 WRITE z.
+EXEC SQL.
+  SELECT 1 FROM dual
+ENDEXEC."" comment
+DATA lv TYPE i.
+SELECT FROM tab FIELDS MAX( a ) INTO TABLE @DATA(res) PACKAGE SIZE 1.
+ENDSELECT.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,Keyword,TypeName,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Keyword,Number,"."),ENDSELECT,"."))
 
 # AMDP trailing comment with quotes after completed SQLScript statement
 
