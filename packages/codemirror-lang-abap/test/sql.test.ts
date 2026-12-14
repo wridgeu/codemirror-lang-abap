@@ -195,6 +195,27 @@ describe('abapWithSql', () => {
       sel2,
     );
     assert.equal(restored2, twoMethods);
+
+    // Round-trip when cursors span method 1 body, method 1 ENDMETHOD., and method 2 body.
+    const sel3 = EditorSelection.create([
+      EditorSelection.cursor(twoMethods.indexOf('select 1')),
+      EditorSelection.cursor(twoMethods.indexOf('ENDMETHOD.')),
+      EditorSelection.cursor(twoMethods.indexOf('select 2')),
+    ]);
+    const starred3 = toggle(s2, sel3);
+    assert.equal(
+      starred3,
+      twoMethods.replace('  select 1', '*  select 1').replace('ENDMETHOD.', '*ENDMETHOD.'),
+    );
+    const restored3 = toggle(
+      stateOf(starred3!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),
+      EditorSelection.create([
+        EditorSelection.cursor(starred3!.indexOf('select 1')),
+        EditorSelection.cursor(starred3!.indexOf('*ENDMETHOD.')),
+        EditorSelection.cursor(starred3!.indexOf('select 2')),
+      ]),
+    );
+    assert.equal(restored3, twoMethods);
   });
 
   it('passes its configuration on to abap()', () => {

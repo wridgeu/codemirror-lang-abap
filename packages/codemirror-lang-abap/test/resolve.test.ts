@@ -1768,4 +1768,68 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     assert.equal(declared(condAnd), '3: b TYPE i.');
   });
+
+  it('bounds deep alias diamonds, recursive INCLUDE paths, and long interface chains', () => {
+    // Depth-26 alias diamond (two aliases per level).
+    const aliasLines = [
+      'INTERFACE lif0.',
+      '  CONSTANTS: ca TYPE i VALUE 1, cb TYPE i VALUE 2.',
+      'ENDINTERFACE.',
+    ];
+    for (let i = 1; i <= 26; i++) {
+      aliasLines.push(
+        `INTERFACE lif${i}.`,
+        `  INTERFACES lif${i - 1}.`,
+        `  ALIASES ca FOR lif${i - 1}~ca.`,
+        `  ALIASES cb FOR lif${i - 1}~cb.`,
+        'ENDINTERFACE.',
+      );
+    }
+    aliasLines.push('WRITE lif26=>ca§.');
+    const t0 = performance.now();
+    declared(aliasLines.join('\n'));
+    assert.ok(performance.now() - t0 < 500, 'alias diamond stayed fast');
+
+    // Self-referencing multi-way INCLUDE TYPE ty_s-xN.
+    const selfInc = [
+      'TYPES BEGIN OF ty_s.',
+      '  INCLUDE TYPE ty_s-x0.',
+      '  INCLUDE TYPE ty_s-x1.',
+      '  INCLUDE TYPE ty_s-x2.',
+      '  INCLUDE TYPE ty_s-x3.',
+      '  TYPES leaf TYPE i.',
+      'TYPES END OF ty_s.',
+      'DATA ls TYPE ty_s.',
+      'ls-§',
+    ].join('\n');
+    const t1 = performance.now();
+    assert.deepEqual(options(selfInc), ['leaf:property']);
+    assert.ok(performance.now() - t1 < 500, 'recursive include paths stayed fast');
+
+    // 400-interface chain completion (linear, not quadratic).
+    const intfLines = ['INTERFACE lif0.', '  METHODS m0.', 'ENDINTERFACE.'];
+    for (let i = 1; i <= 400; i++) {
+      intfLines.push(
+        `INTERFACE lif${i}.`,
+        `  INTERFACES lif${i - 1}.`,
+        `  METHODS m${i}.`,
+        'ENDINTERFACE.',
+      );
+    }
+    intfLines.push('DATA lo TYPE REF TO lif400.', 'lo->§');
+    const t2 = performance.now();
+    const list = options(intfLines.join('\n'));
+    assert.equal(list?.length, 401);
+    assert.ok(performance.now() - t2 < 1000, '400-interface chain stayed linear');
+  });
+
+  it('does not resolve selector chains through shadowed FOR/LET binders', () => {
+    const doc = [
+      'TYPES: BEGIN OF ty_a, foo TYPE i, END OF ty_a.',
+      'DATA wa TYPE ty_a.',
+      'DATA(lt) = VALUE tt( FOR wa IN it ( wa-foo§ ) ).',
+    ].join('\n');
+    assert.equal(declared(doc), null);
+    assert.equal(declared(doc.replace('wa-foo§', 'wa§-foo')), '3: wa IN it ( wa-foo ) ).');
+  });
 });

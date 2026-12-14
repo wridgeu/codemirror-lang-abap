@@ -2,7 +2,7 @@
 // imports, so worker bundles stay small and do not pull in editor code.
 import type { AbapLintEndpoint } from './lint-client.ts';
 import { type Abaplint, configOf, issuesOf } from './lint-core.ts';
-import { answer, type Answer, dataOf, HELLO, readCheck, READY } from './lint-protocol.ts';
+import { answer, type Answer, dataOf, HELLO, readCheck, ready } from './lint-protocol.ts';
 
 export type { AbapLintEndpoint } from './lint-client.ts';
 export type { Abaplint } from './lint-core.ts';
@@ -38,10 +38,14 @@ function answerTo(
  * checks are ignored; a malformed check gets an error answer. Returns a disposer that removes its
  * message listener from `endpoint`.
  */
+let nextSession = 0;
+
 export function serveAbapLinter(
   abaplint: Abaplint,
   endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
 ): () => void {
+  const session = `${Date.now().toString(36)}-${++nextSession}`;
+  const readyMessage = ready(session);
   const configs = new Map<string, unknown>();
   const getConfig = (json: string): unknown => {
     if (configs.has(json)) return configs.get(json);
@@ -55,13 +59,13 @@ export function serveAbapLinter(
   };
   const onMessage = (event: object): void => {
     const data = dataOf(event);
-    const reply = data === HELLO ? READY : answerTo(abaplint, data, getConfig);
+    const reply = data === HELLO ? readyMessage : answerTo(abaplint, data, getConfig);
     if (reply) endpoint.postMessage(reply);
   };
   endpoint.addEventListener('message', onMessage);
   try {
     endpoint.start?.();
-    endpoint.postMessage(READY);
+    endpoint.postMessage(readyMessage);
   } catch (error) {
     endpoint.removeEventListener('message', onMessage);
     throw error;

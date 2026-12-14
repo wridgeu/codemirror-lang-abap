@@ -104,20 +104,47 @@ const CALL = '( )';
 const CONSTRUCTOR = /^(?:new|cast) /u;
 // Following typings through more nested lookups than this means a cycle (`TYPES a TYPE a-b`).
 const MAX_DEPTH = 24;
+// Hard cap on nested resolution steps per top-level lookup to bound adversarial type/include graphs.
+const MAX_RESOLVE_STEPS = 4096;
 let depth = 0;
 let depthLimitHits = 0;
 
-/** `f()`, unless lookups are nested too deep. */
+interface TraversalState {
+  activeComponents: Set<Typing>;
+  missedComponents: Map<Typing, Map<string, number>>;
+  activeLabels: Set<Typing>;
+  labelMemo: Map<Typing, LabelMemo>;
+  steps: number;
+}
+
+let activeTraversal: TraversalState | undefined;
+
+const createTraversal = (): TraversalState => ({
+  activeComponents: new Set(),
+  missedComponents: new Map(),
+  activeLabels: new Set(),
+  labelMemo: new Map(),
+  steps: 0,
+});
+
+const traversalOf = (): TraversalState => activeTraversal ?? createTraversal();
+
+/** `f()`, unless lookups are nested too deep or exceed the per-request step budget. */
 function nested<T>(f: () => T | undefined): T | undefined {
-  if (depth > MAX_DEPTH) {
+  const top = depth === 0;
+  const state = top ? (activeTraversal = createTraversal()) : activeTraversal!;
+  if (depth > MAX_DEPTH || state.steps >= MAX_RESOLVE_STEPS) {
     depthLimitHits++;
+    if (top) activeTraversal = undefined;
     return undefined;
   }
+  state.steps++;
   depth++;
   try {
     return f();
   } finally {
     depth--;
+    if (top) activeTraversal = undefined;
   }
 }
 
@@ -310,18 +337,13 @@ const classOf = (found: Resolved, place: Place): string | undefined => {
 };
 
 /** Searches `found`'s included structures for `name`, avoiding cycles and repeated misses. */
-function componentInIncludes(
-  found: Resolved,
-  name: string,
-  seen: Set<Typing>,
-  missed: Map<Typing, Map<string, number>>,
-): Found | undefined {
+function componentInIncludes(found: Resolved, name: string): Found | undefined {
   for (const { typing, suffix } of found.typing.includes ?? []) {
     if (!name.endsWith(suffix.toLowerCase())) continue;
     const bare = name.slice(0, name.length - suffix.length);
     const hit = nested(() => {
       const included = resolve({ ...found, typing, at: undefined });
-      return included && component(included, bare, seen, missed);
+      return included && component(included, bare);
     });
     if (hit) return hit;
   }
@@ -349,23 +371,19 @@ const isKnownMiss = (missed: Map<Typing, Map<string, number>>, typing: Typing, n
 };
 
 /** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
-function component(
-  found: Resolved,
-  name: string,
-  seen = new Set<Typing>(),
-  missed = new Map<Typing, Map<string, number>>(),
-): Found | undefined {
+function component(found: Resolved, name: string): Found | undefined {
   const own = found.typing.components?.get(name);
   if (own) {
     const at = own.at === undefined ? undefined : found.base + own.at;
     return { typing: own, site: found.site, base: found.base, at };
   }
+  const { activeComponents: seen, missedComponents: missed } = traversalOf();
   if (seen.has(found.typing) || isKnownMiss(missed, found.typing, name)) return undefined;
   seen.add(found.typing);
   const hits = depthLimitHits;
   let hit: Found | undefined;
   try {
-    hit = componentInIncludes(found, name, seen, missed);
+    hit = componentInIncludes(found, name);
   } finally {
     seen.delete(found.typing);
   }
@@ -381,7 +399,7 @@ function component(
 function interfaceOf(viewer: Place, left: Found, key: string): Found | undefined {
   const resolved = resolve(left);
   const ref = resolved && classOf(resolved, left.site);
-  return ref === undefined || implementsInterface(viewer, ref, key, new Set())
+  return ref === undefined || implementsInterface(viewer, ref, key)
     ? classNamed(left.site, key)
     : undefined;
 }
@@ -391,7 +409,8 @@ function interfaceOf(viewer: Place, left: Found, key: string): Found | undefined
  * section the viewer sees, itself or by one it composes. One the document does not define, or
  * whose superclass it does not, may.
  */
-function implementsInterface(viewer: Place, ref: string, key: string, seen: Set<string>): boolean {
+function implementsInterface(viewer: Place, ref: string, key: string): boolean {
+  const seen = new Set<string>();
   const work = [ref];
   while (work.length) {
     const current = work.pop()!;
@@ -497,32 +516,26 @@ function appendIncludeLabels(
   found: Resolved,
   includes: readonly Include[],
   push: (label: string) => void,
-  state: { active: Set<Typing>; memo: Map<Typing, LabelMemo>; out: string[] },
+  out: string[],
 ): void {
   for (const { typing, suffix } of includes) {
-    if (state.out.length >= MAX_COMPONENT_LABELS) return;
+    if (out.length >= MAX_COMPONENT_LABELS) return;
     const included = nested(() => resolve({ ...found, typing, at: undefined }));
-    const labels = included
-      ? (nested(() => componentLabels(included, state.active, state.memo)) ?? [])
-      : [];
+    const labels = included ? componentLabels(included) : [];
     for (const label of labels) {
       push(label + suffix);
-      if (state.out.length >= MAX_COMPONENT_LABELS) return;
+      if (out.length >= MAX_COMPONENT_LABELS) return;
     }
   }
 }
 
 /** Collects a structure's own and included component labels into `out`. */
-function collectLabels(
-  found: Resolved,
-  push: (label: string) => void,
-  state: { active: Set<Typing>; memo: Map<Typing, LabelMemo>; out: string[] },
-): void {
+function collectLabels(found: Resolved, push: (label: string) => void, out: string[]): void {
   const own = [...(found.typing.components?.values() ?? [])].map((c) => c.label ?? '');
   const byIndex = indexIncludes(found.typing.includes ?? []);
   for (let i = 0; i <= own.length; i++) {
     const list = byIndex.get(i);
-    if (list) appendIncludeLabels(found, list, push, state);
+    if (list) appendIncludeLabels(found, list, push, out);
     if (i < own.length) push(own[i]!);
   }
 }
@@ -538,37 +551,38 @@ function storeLabelMemo(memo: Map<Typing, LabelMemo>, typing: Typing, out: strin
 }
 
 /** The labels of a structure's components, those INCLUDE takes over in its place. */
-function componentLabels(
-  found: Resolved,
-  active = new Set<Typing>(),
-  memo = new Map<Typing, LabelMemo>(),
-): string[] {
-  const cached = memo.get(found.typing);
-  if (cached?.complete) return cached.complete;
-  const byDepth = cached?.byDepth?.get(depth);
-  if (byDepth) {
-    depthLimitHits++;
-    return byDepth;
-  }
-  if (active.has(found.typing)) return [];
-  active.add(found.typing);
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const push = (label: string) => {
-    if (out.length >= MAX_COMPONENT_LABELS) return;
-    const key = label.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(label);
-  };
-  const hits = depthLimitHits;
-  try {
-    collectLabels(found, push, { active, memo, out });
-  } finally {
-    active.delete(found.typing);
-  }
-  storeLabelMemo(memo, found.typing, out, hits);
-  return out;
+function componentLabels(found: Resolved): string[] {
+  return (
+    nested(() => {
+      const { activeLabels: active, labelMemo: memo } = traversalOf();
+      const cached = memo.get(found.typing);
+      if (cached?.complete) return cached.complete;
+      const byDepth = cached?.byDepth?.get(depth);
+      if (byDepth) {
+        depthLimitHits++;
+        return byDepth;
+      }
+      if (active.has(found.typing)) return [];
+      active.add(found.typing);
+      const out: string[] = [];
+      const seen = new Set<string>();
+      const push = (label: string) => {
+        if (out.length >= MAX_COMPONENT_LABELS) return;
+        const key = label.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(label);
+      };
+      const hits = depthLimitHits;
+      try {
+        collectLabels(found, push, out);
+      } finally {
+        active.delete(found.typing);
+      }
+      storeLabelMemo(memo, found.typing, out, hits);
+      return out;
+    }) ?? []
+  );
 }
 
 // The class around a place with those it inherits from, per place: completion asks per member.
@@ -637,7 +651,12 @@ interface ResolvedMembers {
   byName: Map<string, Member>;
 }
 
-const resolvedMembersCache = new WeakMap<Scope, Map<number, ResolvedMembers>>();
+interface ResolvedMembersMemo {
+  complete?: ResolvedMembers;
+  byDepth?: Map<number, ResolvedMembers>;
+}
+
+const resolvedMembersCache = new WeakMap<Scope, Map<number, ResolvedMembersMemo>>();
 
 /** The member `key` (lower case) a class or interface declares, see declaredMembers. */
 const memberNamed = (place: Place, info: ClassInfo, key: string): Member | undefined =>
@@ -672,6 +691,28 @@ function resolveMemberAlias(place: Place, scope: Scope, member: Member, key: str
   };
 }
 
+function storeResolvedMembers(
+  byClass: Map<number, ResolvedMembersMemo>,
+  from: number,
+  entry: ResolvedMembers,
+  hits: number,
+): void {
+  let memo = byClass.get(from);
+  if (!memo) byClass.set(from, (memo = {}));
+  if (depthLimitHits === hits) {
+    memo.complete = entry;
+  } else {
+    (memo.byDepth ??= new Map()).set(depth, entry);
+  }
+}
+
+function lookupResolvedMembers(memo: ResolvedMembersMemo | undefined): ResolvedMembers | undefined {
+  if (memo?.complete) return memo.complete;
+  const byDepth = memo?.byDepth?.get(depth);
+  if (byDepth) depthLimitHits++;
+  return byDepth;
+}
+
 /** Resolves aliases on a class's members once per `(place.global, info.from)`. */
 function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
   const scope = classScope(place, info);
@@ -679,7 +720,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
     return { list: scope.members, byName: scope.membersByName };
   let byClass = resolvedMembersCache.get(place.global);
   if (!byClass) resolvedMembersCache.set(place.global, (byClass = new Map()));
-  const cached = byClass.get(info.from);
+  const cached = lookupResolvedMembers(byClass.get(info.from));
   if (cached) return cached;
   resolvingMembers.add(info.from);
   const byName = new Map<string, Member>();
@@ -696,7 +737,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
     resolvingMembers.delete(info.from);
   }
   const entry = { list, byName };
-  if (depthLimitHits === hits) byClass.set(info.from, entry);
+  storeResolvedMembers(byClass, info.from, entry, hits);
   return entry;
 }
 
@@ -713,21 +754,11 @@ interface Expansion {
   place: Place;
   /** Only static members: after `=>`. */
   statics: boolean;
-  /** The classes and interfaces whose members are being read: `INTERFACES lif` in lif ends there. */
-  open: Set<string>;
-  /** The members of those read already, by lower-cased name: composed interfaces share them. */
-  done: Map<string, Completion[]>;
 }
 
 /** Prefixes an interface member with `prefix~` unless it already carries a component interface. */
 const prefixMember = (option: Completion, prefix: string): Completion =>
   option.label.includes('~') ? option : { ...option, label: `${prefix}~${option.label}` };
-
-interface MemberFrame {
-  key: string;
-  chain: ClassInfo[];
-  expanded: boolean;
-}
 
 /** Direct visible interfaces of every class in `chain`. */
 function visibleInterfaces(place: Place, chain: ClassInfo[]): string[] {
@@ -740,64 +771,67 @@ function visibleInterfaces(place: Place, chain: ClassInfo[]): string[] {
   return names;
 }
 
-/**
- * The members a class or interface declares that the place sees, with those of its already-computed
- * interfaces as `zif~name` (and component interfaces as their own `lif_a~name`).
- */
-function ownMembers(request: Expansion, info: ClassInfo): Completion[] {
-  const { place, statics, done } = request;
-  const scope = classScope(place, info);
-  const own = declaredMembers(place, info)
-    .filter((m) => (m.isStatic || !statics) && visible(place, info, m))
-    .map((m) => m.option);
-  const seen = scope.interfaces.filter((entry) => visible(place, info, entry));
-  const implemented = seen.flatMap(({ name }) => {
-    const prefix = place.global.classes.get(name)?.label ?? name;
-    const members = done.get(name) ?? [];
-    return members.map((option) => prefixMember(option, prefix));
-  });
-  return [...own, ...implemented];
+/** Appends visible members of `chain` into `add`, optionally prefixed with an interface name. */
+function collectChainMembers(
+  request: Expansion,
+  chain: ClassInfo[],
+  prefix: string | undefined,
+  add: (option: Completion) => void,
+): void {
+  const { place, statics } = request;
+  for (const info of chain) {
+    for (const member of declaredMembers(place, info)) {
+      if ((member.isStatic || !statics) && visible(place, info, member)) {
+        add(prefix === undefined ? member.option : prefixMember(member.option, prefix));
+      }
+    }
+  }
 }
 
-function pushInterfaceFrames(request: Expansion, chain: ClassInfo[], stack: MemberFrame[]): void {
-  for (const name of visibleInterfaces(request.place, chain)) {
-    if (request.done.has(name) || request.open.has(name)) continue;
-    const sub = lineage(request.place, name);
-    if (sub.length) stack.push({ key: name, chain: sub, expanded: false });
+/** Queues unvisited visible interfaces of `chain` onto `queue`. */
+function enqueueInterfaces(
+  place: Place,
+  chain: ClassInfo[],
+  visited: Set<string>,
+  queue: string[],
+): void {
+  for (const name of visibleInterfaces(place, chain)) {
+    if (visited.has(name)) continue;
+    visited.add(name);
+    queue.push(name);
   }
 }
 
 /**
  * The members of a class or interface the place sees (and those it inherits; implemented
  * interfaces' as `zif~name`), only static ones for `=>`. Null if the document does not define it.
- * Iterative post-order traversal avoids call-stack overflows on deeply composed interfaces.
+ * Visits each class and composed interface once in O(N) time and memory without recursion.
  */
 function classMembers(request: Expansion, root: string): Completion[] | null {
-  const { place, open, done } = request;
+  const { place } = request;
   const rootChain = lineage(place, root);
   if (!rootChain.length) return null;
-  const stack: MemberFrame[] = [{ key: root, chain: rootChain, expanded: false }];
-  while (stack.length) {
-    const frame = stack.at(-1)!;
-    if (done.has(frame.key)) {
-      stack.pop();
-      continue;
-    }
-    if (!frame.expanded) {
-      frame.expanded = true;
-      open.add(frame.key);
-      pushInterfaceFrames(request, frame.chain, stack);
-      continue;
-    }
-    stack.pop();
-    const seen = new Set<string>();
-    const members = frame.chain
-      .flatMap((info) => ownMembers(request, info))
-      .filter((o) => !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase()));
-    open.delete(frame.key);
-    done.set(frame.key, members);
+  const out: Completion[] = [];
+  const seen = new Set<string>();
+  const add = (option: Completion) => {
+    const key = option.label.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(option);
+  };
+  const visited = new Set<string>([root]);
+  const queue: string[] = [];
+  collectChainMembers(request, rootChain, undefined, add);
+  enqueueInterfaces(place, rootChain, visited, queue);
+  for (let i = 0; i < queue.length; i++) {
+    const name = queue[i]!;
+    const chain = lineage(place, name);
+    if (!chain.length) continue;
+    const prefix = place.global.classes.get(name)?.label ?? name;
+    collectChainMembers(request, chain, prefix, add);
+    enqueueInterfaces(place, chain, visited, queue);
   }
-  return done.get(root) ?? null;
+  return out;
 }
 
 /**
@@ -829,12 +863,7 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   let structure: Resolved | undefined = selector === '-' ? left : undefined;
   if (left.typing.ref !== undefined && selector !== '-') {
     if (ref !== undefined) {
-      const request = {
-        place,
-        statics: isStaticSelectorChain(parts),
-        open: new Set<string>(),
-        done: new Map(),
-      };
+      const request = { place, statics: isStaticSelectorChain(parts) };
       const members = classMembers(request, ref);
       return members && members.filter((option) => selectable(option, request.statics));
     }
@@ -1293,67 +1322,74 @@ const isLetBinding = (child: SyntaxNode, doc: Text): boolean => {
   return op?.name === 'Operator' && lowerText(op, doc) === '=';
 };
 
-interface BinderScan {
-  limit: number;
-  key: string;
+interface BinderEntry {
+  at: number;
+  visibleFrom: number;
+}
+
+type GroupBinders = Map<string, BinderEntry[]>;
+
+interface BinderIndexScan {
   doc: Text;
+  binders: GroupBinders;
   inLet: boolean;
   pending: SyntaxNode | null;
-  match: number | null;
 }
 
-function matchBinder(candidate: SyntaxNode | null, scan: BinderScan): void {
-  if (
-    isBinderNode(candidate) &&
-    candidate.from < scan.limit &&
-    lowerText(candidate, scan.doc) === scan.key
-  ) {
-    scan.match = candidate.from;
-  }
+function recordBinder(candidate: SyntaxNode | null, fromPos: number, scan: BinderIndexScan): void {
+  if (!isBinderNode(candidate)) return;
+  const key = lowerText(candidate, scan.doc);
+  let list = scan.binders.get(key);
+  if (!list) scan.binders.set(key, (list = []));
+  list.push({ at: candidate.from, visibleFrom: fromPos });
 }
 
-function stepBinderKeyword(child: SyntaxNode, scan: BinderScan): void {
+function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void {
   const word = lowerText(child, scan.doc);
   if (word === 'for') {
     scan.inLet = false;
     scan.pending = null;
-    matchBinder(nextOf(child), scan);
+    const target = nextOf(child);
+    if (target) recordBinder(target, target.to, scan);
   } else if (word === 'index') {
     const into = nextOf(child);
-    if (into && isWord(into, 'into', scan.doc)) matchBinder(nextOf(into), scan);
+    const target = into && isWord(into, 'into', scan.doc) ? nextOf(into) : null;
+    if (target) recordBinder(target, target.to, scan);
   } else if (word === 'let') {
     scan.inLet = true;
     scan.pending = null;
   } else if (word === 'in' && scan.inLet) {
-    matchBinder(scan.pending, scan);
+    recordBinder(scan.pending, child.from, scan);
     scan.pending = null;
     scan.inLet = false;
   }
 }
 
-/** Finds a `FOR` or `LET` binder for `key` before `limit` directly inside `group`. */
-function binderInGroup(group: SyntaxNode, limit: number, key: string, doc: Text): number | null {
-  const scan: BinderScan = { limit, key, doc, inLet: false, pending: null, match: null };
-  for (let child = group.firstChild; child && child.from < limit; child = child.nextSibling) {
+/** Indexes all `FOR`, `INDEX INTO`, and `LET` binders directly inside `group` once. */
+function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
+  const scan: BinderIndexScan = { doc, binders: new Map(), inLet: false, pending: null };
+  for (let child = group.firstChild; child; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     if (child.name === 'Keyword') {
-      stepBinderKeyword(child, scan);
+      stepBinderIndexKeyword(child, scan);
     } else if (scan.inLet && isLetBinding(child, doc)) {
-      if (scan.pending && lowerText(scan.pending, doc) === key) scan.match = scan.pending.from;
+      recordBinder(scan.pending, child.from, scan);
       scan.pending = child;
     }
   }
-  return scan.match;
+  return scan.binders;
 }
 
-/** The `FOR` or `LET` binder in an enclosing `ParenGroup` that binds `key` before `node`, if any. */
-function expressionBinder(node: SyntaxNode, key: string, doc: Text): number | null {
-  for (let group = node.parent; group; group = group.parent) {
-    if (group.name !== 'ParenGroup') continue;
-    const hit = binderInGroup(group, node.from, key, doc);
-    if (hit !== null) return hit;
+/** Finds the latest binder for `key` visible at `pos` inside `binders`, or null. */
+function lookupGroupBinder(binders: GroupBinders, key: string, pos: number): number | null {
+  const list = binders.get(key);
+  if (!list) return null;
+  let match: number | null = null;
+  for (const entry of list) {
+    if (entry.visibleFrom > pos) break;
+    match = entry.at;
   }
-  return null;
+  return match;
 }
 
 /** Resolves the names of a document, remembering what a scope's names resolve to. */
@@ -1362,6 +1398,7 @@ class Resolver {
   private readonly doc: Text;
   private readonly memo = new Map<string, Identity>();
   private readonly homes = new Map<number, Home>();
+  private readonly groupBinders = new Map<number, GroupBinders>();
 
   constructor(state: EditorState) {
     this.tree = syntaxTree(state);
@@ -1384,6 +1421,21 @@ class Resolver {
     return this.referenceIdentity(home, node);
   }
 
+  private bindersOf(group: SyntaxNode): GroupBinders {
+    let binders = this.groupBinders.get(group.from);
+    if (!binders) this.groupBinders.set(group.from, (binders = indexGroupBinders(group, this.doc)));
+    return binders;
+  }
+
+  private expressionBinder(node: SyntaxNode, key: string): number | null {
+    for (let group = node.parent; group; group = group.parent) {
+      if (group.name !== 'ParenGroup') continue;
+      const hit = lookupGroupBinder(this.bindersOf(group), key, node.from);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+
   private callIdentity(home: Home, node: SyntaxNode, call: Call): Identity {
     const arg =
       COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
@@ -1398,9 +1450,12 @@ class Resolver {
     const reference = referenceAt(node, this.doc);
     if (!reference) return '?';
     const { chain, after, kind } = reference;
-    if (kind === 'data' && chain.length === 1 && after !== '=>' && after !== '~') {
-      const bound = expressionBinder(node, chain[0]!, this.doc);
-      if (bound !== null) return bound;
+    const nextSelector = chain[1] ?? after;
+    if (kind === 'data' && nextSelector !== '=>' && nextSelector !== '~') {
+      const bound = this.expressionBinder(node, chain[0]!);
+      if (bound !== null) {
+        return chain.length === 1 ? bound : `binder:${bound}:${chain.join('')}${after}`;
+      }
     }
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
     const key = `${scope}:${kind}:${chain.join('')}${after}`;

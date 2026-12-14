@@ -8,7 +8,7 @@ import {
   type Issue,
   type LintMessage,
   readAnswer,
-  READY,
+  readReady,
 } from './lint-protocol.ts';
 
 /**
@@ -109,7 +109,7 @@ export class LintClient {
   #listening = false;
   #greeted = false;
   #ready = false;
-  #helloPending = false;
+  #session: string | undefined;
   readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
   readonly #onMessageError = (): void =>
     this.#answered(new Error('the abaplint worker sent a message that could not be read'));
@@ -150,28 +150,34 @@ export class LintClient {
       caller.resolve(known.issues);
       return;
     }
-    if (this.#joinOrSupersedeSent(slot, document, caller, ms)) return;
+    const sentState = this.#joinOrSupersedeSent(slot, document, caller, ms);
+    if (sentState === 'joined') return;
     this.#enqueue(slot, document, caller, ms);
+    if (sentState) settle(sentState, (waiting) => waiting.resolve(undefined));
     if (!this.#greet()) return;
     this.#pump();
   }
 
-  #joinOrSupersedeSent(slot: object, document: Document, caller: Caller, ms: number): boolean {
+  #joinOrSupersedeSent(
+    slot: object,
+    document: Document,
+    caller: Caller,
+    ms: number,
+  ): 'joined' | Pending | undefined {
     const sent = this.#sent;
-    if (sent?.pending?.slot !== slot) return false;
+    if (sent?.pending?.slot !== slot) return undefined;
     if (same(sent.pending.document, document)) {
       const pending = sent.pending;
       this.#unqueue(slot);
       if (this.#sent === sent && sent.pending === pending) {
         pending.callers.set(caller, this.#schedule(pending, caller, ms));
-        return true;
+        return 'joined';
       }
-      return false;
+      return undefined;
     }
     const superseded = sent.pending;
     sent.pending = undefined;
-    settle(superseded, (waiting) => waiting.resolve(undefined));
-    return false;
+    return superseded;
   }
 
   #enqueue(slot: object, document: Document, caller: Caller, ms: number): void {
@@ -257,23 +263,25 @@ export class LintClient {
       }
     }
     this.#greeted = true;
-    this.#helloPending = true;
     return this.#post(HELLO);
   }
 
   #receive(data: unknown): void {
-    if (data === READY) {
-      this.#onReady();
+    const ready = readReady(data);
+    if (ready) {
+      this.#onReady(ready.session);
       return;
     }
     const answer = readAnswer(data, this.#id);
     if (answer && answer.id === this.#sent?.id) this.#answered(answer.result);
   }
 
-  #onReady(): void {
-    const restarted = this.#ready && !this.#helloPending;
-    if (this.#ready) this.#helloPending = false;
+  #onReady(session: string | undefined): void {
+    const restarted =
+      this.#ready &&
+      (session === undefined || this.#session === undefined || session !== this.#session);
     this.#ready = true;
+    this.#session = session;
     const sent = this.#sent;
     if (sent && (restarted || !sent.pending?.callers.size)) this.#retireSent(sent.pending);
     this.#pump();
@@ -291,7 +299,6 @@ export class LintClient {
     const sent = this.#sent;
     if (!sent) return;
     this.#sent = undefined;
-    this.#helloPending = false;
     const ok = !(result instanceof Error);
     const failedSlot = ok ? undefined : sent.pending?.slot;
     try {

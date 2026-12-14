@@ -219,7 +219,8 @@ describe('serveAbapLinter', () => {
       },
     ]);
     assert.match(String((answers[3] as { error?: string })?.error), /JSON|property name/iu);
-    assert.equal(answers[4], 'abap-lint:ready');
+    assert.equal((answers[4] as { type?: string })?.type, 'abap-lint:ready');
+    assert.equal(typeof (answers[4] as { session?: unknown })?.session, 'string');
   });
 
   it('stringifies non-Error throws from abaplint', async (t) => {
@@ -255,7 +256,8 @@ describe('serveAbapLinter', () => {
     assert.equal(getEventListeners(channel.port1, 'message').length, 0);
     channel.port2.postMessage('abap-lint:hello');
     await turns(10);
-    assert.deepEqual(answers, ['abap-lint:ready']);
+    assert.equal(answers.length, 1);
+    assert.equal((answers[0] as { type?: string })?.type, 'abap-lint:ready');
   });
 
   it('caches parsed Config across repeated checks with the same config', async (t) => {
@@ -431,7 +433,8 @@ describe('abapWorkerLinter', () => {
     t.after(() => channel.port1.close());
     serveAbapLinter(abaplint, channel.port1);
     // The worker's first READY reaches nobody: the editor is not listening yet.
-    assert.deepEqual(await once(channel.port2, 'message'), ['abap-lint:ready']);
+    const [initial] = await once(channel.port2, 'message');
+    assert.equal((initial as { type?: string })?.type, 'abap-lint:ready');
     const view = editor(t, report('a'), abapWorkerLinter(channel.port2, { config }));
     forceLinting(view);
     await until(() => shown(view).length > 0);

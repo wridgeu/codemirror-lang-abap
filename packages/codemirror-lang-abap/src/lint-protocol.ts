@@ -44,8 +44,16 @@ export interface Check extends Address {
 /** The answer to a check: the issues abaplint found, or the message of the error it threw. */
 export type Answer = Address & { type: typeof ANSWER } & ({ issues: Issue[] } | { error: string });
 
+/** Worker readiness announcement, carrying a per-worker `session` ID to detect restarts. */
+export interface ReadyMessage {
+  type: typeof READY;
+  session: string;
+}
+
 /** Every message of the protocol. */
-export type LintMessage = typeof HELLO | typeof READY | Check | Answer;
+export type LintMessage = typeof HELLO | typeof READY | ReadyMessage | Check | Answer;
+
+export const ready = (session: string): ReadyMessage => ({ type: READY, session });
 
 export const check = (address: Address, text: string, filename: string, config: string): Check => ({
   type: CHECK,
@@ -97,6 +105,18 @@ function addressOf(data: unknown, type: string): (Fields & Address) | undefined 
   const { client, id } = data;
   if (typeof client !== 'string' || !Number.isSafeInteger(id) || (id as number) < 0) return;
   return data as Fields & Address;
+}
+
+/**
+ * Parses a readiness announcement: either a `{ type: READY, session }` object from `serveAbapLinter`
+ * or a bare `READY` string from a custom endpoint.
+ */
+export function readReady(data: unknown): { session: string | undefined } | undefined {
+  if (data === READY) return { session: undefined };
+  if (isObject(data) && data['type'] === READY && typeof data['session'] === 'string') {
+    return { session: data['session'] };
+  }
+  return undefined;
 }
 
 /**

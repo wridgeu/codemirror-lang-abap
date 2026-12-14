@@ -575,10 +575,12 @@ function selectedLines(state: EditorState): Line[] {
 const abapLine = (state: EditorState, line: Line) => abapLanguage.isActiveAt(state, line.from, 1);
 
 /**
- * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected line, or, when every
- * line has one, the `*` taken away (see uncomment). Lines that are all `"` comments are left to
- * toggleComment, and so are lines all of another language (SQL in abapWithSql). A selection with
- * ABAP and SQL lines gets the `*` on every line.
+ * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected ABAP line, or, when every
+ * selected line has one, the `*` taken away (see uncomment). Lines that are all `"` comments are
+ * left to toggleComment, and so are pure SQL selections unless unstarring them restores a starred
+ * SQL block delimiter (`*ENDMETHOD.` / `*ENDEXEC.`). In mixed ABAP/SQL selections, SQL lines are
+ * only starred when starring the ABAP lines flips their language or their enclosing SQL block's
+ * delimiter.
  */
 const toggleStarComment: Command = (view) => {
   const { state } = view;
@@ -587,7 +589,10 @@ const toggleStarComment: Command = (view) => {
   if (lines.length && lines.every((line) => line.text.startsWith('*')))
     return uncomment(view, lines);
   const abapLines = lines.filter((line) => abapLine(state, line));
-  if (!abapLines.length) return false;
+  if (!abapLines.length) {
+    const starredLines = lines.filter((line) => line.text.startsWith('*'));
+    return starredLines.length ? uncomment(view, starredLines) : false;
+  }
   if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
   const starred =
     abapLines.length < lines.length ? affectedByStarring(state, abapLines, lines) : lines;

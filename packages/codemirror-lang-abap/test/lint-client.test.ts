@@ -349,18 +349,48 @@ describe('the lint client', () => {
   });
 
   it('requeues an in-flight check when a restarted worker sends READY before timeout', async () => {
+    const { endpoint, client } = ready();
+    const first = ask(client, {}, 'a', 500);
+    // Worker session 1 announces READY once, receives check 0, then restarts as session 2.
+    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
+    assert.equal(endpoint.checks.length, 1);
+    // Duplicate READY from the same session (e.g. HELLO reply) must not resend check 0.
+    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
+    assert.equal(endpoint.checks.length, 1);
+    // New worker session before the first answer immediately retires and requeues check 0.
+    endpoint.send({ type: 'abap-lint:ready', session: 's2' });
+    assert.equal(endpoint.checks.length, 2);
+    endpoint.answer(endpoint.checks[1], { issues: [issue] });
+    assert.deepEqual(await first, [issue]);
+  });
+
+  it('preserves a reentrant request triggered while superseding an in-flight check', async () => {
     const { endpoint, client, serve } = ready();
     serve();
-    // Establish the worker session with one answered check, then restart mid-check.
-    const warmup = ask(client, {}, 'warmup', 500);
+    const slot = {};
+    let reentrant: Promise<unknown> | undefined;
+    const first = new Promise((resolve, reject) =>
+      client.request(
+        slot,
+        { text: 'a', filename: 'zcode.prog.abap', config: '{}' },
+        {
+          resolve: (value) => {
+            reentrant = ask(client, slot, 'c');
+            resolve(value);
+          },
+          reject,
+        },
+        500,
+      ),
+    );
+    const second = ask(client, slot, 'b');
+    assert.equal(await first, undefined);
+    assert.equal(await second, 'dropped');
     endpoint.answer(endpoint.checks[0]);
-    assert.deepEqual(await warmup, []);
-    const second = ask(client, {}, 'a', 500);
     assert.equal(endpoint.checks.length, 2);
-    serve();
-    assert.equal(endpoint.checks.length, 3);
-    endpoint.answer(endpoint.checks[2], { issues: [issue] });
-    assert.deepEqual(await second, [issue]);
+    assert.equal(endpoint.checks[1]?.text, 'c');
+    endpoint.answer(endpoint.checks[1], { issues: [issue] });
+    assert.deepEqual(await reentrant, [issue]);
   });
 
   it('rolls back listeners and fails callers if endpoint.start() throws', async () => {
