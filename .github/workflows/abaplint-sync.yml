@@ -77,6 +77,7 @@ jobs:
       - name: Open or update the issue
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REPORT_B64: ${{ needs.sync.outputs.report_b64 }}
         run: |
           printf '%s' "$REPORT_B64" | base64 -d > body.md

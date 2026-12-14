@@ -88,8 +88,9 @@ each package's `CHANGELOG.md`: `feat` raises the minor version, `fix`, `perf` an
 patch version (while the packages are below 1.0). Other commit types do not start a release. Merging the release
 pull request tags each released package (`lezer-abap-v0.1.0`), creates the GitHub releases and
 publishes to npm with provenance, `lezer-abap` first.
-If only some packages of a release reach npm, run the Release workflow by hand with one of the
-release's tags: it publishes the versions at that tag that are not on npm yet.
+If a package of a release does not reach npm, run the Release workflow by hand on that package's
+release tag (e.g. `lezer-abap-v0.1.0` or `codemirror-lang-abap-v0.1.0`) for each missing package:
+each dispatch publishes only the package named by its tag if that version is not on npm yet.
 
 Do not edit `CHANGELOG.md` or the package versions by hand; write a good commit message instead.
 
