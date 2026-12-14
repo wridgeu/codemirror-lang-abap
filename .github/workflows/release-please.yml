@@ -81,7 +81,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.11.0
-          registry-url: https://registry.npmjs.org
       - name: Verify release commit matches checkout
         if: github.event_name == 'push'
         env:
@@ -112,9 +111,8 @@ jobs:
           NPM_TOKEN_SECRET: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "$NPM_TOKEN_SECRET" ]; then
-            export NODE_AUTH_TOKEN="$NPM_TOKEN_SECRET"
-          else
-            unset NODE_AUTH_TOKEN
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN_SECRET" > "$RUNNER_TEMP/.npmrc-publish"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc-publish"
           fi
           packages=""
           if [ "$EVENT_NAME" = "push" ]; then

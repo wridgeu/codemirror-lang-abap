@@ -100,8 +100,9 @@ One-time setup for maintainers:
   requests".
 - npmjs.com, each package's Settings > Trusted publishing: add GitHub Actions with repository
   `wridgeu/codemirror-lang-abap` and workflow `release-please.yml`. npm only allows this once a
-  package exists, so the first publish needs an `NPM_TOKEN` repository secret (a granular token
-  that can publish both packages). Remove the secret once trusted publishing is set up.
+  package exists; publish `0.1.0` manually first (with `--provenance=false`, `lezer-abap` before
+  `codemirror-lang-abap`) or use a temporary `NPM_TOKEN` secret and remove it once trusted
+  publishing is set up.
 - Release pull requests are opened with the workflow's token, which does not trigger the CI
   workflow. If a branch rule requires CI checks, close and reopen the release pull request or push
   an empty commit to it before merging.
