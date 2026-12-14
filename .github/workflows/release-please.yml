@@ -40,7 +40,7 @@ jobs:
         if: ${{ steps.release.outputs.pr != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          ref: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
       - name: Setup Node for lockfile sync
         if: ${{ steps.release.outputs.pr != '' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -49,7 +49,7 @@ jobs:
       - name: Sync package-lock.json on release PR
         if: ${{ steps.release.outputs.pr != '' }}
         env:
-          HEAD_BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          HEAD_BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
         run: |
           npm_ver=$(node -p "require('./package.json').packageManager.split('@')[1]")
           npx --yes "npm@${npm_ver}" install --package-lock-only --ignore-scripts
