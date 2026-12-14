@@ -111,6 +111,10 @@ export const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
 /** Whether `c` ends a pragma argument: its `]`, or a line end that leaves it no argument. */
 const endsArgument = (c: number) => c === RBRACKET || c === NEWLINE || c === -1;
 
+// Per-input cache of a line segment known to contain no `]`, avoiding quadratic rescanning on
+// repeated unterminated pragma arguments (`##a[. ##a[. ...`) without retaining finished inputs.
+const noBracketLine = new WeakMap<object, { from: number; to: number }>();
+
 /**
  * Offset after the pragma at `offset`, as the Pragma token reads it (abap.grammar: `##`, a name
  * of at least one `[a-zA-Z0-9_]`, then `[argument]`s without `]` or a line break), or `offset`
@@ -128,13 +132,27 @@ export function pragmaEnd(input: Chars, offset: number, limit: number): number {
   return i;
 }
 
+const posOf = (input: Chars) => ('pos' in input && typeof input.pos === 'number' ? input.pos : 0);
+
+/** Finds `]` on the current line from `start`, or caches the no-`]` range and returns null. */
+function findBracketClose(input: Chars, start: number, abs: number, pos: number): number | null {
+  let i = start;
+  while (!endsArgument(input.peek(i))) i++;
+  if (input.peek(i) === RBRACKET) return i + 1;
+  noBracketLine.set(input, { from: abs, to: pos + i });
+  return null;
+}
+
 /** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
-function argumentEnd(input: Chars, offset: number, limit: number) {
+export function argumentEnd(input: Chars, offset: number, limit: number): number {
   if (offset >= limit || input.peek(offset) !== LBRACKET) return Math.min(offset, limit);
-  let close = offset + 1;
-  while (close < limit && !endsArgument(input.peek(close))) close++;
-  if (close >= limit) return limit;
-  return input.peek(close) === RBRACKET ? close + 1 : offset;
+  const pos = posOf(input);
+  const abs = pos + offset;
+  const cached = noBracketLine.get(input);
+  if (cached && abs >= cached.from && abs < cached.to) return offset;
+  const closed = findBracketClose(input, offset + 1, abs, pos);
+  if (closed === null) return offset;
+  return closed > limit ? limit : closed;
 }
 
 /** Offset of the line break (or input end) from `offset`, at most `limit`. */

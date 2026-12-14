@@ -577,3 +577,12 @@ ENDIF.
 ==>
 
 Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),Statement(Keyword,":",Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostExpression(HostMarker,FieldSymbol),StructureSelector,Identifier,Keyword,Keyword,HostExpression(HostMarker,FieldSymbol),"."),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",")"),OperatorWord,Identifier,OperatorWord,Identifier,StaticSelector,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Comparison IN after escaped name and table expression with period in literal
+
+IF !type IN r AND tab[ name = 'a.b' ]-id IN r.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,BracketGroup("[",Identifier,Operator,String,"]"),StructureSelector,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))

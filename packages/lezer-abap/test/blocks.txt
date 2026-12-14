@@ -724,3 +724,29 @@ ENDEXEC.
 ==>
 
 Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Operator,Keyword,".",Keyword,Identifier,Keyword,Identifier,Keyword,":",Identifier,ENDEXEC,"."))
+
+# AMDP header trailing comment and chained BEGIN OF without space
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT. " comment
+  x = 2;
+ENDMETHOD.
+METHOD b.
+  TYPES:BEGIN OF ty, x TYPE i, END OF ty.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),LineComment,SqlScript,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),ENDMETHOD,"."))
+
+# Native SQL qualified endexec.id and block comments
+
+EXEC SQL.
+  /* ENDEXEC. */
+  SELECT endexec.id FROM t endexec
+  /* -- */ ENDEXEC.
+IF a = 1.
+ENDIF.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Operator,Keyword,".",Operator,Keyword,Identifier,".",Keyword,Identifier,Identifier,Keyword,Operator,Operator,Operator,ENDEXEC,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."))

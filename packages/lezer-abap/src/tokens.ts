@@ -38,6 +38,7 @@ import {
   STAR,
   STATEMENT_LIMIT,
   TILDE,
+  argumentEnd,
   commentAt,
   fold,
   isLineSpace,
@@ -1118,29 +1119,23 @@ function sqlLineStart(input: InputStream) {
   return start;
 }
 
-/** Whether `input` stands inside a native SQL `--` line comment on its current line. */
-function inSqlLineComment(input: InputStream) {
-  let quote = 0;
-  for (let i = sqlLineStart(input); i < 0; i++) {
+/** Whether `input` stands inside a native SQL `--` line comment or `/* ... *\/` comment on its line. */
+function inSqlComment(input: InputStream) {
+  const state: SqlScanState = { inBlockComment: false, quote: 0 };
+  for (let i = sqlLineStart(input); i < 0;) {
     const c = input.peek(i);
-    if (quote) {
-      if (c !== quote) continue;
-      if (input.peek(i + 1) === quote) i++;
-      else quote = 0;
-    } else if (c === QUOTE || c === DQUOTE) {
-      quote = c;
-    } else if (c === MINUS && input.peek(i + 1) === MINUS) {
+    if (!state.inBlockComment && !state.quote && c === MINUS && input.peek(i + 1) === MINUS) {
       return true;
     }
+    i = stepSqlScript(input, i, c, state);
   }
-  return false;
+  return state.inBlockComment;
 }
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  // `method = 'GET'.`, `at = 1.`, `catch = 1.` assign to a variable named like a block word;
-  // `:endexec` is a native SQL host variable.
-  if (assignmentFollows(input, end) || input.peek(-1) === COLON) return -1;
+  // `method = 'GET'.`, `at = 1.`, `catch = 1.` assign to a variable named like a block word.
+  if (assignmentFollows(input, end)) return -1;
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
     : plainBlockTerm(input, entry, end);
@@ -1153,7 +1148,8 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
 function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
-    return closesHere(input, end) && !inSqlLineComment(input) ? term : -1;
+    // `:endexec` is a native SQL host variable; `endexec` in SQL comments or columns is not a closer.
+    return input.peek(-1) !== COLON && closesHere(input, end) && !inSqlComment(input) ? term : -1;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
@@ -1241,7 +1237,7 @@ const closesHere = (input: InputStream, end: number) => {
     if (after === i) break;
     i = skipBlank(input, after, Math.min(after + HEADER_LIMIT, limit));
   }
-  return input.peek(i) === PERIOD;
+  return input.peek(i) === PERIOD && !isWord(input.peek(i + 1));
 };
 
 /**
@@ -1321,12 +1317,24 @@ function scanSqlLine(input: InputStream, i: number, state: SqlScanState): number
   }
 }
 
+/** Whether only horizontal space precedes the current input position on its line. */
+function atLineStart(input: InputStream) {
+  let i = -1;
+  while (isLineSpace(input.peek(i))) i--;
+  const c = input.peek(i);
+  return c === NEWLINE || c === -1;
+}
+
+/** Whether `input` stands at a trailing ABAP `"` comment on the AMDP METHOD header line. */
+const isHeaderComment = (input: InputStream) => input.peek(0) === DQUOTE && !atLineStart(input);
+
 /**
  * The SQLScript body of an AMDP method as one token, up to the line that starts with ENDMETHOD (or,
  * when that is missing, the next METHOD or class) outside SQLScript comments and quotes. False when
  * the body is empty.
  */
 function readSqlScript(input: InputStream) {
+  if (isHeaderComment(input)) return false;
   let line = 0;
   const state: SqlScanState = { inBlockComment: false, quote: 0 };
   for (;;) {
@@ -1646,27 +1654,61 @@ const OPERAND_SYMBOLS = new Set([
   EQUALS,
   BACKSLASH,
   PLUS,
+  BANG,
 ]);
 const operandChar = (c: number) => isWord(c) || OPERAND_SYMBOLS.has(c);
 
 const isClosingGroup = (c: number) => c === RPAREN || c === RBRACKET;
 const isOpeningGroup = (c: number) => c === LPAREN || c === LBRACKET;
 
+/** Skips backward over a single-quoted literal ending at `i`, returning its opening offset or null. */
+function skipQuoteBack(input: InputStream, i: number, min: number): number | null {
+  let pos = i - 1;
+  while (pos > min) {
+    const c = input.peek(pos);
+    if (c === QUOTE) return pos;
+    if (c === -1 || c === NEWLINE) return null;
+    pos--;
+  }
+  return null;
+}
+
+/** Walks backwards past a balanced `(...)` or `[...]` group ending at `i`, or returns null. */
+function skipGroupBack(input: InputStream, i: number, min: number): number | null {
+  let pos = i - 1;
+  let depth = 1;
+  while (pos > min && depth > 0) {
+    const c = input.peek(pos);
+    if (c === QUOTE) {
+      const quoteStart = skipQuoteBack(input, pos, min);
+      if (quoteStart === null) return null;
+      pos = quoteStart - 1;
+      continue;
+    }
+    if (isClosingGroup(c)) depth++;
+    else if (isOpeningGroup(c)) depth--;
+    else if (c === -1 || c === PERIOD) return null;
+    pos--;
+  }
+  return depth === 0 ? pos : null;
+}
+
 /** Walks backwards over an operand before `IN` (names, selectors, balanced calls/brackets). */
 function scanOperandBack(input: InputStream, end: number): number | null {
   const min = end - HEADER_LIMIT;
   let i = end;
-  let depth = 0;
   while (i > min) {
     const c = input.peek(i);
-    if (isClosingGroup(c)) depth++;
-    else if (depth > 0) {
-      if (isOpeningGroup(c)) depth--;
-      else if (c === -1 || c === PERIOD) return null;
-    } else if (!operandChar(c)) break;
+    if (isClosingGroup(c)) {
+      const before = skipGroupBack(input, i, min);
+      if (before === null) return null;
+      i = before;
+      continue;
+    }
+    if (!operandChar(c)) break;
     i--;
   }
-  return depth === 0 && i < end ? i : null;
+  return i < end ? i : null;
 }
 
 /**
@@ -1882,29 +1924,6 @@ function readHost(input: InputStream) {
   else input.acceptToken(terms.HostVariable, nameEnd);
 }
 
-// Per-stream cache of a line segment known to contain no `]`, avoiding quadratic rescanning on
-// repeated unterminated pragma arguments (`##a[. ##a[. ...`).
-let noBracketStream: InputStream | null = null;
-let noBracketFrom = 0;
-let noBracketTo = 0;
-
-/** Offset after `[arg]` at `i`, or -1 when no closing `]` exists on this line. */
-function pragmaArgEnd(input: InputStream, i: number): number {
-  const abs = input.pos + i;
-  if (noBracketStream === input && abs >= noBracketFrom && abs < noBracketTo) return -1;
-  let close = i + 1;
-  for (;;) {
-    const c = input.peek(close);
-    if (c === RBRACKET) return close + 1;
-    if (c === NEWLINE || c === -1) break;
-    close++;
-  }
-  noBracketStream = input;
-  noBracketFrom = abs;
-  noBracketTo = input.pos + close;
-  return -1;
-}
-
 /** Pragmas: `##NAME` with optional `[arg]` segments on the same line. */
 function readPragma(input: InputStream) {
   if (input.peek(1) !== HASH) return;
@@ -1912,8 +1931,8 @@ function readPragma(input: InputStream) {
   while (isPragmaName(input.peek(i))) i++;
   if (i === 2) return;
   while (input.peek(i) === LBRACKET) {
-    const next = pragmaArgEnd(input, i);
-    if (next < 0) break;
+    const next = argumentEnd(input, i, Number.MAX_SAFE_INTEGER);
+    if (next <= i) break;
     i = next;
   }
   input.acceptToken(terms.Pragma, i);
