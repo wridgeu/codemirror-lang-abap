@@ -38,7 +38,7 @@ Cloud
 `;
 
 // The words lezer-abap lists that abaplint's keywords, built-ins and types lack, kept by hand: a
-// new word abaplint does not know, or one it has learned, fails the test below until listed here.
+// new word abaplint does not know must be added here, and one abaplint has learned must be removed.
 const ONLY_LEZER = `
 abap_bool abbreviated adjust_numbers appendage applicationuser aspect b backup big black blue bt
 catch-system-exceptions cds_client check_before_save ci_ class-coding class-pool coding connect

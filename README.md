@@ -18,6 +18,9 @@ This monorepo contains a [Lezer](https://lezer.codemirror.net/) grammar for ABAP
 
 The grammar parses ABAP block structure (classes, interfaces, methods, reports, events, forms, function/dynpro modules, macros, `SELECT`/`WITH` loops, `EXEC SQL`, and AMDP SQLScript bodies) and tokenizes statements incrementally. It does not perform full syntax validation; pair it with [abaplint](https://abaplint.org) via `codemirror-lang-abap/lint` if you need diagnostics.
 
+> [!NOTE]
+> This repository was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
+
 ## Quick start
 
 ```sh
@@ -67,7 +70,7 @@ npm install
 npm run verify
 ```
 
-`npm install` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/`.
+`npm install` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/` (outside CI, unless a custom `core.hooksPath` is already set).
 
 ### Scripts
 

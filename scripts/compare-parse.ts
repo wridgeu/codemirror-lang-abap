@@ -111,6 +111,7 @@ function compare(path: string) {
     unchecked.push(path);
     return errors.map((at) => `error ${show(at)}`);
   }
+  comparedBlocks += theirs.size;
   return [
     ...[...theirs]
       .filter(([at, b]) => ours.get(at) !== b)
@@ -132,6 +133,7 @@ function abapFiles(path: string): string[] {
 
 // Files abaplint gives no structure for: only their error nodes are compared.
 const unchecked: string[] = [];
+let comparedBlocks = 0;
 
 /** Exits 2 with `problem` and the usage. */
 function usage(problem: string): never {
@@ -162,8 +164,14 @@ for (const path of unchecked)
 process.stdout.write(`${files.length} files, ${unchecked.length} without abaplint structure\n`);
 for (const line of differences) process.stdout.write(`${line}\n`);
 process.stdout.write(`${differences.length} differences\n`);
-// A file abaplint cannot read would otherwise pass with only its error nodes compared.
-const missingStructure = values['require-structure'] === true && unchecked.length > 0;
-if (missingStructure)
-  process.stdout.write('files without abaplint structure (--require-structure)\n');
+// A file abaplint cannot read (or a corpus with zero blocks) would otherwise pass unchecked.
+const missingStructure =
+  values['require-structure'] === true && (unchecked.length > 0 || comparedBlocks === 0);
+if (missingStructure) {
+  const reason =
+    unchecked.length > 0
+      ? 'files without abaplint structure (--require-structure)\n'
+      : 'no abaplint blocks compared (--require-structure)\n';
+  process.stdout.write(reason);
+}
 process.exitCode = differences.length || missingStructure ? 1 : 0;

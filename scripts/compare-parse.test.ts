@@ -15,10 +15,21 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 const file = join(folder, 'z.prog.abap');
 writeFileSync(file, 'REPORT z.\nMETHOD x.\nENDMETHOD.\n');
 
-const run = (...args: string[]) =>
-  spawnSync(process.execPath, ['--conditions=abap-source', script, ...args, file]).status;
+const run = (target: string, ...args: string[]) =>
+  spawnSync(process.execPath, ['--conditions=abap-source', script, ...args, target]).status;
 
 it('fails a file without abaplint structure only with --require-structure', () => {
-  assert.equal(run(), 0);
-  assert.equal(run('--require-structure'), 1);
+  assert.equal(run(file), 0);
+  assert.equal(run(file, '--require-structure'), 1);
+});
+
+it('handles empty and comment-only files and fails them under --require-structure', () => {
+  const empty = join(folder, 'empty.prog.abap');
+  const comments = join(folder, 'comments.prog.abap');
+  writeFileSync(empty, '');
+  writeFileSync(comments, '* comment only\n" another comment\n');
+  assert.equal(run(empty), 0);
+  assert.equal(run(comments), 0);
+  assert.equal(run(empty, '--require-structure'), 1);
+  assert.equal(run(comments, '--require-structure'), 1);
 });

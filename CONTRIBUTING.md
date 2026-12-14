@@ -31,8 +31,9 @@ the word list check, type-checks, builds both packages and checks their exports 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), for example
 `fix(lezer-abap): read ENDLOOP after a pragma`. commitlint checks them in a `commit-msg` hook.
 
-The hooks live in `.githooks`. The `prepare` script that `npm install` and `npm ci` run sets
-`core.hooksPath` to that folder and generates the parser. If you cloned without installing, run `npm install` once.
+The hooks live in `.githooks`. The `prepare` script that `npm install` and `npm ci` run generates
+the parser and sets `core.hooksPath` to that folder (skipping CI and preserving any custom
+`core.hooksPath` already configured). If you cloned without installing, run `npm install` once.
 
 ## Adding a keyword
 
@@ -102,7 +103,6 @@ One-time setup for maintainers:
 - npmjs.com, each package's Settings > Trusted publishing: add GitHub Actions with repository
   `wridgeu/codemirror-lang-abap` and workflow `release-please.yml`. npm only allows this once a
   package exists; publish `0.1.0` manually first (with `--provenance=false`, `lezer-abap` before
-  `codemirror-lang-abap`) or use a temporary `NPM_TOKEN` secret and remove it once trusted
-  publishing is set up.
+  `codemirror-lang-abap`).
 - Release pull requests opened with `GITHUB_TOKEN` may require maintainer approval before CI runs
   on the PR; approve the pending workflow run in the Actions tab if branch protection requires CI.
