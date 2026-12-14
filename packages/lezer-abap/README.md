@@ -154,10 +154,11 @@ The full list is in
   PACKAGE SIZE, or has an aggregate function in its select list (not a window function with OVER)
   with no GROUP BY and no set operation (`UNION`, `INTERSECT`, `EXCEPT`). Only the statement's top
   level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
-  query. Look-ahead stops at 4000 characters per statement; a longer statement is not a loop.
+  query. Statement classification stops at a 4000-character budget (finishing a word that crosses
+  the bound, up to 32 characters); a longer statement is not a loop.
 - An incremental parse gives the same tree as a fresh parse. Reuse of the old tree stops at the
-  code before a change, restarts behind the next statement end after it, and skips nodes that
-  hold syntax errors.
+  code before a change, restarts after the last qualifying period on the first line after the
+  changed line that contains one, and skips nodes that hold syntax errors.
 
 ## Limitations
 

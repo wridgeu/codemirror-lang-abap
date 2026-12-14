@@ -57,6 +57,8 @@ import { BLOCK_TERMS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
+  CONSTRUCTOR_OPERATORS,
+  CONSTRUCTOR_OPERATOR_SET,
   chainWord,
   codeEnd,
   comparisonInContext,
@@ -524,22 +526,6 @@ function followsHere(input: InputStream, statements: readonly string[] | null | 
   return statements === null || statements.includes(statementWord(input));
 }
 
-/** Constructor operators: a type directly follows them. */
-const CONSTRUCTOR_OPERATORS = [
-  'new',
-  'value',
-  'conv',
-  'corresponding',
-  'cast',
-  'ref',
-  'exact',
-  'reduce',
-  'filter',
-  'cond',
-  'switch',
-];
-const CONSTRUCTOR_OPERATOR_SET: ReadonlySet<string> = new Set(CONSTRUCTOR_OPERATORS);
-
 // Keywords that start an operand where an operator awaits one, as abaplint's expressions have them
 // (scripts/check-words.test.ts), by what must follow them: constructor operators a type and `(`
 // (constructorFollows), ALL / ANY / SOME a subquery, GROUP SIZE / INDEX in FOR GROUPS; an ABAP SQL
@@ -569,8 +555,9 @@ function constructorFollows(input: InputStream, end: number) {
   const start = skipBlank(input, end, end + HEADER_LIMIT);
   if (input.peek(start) === HASH) return true;
   let i = start;
-  for (let c = input.peek(i); isWord(c) || isTypeChar(c); c = input.peek(++i));
-  return i > start && input.peek(i) === LPAREN;
+  const max = start + HEADER_LIMIT;
+  while (i < max && (isWord(input.peek(i)) || isTypeChar(input.peek(i)))) i++;
+  return i > start && i < max && input.peek(i) === LPAREN;
 }
 
 /** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
@@ -851,7 +838,10 @@ function nameHead(
  * directly in a template's `{ }` (`{ lv DATE = ISO WIDTH = 10 }`), where no assignment can stand.
  */
 function keywordBeforeEquals(input: InputStream, stack: Stack, entry: Entry) {
-  if (entry.word === 'others') return precedingChar(input).c !== PERIOD;
+  if (entry.word === 'others') {
+    const prev = precedingChar(input).c;
+    return prev !== PERIOD && prev !== -1;
+  }
   return stack.canShift(terms.InterpolationEnd);
 }
 
@@ -1126,7 +1116,7 @@ function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
     // `:endexec` is a native SQL host variable; `endexec.col` / `endexec."ID"` is a qualified name.
-    if (input.peek(-1) === COLON || !closesHere(input, end, true)) return -1;
+    if (input.peek(-1) === COLON || !closesHere(input, end, true, atLineStart(input))) return -1;
     return term;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
@@ -1202,25 +1192,52 @@ function byDatabase(input: InputStream, end: number) {
 const periodAfter = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PERIOD;
 
-/**
- * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"` with a closing `"` on the
- * line, within `limit`). When `lineStart` is true, an ABAP trailing comment (`ENDEXEC." done "ok"`
- * or `ENDEXEC."done "ok"`) is distinguished from a SQL quoted identifier (`"ID" FROM ...`).
- */
-const isSqlIdentChar = (c: number) => isWord(c) || c === SLASH || c === HASH;
+/** Whether the text after a closing `"` at `close` (within `max`) fits a SQL identifier vs an ABAP comment. */
+function followsSqlQuoted(
+  input: InputStream,
+  close: number,
+  max: number,
+  atStart: boolean,
+): boolean {
+  const next = close + 1 < max ? input.peek(close + 1) : -1;
+  if (isWord(next) || next === DQUOTE || next === BANG) return false;
+  if (!atStart) return true;
+  let i = close + 1;
+  while (i < max && isLineSpace(input.peek(i))) i++;
+  const after = i < max ? input.peek(i) : -1;
+  return after !== NEWLINE && after !== -1;
+}
+
+/** Offset of the closing `"` of a SQL quoted identifier starting at `pos` within `max`, or -1. */
+function findSqlQuoteClose(input: InputStream, pos: number, max: number): number {
+  for (let i = pos + 1; i < max; i++) {
+    const c = input.peek(i);
+    if (c === NEWLINE || c === -1) return -1;
+    if (c !== DQUOTE) continue;
+    if (i + 1 < max && input.peek(i + 1) === DQUOTE) {
+      i++;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
 
 /**
- * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"`: one or more SQL identifier
- * characters closed by `"` within `limit`, not followed by a word character), distinguishing
- * qualified SQL columns (`endexec."ID"`) from ABAP trailing comments (`ENDEXEC." done "ok"`).
+ * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"` or `"Order ID"` within
+ * `limit`), distinguishing qualified SQL columns from ABAP trailing comments (`ENDEXEC."done"`,
+ * `ENDEXEC." done "ok"`).
  */
-function isSqlQuotedIdentifier(input: InputStream, pos: number, limit = pos + HEADER_LIMIT) {
+function isSqlQuotedIdentifier(
+  input: InputStream,
+  pos: number,
+  limit = pos + HEADER_LIMIT,
+  atStart = false,
+) {
   const max = Math.min(pos + HEADER_LIMIT, limit);
-  if (pos + 1 >= max) return false;
-  let i = pos + 1;
-  while (i < max && isSqlIdentChar(input.peek(i))) i++;
-  if (i === pos + 1 || i >= max || input.peek(i) !== DQUOTE) return false;
-  return i + 1 >= max || !isWord(input.peek(i + 1));
+  if (pos + 1 >= max || isLineSpace(input.peek(pos + 1))) return false;
+  const close = findSqlQuoteClose(input, pos, max);
+  return close >= 0 && followsSqlQuoted(input, close, max, atStart);
 }
 
 /** Skips blanks and pragmas from `end` up to `limit`, returning the offset of the next character. */
@@ -1239,14 +1256,14 @@ function skipPragmas(input: InputStream, end: number, limit: number): number {
  * follows, also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them).
  * Total look ahead is capped at STATEMENT_LIMIT.
  */
-const closesHere = (input: InputStream, end: number, sqlQuoted = true) => {
+const closesHere = (input: InputStream, end: number, sqlQuoted = true, atStart = false) => {
   const limit = end + STATEMENT_LIMIT;
   const i = skipPragmas(input, end, limit);
   if (i >= limit || input.peek(i) !== PERIOD) return false;
   if (i + 1 >= limit) return true;
   const after = input.peek(i + 1);
   if (isWord(after) || after === STAR) return false;
-  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, limit);
+  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, limit, atStart);
 };
 
 /**
@@ -1510,7 +1527,7 @@ function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number)
   if (aloneOnLine(input, entry, end) || awaitsOperand(input, stack, true)) return true;
   const before = TAKEN_BEFORE.get(entry.word);
   if (before !== undefined && nextWord(input, end).word === before) return true;
-  if (TAKEN_AFTER.get(entry.word)?.has(statementWordBefore(input))) return true;
+  if (TAKEN_AFTER.get(entry.word)?.has(statementWordBefore(input, stack))) return true;
   return usedAsName(input, stack, entry, end);
 }
 
@@ -1519,8 +1536,9 @@ function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number)
  * of a chained statement, the word before the colon (`CALL: METHOD a,⏎ METHOD b` is `CALL METHOD
  * a. CALL METHOD b.`).
  */
-function statementWordBefore(input: InputStream) {
+function statementWordBefore(input: InputStream, stack: Stack) {
   const { c } = precedingChar(input);
+  if (c === COMMA && stack.canShift(terms.MissingClose)) return undefined;
   return c === COLON || c === COMMA ? chainWord(input) : previousEntry(input)?.word;
 }
 
@@ -1777,12 +1795,13 @@ const LENGTH_SPEC_FOLLOWERS = wordSet('type like value decimals');
 /** Whether `(digits)` at `end` is a declaration length spec (`DATA: sign(1) TYPE c.`). */
 function isLengthSpec(input: InputStream, end: number) {
   let i = end + 1;
-  while (input.peek(i) >= 48 && input.peek(i) <= 57) i++;
-  if (i === end + 1 || input.peek(i) !== RPAREN) return false;
+  const max = end + 17;
+  while (i < max && input.peek(i) >= 48 && input.peek(i) <= 57) i++;
+  if (i === end + 1 || i >= max || input.peek(i) !== RPAREN) return false;
   const after = skipBlank(input, i + 1, i + 1 + HEADER_LIMIT);
   const c = input.peek(after);
   if (c === PERIOD || c === COMMA) return true;
-  return LENGTH_SPEC_FOLLOWERS.has(nextWord(input, i + 1).word);
+  return LENGTH_SPEC_FOLLOWERS.has(nextWord(input, after).word);
 }
 
 /** The term of a word directly before `(`, else -1. */

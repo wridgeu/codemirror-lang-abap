@@ -139,13 +139,9 @@ function findBracketClose(input: Chars, start: number, limit: number, pos: numbe
   let i = start;
   while (i < limit && !endsArgument(input.peek(i))) i++;
   if (i >= limit) return limit;
-  const c = input.peek(i);
-  if (c === RBRACKET) return i + 1;
-  if (c === NEWLINE || c === -1) {
-    noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
-    return null;
-  }
-  return limit;
+  if (input.peek(i) === RBRACKET) return i + 1;
+  noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
+  return null;
 }
 
 /** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
@@ -154,7 +150,9 @@ export function argumentEnd(input: Chars, offset: number, limit: number): number
   const pos = posOf(input);
   const abs = pos + offset;
   const cached = noBracketLine.get(input);
-  if (cached && abs >= cached.from && abs < cached.to) return offset;
+  if (cached && abs >= cached.from && abs < cached.to) {
+    return pos + limit > cached.to ? offset : limit;
+  }
   const closed = findBracketClose(input, offset + 1, limit, pos);
   return closed === null ? offset : closed;
 }

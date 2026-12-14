@@ -751,13 +751,8 @@ export function statementWord(input: StatementInput): string {
 
 /** The word at `start` (relative) after blanks and comments, up to a hyphen, or '', and its end. */
 function firstWord(input: Chars, start: number) {
-  let i = skipBlank(input, start, 0);
-  if (i >= 0) return { word: '', end: i };
-  let word = '';
-  for (let c = input.peek(i); i < 0 && isWord(c); c = input.peek(++i)) {
-    word += String.fromCharCode(fold(c));
-  }
-  return { word, end: i };
+  const i = skipBlank(input, start, 0);
+  return i >= 0 ? { word: '', end: i } : readLowerWord(input, i);
 }
 
 /**
@@ -801,49 +796,91 @@ function readLowerWord(input: Chars, i: number) {
   return { word, end };
 }
 
-const CONSTRUCTOR_OPS = new Set([
-  'conv',
-  'value',
+/** Constructor operators: a type (or `#`) and `(` directly follow them. */
+export const CONSTRUCTOR_OPERATORS: readonly string[] = [
   'new',
+  'value',
+  'conv',
+  'corresponding',
   'cast',
   'ref',
   'exact',
-  'corresponding',
-  'cond',
-  'switch',
   'reduce',
   'filter',
-]);
-const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH, AMPERSAND]);
+  'cond',
+  'switch',
+];
+export const CONSTRUCTOR_OPERATOR_SET: ReadonlySet<string> = new Set(CONSTRUCTOR_OPERATORS);
 
-function stepInCondOperand(top: InScanFrame, word: string, isCond: boolean): void {
-  if (!CONSTRUCTOR_OPS.has(word)) {
+const ARITH_WORDS = new Set(['div', 'mod', 'bit-and', 'bit-or', 'bit-xor']);
+const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH]);
+const UNARY_SIGNS = new Set([PLUS, MINUS]);
+
+/** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
+const isCtorTypeChar = (c: number) =>
+  c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
+
+/** Whether `#` or a type directly before `(` follows a constructor operator ending at `end` (<= 0). */
+function constructorFollowsBeforeZero(input: Chars, end: number): boolean {
+  const start = skipBlank(input, end, 0);
+  if (start >= 0) return false;
+  if (input.peek(start) === HASH) return true;
+  let i = start;
+  const max = Math.min(start + 256, 0);
+  while (i < max && (isWord(input.peek(i)) || isCtorTypeChar(input.peek(i)))) i++;
+  return i > start && i < 0 && input.peek(i) === LPAREN;
+}
+
+interface InWordToken {
+  word: string;
+  end: number;
+}
+
+function stepInCondOperand(
+  input: Chars,
+  token: InWordToken,
+  top: InScanFrame,
+  isCond: boolean,
+): void {
+  if (
+    !CONSTRUCTOR_OPERATOR_SET.has(token.word) ||
+    !constructorFollowsBeforeZero(input, token.end)
+  ) {
     top.operand = true;
     top.maybeCond = Boolean(top.afterParen && isCond);
   }
   top.afterParen = false;
 }
 
+const isArithWord = (top: InScanFrame, word: string) =>
+  top.cond && top.operand && ARITH_WORDS.has(word);
+
 /** Updates the top `comparisonInContext` frame for a word token. */
 function stepInWord(
-  top: InScanFrame,
-  word: string,
-  spaced: boolean,
+  input: Chars,
+  token: InWordToken,
+  scan: InScanState,
   conditionWords: ReadonlySet<string>,
 ): void {
-  if (top.operand && !spaced) return;
-  const isCond = conditionWords.has(word);
-  if (top.cond && !top.operand && word !== 'not') {
-    stepInCondOperand(top, word, isCond);
+  const top = scan.frames.at(-1)!;
+  if (top.operand && !scan.spaced) return;
+  const isCond = conditionWords.has(token.word);
+  if (top.cond && !top.operand && token.word !== 'not') {
+    stepInCondOperand(input, token, top, isCond);
     return;
   }
   top.afterParen = false;
-  top.cond = isCond || (top.cond && (!top.operand || Boolean(top.maybeCond)));
+  if (isArithWord(top, token.word)) {
+    top.operand = false;
+    top.maybeCond = false;
+    return;
+  }
+  top.cond = isCond || (top.cond && Boolean(top.maybeCond));
   top.operand = !isCond;
   top.maybeCond = false;
 }
 
-const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, PLUS, MINUS, HASH]);
+const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, HASH]);
 
 /** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
 function stepInBracket(frames: InScanFrame[], c: number): boolean {
@@ -869,8 +906,30 @@ const isStaticSelectorAt = (input: Chars, i: number, c: number) =>
 const continuesInOperand = (top: InScanFrame, spaced: boolean, c: number) =>
   (!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c));
 
-const isArithContinue = (top: InScanFrame, c: number) =>
-  top.cond && top.operand && EXPR_ARITH_OPS.has(c);
+/** Handles binary arithmetic/string operators (`+`, `-`, `*`, `/`, `**`, `&&`) in `stepInSymbol`. */
+function stepInArith(input: Chars, i: number, top: InScanFrame, c: number): number | null {
+  if (!top.cond || !top.operand) return null;
+  if ((c === AMPERSAND || c === STAR) && input.peek(i + 1) === c) {
+    top.operand = false;
+    return i + 2;
+  }
+  if (EXPR_ARITH_OPS.has(c)) {
+    top.operand = false;
+    return i + 1;
+  }
+  return null;
+}
+
+function stepInOperandSymbol(input: Chars, i: number, scan: InScanState, c: number): number | null {
+  const top = scan.frames.at(-1)!;
+  if (!scan.spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
+  if (!top.operand && UNARY_SIGNS.has(c)) return i + 1;
+  if (continuesInOperand(top, scan.spaced, c)) {
+    top.operand = true;
+    return i + 1;
+  }
+  return stepInArith(input, i, top, c);
+}
 
 /** Updates the `comparisonInContext` frame stack for a non-word, non-literal symbol. */
 function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
@@ -882,12 +941,9 @@ function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
     return i + 1;
   }
   if (stepInBracket(scan.frames, c)) return i + 1;
-  if (!scan.spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
-  if (continuesInOperand(top, scan.spaced, c)) {
-    top.operand = true;
-    return i + 1;
-  }
-  top.cond = isArithContinue(top, c);
+  const next = stepInOperandSymbol(input, i, scan, c);
+  if (next !== null) return next;
+  top.cond = false;
   top.operand = false;
   return i + 1;
 }
@@ -947,10 +1003,10 @@ function stepInCode(
     return i + 1;
   }
   if (isWord(c)) {
-    const { word, end } = readLowerWord(input, i);
-    stepInWord(scan.frames.at(-1)!, word, scan.spaced, conditionWords);
+    const token = readLowerWord(input, i);
+    stepInWord(input, token, scan, conditionWords);
     scan.spaced = false;
-    return end;
+    return token.end;
   }
   const next = stepInSymbol(input, i, scan);
   scan.spaced = false;
