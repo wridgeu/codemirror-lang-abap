@@ -1237,7 +1237,8 @@ const closesHere = (input: InputStream, end: number) => {
     if (after === i) break;
     i = skipBlank(input, after, Math.min(after + HEADER_LIMIT, limit));
   }
-  return input.peek(i) === PERIOD && !isWord(input.peek(i + 1));
+  const after = input.peek(i + 1);
+  return input.peek(i) === PERIOD && !isWord(after) && after !== STAR && after !== DQUOTE;
 };
 
 /**
