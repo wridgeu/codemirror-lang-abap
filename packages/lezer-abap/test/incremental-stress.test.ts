@@ -139,8 +139,11 @@ function lineInput(text: string): Input {
 
 /** The number of edits in `steps` chained edits of `doc` whose incremental reparse differs. */
 function mismatches(p: typeof parser, doc: string, seed: number, steps: number) {
-  let state = seed;
-  const random = (n: number) => (state = (state * 1103515245 + 12345) & 0x7fffffff) % n;
+  let state = seed >>> 0;
+  const random = (n: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 0x100000000) * n);
+  };
   let text = doc;
   let tree: Tree = p.parse(text);
   let bad = 0;

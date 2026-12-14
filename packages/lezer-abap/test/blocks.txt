@@ -682,3 +682,45 @@ ENDINTERFACE.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Keyword,Identifier,"."),ENDENHANCEMENT,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Keyword,Identifier,"."),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),END_ENHANCEMENT_SECTION,"."),ENDINTERFACE,"."))
+
+# Conditional block keywords before assignment stay statements
+
+LOOP AT t INTO x.
+  at = 1.
+  at += 1.
+ENDLOOP.
+TRY.
+  catch = 1.
+ENDTRY.
+METHOD m.
+  select = from.
+ENDMETHOD.
+get = spfli.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ENDLOOP,"."),TryBlock(BlockHeader(TRY,"."),Statement(Identifier,Operator,Number,"."),ENDTRY,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),ENDMETHOD,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# AMDP SQLScript ignores ENDMETHOD inside multiline comments
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+/*
+  ENDMETHOD.
+*/
+  x = 2;
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
+# Native SQL ignores ENDEXEC inside column names and SQL line comments
+
+EXEC SQL.
+  -- ENDEXEC.
+  SELECT endexec FROM z INTO :lv
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Operator,Keyword,".",Keyword,Identifier,Keyword,Identifier,Keyword,":",Identifier,ENDEXEC,"."))

@@ -12,8 +12,9 @@
 
 A [Lezer](https://lezer.codemirror.net/) grammar for ABAP, structured like `@lezer/javascript`. It
 parses block structure and token types, with highlighting tags attached, and works without
-CodeMirror. For an editor, use [`codemirror-lang-abap`](../codemirror-lang-abap). Part of the
-[ABAP for CodeMirror 6](../../README.md) monorepo.
+CodeMirror. For an editor, use
+[`codemirror-lang-abap`](https://www.npmjs.com/package/codemirror-lang-abap). Part of the
+[ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
 ## Install
 
@@ -23,7 +24,7 @@ npm install lezer-abap
 
 ES modules with TypeScript declarations (`moduleResolution` `bundler`, `node16` or `nodenext`). It depends on
 `@lezer/common`, `@lezer/lr` and `@lezer/highlight` 1.x and works with their unpatched releases
-(see [the repository's patches](../../patches/README.md)).
+(see [the repository's patches](https://github.com/wridgeu/codemirror-lang-abap/blob/main/patches/README.md)).
 
 ## Usage
 
@@ -120,7 +121,8 @@ mappings:
 | `Operator` / selectors                                       | `operator` / `derefOperator`                |
 | `Invalid`                                                    | `invalid`                                   |
 
-The full list is in [`src/highlight.ts`](src/highlight.ts).
+The full list is in
+[`src/highlight.ts`](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/lezer-abap/src/highlight.ts).
 
 ## Parsing rules
 
@@ -168,7 +170,8 @@ The full list is in [`src/highlight.ts`](src/highlight.ts).
 
 ## Development
 
-From the repository root, see the [root README](../../README.md#development). In this package,
+From the repository root, see the
+[root README](https://github.com/wridgeu/codemirror-lang-abap#development). In this package,
 `npm run generate` writes `src/parser.ts` from `src/abap.grammar`, and `npm run build` also compiles
 `src/` to `dist/`. `npm install` in the repository root generates the parser.
 

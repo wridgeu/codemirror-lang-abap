@@ -565,3 +565,15 @@ DATA(x) = VALUE #( FOR final IN itab ( final ) ).
 ==>
 
 Program(IfBlock(BlockHeader(IF,ParenGroup("(",OperatorWord,Identifier,")"),"."),ENDIF,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),")"),"."))
+
+# Escaped inline declaration, field-symbol host expressions, length specs, and comparison IN
+
+DATA(!x) = 1.
+DATA: sign(1) TYPE c.
+SELECT a FROM t WHERE a = @<row>-key INTO TABLE @<rows>.
+IF get( ) IN lr_range AND zcl=>gv IN lt AND /ns/lv IN lt.
+ENDIF.
+
+==>
+
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."),Statement(Keyword,":",Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostExpression(HostMarker,FieldSymbol),StructureSelector,Identifier,Keyword,Keyword,HostExpression(HostMarker,FieldSymbol),"."),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",")"),OperatorWord,Identifier,OperatorWord,Identifier,StaticSelector,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))

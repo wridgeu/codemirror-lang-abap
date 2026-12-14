@@ -82,7 +82,7 @@ const PIECES = [
   '=>',
   '->*',
 ];
-const SEPARATORS = [' ', '\n', '\n  ', '', '\t'];
+const SEPARATORS = [' ', '\n', '\r\n', '\n  ', '', '\t'];
 
 /** ABAP-like source of up to `maxPieces` fragments. */
 export const abapSource = (maxPieces = 60) =>

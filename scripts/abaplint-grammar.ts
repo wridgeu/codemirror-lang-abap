@@ -90,7 +90,7 @@ function leafSets(c: Combi, walk: Walk) {
   const k = kind(c);
   if (k === 'Regex') return { first: [NAME], last: [NAME], empty: false };
   if (k === 'Token') return { first: [`(${c.name})`], last: [`(${c.name})`], empty: false };
-  return k === 'StopBefore1' ? { first: [], last: [], empty: true } : null;
+  return k === 'StopBefore1' || k === 'StopBefore2' ? { first: [], last: [], empty: true } : null;
 }
 
 /** One step of wordSets for `c`, from its children's sets so far. */

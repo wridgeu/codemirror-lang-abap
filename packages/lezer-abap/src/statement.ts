@@ -293,6 +293,9 @@ function hasAggregate(items: Items, from: number, to: number) {
   return false;
 }
 
+const pairAt = (items: Items, i: number, first: string, second: string) =>
+  items[i] === first && items[i + 1] === second;
+
 /** Whether the target is an internal table without PACKAGE SIZE, and whether GROUP BY is given. */
 function selectClauses(items: Items) {
   let tableTarget = false;
@@ -301,8 +304,8 @@ function selectClauses(items: Items) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === 'into' || item === 'appending') tableTarget ||= intoTable(items, i + 1);
-    else if (item === 'package' && items[i + 1] === 'size') packageSize = true;
-    else if (item === 'group' && items[i + 1] === 'by') groupBy = true;
+    else if (tableTarget && pairAt(items, i, 'package', 'size')) packageSize = true;
+    else if (pairAt(items, i, 'group', 'by')) groupBy = true;
   }
   return { tableTarget: tableTarget && !packageSize, groupBy };
 }

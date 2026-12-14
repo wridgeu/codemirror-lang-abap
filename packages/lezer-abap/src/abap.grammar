@@ -134,8 +134,8 @@ OpenBracketGroup[@name=BracketGroup] { "[" groupToken* MissingClose }
 // it holds any tokens (`DATA(`, `DATA( a b`).
 InlineDeclaration { DeclarationKeyword "(" VariableDefinition? groupToken* (")" | MissingClose) }
 
-// @lv (HostVariable), @( expression ) and @DATA( ... ).
-HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration) }
+// @lv (HostVariable), @( expression ), @DATA( ... ), and @<fs>.
+HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration | FieldSymbol) }
 
 // AND, OR, NOT, IS, ... (LogicalOperator) look like EQ / LT (OperatorWord), but a condition or a
 // keyword follows them, not an operand: the token says which, for the word after it (tokens.ts).
@@ -179,7 +179,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
 @external tokens abapTokens from "./tokens.ts" {
   Identifier, Keyword, TypeName, OperatorWord, BuiltinFunction, BuiltinConstant, Self,
   SystemVariable, DeclarationKeyword, VariableDefinition, HostVariable, HostMarker, LineComment,
-  StructureSelector, OffsetSelector, InstanceSelector, StaticSelector, InterfaceSelector,
+  Pragma, StructureSelector, OffsetSelector, InstanceSelector, StaticSelector, InterfaceSelector,
   Dereference, AssociationSelector, EventKeyword, SectionKeyword, nameEscape,
   CLASS, ENDCLASS, INTERFACE, ENDINTERFACE, METHOD, ENDMETHOD, FORM, ENDFORM, FUNCTION, ENDFUNCTION,
   MODULE, ENDMODULE, IF, ELSEIF, ELSE, ENDIF, CASE, WHEN, ENDCASE, LOOP, ENDLOOP, AT, ENDAT, DO, ENDDO,
@@ -195,7 +195,6 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
 
 @tokens {
   space { $[ \t\r\n]+ }
-  Pragma { "##" $[a-zA-Z0-9_]+ ("[" ![\]\n]* "]")* }
 
   FieldSymbol { "<" $[a-zA-Z0-9_/$%]+ ">" }
   MacroParameter { "&" @digit }
@@ -205,7 +204,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   InterpolationEnd[openedBy=InterpolationStart] { "}" }
 
   Operator { $[=<>!~?&+\-*/^#@]+ }
-  @precedence { Pragma, FieldSymbol, MacroParameter, Operator }
+  @precedence { FieldSymbol, MacroParameter, Operator }
 
   "." "," ":" "(" ")" "[" "]"
 }

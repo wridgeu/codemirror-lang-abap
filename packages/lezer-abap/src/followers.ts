@@ -178,6 +178,8 @@ filter
 filter-table
 filters
 find @find all first pcre regex substring
+first appending connection into options privileged rows @with except intersect union @find,replace
+  occurrence @delete,with offset up @scroll page @open with
 first-line
 font
 for action all authorization change columns create delete determination event failed features
@@ -252,6 +254,8 @@ key appending connection generate initial into load multiple of options privileg
   @delete not @delete,with offset up
 kind
 language @method graph sql sqlscript
+last appending connection into options privileged rows @with except intersect union @delete,with
+  offset up @scroll page @open with
 late @get fields
 layout
 leading

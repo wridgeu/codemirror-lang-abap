@@ -395,6 +395,37 @@ describe('incremental reuse', () => {
     // The scans pass 1300 characters of comments on either side: not one read for each.
     assert.ok(reads < 20, `${reads} reads`);
   });
+
+  it('parses embedded non-zero and multi-range inputs consistently', () => {
+    const prefix = '/* header */\n';
+    const part1 = 'IF a = 1.\n  x = 1.\n';
+    const gap = '<<<ignored>>>';
+    const part2 = 'ENDIF.\n';
+    const full = prefix + part1 + gap + part2;
+    const single = parser.parse(part1 + part2);
+    const ranged = parser.parse(
+      full,
+      [],
+      [
+        { from: prefix.length, to: prefix.length + part1.length },
+        { from: prefix.length + part1.length + gap.length, to: full.length },
+      ],
+    );
+    assert.equal(ranged.toString(), single.toString());
+  });
+
+  it('matches a fresh parse across CRLF edits', () => {
+    const before =
+      'CLASS c IMPLEMENTATION.\r\n  METHOD m.\r\n    x = 1.\r\n  ENDMETHOD.\r\nENDCLASS.\r\n';
+    const at = before.indexOf('x = 1.');
+    const insert = '" comment\r\n    y = 2.\r\n    ';
+    const after = before.slice(0, at) + insert + before.slice(at);
+    const old = parser.parse(before);
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [
+      { fromA: at, toA: at, fromB: at, toB: at + insert.length },
+    ]);
+    assert.equal(shape(parser.parse(after, fragments)), shape(parser.parse(after)));
+  });
 });
 
 // The patch's third fix (patches/README.md) only makes reuse faster; the unpatched run skips it.

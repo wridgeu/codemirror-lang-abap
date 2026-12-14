@@ -114,6 +114,7 @@ it('parses pathological input in time comparable to ordinary code', () => {
     ') '.repeat(10_000),
     String.raw`] } ; { \ § `.repeat(2000),
     'x = f( g[ |{ a.\n'.repeat(1500),
+    '##a[. '.repeat(4000),
   ];
   for (const src of inputs) {
     const code = ordinary(src.length);

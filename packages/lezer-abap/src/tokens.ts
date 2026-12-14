@@ -28,6 +28,7 @@ import {
   PERIOD,
   PLUS,
   QUESTION,
+  QUOTE,
   RBRACE,
   RBRACKET,
   RPAREN,
@@ -40,6 +41,7 @@ import {
   commentAt,
   fold,
   isLineSpace,
+  isPragmaName,
   isQuote,
   isSpace,
   isStart,
@@ -1094,7 +1096,8 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 };
 
 /** Whether the items after GET make the report event `GET node [LATE] [FIELDS ...]`. */
-function isGetEvent(items: string[]) {
+function isGetEvent(items: ReturnType<typeof statementItems>) {
+  if (items.truncated) return false;
   const node = items[0];
   if (!node || !/^[a-z_/][\w/]*$/u.test(node) || findEntry(node)) {
     return false;
@@ -1103,8 +1106,41 @@ function isGetEvent(items: string[]) {
   return items.length === rest || items[rest] === 'fields';
 }
 
+/** Start offset of the current line before `input` (capped at `STATEMENT_LIMIT`). */
+function sqlLineStart(input: InputStream) {
+  let start = 0;
+  const min = -STATEMENT_LIMIT;
+  while (start > min) {
+    const c = input.peek(start - 1);
+    if (c === NEWLINE || c === -1) break;
+    start--;
+  }
+  return start;
+}
+
+/** Whether `input` stands inside a native SQL `--` line comment on its current line. */
+function inSqlLineComment(input: InputStream) {
+  let quote = 0;
+  for (let i = sqlLineStart(input); i < 0; i++) {
+    const c = input.peek(i);
+    if (quote) {
+      if (c !== quote) continue;
+      if (input.peek(i + 1) === quote) i++;
+      else quote = 0;
+    } else if (c === QUOTE || c === DQUOTE) {
+      quote = c;
+    } else if (c === MINUS && input.peek(i + 1) === MINUS) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The block term the word at the input position stands for, or -1 for a plain word. */
 function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  // `method = 'GET'.`, `at = 1.`, `catch = 1.` assign to a variable named like a block word;
+  // `:endexec` is a native SQL host variable.
+  if (assignmentFollows(input, end) || input.peek(-1) === COLON) return -1;
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
     : plainBlockTerm(input, entry, end);
@@ -1115,10 +1151,10 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
 
 /** The block term of a block word without a look ahead in CONDITIONS, or -1. */
 function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
-  // `method = 'GET'.` assigns to a variable named like a block word; `:endexec` is a native SQL
-  // host variable.
-  if (assignmentFollows(input, end) || input.peek(-1) === COLON) return -1;
   const term = entry.term;
+  if (term === terms.ENDEXEC) {
+    return closesHere(input, end) && !inSqlLineComment(input) ? term : -1;
+  }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
   if (term === terms.FORM)
@@ -1241,17 +1277,64 @@ function endsSqlScript(input: InputStream, i: number) {
   return SQL_SCRIPT_ENDS.get(word)?.(input, end) === true;
 }
 
+interface SqlScanState {
+  inBlockComment: boolean;
+  quote: number;
+}
+
+/** Advances one step inside an SQLScript block comment or quoted string. */
+function stepSqlEnclosed(input: InputStream, i: number, c: number, state: SqlScanState): number {
+  if (state.inBlockComment) {
+    if (c === STAR && input.peek(i + 1) === SLASH) {
+      state.inBlockComment = false;
+      return i + 2;
+    }
+    return i + 1;
+  }
+  if (c !== state.quote) return i + 1;
+  if (input.peek(i + 1) === state.quote) return i + 2;
+  state.quote = 0;
+  return i + 1;
+}
+
+/** Advances one step in an SQLScript line, updating `state` and returning the next offset. */
+function stepSqlScript(input: InputStream, i: number, c: number, state: SqlScanState): number {
+  if (state.inBlockComment || state.quote) return stepSqlEnclosed(input, i, c, state);
+  if (c === MINUS && input.peek(i + 1) === MINUS) {
+    return lineEnd(input, i + 2, Number.MAX_SAFE_INTEGER);
+  }
+  if (c === SLASH && input.peek(i + 1) === STAR) {
+    state.inBlockComment = true;
+    return i + 2;
+  }
+  if (c === QUOTE || c === DQUOTE) state.quote = c;
+  return i + 1;
+}
+
+/** Scans one SQLScript line from `i` to its line end or EOF, updating `state`. */
+function scanSqlLine(input: InputStream, i: number, state: SqlScanState): number {
+  let pos = i;
+  for (;;) {
+    const c = input.peek(pos);
+    if (c === NEWLINE || c === -1) return pos;
+    pos = stepSqlScript(input, pos, c, state);
+  }
+}
+
 /**
  * The SQLScript body of an AMDP method as one token, up to the line that starts with ENDMETHOD (or,
- * when that is missing, the next METHOD or class). False when the body is empty.
+ * when that is missing, the next METHOD or class) outside SQLScript comments and quotes. False when
+ * the body is empty.
  */
 function readSqlScript(input: InputStream) {
   let line = 0;
+  const state: SqlScanState = { inBlockComment: false, quote: 0 };
   for (;;) {
     let i = line;
     while (isLineSpace(input.peek(i))) i++;
-    if (input.peek(i) === -1 || endsSqlScript(input, i)) break;
-    i = lineEnd(input, i, Number.MAX_SAFE_INTEGER);
+    if (input.peek(i) === -1) break;
+    if (!state.inBlockComment && !state.quote && endsSqlScript(input, i)) break;
+    i = scanSqlLine(input, i, state);
     if (input.peek(i) === -1) {
       line = i;
       break;
@@ -1447,7 +1530,8 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 
 /** Whether the word at the input position is the name in DATA( name ) / FINAL( name ). */
 function declaredName(input: InputStream) {
-  const i = precedingChar(input).at;
+  let i = precedingChar(input).at;
+  if (input.peek(i) === BANG) i = precedingChar(input, i - 1).at;
   return (
     input.peek(i) === LPAREN &&
     entryEndingAt(input, i - 1)?.declaration === true &&
@@ -1551,6 +1635,40 @@ const CONDITION_WORDS = wordSet(
   'if elseif while check assert where and or equiv not until having on when',
 );
 
+const OPERAND_SYMBOLS = new Set([
+  MINUS,
+  LT,
+  GT,
+  TILDE,
+  AT_SIGN,
+  STAR,
+  SLASH,
+  EQUALS,
+  BACKSLASH,
+  PLUS,
+]);
+const operandChar = (c: number) => isWord(c) || OPERAND_SYMBOLS.has(c);
+
+const isClosingGroup = (c: number) => c === RPAREN || c === RBRACKET;
+const isOpeningGroup = (c: number) => c === LPAREN || c === LBRACKET;
+
+/** Walks backwards over an operand before `IN` (names, selectors, balanced calls/brackets). */
+function scanOperandBack(input: InputStream, end: number): number | null {
+  const min = end - HEADER_LIMIT;
+  let i = end;
+  let depth = 0;
+  while (i > min) {
+    const c = input.peek(i);
+    if (isClosingGroup(c)) depth++;
+    else if (depth > 0) {
+      if (isOpeningGroup(c)) depth--;
+      else if (c === -1 || c === PERIOD) return null;
+    } else if (!operandChar(c)) break;
+    i--;
+  }
+  return depth === 0 && i < end ? i : null;
+}
+
 /**
  * Whether IN compares an operand with a range table, like EQ: after NOT (`a NOT IN r`) or after an
  * operand right after a condition word or `(`. Elsewhere it is a keyword: `FOR x IN itab`, `FIND x
@@ -1559,19 +1677,13 @@ const CONDITION_WORDS = wordSet(
 function comparisonIn(input: InputStream, stack: Stack) {
   if (previousEntry(input)?.word === 'not') return true;
   if (lastOf(stack) !== LAST_OPERAND) return false;
-  // Back over the operand, a name with selectors (`ls-a`, `<fs>`, `t~f`, `@r`).
-  const end = precedingChar(input).at;
-  let i = end;
-  while (operandChar(input.peek(i))) i--;
-  if (i === end) return false;
-  const { c, at } = precedingChar(input, i);
+  const before = scanOperandBack(input, precedingChar(input).at);
+  if (before === null) return false;
+  const { c, at } = precedingChar(input, before);
   if (c === LPAREN) return true;
   const word = entryEndingAt(input, at)?.word;
   return word !== undefined && CONDITION_WORDS.has(word);
 }
-
-const operandChar = (c: number) =>
-  isWord(c) || c === MINUS || c === LT || c === GT || c === TILDE || c === AT_SIGN || c === STAR;
 
 /** Whether TYPE / LIKE after a name spelled `type` is the keyword: `type TYPE string`. */
 function typeKeyword(input: InputStream, word: string, end: number) {
@@ -1640,12 +1752,25 @@ function callsName(input: InputStream, entry: Entry, end: number) {
   return isSpace(inside) || inside === RPAREN || !KEYWORDS_BEFORE_PAREN.has(entry.word);
 }
 
+const LENGTH_SPEC_FOLLOWERS = wordSet('type like value decimals');
+
+/** Whether `(digits)` at `end` is a declaration length spec (`DATA: sign(1) TYPE c.`). */
+function isLengthSpec(input: InputStream, end: number) {
+  let i = end + 1;
+  while (input.peek(i) >= 48 && input.peek(i) <= 57) i++;
+  if (i === end + 1 || input.peek(i) !== RPAREN) return false;
+  const after = skipBlank(input, i + 1, i + 1 + HEADER_LIMIT);
+  const c = input.peek(after);
+  if (c === PERIOD || c === COMMA) return true;
+  return LENGTH_SPEC_FOLLOWERS.has(nextWord(input, i + 1).word);
+}
+
 /** The term of a word directly before `(`, else -1. */
 function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: number) {
   // CAST data( r ): the generic types are types in type position, even before (.
   if (GENERIC_TYPES.has(entry.word) && typePosition(input, stack, end)) return terms.TypeName;
   if (entry.declaration) return terms.DeclarationKeyword;
-  if (entry.func) return terms.BuiltinFunction;
+  if (entry.func) return isLengthSpec(input, end) ? terms.Identifier : terms.BuiltinFunction;
   return callsName(input, entry, end) ? terms.Identifier : -1;
 }
 
@@ -1672,11 +1797,12 @@ function sectionStart(input: InputStream, stack: Stack, end: number) {
 /** A word: name, keyword, block keyword or one of the other word kinds. */
 function readWord(input: InputStream, stack: Stack, prefix: number) {
   const h = readName(input, 0, prefix);
-  if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
-  // Only `(` comes before a declared name: other words skip reading back past comments.
+  // Only `(` comes before a declared name (possibly escaped as `DATA(!x)`): other words skip reading
+  // back past comments.
   if (lastOf(stack) === LAST_PAREN && declaredName(input)) {
     return input.acceptToken(terms.VariableDefinition, nameEnd);
   }
+  if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
   let entry: Entry | undefined;
   let end = nameEnd;
   if (input.peek(nameEnd) === MINUS && hyphenPrefixes.has(h)) {
@@ -1734,16 +1860,63 @@ function readOffset(input: InputStream, afterOperand: boolean) {
   }
 }
 
-/** Host expressions: `@lv`, `@( ... )`, `@DATA( ... )`. */
+/** Whether a FieldSymbol `<[a-zA-Z0-9_/$%]+>` starts at `offset`. */
+function isFieldSymbolAt(input: InputStream, offset: number) {
+  if (input.peek(offset) !== LT) return false;
+  let i = offset + 1;
+  while (isWord(input.peek(i)) || input.peek(i) === SLASH) i++;
+  return i > offset + 1 && input.peek(i) === GT;
+}
+
+/** Host expressions: `@lv`, `@( ... )`, `@DATA( ... )`, `@<fs>`. */
 function readHost(input: InputStream) {
   const next = input.peek(1);
-  if (next === LPAREN) return input.acceptToken(terms.HostMarker, 1);
+  if (next === LPAREN || (next === LT && isFieldSymbolAt(input, 1))) {
+    return input.acceptToken(terms.HostMarker, 1);
+  }
   const prefix = next === SLASH ? namespaceLength(input, 1) : 0;
   if (!prefix && !isStart(next)) return;
   const h = readName(input, 1, prefix);
   const entry = input.peek(nameEnd) === LPAREN ? lookup(h, bufLen) : undefined;
   if (entry?.declaration) input.acceptToken(terms.HostMarker, 1);
   else input.acceptToken(terms.HostVariable, nameEnd);
+}
+
+// Per-stream cache of a line segment known to contain no `]`, avoiding quadratic rescanning on
+// repeated unterminated pragma arguments (`##a[. ##a[. ...`).
+let noBracketStream: InputStream | null = null;
+let noBracketFrom = 0;
+let noBracketTo = 0;
+
+/** Offset after `[arg]` at `i`, or -1 when no closing `]` exists on this line. */
+function pragmaArgEnd(input: InputStream, i: number): number {
+  const abs = input.pos + i;
+  if (noBracketStream === input && abs >= noBracketFrom && abs < noBracketTo) return -1;
+  let close = i + 1;
+  for (;;) {
+    const c = input.peek(close);
+    if (c === RBRACKET) return close + 1;
+    if (c === NEWLINE || c === -1) break;
+    close++;
+  }
+  noBracketStream = input;
+  noBracketFrom = abs;
+  noBracketTo = input.pos + close;
+  return -1;
+}
+
+/** Pragmas: `##NAME` with optional `[arg]` segments on the same line. */
+function readPragma(input: InputStream) {
+  if (input.peek(1) !== HASH) return;
+  let i = 2;
+  while (isPragmaName(input.peek(i))) i++;
+  if (i === 2) return;
+  while (input.peek(i) === LBRACKET) {
+    const next = pragmaArgEnd(input, i);
+    if (next < 0) break;
+    i = next;
+  }
+  input.acceptToken(terms.Pragma, i);
 }
 
 /** `"` comments, and `*` comments in column 1 (also at the start of an embedded range). */
@@ -1766,6 +1939,7 @@ function readAssociation(input: InputStream) {
 /** Comments, selectors and the other tokens starting with a symbol. */
 function readSymbol(input: InputStream, ch: number) {
   if (ch === DQUOTE || (ch === STAR && commentAt(input, 0))) readComment(input);
+  else if (ch === HASH) readPragma(input);
   else if (SELECTOR_STARTS.has(ch)) readSelector(input, ch);
   else if (ch === BACKSLASH) readAssociation(input);
   else if (ch === AT_SIGN) readHost(input);
@@ -1950,7 +2124,9 @@ const OPERAND_NAMES = new Set([')', ']']);
  * the class.
  */
 function lastClasses(parser: LRParser) {
-  const classes = new Int8Array(512).fill(LAST_KEPT);
+  const classes = new Int8Array(Math.max(TERM_TABLE_SIZE, parser.nodeSet.types.length)).fill(
+    LAST_KEPT,
+  );
   for (let term = 1; term < classes.length; term++) {
     const name = parser.getName(term);
     if (name === '(') classes[term] = LAST_PAREN;

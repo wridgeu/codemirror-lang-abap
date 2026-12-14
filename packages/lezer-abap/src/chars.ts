@@ -106,7 +106,7 @@ export function skipBlank(input: Chars, offset: number, limit: number) {
 }
 
 /** Whether `c` may stand in a pragma name: `[a-zA-Z0-9_]`, not the word characters `%` / `$`. */
-const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
+export const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
 
 /** Whether `c` ends a pragma argument: its `]`, or a line end that leaves it no argument. */
 const endsArgument = (c: number) => c === RBRACKET || c === NEWLINE || c === -1;
