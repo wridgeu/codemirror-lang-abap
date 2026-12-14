@@ -1859,4 +1859,58 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     assert.equal(declared(bareMethod), '3: p TYPE i RETURNING VALUE(r) TYPE i.');
   });
+
+  it('handles composed-interface friends and cached constructor/static/spaced chains in occurrences', () => {
+    const friendDoc = [
+      'INTERFACE lif_a. ENDINTERFACE.',
+      'INTERFACE lif_b. INTERFACES lif_a. ENDINTERFACE.',
+      'CLASS lcl_target DEFINITION FRIENDS lif_a.',
+      '  PRIVATE SECTION.',
+      '    DATA mv_priv TYPE i.',
+      'ENDCLASS.',
+      'CLASS lcl_user DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif_b.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl_user IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl_target.',
+      '    WRITE lo->mv_priv§.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(friendDoc), '5: mv_priv TYPE i.');
+
+    const convDoc = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES lcl TYPE i.',
+      'ENDCLASS.',
+      'DATA(lv) = CONV lcl=>lcl( 1 ).',
+    ].join('\n');
+    const convState = parsed(convDoc);
+    const convTarget = nameAt(convState, convDoc.lastIndexOf('lcl'));
+    assert.deepEqual(
+      occurrences(convState, convTarget!).map((n) => n.from),
+      [convDoc.indexOf('TYPES lcl') + 6, convDoc.lastIndexOf('lcl')],
+    );
+
+    const staticDoc = [
+      'INTERFACE lif.',
+      '  DATA lif TYPE i.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif.',
+      'ENDCLASS.',
+      'DATA(x) = lcl=>lif~lif.',
+    ].join('\n');
+    const staticState = parsed(staticDoc);
+    const dataLif = nameAt(staticState, staticDoc.indexOf('DATA lif') + 5);
+    assert.deepEqual(
+      occurrences(staticState, dataLif!).map((n) => n.from),
+      [staticDoc.indexOf('DATA lif') + 5],
+    );
+  });
 });

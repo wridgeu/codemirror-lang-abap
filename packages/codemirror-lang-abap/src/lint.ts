@@ -142,10 +142,10 @@ class Installed {
  * ms after the last that did, checking only that the document is unchanged. So while a sibling
  * source of that run is still pending, or after one failed, the old run's results can replace
  * newer ones; once all of them settled, they cannot. After a timeout the next check goes out once
- * the worker answers, and the editors whose checks timed out lint again then. A document the worker
- * answered for a source is not sent again for it: its answer, in time or late, is kept, so each
- * source gets its turn and a worker slower than `timeout` checks each document once. The endpoint
- * stays the caller's: nothing here closes or terminates it.
+ * the worker answers, and the editors whose checks timed out lint again then. The latest
+ * successful answer for a source (in time or late) is cached and reused on consecutive requests
+ * for that same document, so each source gets its turn and a worker slower than `timeout` checks
+ * each document once. The endpoint stays the caller's: nothing here closes or terminates it.
  */
 export function abapWorkerLinter(
   worker: AbapLintEndpoint,
