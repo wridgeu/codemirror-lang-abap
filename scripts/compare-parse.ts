@@ -53,8 +53,6 @@ const BLOCK_NAMES = new Set(Object.values(BLOCKS));
 
 type Node = abaplint.INode;
 
-// Object files abaplint reads by their own rules; others are read as a program.
-
 /**
  * Blocks by start as `line:column` (1-based, as abaplint counts) from abaplint's structure, or
  * null when abaplint gives none (a statement it cannot read anywhere in the file).

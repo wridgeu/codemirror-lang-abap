@@ -35,8 +35,6 @@ const BUILTINS = new Set([
 ]);
 // Statements abaplint does not parse into keywords and names.
 const SKIPPED = new Set(['Unknown', 'MacroCall', 'MacroContent', 'NativeSQL', 'Comment']);
-// Object files abaplint reads by their own rules; others are read as a program.
-
 const KEYWORD_NODES = new Set([
   'Keyword',
   'OperatorWord',
