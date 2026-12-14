@@ -1842,5 +1842,21 @@ describe('inline typing and expressions', () => {
       'DATA(lt) = VALUE tt( FOR obj IN it ( obj->run( iv§ = 1 ) ) ).',
     ].join('\n');
     assert.equal(declared(callDoc), null);
+
+    // Bare method calls are not shadowed by a FOR/LET binder of the same name.
+    const bareMethod = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING p TYPE i RETURNING VALUE(r) TYPE i.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD m. ENDMETHOD.',
+      '  METHOD run.',
+      '    DATA(x) = VALUE #( FOR m IN it ( m( p§ = 1 ) ) ).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(bareMethod), '3: p TYPE i RETURNING VALUE(r) TYPE i.');
   });
 });

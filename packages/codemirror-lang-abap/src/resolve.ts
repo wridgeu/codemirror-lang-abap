@@ -587,17 +587,39 @@ function componentLabels(found: Resolved): string[] {
   );
 }
 
-// The class around a place with those it inherits from, per place: completion asks per member.
-const viewers = new WeakMap<Place, { list: ClassInfo[]; set: Set<ClassInfo> }>();
+interface ViewerInfo {
+  list: ClassInfo[];
+  set: Set<ClassInfo>;
+  names?: Set<string>;
+  friends?: Map<ClassInfo, boolean>;
+}
 
-/** Whether a class or one it inherits from names one of `friends`, directly or by an interface. */
-function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boolean {
-  if (!friends.length) return false;
-  return viewer.some(
-    (info) =>
-      friends.includes(info.label.toLowerCase()) ||
-      classScope(place, info).interfaces.some(({ name }) => friends.includes(name)),
-  );
+// The class around a place with those it inherits from, per place: completion asks per member.
+const viewers = new WeakMap<Place, ViewerInfo>();
+
+/** Lower-cased class and interface names of the viewer and its ancestors, built once per place. */
+function viewerNames(place: Place, viewer: ViewerInfo): Set<string> {
+  if (viewer.names) return viewer.names;
+  const names = new Set<string>();
+  for (const info of viewer.list) {
+    names.add(info.label.toLowerCase());
+    for (const entry of classScope(place, info).interfaces) names.add(entry.name);
+  }
+  viewer.names = names;
+  return names;
+}
+
+/** Whether a class or one it inherits from names one of `info.friends`, cached per `(viewer, info)`. */
+function befriended(place: Place, viewer: ViewerInfo, info: ClassInfo): boolean {
+  if (!info.friends.length) return false;
+  let cache = viewer.friends;
+  if (!cache) viewer.friends = cache = new Map();
+  const cached = cache.get(info);
+  if (cached !== undefined) return cached;
+  const names = viewerNames(place, viewer);
+  const hit = info.friends.some((friend) => names.has(friend));
+  cache.set(info, hit);
+  return hit;
 }
 
 /**
@@ -613,7 +635,7 @@ function visible(place: Place, info: ClassInfo, member: Pick<Member, 'visibility
   }
   if (viewer.list[0] === info || (member.visibility === 'protected' && viewer.set.has(info)))
     return true;
-  return befriended(place, viewer.list, info.friends);
+  return befriended(place, viewer, info);
 }
 
 /**
@@ -964,44 +986,21 @@ const isConditionWord = (node: SyntaxNode | null, doc: Text): boolean =>
   (node.name === 'Keyword' || node.name === 'OperatorWord') &&
   CONDITION_BEFORE_GROUP.has(lowerText(node, doc));
 
-/** Whether a `LET` keyword precedes `from` inside its `ParenGroup` before any `IN` or `FOR`. */
-function inLetClause(from: SyntaxNode | null, doc: Text): boolean {
-  for (let cur = from; cur; cur = prevOf(cur)) {
-    if (cur.name !== 'Keyword') continue;
-    const word = lowerText(cur, doc);
-    if (word === 'let') return true;
-    if (word === 'in' || word === 'for') return false;
-  }
-  return false;
-}
-
-/** Whether `node` is `INDEX INTO <node>` inside a `FOR` clause. */
-function isForIndexInto(node: SyntaxNode, doc: Text): boolean {
-  const into = prevOf(node);
-  const index = into && isWord(into, 'into', doc) ? prevOf(into) : null;
-  return Boolean(index && isWord(index, 'index', doc));
-}
-
-/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `FOR wa IN it INDEX INTO idx`, `LET x = 1 IN ...`). */
-function isBinder(node: SyntaxNode, doc: Text): boolean {
-  if (node.parent?.name !== 'ParenGroup' || !isBinderNode(node)) return false;
-  const prev = prevOf(node);
-  if (prev && isWord(prev, 'for', doc)) return true;
-  if (isForIndexInto(node, doc)) return true;
-  return isLetBinding(node, doc) && inLetClause(prev, doc);
-}
-
 const isEqualsAfter = (node: SyntaxNode, doc: Text): boolean => {
   const operator = nextOf(node);
   return operator?.name === 'Operator' && lowerText(operator, doc) === '=';
 };
 
 /** The call whose formal parameter (or component) `node` names, before its `=`. */
-function callOf(node: SyntaxNode, doc: Text): Call | null {
+function callOf(
+  node: SyntaxNode,
+  doc: Text,
+  isExprBinder: (target: SyntaxNode) => boolean,
+): Call | null {
   const end = chainEnd(node);
   if (!isEqualsAfter(end, doc)) return null;
   const first = chainStart(node);
-  if (isBinder(first, doc) || isConditionWord(prevOf(first), doc)) return null;
+  if (isExprBinder(first) || isConditionWord(prevOf(first), doc)) return null;
   const call = node.parent?.name === 'Statement' ? statementCall(node, doc) : groupCall(node, doc);
   if (!call) return null;
   // Only component constructors (VALUE, CORRESPONDING) take component chains (`sub-comp = 1`).
@@ -1390,6 +1389,8 @@ function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
       scan.pending = child;
     }
   }
+  // Incomplete `LET x = 1` without `IN` still declares `x` as a binder.
+  if (scan.inLet && scan.pending) binders.declarations.add(scan.pending.from);
   return binders;
 }
 
@@ -1416,6 +1417,12 @@ export function isExpressionBound(tree: Tree, pos: number, key: string, doc: Tex
   return false;
 }
 
+interface ChainLinkState {
+  found: Found | undefined;
+  staticOnly: boolean;
+  boundKey: string | null;
+}
+
 /** Resolves the names of a document, remembering what a scope's names resolve to. */
 class Resolver {
   private readonly tree: Tree;
@@ -1423,6 +1430,7 @@ class Resolver {
   private readonly memo = new Map<string, Identity>();
   private readonly homes = new Map<number, Home>();
   private readonly groupBinders = new Map<number, GroupBinders>();
+  private readonly chainLinks = new Map<number, ChainLinkState>();
 
   constructor(state: EditorState) {
     this.tree = syntaxTree(state);
@@ -1440,9 +1448,14 @@ class Resolver {
     const home = this.home(node);
     if (home.scope.declaring.has(node.from - home.node.from) || this.isExpressionBinder(node))
       return node.from;
-    const call = callOf(node, this.doc);
+    const call = this.callOf(node);
     if (call) return this.callIdentity(home, node, call);
     return this.referenceIdentity(home, node);
+  }
+
+  /** The call whose formal parameter or component `node` names, using indexed binder detection. */
+  callOf(node: SyntaxNode): Call | null {
+    return callOf(node, this.doc, (target) => this.isExpressionBinder(target));
   }
 
   private isExpressionBinder(node: SyntaxNode): boolean {
@@ -1468,7 +1481,8 @@ class Resolver {
   private boundCallRoot(node: SyntaxNode, call: Call): number | null {
     const root = call.callee[0];
     if (!root || COMPONENT_OPERATORS.has(call.operator) || call.operator === 'new') return null;
-    if (call.callee[1] === '=>' || call.callee[1] === '~') return null;
+    if (call.operator !== 'object' && call.callee[1] !== '->' && call.callee[1] !== '-')
+      return null;
     return this.expressionBinder(node, root);
   }
 
@@ -1484,18 +1498,71 @@ class Resolver {
     return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
   }
 
+  private prevChainLink(node: SyntaxNode): { prevLink: ChainLinkState; selector: string } | null {
+    const prevSel = prevOf(node);
+    if (!prevSel || !SELECTORS.has(prevSel.name)) return null;
+    const prevNode = prevOf(prevSel);
+    const prevLink =
+      prevNode && NAME_TOKENS.has(prevNode.name) ? this.chainLinks.get(prevNode.from) : undefined;
+    return prevLink ? { prevLink, selector: lowerText(prevSel, this.doc) } : null;
+  }
+
+  private linkParts(node: SyntaxNode): { name: string; after: string } {
+    const nextNode = nextOf(node);
+    const after = nextNode && SELECTORS.has(nextNode.name) ? lowerText(nextNode, this.doc) : '';
+    const name = `${nameText(node, this.doc)}${nextNode?.name === 'ParenGroup' ? CALL : ''}`;
+    return { name, after };
+  }
+
+  private stepBoundLink(node: SyntaxNode, baseKey: string, link: Link): Identity {
+    const boundKey = `${baseKey}${link.selector}${link.name}`;
+    this.chainLinks.set(node.from, { found: undefined, staticOnly: false, boundKey });
+    return `${boundKey}${link.after === '=>' || link.after === '~' ? link.after : ''}`;
+  }
+
+  private undeclaredMemberKey(prevFound: Found | undefined, selector: string): Identity {
+    const left = prevFound ? resolve(prevFound) : undefined;
+    return `?${left?.typing.ref ?? left?.at ?? ''}${selector}`;
+  }
+
+  /** Continues an already-cached selector chain by one link in O(1), avoiding O(N^2) prefix walks. */
+  private stepCachedChain(node: SyntaxNode): Identity | undefined {
+    const prev = this.prevChainLink(node);
+    if (!prev) return undefined;
+    const { prevLink, selector } = prev;
+    const { name, after } = this.linkParts(node);
+    if (prevLink.boundKey !== null) {
+      return this.stepBoundLink(node, prevLink.boundKey, { selector, name, after });
+    }
+    const staticOnly = selector === '=>' || (selector === '~' && prevLink.staticOnly);
+    const place = placeAt(this.tree, node.to, this.doc);
+    const found = prevLink.found
+      ? nested(() => step(place, prevLink.found!, { selector, name, after, staticOnly }, 'data'))
+      : undefined;
+    this.chainLinks.set(node.from, { found, staticOnly, boundKey: null });
+    return found?.at ?? this.undeclaredMemberKey(prevLink.found, selector);
+  }
+
+  private boundReference(node: SyntaxNode, chain: string[], after: string): Identity | undefined {
+    const nextSelector = chain[1] ?? after;
+    if (nextSelector === '=>' || nextSelector === '~') return undefined;
+    const bound = this.expressionBinder(node, chain[0]!);
+    if (bound === null) return undefined;
+    const boundKey = `binder:${bound}:${chain.join('')}`;
+    this.chainLinks.set(node.from, { found: undefined, staticOnly: false, boundKey });
+    if (chain.length === 1) return bound;
+    return `${boundKey}${after === '=>' || after === '~' ? after : ''}`;
+  }
+
   private referenceIdentity(home: Home, node: SyntaxNode): Identity {
+    const stepped = this.stepCachedChain(node);
+    if (stepped !== undefined) return stepped;
     const reference = referenceAt(node, this.doc);
     if (!reference) return '?';
     const { chain, after, kind } = reference;
-    const nextSelector = chain[1] ?? after;
-    if (kind === 'data' && nextSelector !== '=>' && nextSelector !== '~') {
-      const bound = this.expressionBinder(node, chain[0]!);
-      if (bound !== null) {
-        if (chain.length === 1) return bound;
-        const suffix = after === '=>' || after === '~' ? after : '';
-        return `binder:${bound}:${chain.join('')}${suffix}`;
-      }
+    if (kind === 'data') {
+      const bound = this.boundReference(node, chain, after);
+      if (bound !== undefined) return bound;
     }
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
     const key = `${scope}:${kind}:${chain.join('')}${after}`;
@@ -1540,6 +1607,11 @@ class Resolver {
   private resolve(node: SyntaxNode, chain: string[], [after, kind]: [string, Kind]): Identity {
     const place = placeAt(this.tree, node.to, this.doc);
     const found = resolvePath(place, after ? [...chain, after] : chain, kind);
+    this.chainLinks.set(node.from, {
+      found,
+      staticOnly: isStaticSelectorChain(chain),
+      boundKey: null,
+    });
     if (found?.at !== undefined) return found.at;
     if (chain.length === 1) return '?';
     // An undeclared member: the same as those of what the chain before it resolves to alike.
@@ -1646,7 +1718,7 @@ export function occurrences(
   const method = typeof target === 'number' && !local ? parameterOwner(state, target, key) : null;
   const implementing = method === null ? null : implementations(state, method);
   const keep = (n: SyntaxNode) =>
-    (!implementing || n.from === target || implementing(n) || callOf(n, state.doc) !== null) &&
+    (!implementing || n.from === target || implementing(n) || resolver.callOf(n) !== null) &&
     resolver.identity(n) === target;
   return find(state, within(area, ranges), key, keep);
 }

@@ -278,6 +278,40 @@ describe('serveAbapLinter', () => {
     }
     await until(() => answers.length === 3);
     assert.equal(configCalls, 1);
+
+    // Distinct worker sessions emit distinct non-empty session IDs, and the config cache evicts
+    // the oldest entry past 16 distinct configs.
+    for (let i = 1; i <= 16; i++) {
+      channel.port2.postMessage({
+        type: 'abap-lint:check',
+        client: 'c',
+        id: i + 1,
+        text: 'REPORT z.',
+        filename: 'zcode.prog.abap',
+        config: `{"n":${i}}`,
+      });
+    }
+    await until(() => answers.length === 19);
+    assert.equal(configCalls, 17);
+    // Original '{}' was evicted when entry 17 was added, so requesting it parses again.
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      client: 'c',
+      id: 18,
+      text: 'REPORT z.',
+      filename: 'zcode.prog.abap',
+      config: '{}',
+    });
+    await until(() => answers.length === 20);
+    assert.equal(configCalls, 18);
+
+    const ch2 = new MessageChannel();
+    t.after(() => ch2.port1.close());
+    serveAbapLinterWorker(abaplint, ch2.port1);
+    const [r2] = await once(ch2.port2, 'message');
+    const s1 = (answers[0] as { session?: string }).session;
+    const s2 = (r2 as { session?: string }).session;
+    assert.ok(s1 && s2 && s1 !== s2);
   });
 
   it('removes its message listener if start() or postMessage(READY) throws', () => {
