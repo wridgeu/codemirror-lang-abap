@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import type { Input } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
+import { readsAsKeyword } from '../src/keywords.ts';
 import { inSqlCase, statementItems } from '../src/statement.ts';
 
 function stream(text: string) {
@@ -134,4 +135,11 @@ it('does not close an AMDP SQLScript body on ENDMETHOD followed by 256 spaces an
     parser.parse(text).toString(),
     'Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))',
   );
+});
+
+it('classifies keywords, block words, and event words via readsAsKeyword', () => {
+  assert.equal(readsAsKeyword('data'), true);
+  assert.equal(readsAsKeyword('endif'), true);
+  assert.equal(readsAsKeyword('initialization'), true);
+  assert.equal(readsAsKeyword('lv_not_a_keyword'), false);
 });
