@@ -4,12 +4,13 @@
 // With --max <n> it exits with 1 when there are more than n mismatches: pass the last count to
 // keep it from rising. Usage: node --conditions=abap-source scripts/compare-tokens.ts [--max <n>]
 // [--top <n>] <file or folder>... (folders: their .abap files, in subfolders too).
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 
 import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
 
+import { abapFiles, OBJECT_FILE } from './abap-files.ts';
 import { compareTokensArgs } from './compare-tokens-args.ts';
 
 // Our token names that read as names; the others are keywords or symbols.
@@ -35,7 +36,6 @@ const BUILTINS = new Set([
 // Statements abaplint does not parse into keywords and names.
 const SKIPPED = new Set(['Unknown', 'MacroCall', 'MacroContent', 'NativeSQL', 'Comment']);
 // Object files abaplint reads by their own rules; others are read as a program.
-const OBJECT_FILE = /\.(prog|clas|intf|fugr)\.abap$/u;
 
 const KEYWORD_NODES = new Set([
   'Keyword',
@@ -133,14 +133,6 @@ function compare(path: string) {
     const kind = statement.get().constructor.name;
     if (!SKIPPED.has(kind)) compareStatement(file, statement, kind);
   }
-}
-
-/** The .abap files a path names: itself, or those in the folder and its subfolders. */
-function abapFiles(path: string): string[] {
-  if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.abap'))
-    .map((entry) => join(entry.parentPath, entry.name));
 }
 
 /** Exits 2 with `problem` and the usage. */

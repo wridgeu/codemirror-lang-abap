@@ -217,14 +217,14 @@ export interface Place {
 
 /** The words of each abaplint statement, by statement, with the words it starts with. */
 export function wordPlaces(walk: Walk) {
-  const statements = abaplint.ArtifactsABAP.getStatements().map((s) => ({
-    name: s.constructor.name,
-    first: s
-      .getMatcher()
-      .first()
-      .map((w) => w.toLowerCase()),
-    matcher: s.getMatcher() as unknown as Combi,
-  }));
+  const statements = abaplint.ArtifactsABAP.getStatements().map((s) => {
+    const matcher = s.getMatcher();
+    return {
+      name: s.constructor.name,
+      first: matcher.first().map((w) => w.toLowerCase()),
+      matcher: matcher as unknown as Combi,
+    };
+  });
   const nodes = new Set<Combi>();
   const collect = (c: Combi) => {
     if (nodes.has(c)) return;

@@ -4,12 +4,14 @@
 // structure (its blocks go unchecked). Usage: node --conditions=abap-source
 // scripts/compare-parse.ts [--require-structure] <file or folder>... (folders: their .abap files,
 // in subfolders too).
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import abaplint from '@abaplint/core';
 import { parser } from 'lezer-abap';
+
+import { abapFiles, OBJECT_FILE } from './abap-files.ts';
 
 // abaplint structure: our block node. Branches (ELSE, CATCH, WHEN, ...) are left out: their
 // headers are already checked as statements of the enclosing block.
@@ -52,7 +54,6 @@ const BLOCK_NAMES = new Set(Object.values(BLOCKS));
 type Node = abaplint.INode;
 
 // Object files abaplint reads by their own rules; others are read as a program.
-const OBJECT_FILE = /\.(prog|clas|intf|fugr)\.abap$/u;
 
 /**
  * Blocks by start as `line:column` (1-based, as abaplint counts) from abaplint's structure, or
@@ -121,14 +122,6 @@ function compare(path: string) {
       .map(([at, b]) => `extra ${b} ${show(at)}`),
     ...errors.map((at) => `error ${show(at)}`),
   ];
-}
-
-/** The .abap files a path names: itself, or those in the folder and its subfolders. */
-function abapFiles(path: string): string[] {
-  if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.abap'))
-    .map((entry) => join(entry.parentPath, entry.name));
 }
 
 // Files abaplint gives no structure for: only their error nodes are compared.
