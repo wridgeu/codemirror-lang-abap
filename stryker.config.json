@@ -15,9 +15,17 @@
   "timeoutMS": 10000,
   "tempDirName": ".stryker-tmp",
   "tap": {
-    "testFiles": ["packages/*/test/*.test.ts"],
+    "testFiles": [
+      "packages/codemirror-lang-abap/test/*.test.ts",
+      "packages/lezer-abap/test/abap.test.ts",
+      "packages/lezer-abap/test/exports.test.ts",
+      "packages/lezer-abap/test/properties.test.ts",
+      "packages/lezer-abap/test/reuse.test.ts",
+      "packages/lezer-abap/test/statement.test.ts"
+    ],
     "nodeArgs": [
       "--conditions=abap-source",
+      "--import=./scripts/stryker-workspace-hook.ts",
       "--test-reporter=tap",
       "-r",
       "{{hookFile}}",

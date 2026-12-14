@@ -92,6 +92,7 @@ interface Source {
   lines: string[];
   lineStarts: number[];
   ours: Map<number, string>;
+  seen: Set<number>;
 }
 
 /** Compares the words of one abaplint statement of `kind`. */
@@ -99,8 +100,11 @@ function compareStatement(file: Source, statement: abaplint.Nodes.StatementNode,
   for (const token of statement.getTokenNodes()) {
     const word = token.getFirstToken();
     const row = word.getRow();
-    const mine = file.ours.get((file.lineStarts[row - 1] ?? 0) + word.getCol() - 1);
+    const offset = (file.lineStarts[row - 1] ?? 0) + word.getCol() - 1;
+    if (file.seen.has(offset)) continue;
+    const mine = file.ours.get(offset);
     if (!mine || !/^[A-Za-z_][\w-]*$/u.test(word.getStr())) continue;
+    file.seen.add(offset);
     compared++;
     const theirs = token instanceof abaplint.Nodes.TokenNodeRegex ? 'name' : 'kw';
     if (theirs === ourKind(mine) || (theirs === 'kw' && BUILTINS.has(mine))) continue;
@@ -118,7 +122,13 @@ function compare(path: string) {
   for (let pos = text.indexOf('\n'); pos !== -1; pos = text.indexOf('\n', pos + 1)) {
     lineStarts.push(pos + 1);
   }
-  const file = { path, lines: text.split('\n'), lineStarts, ours: ourTokens(text) };
+  const file: Source = {
+    path,
+    lines: text.split('\n'),
+    lineStarts,
+    ours: ourTokens(text),
+    seen: new Set(),
+  };
   for (const statement of abaplintStatements(path, text)) {
     const kind = statement.get().constructor.name;
     if (!SKIPPED.has(kind)) compareStatement(file, statement, kind);

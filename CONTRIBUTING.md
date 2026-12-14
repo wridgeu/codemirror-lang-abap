@@ -103,8 +103,9 @@ One-time setup for maintainers:
 - GitHub, Settings > Actions > General: enable "Allow GitHub Actions to create and approve pull
   requests".
 - npmjs.com, each package's Settings > Trusted publishing: add GitHub Actions with repository
-  `wridgeu/codemirror-lang-abap` and workflow `release-please.yml`. npm only allows this once a
-  package exists; publish `0.1.0` manually first (with `--provenance=false`, `lezer-abap` before
-  `codemirror-lang-abap`).
+  `wridgeu/codemirror-lang-abap` and workflow `release-please.yml`, enabling direct `npm publish`
+  authorization and completing validation within npm's two-day window. npm only allows configuring
+  trusted publishing once a package exists; publish `0.1.0` manually first (with
+  `--provenance=false`, `lezer-abap` before `codemirror-lang-abap`).
 - Release pull requests opened with `GITHUB_TOKEN` may require maintainer approval before CI runs
   on the PR; approve the pending workflow run in the Actions tab if branch protection requires CI.
