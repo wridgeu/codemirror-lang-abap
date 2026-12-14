@@ -1218,7 +1218,7 @@ interface Reference {
   chain: string[];
   after: string;
   kind: Kind;
-  inConstructor: boolean;
+  constructorOp: string;
 }
 
 /** The reference the name `node` makes, see Reference; null after a table expression. */
@@ -1226,11 +1226,11 @@ function referenceAt(node: SyntaxNode, doc: Text): Reference | null {
   const chain = chainAt(node, doc);
   if (!chain) return null;
   const first = chainStart(node);
-  const constructor = constructorOf(first, chain, doc);
-  const kind = constructor ? constructedKind(node) : kindAt(first, doc);
+  const constructorOp = constructorOf(first, chain, doc);
+  const kind = constructorOp ? constructedKind(node) : kindAt(first, doc);
   // `run( )` names the method where a variable `run` is seen.
   if (kind === 'data' && callsMethod(node, doc)) chain.push(`${chain.pop()}${CALL}`);
-  return { chain, after: selectorAfter(node, doc), kind, inConstructor: constructor !== '' };
+  return { chain, after: selectorAfter(node, doc), kind, constructorOp };
 }
 
 /**
@@ -1451,7 +1451,7 @@ interface ChainLinkState {
   staticOnly: boolean;
   boundKey: string | null;
   kind: Kind;
-  inConstructor: boolean;
+  constructorOp: string;
 }
 
 interface ChainBounds {
@@ -1562,7 +1562,7 @@ class Resolver {
     node: SyntaxNode,
     prevLink: ChainLinkState,
     link: Link,
-    inConstructor: boolean,
+    constructorOp: string,
   ): ChainLinkState {
     const boundKey = `${prevLink.boundKey}${link.selector}${link.name}`;
     const identity = `${boundKey}${link.after === '=>' || link.after === '~' ? link.after : ''}`;
@@ -1572,7 +1572,7 @@ class Resolver {
       staticOnly: false,
       boundKey,
       kind: 'data',
-      inConstructor,
+      constructorOp,
     };
     this.chainLinks.set(node.from, state);
     return state;
@@ -1583,25 +1583,41 @@ class Resolver {
     return `?${left?.typing.ref ?? left?.at ?? ''}${selector}`;
   }
 
+  /** Wraps `NEW`/`CAST` constructor results as a reference typing for downstream selector links. */
+  private wrapConstructorResult(
+    constructorOp: string,
+    bounds: ChainBounds,
+    node: SyntaxNode,
+    found: Found | undefined,
+  ): Found | undefined {
+    if (constructorOp !== 'new' && constructorOp !== 'cast') return found;
+    const ref = this.doc.sliceString(bounds.start.from, node.to).toLowerCase();
+    return { typing: { ref }, site: placeAt(this.tree, node.to, this.doc), base: 0, at: found?.at };
+  }
+
   private stepResolvedLink(
     node: SyntaxNode,
     prevLink: ChainLinkState,
     link: Link,
-    meta: { kind: Kind; inConstructor: boolean },
+    meta: { kind: Kind; nextKind: Kind; constructorOp: string; bounds: ChainBounds },
   ): ChainLinkState {
     const staticOnly = link.selector === '=>' || (link.selector === '~' && prevLink.staticOnly);
     const place = placeAt(this.tree, node.to, this.doc);
-    const found = prevLink.found
+    const rawFound = prevLink.found
       ? nested(() => step(place, prevLink.found!, { ...link, staticOnly }, meta.kind))
       : undefined;
-    const identity = found?.at ?? this.undeclaredMemberKey(prevLink.found, link.selector);
+    const identity = rawFound?.at ?? this.undeclaredMemberKey(prevLink.found, link.selector);
+    const consumedCtor = prevLink.constructorOp !== '' && meta.constructorOp === '';
+    const found = consumedCtor
+      ? this.wrapConstructorResult(prevLink.constructorOp, meta.bounds, node, rawFound)
+      : rawFound;
     const state: ChainLinkState = {
       found,
       identity,
-      staticOnly,
+      staticOnly: consumedCtor ? false : staticOnly,
       boundKey: null,
-      kind: meta.kind,
-      inConstructor: meta.inConstructor,
+      kind: meta.nextKind,
+      constructorOp: meta.constructorOp,
     };
     this.chainLinks.set(node.from, state);
     return state;
@@ -1614,14 +1630,16 @@ class Resolver {
     bounds: ChainBounds,
   ): ChainLinkState {
     const isCall = calls(node);
-    const kind: Kind = prevLink.inConstructor && isCall ? 'type' : prevLink.kind;
-    const inConstructor = prevLink.inConstructor && !isCall;
+    const consumedCtor = prevLink.constructorOp !== '' && isCall;
+    const kind: Kind = consumedCtor ? 'type' : prevLink.kind;
+    const nextKind: Kind = consumedCtor ? 'data' : kind;
+    const constructorOp = isCall ? '' : prevLink.constructorOp;
     const { name, after } = this.linkParts(node, kind, bounds);
     const link: Link = { selector, name, after };
     if (kind === 'data' && prevLink.boundKey !== null) {
-      return this.stepBoundLink(node, prevLink, link, inConstructor);
+      return this.stepBoundLink(node, prevLink, link, constructorOp);
     }
-    return this.stepResolvedLink(node, prevLink, link, { kind, inConstructor });
+    return this.stepResolvedLink(node, prevLink, link, { kind, nextKind, constructorOp, bounds });
   }
 
   private nextLinkNode(cur: SyntaxNode): { next: SyntaxNode; selector: string } | null {
@@ -1631,7 +1649,7 @@ class Resolver {
     return { next, selector: lowerText(sel, this.doc) };
   }
 
-  /** Populates `chainLinks` once from `bounds.start` forward to `target` in O(chain length). */
+  /** Populates `chainLinks` once across the whole chain `bounds.start..bounds.end` in O(N). */
   private resolveChainTo(target: SyntaxNode, bounds: ChainBounds): Identity | undefined {
     const cached = this.chainLinks.get(target.from);
     if (cached) return cached.identity;
@@ -1639,46 +1657,58 @@ class Resolver {
     if (!link) {
       const ref = referenceAt(bounds.start, this.doc);
       if (!ref) return '?';
-      link = this.resolveRootLink(bounds.start, ref);
+      link = this.resolveRootLink(bounds.start, ref, bounds);
     }
     let cur = bounds.start;
-    while (cur.from < target.from) {
+    while (cur.from < bounds.end.from) {
       const hop = this.nextLinkNode(cur);
-      if (!hop) return undefined;
+      if (!hop) break;
       link =
         this.chainLinks.get(hop.next.from) ??
         this.advanceLink(hop.next, link, hop.selector, bounds);
       cur = hop.next;
     }
-    return cur.from === target.from ? link.identity : undefined;
+    return this.chainLinks.get(target.from)?.identity;
   }
 
-  private resolveRootLink(node: SyntaxNode, reference: Reference): ChainLinkState {
-    const { chain, after, kind, inConstructor } = reference;
-    if (kind === 'data' && after !== '=>' && after !== '~') {
-      const bound = this.expressionBinder(node, chain[0]!);
-      if (bound !== null) {
-        const state: ChainLinkState = {
-          found: undefined,
-          identity: bound,
-          staticOnly: false,
-          boundKey: `binder:${bound}:${chain[0]}`,
-          kind: 'data',
-          inConstructor,
-        };
-        this.chainLinks.set(node.from, state);
-        return state;
-      }
-    }
+  private boundRootLink(node: SyntaxNode, reference: Reference): ChainLinkState | null {
+    const { chain, after, kind, constructorOp } = reference;
+    if (kind !== 'data' || after === '=>' || after === '~') return null;
+    const bound = this.expressionBinder(node, chain[0]!);
+    if (bound === null) return null;
+    const state: ChainLinkState = {
+      found: undefined,
+      identity: bound,
+      staticOnly: false,
+      boundKey: `binder:${bound}:${chain[0]}`,
+      kind: 'data',
+      constructorOp,
+    };
+    this.chainLinks.set(node.from, state);
+    return state;
+  }
+
+  private resolveRootLink(
+    node: SyntaxNode,
+    reference: Reference,
+    bounds: ChainBounds,
+  ): ChainLinkState {
+    const bound = this.boundRootLink(node, reference);
+    if (bound) return bound;
+    const { chain, after, kind, constructorOp } = reference;
     const place = placeAt(this.tree, node.to, this.doc);
-    const found = resolvePath(place, after ? [...chain, after] : chain, kind);
+    const rawFound = resolvePath(place, after ? [...chain, after] : chain, kind);
+    const consumedCtor = constructorOp !== '' && calls(node);
+    const found = consumedCtor
+      ? this.wrapConstructorResult(constructorOp, bounds, node, rawFound)
+      : rawFound;
     const state: ChainLinkState = {
       found,
-      identity: found?.at ?? '?',
+      identity: rawFound?.at ?? '?',
       staticOnly: false,
       boundKey: null,
-      kind,
-      inConstructor: inConstructor && !calls(node),
+      kind: consumedCtor ? 'data' : kind,
+      constructorOp: consumedCtor ? '' : constructorOp,
     };
     this.chainLinks.set(node.from, state);
     return state;
@@ -1698,11 +1728,11 @@ class Resolver {
       const { chain, after, kind } = reference;
       if (kind === 'data' && after !== '=>' && after !== '~') {
         const bound = this.expressionBinder(node, chain[0]!);
-        if (bound !== null) return this.resolveRootLink(node, reference).identity;
+        if (bound !== null) return this.resolveRootLink(node, reference, bounds).identity;
       }
       const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
       const key = `${scope}:${kind}:${chain[0]}${after}`;
-      return this.remember(key, () => this.resolveRootLink(node, reference).identity);
+      return this.remember(key, () => this.resolveRootLink(node, reference, bounds).identity);
     }
     return this.resolve(node, reference);
   }

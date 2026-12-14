@@ -351,8 +351,8 @@ name it: `lo->m( p = 1 )`, `CALL METHOD lo->m EXPORTING p = 1`, and the construc
 p = 1 )`, `CREATE OBJECT lo [TYPE lcl] EXPORTING p = 1` and `RAISE EXCEPTION TYPE lcx EXPORTING p =
 1`. An event's parameter likewise, in its EVENTS declaration and `RAISE EVENT e EXPORTING p = 1`. An alias (`ALIASES run FOR lif~run`) is a name of its own: `lo->run` refers to the ALIASES
 statement, `lo->lif~run` to the interface's METHODS, while what the alias returns, its parameters
-and its kind are those of the interface's method. Names the document does not declare match the
-names that do not resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
+and its kind are those of the interface's method. Names the document does not declare match other
+undeclared names that resolve alike. Case does not matter (`lv_x` and `LV_X` are one name), and keywords, literals,
 template literal text and comments never match. The marks have the class `cm-abap-occurrence`, with a light
 and a dark default background you can override in your theme.
 

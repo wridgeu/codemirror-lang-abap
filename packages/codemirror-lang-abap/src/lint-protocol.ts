@@ -11,8 +11,12 @@ export interface Issue {
 }
 
 /** The severities abaplint gives an issue. */
-export type Severity = 'Error' | 'Warning' | 'Info';
-const SEVERITIES: readonly unknown[] = ['Error', 'Warning', 'Info'] satisfies Severity[];
+export const SEVERITIES = ['Error', 'Warning', 'Info'] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+/** Whether `value` is a recognized abaplint issue severity. */
+export const isSeverity = (value: unknown): value is Severity =>
+  (SEVERITIES as readonly unknown[]).includes(value);
 
 // The handshake. A worker drops what arrives before it listens (a module worker still loading
 // abaplint, say), so the editor sends checks only once the worker said READY: the worker says it
@@ -87,7 +91,7 @@ function isIssue(value: unknown): value is Issue {
   return (
     typeof key === 'string' &&
     typeof message === 'string' &&
-    SEVERITIES.includes(severity) &&
+    isSeverity(severity) &&
     isPosition(start) &&
     isPosition(end)
   );

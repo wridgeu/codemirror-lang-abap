@@ -1912,5 +1912,24 @@ describe('inline typing and expressions', () => {
       occurrences(staticState, dataLif!).map((n) => n.from),
       [staticDoc.indexOf('DATA lif') + 5],
     );
+
+    const newChain = [
+      'TYPES: BEGIN OF ty, comp TYPE i, END OF ty.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS get RETURNING VALUE(rs) TYPE ty.',
+      'ENDCLASS.',
+      'DATA(a) = NEW lcl( )->get( )-comp§.',
+      'DATA(b) = NEW ty( )->comp.',
+    ].join('\n');
+    assert.equal(declared(newChain), '1: comp TYPE i, END OF ty.');
+    assert.equal(
+      declared(newChain.replace('comp§', 'comp').replace('NEW ty( )->comp', 'NEW ty( )->comp§')),
+      '1: comp TYPE i, END OF ty.',
+    );
+
+    const extDoc = 'DATA lo TYPE REF TO cl_ext.\nlo->run( ).\nNEW cl_ext( )->run( ).';
+    const extState = parsed(extDoc);
+    assert.equal(occurrences(extState, nameAt(extState, extDoc.indexOf('run'))!).length, 2);
   });
 });

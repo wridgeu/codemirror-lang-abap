@@ -1,5 +1,5 @@
 // Internal abaplint glue shared by lint.ts and lint-worker.ts, with no @codemirror/* imports.
-import type { Issue, Severity } from './lint-protocol.ts';
+import { isSeverity, type Issue, type Severity } from './lint-protocol.ts';
 
 // The parts of @abaplint/core the linter uses. The caller passes the module in (as
 // @codemirror/lang-javascript's esLint takes eslint), so it is no dependency of this package.
@@ -30,11 +30,8 @@ export interface Abaplint {
   Config: (new (json: string) => unknown) & { getDefault(): { get(): object } };
 }
 
-const SEVERITIES: readonly string[] = ['Error', 'Warning', 'Info'] satisfies Severity[];
-
 /** abaplint's severity of an issue; one it does not name is an error. */
-const severityOf = (severity: string): Severity =>
-  SEVERITIES.includes(severity) ? (severity as Severity) : 'Error';
+const severityOf = (severity: string): Severity => (isSeverity(severity) ? severity : 'Error');
 
 /** The abaplint configuration of `config` over abaplint's defaults, as JSON. */
 export const configJson = (abaplint: Abaplint, config: object): string =>
