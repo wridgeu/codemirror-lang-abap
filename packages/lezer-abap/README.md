@@ -91,7 +91,8 @@ The root is `Program`.
   a list of names (`SORT lt BY name`, `WITH KEY type`, `SELECT id FROM`) and as a RAP or
   parameter name (`IMPORTING keys FOR`, `FAILED failed`). A keyword after TYPE is a `TypeName`
   (`TYPE timestamp`).
-- `LineComment` (`"` anywhere, `*` in column 1, `"#EC` pseudo-comments) and `Pragma` (`##X[Y]`).
+- `LineComment` (`"` anywhere, `*` in column 1, `"#EC` pseudo-comments), `SqlComment` (native SQL
+  `--` and `/* ... */` inside `ExecSqlBlock`), and `Pragma` (`##X[Y]`).
 - `Invalid`: text no statement can hold, skipped like a comment: a `)`, `]` or `}` that closes
   nothing, and characters that start no token (`{`, `;`, a lone `\`, control and non-ASCII
   characters). `MissingClose`: a zero-length node where a period ends a `ParenGroup`,
@@ -117,7 +118,7 @@ mappings:
 | `SystemVariable`                                             | `standard(variableName)`                    |
 | `FieldSymbol`, `HostVariable`, `MacroParameter`              | `special(variableName)`                     |
 | `Number` / `String`, `StringTemplate` / `TemplateEscape`     | `number` / `string` / `escape`              |
-| `LineComment` / `Pragma`                                     | `lineComment` / `meta`                      |
+| `LineComment` / `SqlComment` / `Pragma`                      | `lineComment` / `comment` / `meta`          |
 | `Operator` / selectors                                       | `operator` / `derefOperator`                |
 | `Invalid`                                                    | `invalid`                                   |
 

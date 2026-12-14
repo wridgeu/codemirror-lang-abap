@@ -1126,7 +1126,8 @@ function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
     // `:endexec` is a native SQL host variable; `endexec.col` / `endexec."ID"` is a qualified name.
-    if (input.peek(-1) === COLON || !closesHere(input, end, true, atLineStart(input))) return -1;
+    if (input.peek(-1) === COLON || !closesHere(input, end, true, atLogicalLineStart(input)))
+      return -1;
     return term;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
@@ -1204,13 +1205,18 @@ const periodAfter = (input: InputStream, end: number) =>
 
 /**
  * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"` with a closing `"` on the
- * line). When `lineStart` is true, a space immediately after `"` (`ENDEXEC." comment "ok"`) is
- * treated as an ABAP trailing comment rather than a quoted SQL identifier.
+ * line, within `limit`). When `lineStart` is true, a space immediately after `"`
+ * (`ENDEXEC." comment "ok"`) is treated as an ABAP trailing comment rather than a SQL identifier.
  */
-function isSqlQuotedIdentifier(input: InputStream, pos: number, lineStart = false) {
+function isSqlQuotedIdentifier(
+  input: InputStream,
+  pos: number,
+  lineStart = false,
+  limit = pos + HEADER_LIMIT,
+) {
   if (lineStart && isLineSpace(input.peek(pos + 1))) return false;
   let i = pos + 1;
-  const max = pos + HEADER_LIMIT;
+  const max = Math.min(pos + HEADER_LIMIT, limit);
   while (i < max) {
     const c = input.peek(i);
     if (c === DQUOTE) return true;
@@ -1242,7 +1248,7 @@ const closesHere = (input: InputStream, end: number, sqlQuoted = true, lineStart
   if (i >= limit || input.peek(i) !== PERIOD) return false;
   const after = input.peek(i + 1);
   if (isWord(after) || after === STAR) return false;
-  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, lineStart);
+  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, lineStart, limit);
 };
 
 /**
@@ -1347,6 +1353,34 @@ function atLineStart(input: InputStream) {
   while (isLineSpace(input.peek(i))) i--;
   const c = input.peek(i);
   return c === NEWLINE || c === -1;
+}
+
+/** Walks backward across a `/* ... *\/` comment ending at `i` on the same line, or returns null. */
+function skipSqlCommentBack(input: InputStream, i: number, min: number): number | null {
+  if (input.peek(i) !== SLASH || input.peek(i - 1) !== STAR) return null;
+  let pos = i - 2;
+  while (pos > min) {
+    const c = input.peek(pos);
+    if (c === NEWLINE || c === -1) return null;
+    if (c === STAR && input.peek(pos - 1) === SLASH) return pos - 2;
+    pos--;
+  }
+  return null;
+}
+
+/** Whether only horizontal space and `/* ... *\/` SQL comments precede `input` on its line. */
+function atLogicalLineStart(input: InputStream): boolean {
+  let i = -1;
+  const min = -HEADER_LIMIT;
+  while (i > min) {
+    while (i > min && isLineSpace(input.peek(i))) i--;
+    const c = input.peek(i);
+    if (c === NEWLINE || c === -1) return true;
+    const before = skipSqlCommentBack(input, i, min);
+    if (before === null) return false;
+    i = before;
+  }
+  return false;
 }
 
 /** Whether `input` stands at a trailing ABAP `"` comment on the AMDP METHOD header line. */
@@ -1938,11 +1972,32 @@ function readSymbol(input: InputStream, ch: number) {
   else if (ch === BANG) readNameEscape(input);
 }
 
-/** Reads an embedded SQL body or comment token when the active block expects one. */
+/** Reads a native SQL double-quoted identifier (`"ID"`) inside `ExecSqlBlock`, if present. */
+function readSqlQuotedIdentifier(input: InputStream): boolean {
+  if (isLineSpace(input.peek(1))) return false;
+  let i = 1;
+  for (;;) {
+    const c = input.peek(i);
+    if (c === NEWLINE || c === -1) return false;
+    if (c === DQUOTE) {
+      if (input.peek(i + 1) === DQUOTE) {
+        i += 2;
+        continue;
+      }
+      input.acceptToken(terms.Identifier, i + 1);
+      return true;
+    }
+    i++;
+  }
+}
+
+/** Reads an embedded SQL body, comment, or quoted identifier when the active block expects one. */
 function readEmbeddedSql(input: InputStream, stack: Stack, ch: number): boolean {
   const opener = contextOf(stack).opener;
   if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) return readSqlScript(input);
-  if (opener === terms.EXEC && stack.canShift(terms.SqlComment)) return readSqlComment(input, ch);
+  if (opener === terms.EXEC && stack.canShift(terms.SqlComment)) {
+    return readSqlComment(input, ch) || (ch === DQUOTE && readSqlQuotedIdentifier(input));
+  }
   return false;
 }
 

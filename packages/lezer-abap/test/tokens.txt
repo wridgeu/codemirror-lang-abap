@@ -596,3 +596,15 @@ ENDIF.
 ==>
 
 Program(IfBlock(BlockHeader(IF,BuiltinFunction,ParenGroup("(",Identifier,LineComment,")"),OperatorWord,Identifier,OperatorWord,StringTemplate(Interpolation(InterpolationStart,BuiltinFunction,ParenGroup("(",String,")"),InterpolationEnd)),OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Comparison IN inside template interpolations and after condition-word identifiers
+
+DATA(x) = |{ COND #( WHEN a IN r THEN 1 ) }|.
+IF |{ REDUCE i( INIT s = 0 FOR x IN lt_tab NEXT s += x ) }| = 1.
+ENDIF.
+IF where IN r.
+ENDIF.
+
+==>
+
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,StringTemplate(Interpolation(InterpolationStart,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Identifier,Keyword,Number,")"),InterpolationEnd)),"."),IfBlock(BlockHeader(IF,StringTemplate(Interpolation(InterpolationStart,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),InterpolationEnd)),Operator,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))

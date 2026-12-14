@@ -763,7 +763,20 @@ ENDEXEC.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),LineComment,SqlComment,SqlComment,Keyword,Identifier,".",LineComment,ENDEXEC,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),LineComment,SqlComment,SqlComment,Keyword,Identifier,".",Identifier,Keyword,Identifier,Keyword,ENDEXEC,"."))
+
+# Native SQL quoted column before block comment and comment before ENDEXEC trailing quote
+
+EXEC SQL.
+  SELECT endexec."ID" FROM tab endexec /*
+  ENDEXEC.
+  */
+  /* note */ ENDEXEC." done "ok"
+WRITE x.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,".",Identifier,Keyword,Identifier,Keyword,SqlComment,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
 
 # AMDP trailing comment with quotes after completed SQLScript statement
 

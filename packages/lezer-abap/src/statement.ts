@@ -442,13 +442,18 @@ interface Memo {
   /** Absolute offsets: a statement's start, its first word and where reading it stopped. */
   word: { start: number; word: string; end: number } | null;
   tally: Tally | null;
+  inScan: InScanState | null;
 }
 
 const memos = new WeakMap<StatementInput, Memo>();
 
 function memoOf(input: StatementInput): Memo {
   let memo = memos.get(input);
-  if (!memo) memos.set(input, (memo = { starts: new Map(), line: null, word: null, tally: null }));
+  if (!memo)
+    memos.set(
+      input,
+      (memo = { starts: new Map(), line: null, word: null, tally: null, inScan: null }),
+    );
   return memo;
 }
 
@@ -772,6 +777,16 @@ const OPERAND_JOIN = new Set([MINUS, GT, TILDE, AT_SIGN, LT, STAR, SLASH, PLUS, 
 interface InScanFrame {
   cond: boolean;
   operand: boolean;
+  afterParen?: boolean;
+  template?: boolean;
+}
+
+interface InScanState {
+  start: number;
+  at: number;
+  frames: InScanFrame[];
+  spaced: boolean;
+  inTemplate: boolean;
 }
 
 /** Reads a lower-cased ASCII word starting at `i`, up to `0`. */
@@ -791,14 +806,18 @@ function stepInWord(
   spaced: boolean,
   conditionWords: ReadonlySet<string>,
 ): void {
-  if (!top.operand || spaced) {
-    if (conditionWords.has(word)) {
-      top.cond = true;
-      top.operand = false;
-    } else {
-      if (top.operand) top.cond = false;
-      top.operand = true;
-    }
+  if (top.operand && !spaced) return;
+  if (top.cond && !top.operand && !top.afterParen && word !== 'not') {
+    top.operand = true;
+    return;
+  }
+  top.afterParen = false;
+  if (conditionWords.has(word)) {
+    top.cond = true;
+    top.operand = false;
+  } else {
+    if (top.operand) top.cond = false;
+    top.operand = true;
   }
 }
 
@@ -807,15 +826,15 @@ const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH]);
 /** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
 function stepInBracket(frames: InScanFrame[], c: number): boolean {
   if (c === LPAREN || c === LBRACKET) {
-    frames.push({ cond: c === LPAREN, operand: false });
+    frames.push({ cond: c === LPAREN, operand: false, afterParen: c === LPAREN });
     return true;
   }
   if (c !== RPAREN && c !== RBRACKET) return false;
-  if (frames.length > 1) {
+  if (frames.length > 1 && !frames.at(-1)!.template) {
     frames.pop();
     frames.at(-1)!.operand = true;
   } else {
-    const top = frames[0]!;
+    const top = frames.at(-1)!;
     top.cond = false;
     top.operand = false;
   }
@@ -825,13 +844,21 @@ function stepInBracket(frames: InScanFrame[], c: number): boolean {
 const isStaticSelectorAt = (input: Chars, i: number, c: number) =>
   c === EQUALS && input.peek(i + 1) === GT;
 
+const continuesInOperand = (top: InScanFrame, spaced: boolean, c: number) =>
+  (!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c));
+
 /** Updates the `comparisonInContext` frame stack for a non-word, non-literal symbol. */
-function stepInSymbol(input: Chars, i: number, frames: InScanFrame[], spaced: boolean): number {
+function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
   const c = input.peek(i);
-  if (stepInBracket(frames, c)) return i + 1;
-  const top = frames.at(-1)!;
-  if (!spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
-  if ((!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c))) {
+  const top = scan.frames.at(-1)!;
+  if (c === RBRACE && top.template) {
+    scan.frames.pop();
+    scan.inTemplate = true;
+    return i + 1;
+  }
+  if (stepInBracket(scan.frames, c)) return i + 1;
+  if (!scan.spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
+  if (continuesInOperand(top, scan.spaced, c)) {
     top.operand = true;
     return i + 1;
   }
@@ -840,54 +867,101 @@ function stepInSymbol(input: Chars, i: number, frames: InScanFrame[], spaced: bo
   return i + 1;
 }
 
-/** Skips a string or template literal at `i` in `comparisonInContext`, or returns `i`. */
-function skipInLiteral(input: Chars, c: number, i: number): number {
-  if (c === QUOTE || c === BACKQUOTE) return skipCode(input, c, i, 0);
-  if (c === PIPE) return skipTemplate(input, i, 0);
-  return i;
+/** Scans template literal text from `i` up to `0`, updating `scan` when `{`, `|`, or `\n` is hit. */
+function stepInTemplateText(input: Chars, i: number, scan: InScanState): number {
+  let pos = i;
+  while (pos < 0) {
+    const c = input.peek(pos);
+    if (c === BACKSLASH && pos + 1 < 0 && input.peek(pos + 1) !== NEWLINE) {
+      pos += 2;
+      continue;
+    }
+    if (c === LBRACE) {
+      scan.inTemplate = false;
+      scan.frames.push({ cond: false, operand: false, template: true });
+      scan.spaced = true;
+      return pos + 1;
+    }
+    if (c === PIPE || c === NEWLINE) {
+      scan.inTemplate = false;
+      if (c === PIPE) scan.frames.at(-1)!.operand = true;
+      scan.spaced = false;
+      return pos + 1;
+    }
+    pos++;
+  }
+  return pos;
+}
+
+/** Advances `scan` by one ABAP token at `i` (outside template text) and returns the next offset. */
+function stepInCode(
+  input: Chars,
+  i: number,
+  scan: InScanState,
+  conditionWords: ReadonlySet<string>,
+): number {
+  const afterBlank = skipBlank(input, i, 0);
+  if (afterBlank > i) {
+    scan.spaced = true;
+    return afterBlank;
+  }
+  const c = input.peek(i);
+  const afterPragma = c === HASH ? pragmaEnd(input, i, 0) : i;
+  if (afterPragma > i) {
+    scan.spaced = true;
+    return afterPragma;
+  }
+  if (c === QUOTE || c === BACKQUOTE) {
+    scan.frames.at(-1)!.operand = true;
+    scan.spaced = false;
+    return skipCode(input, c, i, 0);
+  }
+  if (c === PIPE) {
+    scan.inTemplate = true;
+    scan.spaced = false;
+    return i + 1;
+  }
+  if (isWord(c)) {
+    const { word, end } = readLowerWord(input, i);
+    stepInWord(scan.frames.at(-1)!, word, scan.spaced, conditionWords);
+    scan.spaced = false;
+    return end;
+  }
+  const next = stepInSymbol(input, i, scan);
+  scan.spaced = false;
+  return next;
 }
 
 /**
  * Whether the token immediately before the input position (0) is a single operand following a
- * condition keyword (e.g. `IF`, `WHERE`, `AND`) or `(`, using forward lexical scanning over
- * comments, pragmas, literals, nested templates, and balanced groups.
+ * condition keyword (e.g. `IF`, `WHERE`, `AND`) or `(`, using memoized forward lexical scanning
+ * over comments, pragmas, literals, nested template interpolations, and balanced groups.
  */
 export function comparisonInContext(
   input: StatementInput,
   conditionWords: ReadonlySet<string>,
 ): boolean {
-  let i = openStatementStart(input);
-  if (i < -STATEMENT_LIMIT) return false;
-  const frames: InScanFrame[] = [{ cond: false, operand: false }];
-  let spaced = true;
-  while (i < 0) {
-    const afterBlank = skipBlank(input, i, 0);
-    if (afterBlank > i) {
-      spaced = true;
-      i = afterBlank;
-      continue;
-    }
-    const c = input.peek(i);
-    const afterPragma = c === HASH ? pragmaEnd(input, i, 0) : i;
-    if (afterPragma > i) {
-      spaced = true;
-      i = afterPragma;
-      continue;
-    }
-    const top = frames.at(-1)!;
-    const afterLiteral = skipInLiteral(input, c, i);
-    if (afterLiteral > i) {
-      i = afterLiteral;
-      top.operand = true;
-    } else if (isWord(c)) {
-      const { word, end } = readLowerWord(input, i);
-      stepInWord(top, word, spaced, conditionWords);
-      i = end;
-    } else {
-      i = stepInSymbol(input, i, frames, spaced);
-    }
-    spaced = false;
+  const memo = memoOf(input);
+  const base = input.pos;
+  const start = base + openStatementStart(input);
+  let scan = memo.inScan;
+  if (scan?.start !== start || scan.at > base) {
+    scan = {
+      start,
+      at: start,
+      frames: [{ cond: false, operand: false }],
+      spaced: true,
+      inTemplate: false,
+    };
+    memo.inScan = scan;
   }
-  const top = frames.at(-1)!;
-  return top.cond && top.operand;
+  let i = scan.at - base;
+  while (i < 0) {
+    i = scan.inTemplate
+      ? stepInTemplateText(input, i, scan)
+      : stepInCode(input, i, scan, conditionWords);
+  }
+  scan.at = base + i;
+  const top = scan.frames.at(-1)!;
+  return !scan.inTemplate && top.cond && top.operand;
 }
