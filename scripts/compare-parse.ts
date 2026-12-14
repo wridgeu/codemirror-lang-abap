@@ -66,8 +66,10 @@ function abaplintBlocks(path: string, source: string) {
   const walk = (node: Node) => {
     if (!(node instanceof abaplint.Nodes.StructureNode)) return;
     const block = BLOCKS[node.get().constructor.name];
-    const start = node.getFirstToken().getStart();
-    if (block) blocks.set(`${start.getRow()}:${start.getCol()}`, block);
+    if (block) {
+      const start = node.getFirstToken().getStart();
+      blocks.set(`${start.getRow()}:${start.getCol()}`, block);
+    }
     for (const child of node.getChildren()) walk(child);
   };
   const structure = (obj as abaplint.ABAPObject | undefined)?.getABAPFiles()[0]?.getStructure();

@@ -8,10 +8,9 @@
 // same run reports the second copy. Needs the network for the installs.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const typescript = { typescript: '7.0.2', '@typescript/typescript6': '6.0.2' };
@@ -148,7 +147,7 @@ function install(folder: string, dependencies: Record<string, string>): string {
   return app;
 }
 
-const happyDom = pathToFileURL(createRequire(import.meta.url).resolve('happy-dom')).href;
+const happyDom = import.meta.resolve('happy-dom');
 const runtimeArgs = ['runtime.mts', happyDom];
 
 const temporary = (): string => mkdtempSync(join(tmpdir(), 'abap-consumers-'));

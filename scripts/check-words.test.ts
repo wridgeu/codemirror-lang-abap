@@ -2,8 +2,8 @@
 // knows: every keyword of its statement and expression matchers, its built-in and ABAP SQL
 // functions, built-in and dictionary types and built-in data. A word abaplint gains that neither
 // our lists nor the allowlists below hold fails the check; the scheduled workflow runs it against
-// the latest abaplint. Words we have and abaplint lacks are only reported: abaplint does not cover
-// dynpro, list colors, RAP behavior implementations and some legacy additions.
+// the latest abaplint. Words we have and abaplint lacks must be listed in `ONLY_LEZER` (dynpro,
+// list colors, RAP behavior implementations and some legacy additions).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { it } from 'node:test';

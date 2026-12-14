@@ -7,7 +7,7 @@ This repository holds two npm packages:
 
 ## Setup
 
-You need Node.js 24 or later. The repository uses npm workspaces, so install once at the root:
+You need Node.js 24.11.0 or later. The repository uses npm workspaces, so install once at the root:
 
 ```sh
 npm ci
@@ -38,7 +38,8 @@ The hooks live in `.githooks`. The `prepare` script that `npm install` and `npm 
 
 Word lists live in `packages/lezer-abap/src/words.ts`:
 
-- `KEYWORDS`: words the tokenizer always reads as keywords.
+- `KEYWORDS`: default keyword candidates (still read as identifiers in variable/assignment/selector
+  positions).
 - `CONTEXT_KEYWORDS`: keywords of rare statements that are also common names (`flag`, `val`).
   The tokenizer reads them as names; completion still offers them.
 
@@ -103,6 +104,5 @@ One-time setup for maintainers:
   package exists; publish `0.1.0` manually first (with `--provenance=false`, `lezer-abap` before
   `codemirror-lang-abap`) or use a temporary `NPM_TOKEN` secret and remove it once trusted
   publishing is set up.
-- Release pull requests are opened with the workflow's token, which does not trigger the CI
-  workflow. If a branch rule requires CI checks, close and reopen the release pull request or push
-  an empty commit to it before merging.
+- Release pull requests opened with `GITHUB_TOKEN` may require maintainer approval before CI runs
+  on the PR; approve the pending workflow run in the Actions tab if branch protection requires CI.
