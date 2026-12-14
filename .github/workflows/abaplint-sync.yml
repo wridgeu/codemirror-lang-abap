@@ -8,9 +8,7 @@ on:
     - cron: '0 6 1 * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}
@@ -19,15 +17,21 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      report_b64: ${{ steps.prepare.outputs.report_b64 }}
     defaults:
       run:
         # Explicit bash adds -o pipefail: without it `npm run ... | tee` reports tee's exit code.
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 24.11.0
           cache: npm
       - run: npm ci
       - id: setup
@@ -45,23 +49,39 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: npm run compare:parse -- --require-structure zabapgit.abap 2>&1 | tee parse.log
 
-      - name: Open or update the issue
+      - id: prepare
+        name: Prepare bounded issue report
         if: ${{ failure() && steps.setup.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          version=$(node -p "require('@abaplint/core/package.json').version")
-          title="ABAP language sync: differences with @abaplint/core"
+          version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('./node_modules/@abaplint/core/package.json','utf8')).version)")
           {
             echo "Checked against @abaplint/core $version: $RUN_URL"
             for log in words.log parse.log; do
               if [ -f "$log" ]; then
-                printf '\n<details><summary>%s</summary>\n\n~~~~\n%s\n~~~~\n</details>\n' "$log" "$(tail -n 150 "$log")"
+                printf '\n<details><summary>%s</summary>\n\n~~~~~~\n%s\n~~~~~~\n</details>\n' "$log" "$(tail -n 150 "$log" | head -c 25000)"
               fi
             done
-          } > body.md
-          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          } | head -c 55000 > body.md
+          b64=$(base64 -w 0 body.md)
+          echo "report_b64=$b64" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: sync
+    if: ${{ failure() && needs.sync.outputs.report_b64 != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_B64: ${{ needs.sync.outputs.report_b64 }}
+        run: |
+          printf '%s' "$REPORT_B64" | base64 -d > body.md
+          title="ABAP language sync: differences with @abaplint/core"
+          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --body-file body.md
           else

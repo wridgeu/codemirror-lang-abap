@@ -6,8 +6,9 @@
 // installs an app that pins @codemirror/state at its lowest and a @codemirror/view that needs a
 // newer one, so npm gives that view a second @codemirror/state of its own, and checks that the
 // same run reports the second copy. Needs the network for the installs.
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +31,7 @@ const manifest = (name: string): Manifest =>
   JSON.parse(readFileSync(join(root, 'packages', name, 'package.json'), 'utf8'));
 
 /** What the app passes in that the packages do not depend on, in the ranges this repo tests. */
-function passedIn(): Record<string, string> {
+function passedIn(pinLowest = false): Record<string, string> {
   const { devDependencies } = JSON.parse(
     readFileSync(join(root, 'package.json'), 'utf8'),
   ) as RootManifest;
@@ -39,7 +40,7 @@ function passedIn(): Record<string, string> {
     names.map((name) => {
       const range = devDependencies[name];
       if (!range) throw new Error(`root devDependencies lacks ${name}`);
-      return [name, range];
+      return [name, pinLowest ? lowest(range) : range];
     }),
   );
 }
@@ -63,13 +64,47 @@ function lowestVersions(): Record<string, string> {
   return pinned;
 }
 
-const run = (command: string, cwd: string): void => {
-  execSync(command, { cwd, stdio: 'inherit' });
+const npmCli = process.env.npm_execpath;
+const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+const runNode = (args: string[], cwd: string): void => {
+  execFileSync(process.execPath, args, { cwd, stdio: 'inherit' });
 };
 
-const consumer = `import { abap } from 'codemirror-lang-abap';
+const runNpm = (args: string[], cwd: string): void => {
+  if (npmCli) {
+    execFileSync(process.execPath, [npmCli, ...args], { cwd, stdio: 'inherit' });
+  } else {
+    execFileSync(npmBin, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  }
+};
+
+const runNpmCapture = (args: string[], cwd: string): string => {
+  if (npmCli) {
+    return execFileSync(process.execPath, [npmCli, ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+  }
+  return execFileSync(npmBin, args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    shell: process.platform === 'win32',
+  });
+};
+
+const consumer = `import {
+  abap,
+  abapHover,
+  abapOccurrences,
+  abapOutline,
+  goToAbapDeclaration,
+  prettyPrint,
+} from 'codemirror-lang-abap';
 import { abapDescription } from 'codemirror-lang-abap/description';
-import { abapWorkerLinter, serveAbapLinter } from 'codemirror-lang-abap/lint';
+import { abapLinter, abapWorkerLinter, serveAbapLinter } from 'codemirror-lang-abap/lint';
 import { serveAbapLinter as serveAbapLinterWorker } from 'codemirror-lang-abap/lint-worker';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 import { parser } from 'lezer-abap';
@@ -88,7 +123,13 @@ export const linters = (worker: Worker, port: MessagePort, shared: SharedWorker)
 export const checked = [
   state.doc.length,
   abapDescription,
+  abapHover,
+  abapLinter,
+  abapOccurrences,
+  abapOutline,
   abapWithSql,
+  goToAbapDeclaration,
+  prettyPrint,
   parser,
   KEYWORDS,
   serveAbapLinter,
@@ -103,12 +144,12 @@ function install(folder: string, dependencies: Record<string, string>): string {
   writeFileSync(join(app, 'package.json'), JSON.stringify({ private: true, dependencies }));
   writeFileSync(join(app, 'consumer.mts'), consumer);
   copyFileSync(join(root, 'scripts/consumer-runtime.ts'), join(app, 'runtime.mts'));
-  run('npm install --no-audit --no-fund --ignore-scripts', app);
+  runNpm(['install', '--no-audit', '--no-fund', '--ignore-scripts'], app);
   return app;
 }
 
-const happyDom = pathToFileURL(join(root, 'node_modules/happy-dom/lib/index.js')).href;
-const runtime = `node runtime.mts ${happyDom}`;
+const happyDom = pathToFileURL(createRequire(import.meta.url).resolve('happy-dom')).href;
+const runtimeArgs = ['runtime.mts', happyDom];
 
 const temporary = (): string => mkdtempSync(join(tmpdir(), 'abap-consumers-'));
 const packs = temporary();
@@ -116,27 +157,49 @@ const lowestApp = temporary();
 const mixedApp = temporary();
 try {
   const packed: { name: string; filename: string }[] = JSON.parse(
-    execSync(`npm pack --ignore-scripts --workspaces --json --pack-destination "${packs}"`, {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'inherit'],
-    }),
+    runNpmCapture(
+      ['pack', '--ignore-scripts', '--workspaces', '--json', '--pack-destination', packs],
+      root,
+    ),
   );
   const tarballs = Object.fromEntries(
     packed.map(({ name, filename }) => [name, `file:${join(packs, filename)}`]),
   );
   const pinned: Record<string, string> = { ...lowestVersions(), ...typescript };
-  const app = install(lowestApp, { ...pinned, ...passedIn(), ...tarballs });
-  run(runtime, app);
-  const flags = '--noEmit --strict --module node16 --moduleResolution node16 consumer.mts';
-  run(`npx tsc ${flags}`, app);
-  run(`npx tsc6 ${flags}`, app);
+  const app = install(lowestApp, { ...pinned, ...passedIn(true), ...tarballs });
+  runNode(runtimeArgs, app);
+  const node16Flags = [
+    '--noEmit',
+    '--strict',
+    '--module',
+    'node16',
+    '--moduleResolution',
+    'node16',
+    'consumer.mts',
+  ];
+  const bundlerFlags = [
+    '--noEmit',
+    '--strict',
+    '--module',
+    'esnext',
+    '--moduleResolution',
+    'bundler',
+    'consumer.mts',
+  ];
+  runNpm(['exec', '--', 'tsc', ...node16Flags], app);
+  runNpm(['exec', '--', 'tsc', ...bundlerFlags], app);
+  runNpm(['exec', '--', 'tsc6', ...node16Flags], app);
+  runNpm(['exec', '--', 'tsc6', ...bundlerFlags], app);
   process.stdout.write(`consumers check out with ${JSON.stringify(pinned)}\n`);
 
   const mixedInstall = install(mixedApp, { ...mixed, ...passedIn(), ...tarballs });
   let reported = false;
   try {
-    execSync(runtime, { cwd: mixedInstall, encoding: 'utf8', stdio: 'pipe' });
+    execFileSync(process.execPath, runtimeArgs, {
+      cwd: mixedInstall,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
   } catch (error) {
     const stderr =
       typeof error === 'object' && error !== null && 'stderr' in error ? error.stderr : undefined;

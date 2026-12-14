@@ -1,4 +1,11 @@
 #!/bin/sh
 # Checks the commit message against Conventional Commits (config: "commitlint" in package.json).
 # Git runs hooks from the top of the work tree; the direct binary skips npx's startup.
-exec node_modules/.bin/commitlint --edit "$1"
+BIN_DIR="node_modules/.bin"
+if [ ! -x "$BIN_DIR/commitlint" ]; then
+  COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null)
+  if [ -n "$COMMON_DIR" ] && [ -x "$COMMON_DIR/../node_modules/.bin/commitlint" ]; then
+    BIN_DIR="$COMMON_DIR/../node_modules/.bin"
+  fi
+fi
+exec "$BIN_DIR/commitlint" --edit "$1"

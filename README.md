@@ -117,10 +117,10 @@ last count, so the number can only go down.
 `npm run check:consumers` packs both packages and installs them into a temporary app with the
 lowest versions their dependency and peer ranges allow, plus TypeScript 7 (`tsc`) and TypeScript 6
 (`tsc6`). It checks that the app keeps one copy of `@codemirror/state`, builds an `EditorView` (on
-happy-dom), and type-checks strict ES module (`.mts`) code with `node16` resolution. A second app
-pins only `@codemirror/state`, at its lowest, so npm adds the newest `@codemirror/view` with a
-second state; the check must report that copy. It needs the network, so it is not part of `verify`:
-run it when you change a dependency or peer range.
+happy-dom), and type-checks strict ES module (`.mts`) code with both `node16` and `bundler`
+resolution. A second app pins `@codemirror/state` (`6.3.0`) and `@codemirror/view` (`6.44.3`), so
+npm installs a second state for view; the check must report that copy. It needs the network, so it
+is not part of `verify`: run it when you change a dependency or peer range.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Git hooks in
 `.githooks` (enabled by `npm install`) run commitlint on the message and the format and lint
@@ -166,7 +166,14 @@ abapGit's standalone source (about 165,000 lines), and opens an issue on any dif
 
 ## Using a local checkout
 
-To try changes that are not released yet, an app can depend on the folder:
+To try changes that are not released yet, install dependencies and build the packages in this
+repository first (and rebuild after source edits):
+
+```sh
+npm ci && npm run build
+```
+
+Then an app can depend on the folder:
 
 ```sh
 npm install ../codemirror-lang-abap/packages/codemirror-lang-abap

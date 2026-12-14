@@ -128,9 +128,9 @@ function compare(path: string) {
 /** The .abap files a path names: itself, or those in the folder and its subfolders. */
 function abapFiles(path: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path, { recursive: true, encoding: 'utf8' })
-    .filter((file) => file.endsWith('.abap'))
-    .map((file) => join(path, file));
+  return readdirSync(path, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.abap'))
+    .map((entry) => join(entry.parentPath, entry.name));
 }
 
 /** Exits 2 with `problem` and the usage. */
@@ -162,7 +162,10 @@ for (const [key, { count, example }] of sorted.slice(0, top)) {
 process.stdout.write(
   `${files.length} files, ${compared} words compared, ${mismatches} mismatches\n`,
 );
-if (mismatches > max) {
+if (compared === 0) {
+  process.stdout.write('no words were compared (zero coverage)\n');
+  process.exitCode = 1;
+} else if (mismatches > max) {
   process.stdout.write(`more than the ${max} allowed (--max)\n`);
   process.exitCode = 1;
 }

@@ -123,9 +123,9 @@ function compare(path: string) {
 /** The .abap files a path names: itself, or those in the folder and its subfolders. */
 function abapFiles(path: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path, { recursive: true, encoding: 'utf8' })
-    .filter((name) => name.endsWith('.abap'))
-    .map((name) => join(path, name));
+  return readdirSync(path, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.abap'))
+    .map((entry) => join(entry.parentPath, entry.name));
 }
 
 // Files abaplint gives no structure for: only their error nodes are compared.

@@ -30,6 +30,15 @@ for (const from of [
   }
 }
 
+// codemirror-lang-abap must resolve the same local lezer-abap tarball as the app, not a nested copy.
+const lezer = load.resolve('lezer-abap');
+const editorLezer = createRequire(load.resolve('codemirror-lang-abap')).resolve('lezer-abap');
+if (editorLezer !== lezer) {
+  throw new Error(
+    `codemirror-lang-abap loads its own lezer-abap: ${editorLezer} (app has ${lezer})`,
+  );
+}
+
 interface Modules {
   state: typeof import('@codemirror/state');
   view: typeof import('@codemirror/view');

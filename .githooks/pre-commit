@@ -1,3 +1,10 @@
 #!/bin/sh
 # Fast checks only (npm run format:check, npm run lint); `npm run verify` is the full gate.
-node_modules/.bin/oxfmt --check && node_modules/.bin/oxlint
+BIN_DIR="node_modules/.bin"
+if [ ! -x "$BIN_DIR/oxfmt" ]; then
+  COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null)
+  if [ -n "$COMMON_DIR" ] && [ -x "$COMMON_DIR/../node_modules/.bin/oxfmt" ]; then
+    BIN_DIR="$COMMON_DIR/../node_modules/.bin"
+  fi
+fi
+"$BIN_DIR/oxfmt" --check && "$BIN_DIR/oxlint"
