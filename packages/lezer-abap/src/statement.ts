@@ -5,9 +5,11 @@ import {
   BACKQUOTE,
   BACKSLASH,
   COLON,
+  GT,
   HASH,
   LBRACE,
   LPAREN,
+  LT,
   MINUS,
   NEWLINE,
   PERIOD,
@@ -156,20 +158,19 @@ interface Scan {
   state: ScanState;
 }
 
+const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT]);
+const isItemChar = (c: number) => isWord(c) || ITEM_SYMBOLS.has(c);
+
 /**
- * Offset after the word (with `-`, `/`, `~`, `@`) at `offset`; hands on its item (itemOf). A
- * word crossing the scan's limit counts whole, as far as its item reads (32 characters): one
- * longer is cut there, and a cut scan does not go on.
+ * Offset after the word (with `-`, `/`, `~`, `@`, `<`, `>`) at `offset`; hands on its item
+ * (itemOf). A word crossing the scan's limit counts whole, as far as its item reads (32
+ * characters): one longer is cut there, and a cut scan does not go on.
  */
 function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink): number {
   const end = Math.max(scan.limit, offset + 32);
   let word = '';
   let i = offset;
-  for (
-    let d = input.peek(i);
-    isWord(d) || d === MINUS || d === SLASH || d === TILDE || d === AT_SIGN;
-    d = input.peek(++i)
-  ) {
+  for (let d = input.peek(i); isItemChar(d); d = input.peek(++i)) {
     if (i >= end) {
       scan.state = 'cut';
       break;

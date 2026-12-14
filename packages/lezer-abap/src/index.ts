@@ -35,8 +35,14 @@ function addErrors(node: Tree | TreeBuffer, pos: number, out: number[], held: Se
   if (node instanceof TreeBuffer) {
     // Buffer entries: type, start, end, end index; type 0 is the error term.
     const b = node.buffer;
-    for (let i = 0; i < b.length; i += 4)
-      if (b[i] === 0) out.push(pos + b[i + 1]!, pos + b[i + 2]!);
+    for (let i = 0; i < b.length;) {
+      if (b[i] === 0) {
+        out.push(pos + b[i + 1]!, pos + b[i + 2]!);
+        i = b[i + 3]!;
+      } else {
+        i += 4;
+      }
+    }
   } else if (node.type.isError) out.push(pos, pos + node.length);
   else {
     for (let i = 0; i < node.children.length; i++) {
@@ -98,6 +104,18 @@ function errorsOf(tree: Tree): TreeErrors {
   return cached;
 }
 
+/** First even index in `errors` whose end is >= `from` (shifted by `offset`). */
+function firstErrorFrom(errors: readonly number[], from: number, offset: number): number {
+  let lo = 0;
+  let hi = errors.length >> 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (errors[mid * 2 + 1]! - offset < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo * 2;
+}
+
 /**
  * `f` over `range`, without the error nodes of its tree and without the stretches between them
  * that hold no node to reuse. Lezer walks the old tree from the top for every fragment, so
@@ -107,10 +125,9 @@ function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out
   const { errors, held } = errorsOf(f.tree);
   let from = range.from;
   let errorStart = false;
-  for (let i = 0; i < errors.length; i += 2) {
+  for (let i = firstErrorFrom(errors, from, f.offset); i < errors.length; i += 2) {
     const start = errors[i]! - f.offset;
     const end = errors[i + 1]! - f.offset;
-    if (end < from) continue;
     if (start >= range.to) {
       if (held.has(i)) {
         part(f, { from, to: range.to, errorStart, errorEnd: start === range.to }, out);

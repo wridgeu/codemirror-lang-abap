@@ -134,13 +134,17 @@ export function pragmaEnd(input: Chars, offset: number, limit: number): number {
 
 const posOf = (input: Chars) => ('pos' in input && typeof input.pos === 'number' ? input.pos : 0);
 
-/** Finds `]` on the current line from `start`, or caches the no-`]` range and returns null. */
-function findBracketClose(input: Chars, start: number, abs: number, pos: number): number | null {
+/** Finds `]` on the current line from `start` up to `limit`, or caches no-`]` and returns null. */
+function findBracketClose(input: Chars, start: number, limit: number, pos: number): number | null {
   let i = start;
-  while (!endsArgument(input.peek(i))) i++;
-  if (input.peek(i) === RBRACKET) return i + 1;
-  noBracketLine.set(input, { from: abs, to: pos + i });
-  return null;
+  while (i < limit && !endsArgument(input.peek(i))) i++;
+  const c = input.peek(i);
+  if (c === RBRACKET) return i + 1;
+  if (c === NEWLINE || c === -1) {
+    noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
+    return null;
+  }
+  return limit;
 }
 
 /** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
@@ -150,9 +154,8 @@ export function argumentEnd(input: Chars, offset: number, limit: number): number
   const abs = pos + offset;
   const cached = noBracketLine.get(input);
   if (cached && abs >= cached.from && abs < cached.to) return offset;
-  const closed = findBracketClose(input, offset + 1, abs, pos);
-  if (closed === null) return offset;
-  return closed > limit ? limit : closed;
+  const closed = findBracketClose(input, offset + 1, limit, pos);
+  return closed === null ? offset : closed;
 }
 
 /** Offset of the line break (or input end) from `offset`, at most `limit`. */

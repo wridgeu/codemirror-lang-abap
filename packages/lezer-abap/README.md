@@ -146,9 +146,8 @@ The full list is in
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
 - CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
-  (SELECT, WITH, OPEN CURSOR, UPDATE, MODIFY, INSERT, DELETE), after an unclosed `CASE`, or more
-  than 4000 characters into a statement without its period. A block word followed by `=` is a name
-  (`method = 'GET'.`).
+  (SELECT, WITH, OPEN CURSOR, UPDATE, MODIFY, INSERT, DELETE, MERGE) or after an unclosed `CASE`.
+  A block word followed by `=` is a name (`method = 'GET'.`).
 - A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
   SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
   PACKAGE SIZE, or has an aggregate function in its select list (not a window function with OVER)
@@ -184,7 +183,8 @@ after it, with the first words of the statements that have the pair when they ar
 only in SELECTION-SCREEN and TRANSFER); after a keyword, any other keyword reads as a name. It is
 generated from abaplint's statement grammar: run `npm run generate:followers` after updating
 `@abaplint/core` or the word lists (`npm run test:words` fails while it is out of date).
-Look-ahead and look-behind are bounded.
+Statement look-ahead is capped at 4000 characters, and line/statement look-behind is memoized per
+input stream.
 
 Changes: [CHANGELOG.md](CHANGELOG.md).
 

@@ -26,6 +26,7 @@ import {
   MINUS,
   NEWLINE,
   PERIOD,
+  PIPE,
   PLUS,
   QUESTION,
   QUOTE,
@@ -354,6 +355,7 @@ function selectorAt(input: InputStream, offset: number) {
   const c = input.peek(offset);
   const next = input.peek(offset + 1);
   if (c === MINUS) return minusSelects(next);
+  if (c === PLUS) return isWord(next);
   if (c === EQUALS) {
     // `=>(name)` calls a dynamic method: (lv_class)=>(lv_method).
     const after = input.peek(offset + 2);
@@ -1107,29 +1109,55 @@ function isGetEvent(items: ReturnType<typeof statementItems>) {
   return items.length === rest || items[rest] === 'fields';
 }
 
-/** Start offset of the current line before `input` (capped at `STATEMENT_LIMIT`). */
-function sqlLineStart(input: InputStream) {
-  let start = 0;
-  const min = -STATEMENT_LIMIT;
-  while (start > min) {
-    const c = input.peek(start - 1);
-    if (c === NEWLINE || c === -1) break;
-    start--;
-  }
-  return start;
+/** Offset right after `EXEC SQL.` on `line`, or null if `line` does not start `EXEC SQL`. */
+function execSqlHeaderEnd(input: InputStream, line: number): number | null {
+  let i = line;
+  while (isLineSpace(input.peek(i))) i++;
+  const first = nextWord(input, i);
+  if (first.word !== 'exec' || nextWord(input, first.end).word !== 'sql') return null;
+  while (i < 0 && input.peek(i) !== PERIOD && input.peek(i) !== NEWLINE) i++;
+  return input.peek(i) === PERIOD ? i + 1 : lineEnd(input, i, 0);
 }
 
-/** Whether `input` stands inside a native SQL `--` line comment or `/* ... *\/` comment on its line. */
+/** Finds the start of the enclosing `EXEC SQL.` body within `STATEMENT_LIMIT`, else current line. */
+function execSqlBodyStart(input: InputStream) {
+  const min = Math.max(-STATEMENT_LIMIT, -input.pos);
+  const currentLine = lineBreakBefore(input, 0, min) + 1;
+  let line = currentLine;
+  while (line >= min) {
+    const body = execSqlHeaderEnd(input, line);
+    if (body !== null) return body;
+    if (line <= min) break;
+    const prev = lineBreakBefore(input, line - 2, min) + 1;
+    if (prev >= line) break;
+    line = prev;
+  }
+  return currentLine;
+}
+
+/** Whether `input` stands inside a native SQL `--` line comment or `/* ... *\/` block comment. */
 function inSqlComment(input: InputStream) {
   const state: SqlScanState = { inBlockComment: false, quote: 0 };
-  for (let i = sqlLineStart(input); i < 0;) {
+  let inLineComment = false;
+  for (let i = execSqlBodyStart(input); i < 0;) {
     const c = input.peek(i);
+    if (c === NEWLINE) {
+      inLineComment = false;
+      i++;
+      continue;
+    }
+    if (inLineComment) {
+      i++;
+      continue;
+    }
     if (!state.inBlockComment && !state.quote && c === MINUS && input.peek(i + 1) === MINUS) {
-      return true;
+      inLineComment = true;
+      i += 2;
+      continue;
     }
     i = stepSqlScript(input, i, c, state);
   }
-  return state.inBlockComment;
+  return state.inBlockComment || inLineComment;
 }
 
 /** The block term the word at the input position stands for, or -1 for a plain word. */
@@ -1138,18 +1166,19 @@ function blockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) 
   if (assignmentFollows(input, end)) return -1;
   const term = entry.cond
     ? CONDITIONS[entry.cond](input, stack, entry.term, end)
-    : plainBlockTerm(input, entry, end);
+    : plainBlockTerm(input, stack, entry, end);
   const context = contextOf(stack);
   if (term >= 0 && NODE_OF[term] && context.depth >= MAX_BLOCK_DEPTH) return -1;
   return term >= 0 && misplaced(context, term) ? -1 : term;
 }
 
 /** The block term of a block word without a look ahead in CONDITIONS, or -1. */
-function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
+function plainBlockTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
     // `:endexec` is a native SQL host variable; `endexec` in SQL comments or columns is not a closer.
-    return input.peek(-1) !== COLON && closesHere(input, end) && !inSqlComment(input) ? term : -1;
+    if (input.peek(-1) === COLON || !closesHere(input, end, false)) return -1;
+    return contextOf(stack).opener === terms.EXEC && inSqlComment(input) ? -1 : term;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
@@ -1224,12 +1253,25 @@ function byDatabase(input: InputStream, end: number) {
 const periodAfter = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === PERIOD;
 
+/** Whether `"` at `pos` opens a SQLScript double-quoted identifier (`"COL"` with a closing `"` on the line). */
+function isSqlQuotedIdentifier(input: InputStream, pos: number) {
+  let i = pos + 1;
+  const max = pos + HEADER_LIMIT;
+  while (i < max) {
+    const c = input.peek(i);
+    if (c === DQUOTE) return true;
+    if (c === NEWLINE || c === -1) return false;
+    i++;
+  }
+  return false;
+}
+
 /**
- * Whether ENDMETHOD / ENDCLASS / METHOD name ending at `end` is a statement: its period follows,
- * also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them). Total look
- * ahead is capped at STATEMENT_LIMIT.
+ * Whether ENDMETHOD / ENDCLASS / METHOD name / ENDEXEC ending at `end` is a statement: its period
+ * follows, also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them).
+ * Total look ahead is capped at STATEMENT_LIMIT.
  */
-const closesHere = (input: InputStream, end: number) => {
+const closesHere = (input: InputStream, end: number, sqlQuoted = true) => {
   const limit = end + STATEMENT_LIMIT;
   let i = skipBlank(input, end, end + HEADER_LIMIT);
   while (i < limit) {
@@ -1237,8 +1279,10 @@ const closesHere = (input: InputStream, end: number) => {
     if (after === i) break;
     i = skipBlank(input, after, Math.min(after + HEADER_LIMIT, limit));
   }
+  if (input.peek(i) !== PERIOD) return false;
   const after = input.peek(i + 1);
-  return input.peek(i) === PERIOD && !isWord(after) && after !== STAR && after !== DQUOTE;
+  if (isWord(after) || after === STAR) return false;
+  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1);
 };
 
 /**
@@ -1662,12 +1706,20 @@ const operandChar = (c: number) => isWord(c) || OPERAND_SYMBOLS.has(c);
 const isClosingGroup = (c: number) => c === RPAREN || c === RBRACKET;
 const isOpeningGroup = (c: number) => c === LPAREN || c === LBRACKET;
 
-/** Skips backward over a single-quoted literal ending at `i`, returning its opening offset or null. */
-function skipQuoteBack(input: InputStream, i: number, min: number): number | null {
+/** Skips backward over a literal (`'...'`, `` `...` ``, or `|...|`) ending at `i`. */
+function skipQuoteBack(input: InputStream, i: number, min: number, quote: number): number | null {
   let pos = i - 1;
   while (pos > min) {
     const c = input.peek(pos);
-    if (c === QUOTE) return pos;
+    if (c === quote) {
+      const escaped =
+        quote === PIPE ? input.peek(pos - 1) === BACKSLASH : input.peek(pos - 1) === quote;
+      if (escaped) {
+        pos -= 2;
+        continue;
+      }
+      return pos;
+    }
     if (c === -1 || c === NEWLINE) return null;
     pos--;
   }
@@ -1680,8 +1732,8 @@ function skipGroupBack(input: InputStream, i: number, min: number): number | nul
   let depth = 1;
   while (pos > min && depth > 0) {
     const c = input.peek(pos);
-    if (c === QUOTE) {
-      const quoteStart = skipQuoteBack(input, pos, min);
+    if (isQuote(c)) {
+      const quoteStart = skipQuoteBack(input, pos, min, c);
       if (quoteStart === null) return null;
       pos = quoteStart - 1;
       continue;
@@ -1694,12 +1746,18 @@ function skipGroupBack(input: InputStream, i: number, min: number): number | nul
   return depth === 0 ? pos : null;
 }
 
-/** Walks backwards over an operand before `IN` (names, selectors, balanced calls/brackets). */
+/** Walks backwards over an operand before `IN` (names, selectors, literals, balanced calls/brackets). */
 function scanOperandBack(input: InputStream, end: number): number | null {
   const min = end - HEADER_LIMIT;
   let i = end;
   while (i > min) {
     const c = input.peek(i);
+    if (isQuote(c)) {
+      const quoteStart = skipQuoteBack(input, i, min, c);
+      if (quoteStart === null) return null;
+      i = quoteStart - 1;
+      continue;
+    }
     if (isClosingGroup(c)) {
       const before = skipGroupBack(input, i, min);
       if (before === null) return null;
