@@ -475,6 +475,8 @@ inline declaration is typed (`DATA(na`).
   check.
 - `abapLanguage.parser` is a pre-configured copy that V8 keeps in fast mode. Calling
   `.configure()` on it works but returns a slower copy.
+- Structure component completion caps expansion at 4,096 distinct labels and 24 nested type/include
+  levels to keep completion responsive on pathological definitions.
 
 ## Development
 

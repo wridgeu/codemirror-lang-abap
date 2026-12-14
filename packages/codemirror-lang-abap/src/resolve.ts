@@ -314,7 +314,7 @@ function componentInIncludes(
   found: Resolved,
   name: string,
   seen: Set<Typing>,
-  missed: Map<Typing, Set<string>>,
+  missed: Map<Typing, Map<string, number>>,
 ): Found | undefined {
   for (const { typing, suffix } of found.typing.includes ?? []) {
     if (!name.endsWith(suffix.toLowerCase())) continue;
@@ -329,15 +329,23 @@ function componentInIncludes(
 }
 
 const recordMiss = (
-  missed: Map<Typing, Set<string>>,
+  missed: Map<Typing, Map<string, number>>,
   typing: Typing,
   name: string,
   hits: number,
 ) => {
-  if (depthLimitHits !== hits) return;
   let names = missed.get(typing);
-  if (!names) missed.set(typing, (names = new Set()));
-  names.add(name);
+  if (!names) missed.set(typing, (names = new Map()));
+  const at = depthLimitHits === hits ? 0 : depth;
+  const prev = names.get(name);
+  if (prev === undefined || at < prev) names.set(name, at);
+};
+
+const isKnownMiss = (missed: Map<Typing, Map<string, number>>, typing: Typing, name: string) => {
+  const at = missed.get(typing)?.get(name);
+  if (at === undefined || depth < at) return false;
+  if (at > 0) depthLimitHits++;
+  return true;
 };
 
 /** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
@@ -345,14 +353,14 @@ function component(
   found: Resolved,
   name: string,
   seen = new Set<Typing>(),
-  missed = new Map<Typing, Set<string>>(),
+  missed = new Map<Typing, Map<string, number>>(),
 ): Found | undefined {
   const own = found.typing.components?.get(name);
   if (own) {
     const at = own.at === undefined ? undefined : found.base + own.at;
     return { typing: own, site: found.site, base: found.base, at };
   }
-  if (seen.has(found.typing) || missed.get(found.typing)?.has(name)) return undefined;
+  if (seen.has(found.typing) || isKnownMiss(missed, found.typing, name)) return undefined;
   seen.add(found.typing);
   const hits = depthLimitHits;
   let hit: Found | undefined;
@@ -384,17 +392,23 @@ function interfaceOf(viewer: Place, left: Found, key: string): Found | undefined
  * whose superclass it does not, may.
  */
 function implementsInterface(viewer: Place, ref: string, key: string, seen: Set<string>): boolean {
-  const chain = lineage(viewer, ref);
-  const last = chain.at(-1);
-  if (!last || (last.parent !== undefined && !viewer.global.classes.has(last.parent))) return true;
-  const composes = (name: string): boolean =>
-    name === key ||
-    (!seen.has(name) && !!seen.add(name) && implementsInterface(viewer, name, key, seen));
-  return chain.some((info) =>
-    classScope(viewer, info).interfaces.some(
-      (entry) => visible(viewer, info, entry) && composes(entry.name),
-    ),
-  );
+  const work = [ref];
+  while (work.length) {
+    const current = work.pop()!;
+    const chain = lineage(viewer, current);
+    const last = chain.at(-1);
+    if (!last || (last.parent !== undefined && !viewer.global.classes.has(last.parent))) {
+      return true;
+    }
+    for (const name of visibleInterfaces(viewer, chain)) {
+      if (name === key) return true;
+      if (!seen.has(name)) {
+        seen.add(name);
+        work.push(name);
+      }
+    }
+  }
+  return false;
 }
 
 /** What a link gives after what the chain before it gives (`left`), to code at `viewer`. */
@@ -473,12 +487,17 @@ function indexIncludes(includes: readonly Include[]): Map<number, Include[]> {
   return byIndex;
 }
 
+interface LabelMemo {
+  complete?: string[];
+  byDepth?: Map<number, string[]>;
+}
+
 /** Appends unique component labels from `includes` at one index into `out`, up to the cap. */
 function appendIncludeLabels(
   found: Resolved,
   includes: readonly Include[],
   push: (label: string) => void,
-  state: { active: Set<Typing>; memo: Map<Typing, string[]>; out: string[] },
+  state: { active: Set<Typing>; memo: Map<Typing, LabelMemo>; out: string[] },
 ): void {
   for (const { typing, suffix } of includes) {
     if (state.out.length >= MAX_COMPONENT_LABELS) return;
@@ -497,7 +516,7 @@ function appendIncludeLabels(
 function collectLabels(
   found: Resolved,
   push: (label: string) => void,
-  state: { active: Set<Typing>; memo: Map<Typing, string[]>; out: string[] },
+  state: { active: Set<Typing>; memo: Map<Typing, LabelMemo>; out: string[] },
 ): void {
   const own = [...(found.typing.components?.values() ?? [])].map((c) => c.label ?? '');
   const byIndex = indexIncludes(found.typing.includes ?? []);
@@ -508,14 +527,29 @@ function collectLabels(
   }
 }
 
+function storeLabelMemo(memo: Map<Typing, LabelMemo>, typing: Typing, out: string[], hits: number) {
+  let entry = memo.get(typing);
+  if (!entry) memo.set(typing, (entry = {}));
+  if (depthLimitHits === hits) {
+    entry.complete = out;
+  } else {
+    (entry.byDepth ??= new Map()).set(depth, out);
+  }
+}
+
 /** The labels of a structure's components, those INCLUDE takes over in its place. */
 function componentLabels(
   found: Resolved,
   active = new Set<Typing>(),
-  memo = new Map<Typing, string[]>(),
+  memo = new Map<Typing, LabelMemo>(),
 ): string[] {
   const cached = memo.get(found.typing);
-  if (cached) return cached;
+  if (cached?.complete) return cached.complete;
+  const byDepth = cached?.byDepth?.get(depth);
+  if (byDepth) {
+    depthLimitHits++;
+    return byDepth;
+  }
   if (active.has(found.typing)) return [];
   active.add(found.typing);
   const out: string[] = [];
@@ -533,7 +567,7 @@ function componentLabels(
   } finally {
     active.delete(found.typing);
   }
-  if (depthLimitHits === hits) memo.set(found.typing, out);
+  storeLabelMemo(memo, found.typing, out, hits);
   return out;
 }
 
@@ -650,6 +684,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
   resolvingMembers.add(info.from);
   const byName = new Map<string, Member>();
   const list: Member[] = [];
+  const hits = depthLimitHits;
   try {
     for (const member of scope.members) {
       const key = member.option.label.toLowerCase();
@@ -661,7 +696,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
     resolvingMembers.delete(info.from);
   }
   const entry = { list, byName };
-  if (depth === 0) byClass.set(info.from, entry);
+  if (depthLimitHits === hits) byClass.set(info.from, entry);
   return entry;
 }
 
@@ -688,14 +723,29 @@ interface Expansion {
 const prefixMember = (option: Completion, prefix: string): Completion =>
   option.label.includes('~') ? option : { ...option, label: `${prefix}~${option.label}` };
 
+interface MemberFrame {
+  key: string;
+  chain: ClassInfo[];
+  expanded: boolean;
+}
+
+/** Direct visible interfaces of every class in `chain`. */
+function visibleInterfaces(place: Place, chain: ClassInfo[]): string[] {
+  const names: string[] = [];
+  for (const info of chain) {
+    for (const entry of classScope(place, info).interfaces) {
+      if (visible(place, info, entry)) names.push(entry.name);
+    }
+  }
+  return names;
+}
+
 /**
- * The members a class or interface declares that the place sees, with those of its interfaces as
- * `zif~name` (in the section that lists the interface), those of an interface's component
- * interfaces (`INTERFACES lif_a` in zif) as their own `lif_a~name`, as ABAP names them; none of
- * the interfaces being read (`open`).
+ * The members a class or interface declares that the place sees, with those of its already-computed
+ * interfaces as `zif~name` (and component interfaces as their own `lif_a~name`).
  */
 function ownMembers(request: Expansion, info: ClassInfo): Completion[] {
-  const { place, statics } = request;
+  const { place, statics, done } = request;
   const scope = classScope(place, info);
   const own = declaredMembers(place, info)
     .filter((m) => (m.isStatic || !statics) && visible(place, info, m))
@@ -703,40 +753,59 @@ function ownMembers(request: Expansion, info: ClassInfo): Completion[] {
   const seen = scope.interfaces.filter((entry) => visible(place, info, entry));
   const implemented = seen.flatMap(({ name }) => {
     const prefix = place.global.classes.get(name)?.label ?? name;
-    const members = classMembers(request, name) ?? [];
+    const members = done.get(name) ?? [];
     return members.map((option) => prefixMember(option, prefix));
   });
   return [...own, ...implemented];
 }
 
-/**
- * The members of a class or interface the place sees (and those it inherits; implemented
- * interfaces' as `zif~name`), only static ones for `=>`. Null if the document does not define it.
- * Each is read once per request: interfaces that include others twice would double the work.
- */
-function classMembers(request: Expansion, key: string): Completion[] | null {
-  const { open, done } = request;
-  const known = done.get(key);
-  if (known) return known;
-  const chain = lineage(request.place, key);
-  if (!chain.length) return null;
-  if (open.has(key)) return [];
-  open.add(key);
-  const seen = new Set<string>();
-  const members = chain
-    .flatMap((info) => ownMembers(request, info))
-    .filter((o) => !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase()));
-  open.delete(key);
-  done.set(key, members);
-  return members;
+function pushInterfaceFrames(request: Expansion, chain: ClassInfo[], stack: MemberFrame[]): void {
+  for (const name of visibleInterfaces(request.place, chain)) {
+    if (request.done.has(name) || request.open.has(name)) continue;
+    const sub = lineage(request.place, name);
+    if (sub.length) stack.push({ key: name, chain: sub, expanded: false });
+  }
 }
 
 /**
- * Whether a member can follow `selector`: no selector reaches an event (RAISE EVENT and SET
- * HANDLER name it alone), and a type only after `=>`.
+ * The members of a class or interface the place sees (and those it inherits; implemented
+ * interfaces' as `zif~name`), only static ones for `=>`. Null if the document does not define it.
+ * Iterative post-order traversal avoids call-stack overflows on deeply composed interfaces.
  */
-const selectable = (option: Completion, selector: string | undefined): boolean =>
-  option.type !== 'event' && (option.type !== 'type' || selector === '=>');
+function classMembers(request: Expansion, root: string): Completion[] | null {
+  const { place, open, done } = request;
+  const rootChain = lineage(place, root);
+  if (!rootChain.length) return null;
+  const stack: MemberFrame[] = [{ key: root, chain: rootChain, expanded: false }];
+  while (stack.length) {
+    const frame = stack.at(-1)!;
+    if (done.has(frame.key)) {
+      stack.pop();
+      continue;
+    }
+    if (!frame.expanded) {
+      frame.expanded = true;
+      open.add(frame.key);
+      pushInterfaceFrames(request, frame.chain, stack);
+      continue;
+    }
+    stack.pop();
+    const seen = new Set<string>();
+    const members = frame.chain
+      .flatMap((info) => ownMembers(request, info))
+      .filter((o) => !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase()));
+    open.delete(frame.key);
+    done.set(frame.key, members);
+  }
+  return done.get(root) ?? null;
+}
+
+/**
+ * Whether a member can follow a selector chain: no selector reaches an event (RAISE EVENT and SET
+ * HANDLER name it alone), and a type only in static context (`=>`, `lcl=>lif~`).
+ */
+const selectable = (option: Completion, statics: boolean): boolean =>
+  option.type !== 'event' && (option.type !== 'type' || statics);
 
 /** Whether the last non-`~` selector in `parts` is `=>` (`lcl=>`, `lcl=>lif~`). */
 function isStaticSelectorChain(parts: readonly string[]): boolean {
@@ -767,7 +836,7 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
         done: new Map(),
       };
       const members = classMembers(request, ref);
-      return members && members.filter((option) => selectable(option, selector));
+      return members && members.filter((option) => selectable(option, request.statics));
     }
     if (selector === '->') structure = resolve(dereference(left));
   }
@@ -871,11 +940,19 @@ function inLetClause(from: SyntaxNode | null, doc: Text): boolean {
   return false;
 }
 
-/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `LET x = 1 y = 2 IN ...`). */
+/** Whether `node` is `INDEX INTO <node>` inside a `FOR` clause. */
+function isForIndexInto(node: SyntaxNode, doc: Text): boolean {
+  const into = prevOf(node);
+  const index = into && isWord(into, 'into', doc) ? prevOf(into) : null;
+  return Boolean(index && isWord(index, 'index', doc));
+}
+
+/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `FOR wa IN it INDEX INTO idx`, `LET x = 1 IN ...`). */
 function isBinder(node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name !== 'ParenGroup' || !isBinderNode(node)) return false;
   const prev = prevOf(node);
   if (prev && isWord(prev, 'for', doc)) return true;
+  if (isForIndexInto(node, doc)) return true;
   return isLetBinding(node, doc) && inLetClause(prev, doc);
 }
 
@@ -1225,21 +1302,30 @@ interface BinderScan {
   match: number | null;
 }
 
+function matchBinder(candidate: SyntaxNode | null, scan: BinderScan): void {
+  if (
+    isBinderNode(candidate) &&
+    candidate.from < scan.limit &&
+    lowerText(candidate, scan.doc) === scan.key
+  ) {
+    scan.match = candidate.from;
+  }
+}
+
 function stepBinderKeyword(child: SyntaxNode, scan: BinderScan): void {
   const word = lowerText(child, scan.doc);
   if (word === 'for') {
     scan.inLet = false;
     scan.pending = null;
-    const next = nextOf(child);
-    if (isBinderNode(next) && next.from < scan.limit && lowerText(next, scan.doc) === scan.key) {
-      scan.match = next.from;
-    }
+    matchBinder(nextOf(child), scan);
+  } else if (word === 'index') {
+    const into = nextOf(child);
+    if (into && isWord(into, 'into', scan.doc)) matchBinder(nextOf(into), scan);
   } else if (word === 'let') {
     scan.inLet = true;
     scan.pending = null;
   } else if (word === 'in' && scan.inLet) {
-    if (scan.pending && lowerText(scan.pending, scan.doc) === scan.key)
-      scan.match = scan.pending.from;
+    matchBinder(scan.pending, scan);
     scan.pending = null;
     scan.inLet = false;
   }
@@ -1312,7 +1398,7 @@ class Resolver {
     const reference = referenceAt(node, this.doc);
     if (!reference) return '?';
     const { chain, after, kind } = reference;
-    if (kind === 'data' && chain.length === 1 && !after) {
+    if (kind === 'data' && chain.length === 1 && after !== '=>' && after !== '~') {
       const bound = expressionBinder(node, chain[0]!, this.doc);
       if (bound !== null) return bound;
     }

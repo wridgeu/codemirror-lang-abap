@@ -151,8 +151,7 @@ export class LintClient {
       return;
     }
     if (this.#joinOrSupersedeSent(slot, document, caller, ms)) return;
-    const pending = this.#queuedFor(slot, document);
-    pending.callers.set(caller, this.#schedule(pending, caller, ms));
+    this.#enqueue(slot, document, caller, ms);
     if (!this.#greet()) return;
     this.#pump();
   }
@@ -175,18 +174,19 @@ export class LintClient {
     return false;
   }
 
-  #queuedFor(slot: object, document: Document): Pending {
+  #enqueue(slot: object, document: Document, caller: Caller, ms: number): void {
     let pending = this.#queue.get(slot);
     if (pending && !same(pending.document, document)) {
       const replaced = pending;
       pending = { slot, document, callers: new Map() };
-      // Overwrite in place to preserve the slot's queue order while keeping re-entrancy safe.
+      // Register caller before settling `replaced` so a reentrant request settles this caller too.
+      pending.callers.set(caller, this.#schedule(pending, caller, ms));
       this.#queue.set(slot, pending);
       settle(replaced, (waiting) => waiting.resolve(undefined));
-    } else if (!pending) {
-      this.#queue.set(slot, (pending = { slot, document, callers: new Map() }));
+      return;
     }
-    return pending;
+    if (!pending) this.#queue.set(slot, (pending = { slot, document, callers: new Map() }));
+    pending.callers.set(caller, this.#schedule(pending, caller, ms));
   }
 
   #schedule(pending: Pending, caller: Caller, ms: number): unknown {
