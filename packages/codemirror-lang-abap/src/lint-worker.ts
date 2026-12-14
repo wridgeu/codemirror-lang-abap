@@ -30,6 +30,8 @@ function answerTo(
   }
 }
 
+let nextSession = 0;
+
 /**
  * Serves abapWorkerLinter's checks with abaplint, in a worker: a module worker that runs
  * `serveAbapLinter(abaplint)` with `import * as abaplint from '@abaplint/core'`. `endpoint` is
@@ -38,13 +40,11 @@ function answerTo(
  * checks are ignored; a malformed check gets an error answer. Returns a disposer that removes its
  * message listener from `endpoint`.
  */
-let nextSession = 0;
-
 export function serveAbapLinter(
   abaplint: Abaplint,
   endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
 ): () => void {
-  const session = `${Date.now().toString(36)}-${++nextSession}`;
+  const session = `${Date.now().toString(36)}-${++nextSession}-${Math.random().toString(36).slice(2)}`;
   const readyMessage = ready(session);
   const configs = new Map<string, unknown>();
   const getConfig = (json: string): unknown => {

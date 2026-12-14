@@ -1823,7 +1823,7 @@ describe('inline typing and expressions', () => {
     assert.ok(performance.now() - t2 < 1000, '400-interface chain stayed linear');
   });
 
-  it('does not resolve selector chains through shadowed FOR/LET binders', () => {
+  it('does not resolve selector chains or completions through shadowed FOR/LET binders', () => {
     const doc = [
       'TYPES: BEGIN OF ty_a, foo TYPE i, END OF ty_a.',
       'DATA wa TYPE ty_a.',
@@ -1831,5 +1831,16 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     assert.equal(declared(doc), null);
     assert.equal(declared(doc.replace('wa-foo§', 'wa§-foo')), '3: wa IN it ( wa-foo ) ).');
+    assert.equal(options(doc.replace('wa-foo§', 'wa-§')), null);
+
+    const callDoc = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run IMPORTING iv TYPE i.',
+      'ENDCLASS.',
+      'DATA obj TYPE REF TO lcl.',
+      'DATA(lt) = VALUE tt( FOR obj IN it ( obj->run( iv§ = 1 ) ) ).',
+    ].join('\n');
+    assert.equal(declared(callDoc), null);
   });
 });

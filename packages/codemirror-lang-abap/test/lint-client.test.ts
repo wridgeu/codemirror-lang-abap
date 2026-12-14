@@ -364,6 +364,24 @@ describe('the lint client', () => {
     assert.deepEqual(await first, [issue]);
   });
 
+  it('keeps an unanswered check reserved on duplicate same-session READY even after supersession', async () => {
+    const { endpoint, client } = ready();
+    const slot = {};
+    const first = ask(client, slot, 'a', 500);
+    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
+    assert.equal(endpoint.checks.length, 1);
+    const second = ask(client, slot, 'b', 500);
+    assert.equal(await first, 'dropped');
+    // Duplicate same-session READY must not post 'b' while 'a' is still unanswered.
+    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
+    assert.equal(endpoint.checks.length, 1);
+    endpoint.answer(endpoint.checks[0]);
+    assert.equal(endpoint.checks.length, 2);
+    assert.equal(endpoint.checks[1]?.text, 'b');
+    endpoint.answer(endpoint.checks[1], { issues: [issue] });
+    assert.deepEqual(await second, [issue]);
+  });
+
   it('preserves a reentrant request triggered while superseding an in-flight check', async () => {
     const { endpoint, client, serve } = ready();
     serve();

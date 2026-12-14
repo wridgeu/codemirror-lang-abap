@@ -26,6 +26,7 @@ import { CHAIN, SELECTORS } from './nodes.ts';
 import {
   declaredMembers,
   inStaticMethod,
+  isExpressionBound,
   membersAfter,
   SELECTOR_PATTERN,
   sees,
@@ -408,6 +409,18 @@ function inNewName(context: CompletionContext, tree: Tree): boolean {
 // One source per keyword case, so abap() registers the same function each time.
 const SOURCES = new Map<KeywordCase, AbapCompletionSource>();
 
+/** Whether the root of a data selector chain (`wa-`) is shadowed by an enclosing `FOR`/`LET` binder. */
+function isBoundRoot(tree: Tree, pos: number, path: readonly string[], doc: Text): boolean {
+  const root = path[0]?.toLowerCase();
+  const nextSel = path[1];
+  return (
+    root !== undefined &&
+    nextSel !== '=>' &&
+    nextSel !== '~' &&
+    isExpressionBound(tree, pos, root, doc)
+  );
+}
+
 /** The completion source of abapCompletionSource. */
 function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
   return (context) => {
@@ -419,6 +432,7 @@ function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
     const path = pathAt(context, place);
     if (!path) return null;
     if (!path.path.length) return completeWord(context, place, path.name, keywordCase);
+    if (isBoundRoot(tree, context.pos, path.path, context.state.doc)) return null;
     const from = context.pos - path.name.length;
     const members = membersAfter(place, path.path);
     return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;

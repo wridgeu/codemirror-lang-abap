@@ -1350,8 +1350,10 @@ export function placeAt(tree: Tree, pos: number, doc: Text): Place {
 /** A class with the classes it inherits from, as far as the document defines them. */
 export function lineage(place: Place, key: string | undefined): ClassInfo[] {
   const chain: ClassInfo[] = [];
+  const seen = new Set<ClassInfo>();
   for (let info = key ? place.global.classes.get(key) : undefined; info;) {
-    if (chain.includes(info)) break;
+    if (seen.has(info)) break;
+    seen.add(info);
     chain.push(info);
     info = info.parent ? place.global.classes.get(info.parent) : undefined;
   }

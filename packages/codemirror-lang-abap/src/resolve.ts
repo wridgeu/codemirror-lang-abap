@@ -108,6 +108,7 @@ const MAX_DEPTH = 24;
 const MAX_RESOLVE_STEPS = 4096;
 let depth = 0;
 let depthLimitHits = 0;
+let budgetLimitHits = 0;
 
 interface TraversalState {
   activeComponents: Set<Typing>;
@@ -134,7 +135,8 @@ function nested<T>(f: () => T | undefined): T | undefined {
   const top = depth === 0;
   const state = top ? (activeTraversal = createTraversal()) : activeTraversal!;
   if (depth > MAX_DEPTH || state.steps >= MAX_RESOLVE_STEPS) {
-    depthLimitHits++;
+    if (state.steps >= MAX_RESOLVE_STEPS) budgetLimitHits++;
+    else depthLimitHits++;
     if (top) activeTraversal = undefined;
     return undefined;
   }
@@ -586,7 +588,7 @@ function componentLabels(found: Resolved): string[] {
 }
 
 // The class around a place with those it inherits from, per place: completion asks per member.
-const viewers = new WeakMap<Place, ClassInfo[]>();
+const viewers = new WeakMap<Place, { list: ClassInfo[]; set: Set<ClassInfo> }>();
 
 /** Whether a class or one it inherits from names one of `friends`, directly or by an interface. */
 function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boolean {
@@ -605,10 +607,13 @@ function befriended(place: Place, viewer: ClassInfo[], friends: string[]): boole
 function visible(place: Place, info: ClassInfo, member: Pick<Member, 'visibility'>): boolean {
   if (member.visibility === 'public') return true;
   let viewer = viewers.get(place);
-  if (!viewer) viewers.set(place, (viewer = lineage(place, ownerKey(place))));
-  if (viewer[0] === info || (member.visibility === 'protected' && viewer.includes(info)))
+  if (!viewer) {
+    const list = lineage(place, ownerKey(place));
+    viewers.set(place, (viewer = { list, set: new Set(list) }));
+  }
+  if (viewer.list[0] === info || (member.visibility === 'protected' && viewer.set.has(info)))
     return true;
-  return befriended(place, viewer, info.friends);
+  return befriended(place, viewer.list, info.friends);
 }
 
 /**
@@ -726,6 +731,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
   const byName = new Map<string, Member>();
   const list: Member[] = [];
   const hits = depthLimitHits;
+  const budgets = budgetLimitHits;
   try {
     for (const member of scope.members) {
       const key = member.option.label.toLowerCase();
@@ -737,7 +743,7 @@ function resolvedMembers(place: Place, info: ClassInfo): ResolvedMembers {
     resolvingMembers.delete(info.from);
   }
   const entry = { list, byName };
-  storeResolvedMembers(byClass, info.from, entry, hits);
+  if (budgetLimitHits === budgets) storeResolvedMembers(byClass, info.from, entry, hits);
   return entry;
 }
 
@@ -1125,13 +1131,15 @@ function componentChain(
   callee: readonly string[],
   parts: readonly string[],
 ): Found | undefined {
-  let found: Found | undefined = resolve(resolvePath(place, callee, 'type'));
-  for (let i = 0; found && i < parts.length; i += 2) {
-    if (i > 0 && parts[i - 1] !== '-') return undefined;
-    const resolved: Resolved | undefined = i === 0 ? (found as Resolved) : resolve(found);
-    found = resolved && component(resolved, parts[i] ?? '');
-  }
-  return found;
+  return nested(() => {
+    let found: Found | undefined = resolve(resolvePath(place, callee, 'type'));
+    for (let i = 0; found && i < parts.length; i += 2) {
+      if (i > 0 && parts[i - 1] !== '-') return undefined;
+      const resolved: Resolved | undefined = i === 0 ? (found as Resolved) : resolve(found);
+      found = resolved && component(resolved, parts[i] ?? '');
+    }
+    return found;
+  });
 }
 
 /** What a formal parameter or component chain `parts` of a call resolves to. */
@@ -1327,7 +1335,10 @@ interface BinderEntry {
   visibleFrom: number;
 }
 
-type GroupBinders = Map<string, BinderEntry[]>;
+interface GroupBinders {
+  byName: Map<string, BinderEntry[]>;
+  declarations: Set<number>;
+}
 
 interface BinderIndexScan {
   doc: Text;
@@ -1338,9 +1349,10 @@ interface BinderIndexScan {
 
 function recordBinder(candidate: SyntaxNode | null, fromPos: number, scan: BinderIndexScan): void {
   if (!isBinderNode(candidate)) return;
+  scan.binders.declarations.add(candidate.from);
   const key = lowerText(candidate, scan.doc);
-  let list = scan.binders.get(key);
-  if (!list) scan.binders.set(key, (list = []));
+  let list = scan.binders.byName.get(key);
+  if (!list) scan.binders.byName.set(key, (list = []));
   list.push({ at: candidate.from, visibleFrom: fromPos });
 }
 
@@ -1367,7 +1379,8 @@ function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void 
 
 /** Indexes all `FOR`, `INDEX INTO`, and `LET` binders directly inside `group` once. */
 function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
-  const scan: BinderIndexScan = { doc, binders: new Map(), inLet: false, pending: null };
+  const binders: GroupBinders = { byName: new Map(), declarations: new Set() };
+  const scan: BinderIndexScan = { doc, binders, inLet: false, pending: null };
   for (let child = group.firstChild; child; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     if (child.name === 'Keyword') {
@@ -1377,19 +1390,30 @@ function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
       scan.pending = child;
     }
   }
-  return scan.binders;
+  return binders;
 }
 
-/** Finds the latest binder for `key` visible at `pos` inside `binders`, or null. */
+/** Binary-searches the latest binder for `key` visible at `pos` inside `binders`, or null. */
 function lookupGroupBinder(binders: GroupBinders, key: string, pos: number): number | null {
-  const list = binders.get(key);
-  if (!list) return null;
-  let match: number | null = null;
-  for (const entry of list) {
-    if (entry.visibleFrom > pos) break;
-    match = entry.at;
+  const list = binders.byName.get(key);
+  if (!list?.length || list[0]!.visibleFrom > pos) return null;
+  let lo = 0;
+  let hi = list.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (list[mid]!.visibleFrom <= pos) lo = mid;
+    else hi = mid - 1;
   }
-  return match;
+  return list[lo]!.at;
+}
+
+/** Whether `key` (lower case) is bound by an enclosing `FOR` or `LET` expression at `pos`. */
+export function isExpressionBound(tree: Tree, pos: number, key: string, doc: Text): boolean {
+  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
+    if (group.name !== 'ParenGroup') continue;
+    if (lookupGroupBinder(indexGroupBinders(group, doc), key, pos) !== null) return true;
+  }
+  return false;
 }
 
 /** Resolves the names of a document, remembering what a scope's names resolve to. */
@@ -1414,11 +1438,16 @@ class Resolver {
     const opening = openingName(node, this.doc);
     if (opening) return this.identity(opening);
     const home = this.home(node);
-    if (home.scope.declaring.has(node.from - home.node.from) || isBinder(node, this.doc))
+    if (home.scope.declaring.has(node.from - home.node.from) || this.isExpressionBinder(node))
       return node.from;
     const call = callOf(node, this.doc);
     if (call) return this.callIdentity(home, node, call);
     return this.referenceIdentity(home, node);
+  }
+
+  private isExpressionBinder(node: SyntaxNode): boolean {
+    const group = node.parent;
+    return group?.name === 'ParenGroup' && this.bindersOf(group).declarations.has(node.from);
   }
 
   private bindersOf(group: SyntaxNode): GroupBinders {
@@ -1436,11 +1465,20 @@ class Resolver {
     return null;
   }
 
+  private boundCallRoot(node: SyntaxNode, call: Call): number | null {
+    const root = call.callee[0];
+    if (!root || COMPONENT_OPERATORS.has(call.operator) || call.operator === 'new') return null;
+    if (call.callee[1] === '=>' || call.callee[1] === '~') return null;
+    return this.expressionBinder(node, root);
+  }
+
   private callIdentity(home: Home, node: SyntaxNode, call: Call): Identity {
     const arg =
       COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
         ? (chainAt(node, this.doc)?.join('') ?? nameText(node, this.doc))
         : nameText(node, this.doc);
+    const bound = this.boundCallRoot(node, call);
+    if (bound !== null) return `binder:${bound}:call:${call.callee.join('')}( ${arg}`;
     const callee = `${call.operator} ${call.callee.join('')}( ${arg}`;
     const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
     return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
@@ -1454,7 +1492,9 @@ class Resolver {
     if (kind === 'data' && nextSelector !== '=>' && nextSelector !== '~') {
       const bound = this.expressionBinder(node, chain[0]!);
       if (bound !== null) {
-        return chain.length === 1 ? bound : `binder:${bound}:${chain.join('')}${after}`;
+        if (chain.length === 1) return bound;
+        const suffix = after === '=>' || after === '~' ? after : '';
+        return `binder:${bound}:${chain.join('')}${suffix}`;
       }
     }
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;

@@ -145,8 +145,10 @@ export class LintClient {
     this.#serving.delete(slot);
     const known = this.#results.get(slot);
     if (known && same(known.document, document)) {
-      this.#unsent(slot);
-      this.#unqueue(slot);
+      const sentPending = this.#detachSent(slot);
+      const queuedPending = this.#detachQueued(slot);
+      if (sentPending) settle(sentPending, (waiting) => waiting.resolve(undefined));
+      if (queuedPending) settle(queuedPending, (waiting) => waiting.resolve(undefined));
       caller.resolve(known.issues);
       return;
     }
@@ -219,19 +221,31 @@ export class LintClient {
     this.#serving.set(slot, then);
   }
 
-  /** Drops the check `slot` has in flight: its callers get undefined. */
-  #unsent(slot: object): void {
+  /** Detaches the check `slot` has in flight without settling it yet. */
+  #detachSent(slot: object): Pending | undefined {
     const sent = this.#sent;
-    if (sent?.pending?.slot !== slot) return;
+    if (sent?.pending?.slot !== slot) return undefined;
     const pending = sent.pending;
     sent.pending = undefined;
-    settle(pending, (caller) => caller.resolve(undefined));
+    return pending;
+  }
+
+  /** Detaches the check `slot` has queued without settling it yet. */
+  #detachQueued(slot: object): Pending | undefined {
+    const queued = this.#queue.get(slot);
+    this.#queue.delete(slot);
+    return queued;
+  }
+
+  /** Drops the check `slot` has in flight: its callers get undefined. */
+  #unsent(slot: object): void {
+    const pending = this.#detachSent(slot);
+    if (pending) settle(pending, (caller) => caller.resolve(undefined));
   }
 
   /** Drops the check `slot` has queued: its callers get undefined. */
   #unqueue(slot: object): void {
-    const queued = this.#queue.get(slot);
-    this.#queue.delete(slot);
+    const queued = this.#detachQueued(slot);
     if (queued) settle(queued, (caller) => caller.resolve(undefined));
   }
 
@@ -283,7 +297,7 @@ export class LintClient {
     this.#ready = true;
     this.#session = session;
     const sent = this.#sent;
-    if (sent && (restarted || !sent.pending?.callers.size)) this.#retireSent(sent.pending);
+    if (sent && restarted) this.#retireSent(sent.pending);
     this.#pump();
   }
 

@@ -596,7 +596,12 @@ const toggleStarComment: Command = (view) => {
   if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
   const starred =
     abapLines.length < lines.length ? affectedByStarring(state, abapLines, lines) : lines;
-  if (starred.every((line) => line.text.startsWith('*'))) return uncomment(view, starred);
+  if (starred.every((line) => line.text.startsWith('*'))) {
+    return uncomment(
+      view,
+      lines.filter((line) => line.text.startsWith('*')),
+    );
+  }
   const changes = starred.map((line) => ({ from: line.from, insert: '*' }));
   view.dispatch(state.update({ changes, userEvent: 'input.comment', scrollIntoView: true }));
   return true;
