@@ -51,7 +51,8 @@ npm run test:words
 ```
 
 It compares the lists with the keywords, functions and types `@abaplint/core` knows, and fails if
-abaplint has a word the lists lack. A monthly workflow runs it against the latest abaplint.
+abaplint has a word the lists lack (excluding the documented allowlists and `st_*` spatial
+functions). A monthly workflow runs it against the latest abaplint.
 
 ## Grammar tests
 
@@ -86,8 +87,9 @@ code, and check the report in `reports/mutation/index.html` for surviving mutant
 
 [release-please](https://github.com/googleapis/release-please) reads the Conventional Commits on
 `main` and keeps one release pull request open for both packages. It bumps the versions and writes
-each package's `CHANGELOG.md`: `feat` raises the minor version, `fix`, `perf` and `revert` the
-patch version (while the packages are below 1.0). Other commit types do not start a release. Merging the release
+each package's `CHANGELOG.md`: `feat` and breaking changes (`!` / `BREAKING CHANGE`) raise the minor
+version, and non-breaking `fix`, `perf` and `revert` raise the patch version (while the packages are
+below 1.0). Other commit types do not start a release. Merging the release
 pull request tags each released package (`lezer-abap-v0.1.0`), creates the GitHub releases and
 publishes to npm with provenance, `lezer-abap` first.
 If a package of a release does not reach npm, run the Release workflow by hand on that package's
