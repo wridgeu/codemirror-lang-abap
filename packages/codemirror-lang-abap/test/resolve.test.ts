@@ -1932,4 +1932,63 @@ describe('inline typing and expressions', () => {
     const extState = parsed(extDoc);
     assert.equal(occurrences(extState, nameAt(extState, extDoc.indexOf('run'))!).length, 2);
   });
+
+  it('resolves chained PERFORM/INTERFACES, BEGIN OF MESH, WHEN TYPE INTO, and ASSIGN TO', () => {
+    const perfDoc = 'FORM f1.\nENDFORM.\nFORM f2.\nENDFORM.\nPERFORM: f1, f2.';
+    assert.equal(declared(mark(perfDoc, 'f1', 1)), '1: f1.');
+    assert.equal(declared(mark(perfDoc, 'f2', 1)), '3: f2.');
+
+    const intfDoc = [
+      'INTERFACE lif1.',
+      '  METHODS m1.',
+      'ENDINTERFACE.',
+      'INTERFACE lif2.',
+      '  METHODS m2.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES: lif1, lif2.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(declared(mark(intfDoc, 'lif1', 1)), '1: lif1.');
+    assert.equal(declared(mark(intfDoc, 'lif2', 1)), '4: lif2.');
+
+    const meshDoc = [
+      'TYPES: BEGIN OF MESH ty_m,',
+      '         node TYPE STANDARD TABLE OF i WITH EMPTY KEY,',
+      '       END OF MESH ty_m.',
+      'DATA lm TYPE ty_m.',
+      'WRITE lm-node.',
+    ].join('\n');
+    assert.equal(declared(mark(meshDoc, 'ty_m', 1)), '1: ty_m,');
+    assert.equal(declared(mark(meshDoc, 'ty_m', 2)), '1: ty_m,');
+    assert.equal(
+      declared(mark(meshDoc, 'node', 1)),
+      '2: node TYPE STANDARD TABLE OF i WITH EMPTY KEY,',
+    );
+    assert.deepEqual(labels(meshDoc.replace('lm-node.', 'lm-§')), ['node']);
+
+    const whenDoc = [
+      'CLASS lcl_sub DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS sub.',
+      'ENDCLASS.',
+      'DATA lo TYPE REF TO object.',
+      'CASE TYPE OF lo.',
+      '  WHEN TYPE lcl_sub INTO DATA(ls).',
+      '    ls->sub( ).',
+      'ENDCASE.',
+    ].join('\n');
+    assert.equal(declared(mark(whenDoc, 'sub', 3)), '3: sub.');
+    assert.deepEqual(labels(whenDoc.replace('ls->sub( ).', 'ls->§')), ['sub']);
+
+    const assignDoc = [
+      'TYPES: BEGIN OF ty_s, comp TYPE i, END OF ty_s.',
+      'DATA ls TYPE ty_s.',
+      'ASSIGN ls TO FIELD-SYMBOL(<fs>).',
+      'WRITE <fs>-comp.',
+    ].join('\n');
+    assert.equal(declared(mark(assignDoc, 'comp', 1)), '1: comp TYPE i, END OF ty_s.');
+    assert.deepEqual(labels(assignDoc.replace('<fs>-comp.', '<fs>-§')), ['comp']);
+  });
 });

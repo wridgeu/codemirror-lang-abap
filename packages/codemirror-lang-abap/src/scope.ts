@@ -310,41 +310,64 @@ function flat(node: SyntaxNode | null, out: SyntaxNode[] = []): SyntaxNode[] {
  * Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`, and
  * `DATA c` after the period of `DATA BEGIN OF s.`, which goes on to its `DATA END OF s.`.
  */
-function heads(prev: SyntaxNode, before: SyntaxNode | null, keyword: SyntaxNode): boolean {
+/** Whether `prev` is `MESH` right after `BEGIN OF`. */
+const isBeginMesh = (prev: SyntaxNode, before: SyntaxNode | null, doc: Text): boolean =>
+  isWord(prev, 'mesh', doc) && before?.name === 'Keyword' && prevOf(before)?.name === 'BEGIN';
+
+/**
+ * Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`,
+ * `TYPES BEGIN OF MESH m`, and `DATA c` after the period of `DATA BEGIN OF s.`.
+ */
+function heads(
+  prev: SyntaxNode,
+  before: SyntaxNode | null,
+  keyword: SyntaxNode,
+  doc: Text,
+): boolean {
   if (prev.name === ',' || prev.name === ':' || prev === keyword) return true;
-  return prev.name === 'Keyword' && (before?.name === 'BEGIN' || before?.name === '.');
+  if (prev.name !== 'Keyword') return false;
+  return before?.name === 'BEGIN' || before?.name === '.' || isBeginMesh(prev, before, doc);
 }
 
-/** Whether a name is that of its structure: `BEGIN OF name`. */
-function structName(node: SyntaxNode): boolean {
-  const of = prevOf(node);
-  return of?.name === 'Keyword' && prevOf(of)?.name === 'BEGIN';
-}
-
-/** The `StructBlock` that `END OF name` or `END OF ENUM name` closes, if any. */
-function closedStruct(node: SyntaxNode, isEnum: boolean): SyntaxNode | null {
+/** Whether a name is that of its structure: `BEGIN OF name` or `BEGIN OF MESH name`. */
+function structName(node: SyntaxNode, doc: Text): boolean {
   const prev = prevOf(node);
-  const of = isEnum && prev ? prevOf(prev) : prev;
+  if (prev?.name !== 'Keyword') return false;
+  const before = prevOf(prev);
+  return before?.name === 'BEGIN' || isBeginMesh(prev, before, doc);
+}
+
+/** The `StructBlock` that `END OF [ENUM|MESH] name` closes, if any. */
+function closedStruct(node: SyntaxNode, hasModifier: boolean): SyntaxNode | null {
+  const prev = prevOf(node);
+  const of = hasModifier && prev ? prevOf(prev) : prev;
   const block = of && prevOf(of);
   return block?.name === 'StructBlock' && block.lastChild?.name === 'END' ? block : null;
 }
 
-/** The name a structure's `END OF name` or `END OF ENUM name` closes: the one after its BEGIN OF. */
+/** The name after `BEGIN OF` (or `BEGIN OF MESH` when `isMesh`) in `block`. */
+function structOpening(block: SyntaxNode, isMesh: boolean, doc: Text): SyntaxNode | null {
+  const opening = nextOf(block.firstChild as SyntaxNode);
+  const next = opening && nextOf(opening);
+  if (!next) return null;
+  const name = isMesh && isWord(next, 'mesh', doc) ? nextOf(next) : next;
+  return name && structName(name, doc) ? name : null;
+}
+
+/** The name a structure's `END OF [ENUM|MESH] name` closes: the one after its BEGIN OF. */
 export function openingName(node: SyntaxNode, doc: Text): SyntaxNode | null {
   const prev = prevOf(node);
-  const isEnum = Boolean(prev && isWord(prev, 'enum', doc));
-  const block = closedStruct(node, isEnum);
+  const isEnum = isWord(prev, 'enum', doc);
+  const isMesh = isWord(prev, 'mesh', doc);
+  const block = closedStruct(node, isEnum || isMesh);
   if (!block) return null;
-  if (isEnum) return enumOf(block, doc)?.name ?? null;
-  const opening = nextOf(block.firstChild as SyntaxNode);
-  const name = opening && nextOf(opening);
-  return name && structName(name) ? name : null;
+  return isEnum ? (enumOf(block, doc)?.name ?? null) : structOpening(block, isMesh, doc);
 }
 
 /** Whether a name is a component of a structure, between its BEGIN OF and END OF (one inside too). */
-function isComponent(node: SyntaxNode): boolean {
+function isComponent(node: SyntaxNode, doc: Text): boolean {
   const block = node.parent;
-  return (structName(node) ? block?.parent : block)?.name === 'StructBlock';
+  return (structName(node, doc) ? block?.parent : block)?.name === 'StructBlock';
 }
 
 /** `BEGIN OF ENUM name [STRUCTURE s]`: the enumerated type's name and its structure's. */
@@ -437,7 +460,7 @@ function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit
     if (!prev) continue;
     section = nextSection(node, prev, section, doc);
     visitPart(node, doc, visit);
-    if (isDeclaredHead(node, declaring) && heads(prev, nodes[i - 2] ?? null, keyword)) {
+    if (isDeclaredHead(node, declaring) && heads(prev, nodes[i - 2] ?? null, keyword, doc)) {
       if (!isInterfaceMethodPrefix(declaring, node)) visit(node, type, declaring);
       continue;
     }
@@ -603,7 +626,7 @@ function methodNames(cursor: TreeCursor, doc: Text, visit: Visit): void {
   for (let node = nextOf(keyword); node; node = nextOf(node)) {
     if (
       isDeclaredHead(node, declaring) &&
-      heads(prev, null, keyword) &&
+      heads(prev, null, keyword, doc) &&
       nextOf(node)?.name !== 'InterfaceSelector'
     ) {
       visit(node, 'method', declaring);
@@ -748,6 +771,12 @@ function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
   return target ? constructed(word, target, doc) : undefined;
 }
 
+/** The first meaningful token after an operand ending at `end` (skipping an attached `[ ... ]`). */
+function afterOperand(end: SyntaxNode): SyntaxNode | null {
+  const next = end.nextSibling;
+  return next?.name === 'BracketGroup' && next.from === end.to ? nextOf(next) : nextOf(end);
+}
+
 /**
  * The end of the operand at `first` (`get( )` with its call, `lt[ 1 ]` before its brackets) if it
  * is all that is left of the statement.
@@ -755,8 +784,7 @@ function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
 function aloneOperand(first: SyntaxNode): SyntaxNode | null {
   if (!CHAIN.has(first.name) || SELECTORS.has(first.name)) return null;
   const end = operandEnd(first);
-  const next = end.nextSibling;
-  const after = next?.name === 'BracketGroup' && next.from === end.to ? nextOf(next) : nextOf(end);
+  const after = afterOperand(end);
   return !after || after.name === '.' ? end : null;
 }
 
@@ -796,12 +824,37 @@ function referenceInto(declaration: SyntaxNode, doc: Text): boolean {
   return isWord(into, 'into', doc) && isWord(into && prevOf(into), 'reference', doc);
 }
 
-/** The typing of an inline declaration, from its constructor expression, table or CATCH statement. */
+/** `WHEN TYPE cx INTO DATA(lx)`: a reference to `cx`. */
+function whenTyped(declaration: SyntaxNode, doc: Text): Typing | undefined {
+  const first = declaration.parent?.firstChild;
+  if (first?.name !== 'WHEN' || !isWord(prevOf(declaration), 'into', doc)) return undefined;
+  const typeKw = nextOf(first);
+  const cls = typeKw && isWord(typeKw, 'type', doc) ? nextOf(typeKw) : null;
+  return cls && NAMES.has(cls.name) ? { ref: lowerText(cls, doc) } : undefined;
+}
+
+/** `ASSIGN src TO FIELD-SYMBOL(<fs>)`: like `src` when `src` is a plain data object or table line. */
+function assignedTo(declaration: SyntaxNode, doc: Text): Typing | undefined {
+  const first = declaration.parent?.firstChild;
+  const to = prevOf(declaration);
+  if (!isWord(first ?? null, 'assign', doc) || !to || !isWord(to, 'to', doc)) return undefined;
+  const src = nextOf(first!);
+  if (!startsChain(src)) return undefined;
+  const end = operandEnd(src);
+  return afterOperand(end)?.from === to.from ? { like: chainText(src, doc, end) } : undefined;
+}
+
+/** The typing of an inline declaration, from its constructor expression, table, CATCH, WHEN TYPE or ASSIGN. */
 function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const operator = nextOf(declaration);
   if (operator?.name === 'Operator' && doc.sliceString(operator.from, operator.to) === '=')
     return assigned(operator, doc);
-  return tableLine(declaration, doc) ?? caught(declaration, doc);
+  return (
+    tableLine(declaration, doc) ??
+    caught(declaration, doc) ??
+    whenTyped(declaration, doc) ??
+    assignedTo(declaration, doc)
+  );
 }
 
 /** The statement a declared name belongs to (through `VALUE( )` and BEGIN OF ... END OF). */
@@ -817,10 +870,10 @@ function statementOf(node: SyntaxNode): SyntaxNode | null {
  * LIKE x` reads another x, `DATA: a TYPE i, b LIKE a` the a before. A structure's item is all of
  * BEGIN OF ... END OF: its components read a farther name of its own.
  */
-function itemEnd(node: SyntaxNode): number | undefined {
+function itemEnd(node: SyntaxNode, doc: Text): number | undefined {
   const around = statementOf(node);
   if (!around) return undefined;
-  let end = nextOf(structName(node) ? (node.parent as SyntaxNode) : node);
+  let end = nextOf(structName(node, doc) ? (node.parent as SyntaxNode) : node);
   while (end && end.name !== ',' && end.name !== '.') end = nextOf(end);
   return end ? end.from : around.to;
 }
@@ -951,7 +1004,7 @@ class Recorder {
    */
   private named(node: SyntaxNode, keyword: string, enumeration: Enumeration | null): boolean {
     if (SECTIONS.has(keyword) || keyword === 'interfaces' || keyword === INCLUDE) return false;
-    if (!enumeration) return !isComponent(node);
+    if (!enumeration) return !isComponent(node, this.doc);
     // An enumeration's values are names, unless they are components of its STRUCTURE.
     const { name, structure } = enumeration;
     return !structure || node.from === name.from || node.from === structure.from;
@@ -981,7 +1034,7 @@ class Recorder {
     declare(this.scope, key, at, where);
     // `DATA(x) = x + 1` reads another x; `LOOP AT t INTO DATA(x)` gives x to the loop's body.
     const inline = node.parent?.name === 'InlineDeclaration';
-    const end = inline ? statementAround(node)?.to : itemEnd(node);
+    const end = inline ? statementAround(node)?.to : itemEnd(node, this.doc);
     if (end !== undefined) this.scope.visible.set(at, end - this.base);
   }
 
@@ -1014,7 +1067,7 @@ class Recorder {
     else this.typing(node, label, keyword);
     if (parent === 'BlockHeader') this.header(node, label, type);
     // A component belongs to its structure, not to the class.
-    else if (this.definition && !isComponent(node)) this.member(node, label, keyword);
+    else if (this.definition && !isComponent(node, this.doc)) this.member(node, label, keyword);
   }
 
   /** Records the typing of a name outside BEGIN OF ... END OF. */
@@ -1038,7 +1091,7 @@ class Recorder {
    */
   private structPart(node: SyntaxNode, label: string, keyword: string) {
     const block = node.parent as SyntaxNode;
-    const own = structName(node);
+    const own = structName(node, this.doc);
     const at = node.from - this.base;
     const typing: Typing = own
       ? { components: new Map(), label, at }

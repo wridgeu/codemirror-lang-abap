@@ -1259,11 +1259,22 @@ function headerKind(node: SyntaxNode, prev: SyntaxNode | null): Kind | undefined
  * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) a type,
  * others data. A constructor's operand: see constructorOf.
  */
+/** The keyword directly governing `prev` (`prev` itself, or the keyword before `:` in a chain). */
+function keywordBefore(prev: SyntaxNode | null): SyntaxNode | null {
+  if (!prev) return null;
+  if (prev.name === 'Keyword') return prev;
+  if (prev.name === ':') return prevOf(prev);
+  if (prev.name !== ',') return null;
+  const first = prev.parent?.firstChild;
+  return first?.name === 'Keyword' && nextOf(first)?.name === ':' ? first : null;
+}
+
 function kindAt(node: SyntaxNode, doc: Text): Kind {
   const prev = prevOf(node);
   const header = headerKind(node, prev);
   if (header) return header;
-  const kind = prev?.name === 'Keyword' ? KIND_AFTER.get(lowerText(prev, doc)) : undefined;
+  const kw = keywordBefore(prev);
+  const kind = kw?.name === 'Keyword' ? KIND_AFTER.get(lowerText(kw, doc)) : undefined;
   if (kind) return kind;
   if (classAt(node, doc)) return 'class';
   return prev && typedAfter(prev, doc) ? 'type' : 'data';

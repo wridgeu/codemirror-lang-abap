@@ -200,6 +200,22 @@ describe('serveAbapLinter', () => {
     channel.port2.postMessage({
       type: 'abap-lint:check',
       ...address,
+      id: 4,
+      text: '',
+      filename: 'zcode.prog.abap',
+      config: 'null',
+    });
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      ...address,
+      id: 5,
+      text: '',
+      filename: 'zcode.prog.abap',
+      config: '42',
+    });
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      ...address,
       id: 2,
       text: '',
       filename: 'zcode.prog.abap',
@@ -208,8 +224,8 @@ describe('serveAbapLinter', () => {
     channel.port2.postMessage({ type: 'abap-lint:check', id: 3 });
     channel.port2.postMessage({ type: 'abap-lint:answer', ...address, issues: [] });
     channel.port2.postMessage('abap-lint:hello');
-    await until(() => answers.length === 5);
-    assert.deepEqual(answers.slice(1, 3), [
+    await until(() => answers.length === 7);
+    assert.deepEqual(answers.slice(1, 5), [
       { type: 'abap-lint:answer', ...address, error: 'malformed check' },
       {
         type: 'abap-lint:answer',
@@ -217,10 +233,22 @@ describe('serveAbapLinter', () => {
         id: 1,
         error: 'the abaplint configuration is no JSON object',
       },
+      {
+        type: 'abap-lint:answer',
+        ...address,
+        id: 4,
+        error: 'the abaplint configuration is no JSON object',
+      },
+      {
+        type: 'abap-lint:answer',
+        ...address,
+        id: 5,
+        error: 'the abaplint configuration is no JSON object',
+      },
     ]);
-    assert.match(String((answers[3] as { error?: string })?.error), /JSON|property name/iu);
-    assert.equal((answers[4] as { type?: string })?.type, 'abap-lint:ready');
-    assert.equal(typeof (answers[4] as { session?: unknown })?.session, 'string');
+    assert.match(String((answers[5] as { error?: string })?.error), /JSON|property name/iu);
+    assert.equal((answers[6] as { type?: string })?.type, 'abap-lint:ready');
+    assert.equal(typeof (answers[6] as { session?: unknown })?.session, 'string');
   });
 
   it('stringifies non-Error throws from abaplint', async (t) => {

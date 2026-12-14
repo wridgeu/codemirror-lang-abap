@@ -279,6 +279,22 @@ describe('abapWithSql', () => {
 
   it('leaves unclosed EXEC SQL to the end of the block', () => {
     const doc = 'EXEC SQL.\n  SELECT a FROM t';
-    assert.equal(syntaxTree(stateOf(doc)).resolveInner(doc.indexOf('FROM') + 1).name, 'Keyword');
+    const state = stateOf(doc);
+    assert.equal(syntaxTree(state).resolveInner(doc.indexOf('FROM') + 1).name, 'Keyword');
+    assert.deepEqual(state.languageDataAt('commentTokens', doc.indexOf('FROM')), [
+      { line: '--', block: { open: '/*', close: '*/' } },
+    ]);
+  });
+
+  it('keeps an AMDP header trailing comment as ABAP and starts SQL on the body line', () => {
+    const doc = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT. " header note',
+      '    SELECT 1 FROM dummy;',
+      'ENDMETHOD.',
+    ].join('\n');
+    const state = stateOf(doc);
+    const sqlComments = [{ line: '--', block: { open: '/*', close: '*/' } }];
+    assert.deepEqual(state.languageDataAt('commentTokens', doc.indexOf('header')), [{ line: '"' }]);
+    assert.deepEqual(state.languageDataAt('commentTokens', state.doc.line(2).from, 1), sqlComments);
   });
 });
