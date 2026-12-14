@@ -797,12 +797,15 @@ EXEC SQL.
   SELECT 1 FROM dual
 ENDEXEC."" comment
 DATA lv TYPE i.
+EXEC SQL.
+  SELECT 1 FROM dummy "this "word" here
+ENDEXEC.
 SELECT FROM tab FIELDS MAX( a ) INTO TABLE @DATA(res) PACKAGE SIZE 1.
 ENDSELECT.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,Keyword,TypeName,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Keyword,Number,"."),ENDSELECT,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,Keyword,TypeName,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,LineComment,ENDEXEC,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),Keyword,Keyword,Number,"."),ENDSELECT,"."))
 
 # AMDP trailing comment with quotes after completed SQLScript statement
 

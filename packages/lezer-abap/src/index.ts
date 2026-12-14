@@ -145,16 +145,16 @@ function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out
 // The scans read a few lines around a change, character by character: one `read` fetches them.
 const WINDOW = 512;
 
-/** Reads the input at absolute positions, from a window of text around the last one read. */
-function charsOf(input: Input) {
-  let start = 0;
+/** Reads the input at absolute positions within `[from, to)`, from a window around the last read. */
+function charsOf(input: Input, from = 0, to = input.length) {
+  let start = from;
   let text = '';
   return {
     peek(pos: number) {
-      if (pos < 0 || pos >= input.length) return -1;
+      if (pos < from || pos >= to) return -1;
       if (pos < start || pos >= start + text.length) {
-        start = Math.max(0, pos - WINDOW / 2);
-        text = input.read(start, Math.min(input.length, start + WINDOW));
+        start = Math.max(from, pos - WINDOW / 2);
+        text = input.read(start, Math.min(to, start + WINDOW));
       }
       return text.charCodeAt(pos - start);
     },
@@ -183,14 +183,20 @@ function depthOf(tree: Tree): number {
  */
 const tooDeep = (tree: Tree) => depthOf(tree) > MAX_BLOCK_DEPTH / 2;
 
+/** Reads the single contiguous parse range, or null when gaps between ranges prevent scanning. */
+function textForRanges(input: Input, ranges: readonly { from: number; to: number }[]) {
+  if (ranges.length > 1) return null;
+  const only = ranges[0];
+  return charsOf(input, only?.from ?? 0, only?.to ?? input.length);
+}
+
 /** The fragments an incremental parse may reuse nodes from. */
 function reusable(
   input: Input,
   fragments: readonly TreeFragment[],
   ranges: readonly { from: number; to: number }[],
 ): TreeFragment[] {
-  // Gaps between ranges are no ABAP text the scan could read: no reuse after a change there.
-  const text = ranges.length > 1 ? null : charsOf(input);
+  const text = textForRanges(input, ranges);
   const result: TreeFragment[] = [];
   for (const f of fragments) {
     if (tooDeep(f.tree)) return [];

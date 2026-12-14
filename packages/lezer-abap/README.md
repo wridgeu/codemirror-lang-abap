@@ -190,7 +190,7 @@ generated from abaplint's statement grammar: run `npm run generate:followers` af
 Statement look-ahead is capped at 4000 characters, and line/statement look-behind is memoized per
 input stream.
 
-Changes: [CHANGELOG.md](CHANGELOG.md).
+Changes: [CHANGELOG.md](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/lezer-abap/CHANGELOG.md).
 
 ## License
 

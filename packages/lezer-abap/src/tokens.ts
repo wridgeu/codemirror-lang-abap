@@ -1197,7 +1197,7 @@ function followsSqlQuoted(
   atStart: boolean,
 ): boolean {
   const next = close + 1 < max ? input.peek(close + 1) : -1;
-  if (isWord(next) || next === DQUOTE || next === BANG) return false;
+  if (isWord(next) || next === BANG) return false;
   if (!atStart) return true;
   let i = close + 1;
   while (i < max && isLineSpace(input.peek(i))) i++;
@@ -1962,21 +1962,10 @@ function readSymbol(input: InputStream, ch: number) {
 /** Reads a native SQL double-quoted identifier (`"ID"`) inside `ExecSqlBlock`, if present. */
 function readSqlQuotedIdentifier(input: InputStream): boolean {
   if (isLineSpace(input.peek(1))) return false;
-  let i = 1;
-  for (;;) {
-    const c = input.peek(i);
-    if (c === NEWLINE || c === -1) return false;
-    if (c === DQUOTE) {
-      if (input.peek(i + 1) === DQUOTE) {
-        i += 2;
-        continue;
-      }
-      if (i === 1) return false;
-      input.acceptToken(terms.Identifier, i + 1);
-      return true;
-    }
-    i++;
-  }
+  const close = findSqlQuoteClose(input, 0, Number.MAX_SAFE_INTEGER);
+  if (close < 0 || !followsSqlQuoted(input, close, Number.MAX_SAFE_INTEGER, false)) return false;
+  input.acceptToken(terms.Identifier, close + 1);
+  return true;
 }
 
 /** Reads an embedded SQL body, comment, or quoted identifier when the active block expects one. */
