@@ -1599,11 +1599,14 @@ describe('inline typing and expressions', () => {
       '  @@',
     ].join('\n');
     const loop = 'DATA(lt) = VALUE tt_s( FOR i = 1 UNTIL i > 10 ( sub-comp = i ) ).';
-    assert.equal(declared(put(source, mark(loop, 'i'))), null);
+    assert.equal(
+      declared(put(source, mark(loop, 'i'))),
+      '10: i = 1 UNTIL i > 10 ( sub-comp = i ) ).',
+    );
     assert.equal(declared(put(source, mark(loop, 'sub'))), '6: sub TYPE ty_sub,');
     assert.equal(declared(put(source, mark(loop, 'comp'))), '2: comp TYPE i,');
     const letExpr = 'DATA(ls) = VALUE ty_s( LET i = 1 IN sub-comp = i ).';
-    assert.equal(declared(put(source, mark(letExpr, 'i'))), null);
+    assert.equal(declared(put(source, mark(letExpr, 'i'))), '10: i = 1 IN sub-comp = i ).');
     assert.equal(declared(put(source, mark(letExpr, 'comp'))), '2: comp TYPE i,');
   });
 
@@ -1657,10 +1660,75 @@ describe('inline typing and expressions', () => {
       'START-OF-SELECTION.',
       '  DATA(lt) = VALUE tt_s( LET x = 1 y = 2 IN ( comp = y ) ).',
     ].join('\n');
-    assert.equal(declared(letSource.replace('y = 2', 'y§ = 2')), null);
+    assert.equal(declared(letSource.replace('y = 2', 'y§ = 2')), '4: y = 2 IN ( comp = y ) ).');
     assert.equal(
       declared(letSource.replace('comp = y', 'comp§ = y')),
       '1: comp TYPE i, END OF ty_s,',
     );
+  });
+
+  it('handles diamond structure includes without exponential blowup or stack overflow', () => {
+    const lines = ['TYPES: BEGIN OF s0, f TYPE i, END OF s0.'];
+    for (let i = 1; i <= 18; i++) {
+      lines.push(`TYPES: BEGIN OF s${i}.`);
+      lines.push(`  INCLUDE TYPE s${i - 1}.`);
+      lines.push(`  INCLUDE TYPE s${i - 1}.`);
+      lines.push(`END OF s${i}.`);
+    }
+    lines.push('DATA ls TYPE s18.', 'ls-§');
+    assert.deepEqual(options(lines.join('\n')), ['f:property']);
+  });
+
+  it('resolves = expressions inside COND/FILTER and nested COND # inside VALUE', () => {
+    const cond = [
+      'TYPES ty_i TYPE i.',
+      'DATA a TYPE i.',
+      'DATA(x) = COND ty_i( WHEN a§ = 1 THEN 2 ELSE 3 ).',
+    ].join('\n');
+    assert.equal(declared(cond), '2: a TYPE i.');
+
+    const nested = [
+      'TYPES: BEGIN OF ty, a TYPE i, comp TYPE i, END OF ty.',
+      'DATA a TYPE i.',
+      'DATA(ls) = VALUE ty( comp = COND #( WHEN a§ = 1 THEN 2 ELSE 3 ) ).',
+    ].join('\n');
+    assert.equal(declared(nested), '2: a TYPE i.');
+  });
+
+  it('resolves FOR/LET shadowed variables to their expression binder, not outer DATA', () => {
+    const source = [
+      'DATA foo TYPE i.',
+      'DATA(bar) = CONV i( LET foo = 1 IN foo§ ).',
+      'WRITE foo.',
+    ].join('\n');
+    assert.equal(declared(source), '2: foo = 1 IN foo ).');
+  });
+
+  it('rejects instance attributes after static selector =>', () => {
+    const source = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA attr TYPE i.',
+      '    CLASS-DATA stat TYPE i.',
+      'ENDCLASS.',
+      'WRITE lcl=>attr§.',
+    ].join('\n');
+    assert.equal(declared(source), null);
+    assert.equal(declared(source.replace('lcl=>attr§', 'lcl=>stat§')), '4: stat TYPE i.');
+  });
+
+  it('resolves END OF ENUM back to its BEGIN OF ENUM and ignores READ REPORT as table line', () => {
+    const enumDoc = ['DATA ty_c TYPE i.', 'TYPES: BEGIN OF ENUM ty_c, a, END OF ENUM ty_c§.'].join(
+      '\n',
+    );
+    assert.equal(declared(enumDoc), '2: ty_c, a, END OF ENUM ty_c.');
+
+    const readReport = [
+      'TYPES: BEGIN OF ty_s, comp TYPE i, END OF ty_s.',
+      'DATA ls_prog TYPE ty_s.',
+      'READ REPORT ls_prog INTO DATA(lt_src).',
+      'lt_src-§',
+    ].join('\n');
+    assert.equal(options(readReport), null);
   });
 });

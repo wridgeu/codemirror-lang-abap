@@ -128,9 +128,17 @@ it('outlines an empty document as nothing', () => {
 });
 
 it('names an entry past a comment after its keyword', () => {
-  const text = 'FORM " note\n  my_form ##NEEDED.\nENDFORM.\nMETHOD " note\n lif~run.\nENDMETHOD.';
-  const names = abapOutline(parsed(text)).map((e) => e.name);
-  assert.deepEqual(names, ['my_form', 'lif~run']);
+  const text =
+    'FORM " note\n  my_form ##NEEDED.\nENDFORM.\nMETHOD " note\n lif~run.\nENDMETHOD.\nAT SELECTION-SCREEN " internal\n  OUTPUT.\nCLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS lif~stop REDEFINITION.\nENDCLASS.';
+  const entries = abapOutline(parsed(text));
+  assert.deepEqual(
+    entries.map((e) => e.name),
+    ['my_form', 'lif~run', 'AT SELECTION-SCREEN OUTPUT', 'c'],
+  );
+  assert.deepEqual(
+    entries[3]?.children.map((e) => e.name),
+    ['lif~stop'],
+  );
 });
 
 const manyForms = (i: number) =>

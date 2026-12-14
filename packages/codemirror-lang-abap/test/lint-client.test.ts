@@ -147,9 +147,21 @@ describe('the lint protocol', () => {
 
   it('reads checks, and tells a malformed one it can answer from noise', () => {
     const sound = { type: 'abap-lint:check', client: 'c', id: 1, text: 't', filename: 'f' };
-    assert.deepEqual(readCheck({ ...sound, config: '{}' }), { ...sound, config: '{}' });
-    assert.deepEqual(readCheck({ ...sound, config: {} }), { malformed: { client: 'c', id: 1 } });
+    assert.deepEqual(readCheck({ ...sound, config: '{}' }), {
+      ok: true,
+      check: { ...sound, config: '{}' },
+    });
+    // An extra caller-supplied `malformed` property cannot spoof the malformed branch.
+    assert.deepEqual(readCheck({ ...sound, config: '{}', malformed: null }), {
+      ok: true,
+      check: { ...sound, config: '{}' },
+    });
+    assert.deepEqual(readCheck({ ...sound, config: {} }), {
+      ok: false,
+      malformed: { client: 'c', id: 1 },
+    });
     assert.deepEqual(readCheck({ ...sound, text: 1, config: '{}' }), {
+      ok: false,
       malformed: { client: 'c', id: 1 },
     });
     assert.equal(readCheck({ ...sound, id: '1', config: '{}' }), undefined);
@@ -303,6 +315,62 @@ describe('the lint client', () => {
     assert.match(String(await lost), /could not be read/u);
     endpoint.answer(endpoint.checks[1]);
     assert.deepEqual(await next, []);
+  });
+
+  it('recovers after a lost reply when the worker announces READY again', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const timedOut = ask(client, {}, 'first', 10);
+    assert.match(String(await timedOut), /gave no answer/u);
+    assert.equal(endpoint.checks.length, 1);
+    // Worker restarts and sends READY without answering the lost check.
+    serve();
+    const next = ask(client, {}, 'second', 500);
+    assert.equal(endpoint.checks.length, 2);
+    assert.equal(endpoint.checks[1]?.text, 'second');
+    endpoint.answer(endpoint.checks[1], { issues: [issue] });
+    assert.deepEqual(await next, [issue]);
+  });
+
+  it('does not trigger whenServing retries after a late worker error', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const slot = {};
+    const timedOut = ask(client, slot, 'a', 10);
+    assert.match(String(await timedOut), /gave no answer/u);
+    let retried = 0;
+    client.whenServing(slot, () => retried++);
+    endpoint.answer(endpoint.checks[0], { error: 'boom' });
+    assert.equal(retried, 0);
+  });
+
+  it('rolls back listeners and fails callers if endpoint.start() throws', async () => {
+    const endpoint = new Scripted();
+    let shouldThrow = true;
+    (endpoint as AbapLintEndpoint).start = () => {
+      if (shouldThrow) throw new Error('port closed');
+    };
+    const client = new LintClient(endpoint);
+    const failed = ask(client, {}, 'a');
+    assert.match(String(await failed), /port closed/u);
+    assert.equal(endpoint.listeners.message.size, 0);
+    assert.equal(endpoint.listeners.messageerror.size, 0);
+    assert.equal(endpoint.listeners.error.size, 0);
+    // Transient start failure can recover on a later request.
+    shouldThrow = false;
+    const next = ask(client, {}, 'b');
+    endpoint.send('abap-lint:ready');
+    endpoint.answer(endpoint.checks[0]);
+    assert.deepEqual(await next, []);
+  });
+
+  it('accepts timeout: Infinity without immediately timing out', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const pending = ask(client, {}, 'a', Number.POSITIVE_INFINITY);
+    await tick();
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    assert.deepEqual(await pending, [issue]);
   });
 
   it('rejects every waiting check when the endpoint throws, and tries again later', async () => {

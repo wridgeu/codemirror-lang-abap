@@ -103,13 +103,25 @@ function addressOf(data: unknown, type: string): (Fields & Address) | undefined 
  * What a worker makes of `data`: a check, a malformed check it can still answer (its address is
  * sound), or nothing of the protocol.
  */
-export function readCheck(data: unknown): Check | { malformed: Address } | undefined {
+export function readCheck(
+  data: unknown,
+): { ok: true; check: Check } | { ok: false; malformed: Address } | undefined {
   const address = addressOf(data, CHECK);
   if (!address) return undefined;
   const { text, filename, config } = address;
   return typeof text === 'string' && typeof filename === 'string' && typeof config === 'string'
-    ? (address as unknown as Check)
-    : { malformed: { client: address.client, id: address.id } };
+    ? {
+        ok: true,
+        check: {
+          type: CHECK,
+          client: address.client,
+          id: address.id,
+          text,
+          filename,
+          config,
+        },
+      }
+    : { ok: false, malformed: { client: address.client, id: address.id } };
 }
 
 /**

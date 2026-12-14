@@ -41,8 +41,12 @@ function nameOf(state: EditorState, block: SyntaxNode): string {
   const header = block.firstChild;
   // Stryker disable next-line ConditionalExpression: blocks always start with their header.
   if (!header) return '';
-  const text = state.doc.sliceString(header.from, header.to).replace(/\.$/u, '').trim();
-  return text.replaceAll(/\s+/gu, ' ');
+  const parts: string[] = [];
+  for (let node = meaningful(header.firstChild); node; node = nextOf(node)) {
+    if (node.name === '.') break;
+    parts.push(state.doc.sliceString(node.from, node.to).replaceAll(/\s+/gu, ' '));
+  }
+  return parts.join(' ');
 }
 
 // The statements that declare methods in a class definition.
@@ -55,6 +59,14 @@ function declarationEnd(node: SyntaxNode): number {
   let end: SyntaxNode | null = node;
   while (end && end.name !== ',' && end.name !== '.') end = nextOf(end);
   return end?.to ?? node.to;
+}
+
+/** The last node of a method's name in a METHODS declaration (`lif~stop` included). */
+function methodNameEnd(node: SyntaxNode): SyntaxNode {
+  const end = chainEnd(node);
+  if (end.name !== 'InterfaceSelector') return end;
+  const after = nextOf(end);
+  return after && NAME_NODES.has(after.name) ? after : end;
 }
 
 /**
@@ -70,8 +82,7 @@ function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutline
   for (let prev = keyword, node = nextOf(keyword); node; prev = node, node = nextOf(node)) {
     const heads = prev === keyword || prev.name === ':' || prev.name === ',';
     if (!heads || !NAME_NODES.has(node.name)) continue;
-    // An interface method's name is a chain: `lif~run`.
-    const name = state.doc.sliceString(node.from, chainEnd(node).to);
+    const name = state.doc.sliceString(node.from, methodNameEnd(node).to);
     out.push({ kind: 'method', name, from: node.from, to: declarationEnd(node), children: [] });
   }
   return out;

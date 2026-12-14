@@ -234,13 +234,19 @@ function inheritedReturn(place: Place, info: ClassInfo, key: string, found: Foun
  * namespaces, if code at `viewer` may access it (`visible`): through a reference also an
  * instance member from a static method.
  */
-function classMember(viewer: Place, ref: string | undefined, key: string, kind: Kind) {
+function classMember(
+  viewer: Place,
+  ref: string | undefined,
+  [key, kind]: [string, Kind],
+  staticOnly = false,
+) {
   for (const namespace of LOOKUP[kind]) {
     for (const info of lineage(viewer, ref)) {
       const found = foundIn(classLevel(viewer, info), key, kind, namespace);
       if (!found) continue;
       const member = memberNamed(viewer, info, key);
-      if (member && !visible(viewer, info, member)) return undefined;
+      if (member && (!visible(viewer, info, member) || (staticOnly && !member.isStatic)))
+        return undefined;
       return kind === 'call' ? inheritedReturn(viewer, info, key, found) : found;
     }
   }
@@ -299,23 +305,53 @@ const classOf = (found: Resolved, place: Place): string | undefined => {
   return ref !== undefined && !refData && place.global.classes.has(ref) ? ref : undefined;
 };
 
-/** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
-function component(found: Resolved, name: string): Found | undefined {
-  const own = found.typing.components?.get(name);
-  if (own) {
-    const at = own.at === undefined ? undefined : found.base + own.at;
-    return { typing: own, site: found.site, base: found.base, at };
-  }
+/** Searches `found`'s included structures for `name`, avoiding cycles and repeated misses. */
+function componentInIncludes(
+  found: Resolved,
+  name: string,
+  seen: Set<Typing>,
+  missed: Map<Typing, Set<string>>,
+): Found | undefined {
   for (const { typing, suffix } of found.typing.includes ?? []) {
     if (!name.endsWith(suffix.toLowerCase())) continue;
     const bare = name.slice(0, name.length - suffix.length);
     const hit = nested(() => {
       const included = resolve({ ...found, typing, at: undefined });
-      return included && component(included, bare);
+      return included && component(included, bare, seen, missed);
     });
     if (hit) return hit;
   }
   return undefined;
+}
+
+const recordMiss = (missed: Map<Typing, Set<string>>, typing: Typing, name: string) => {
+  let names = missed.get(typing);
+  if (!names) missed.set(typing, (names = new Set()));
+  names.add(name);
+};
+
+/** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
+function component(
+  found: Resolved,
+  name: string,
+  seen = new Set<Typing>(),
+  missed = new Map<Typing, Set<string>>(),
+): Found | undefined {
+  const own = found.typing.components?.get(name);
+  if (own) {
+    const at = own.at === undefined ? undefined : found.base + own.at;
+    return { typing: own, site: found.site, base: found.base, at };
+  }
+  if (seen.has(found.typing) || missed.get(found.typing)?.has(name)) return undefined;
+  seen.add(found.typing);
+  let hit: Found | undefined;
+  try {
+    hit = componentInIncludes(found, name, seen, missed);
+  } finally {
+    seen.delete(found.typing);
+  }
+  if (!hit) recordMiss(missed, found.typing, name);
+  return hit;
 }
 
 /**
@@ -360,7 +396,7 @@ function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undef
   if (link.selector === '-') return component(resolved, name);
   if (resolved.typing.ref === undefined) return undefined;
   const ref = classOf(resolved, left.site);
-  if (ref !== undefined) return classMember(viewer, ref, name, how);
+  if (ref !== undefined) return classMember(viewer, ref, [name, how], link.selector === '=>');
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
   if (name === '*') return target;
@@ -402,18 +438,80 @@ function resolve(found: Found | undefined): Resolved | undefined {
   });
 }
 
-/** The labels of a structure's components, those INCLUDE takes over in its place. */
-function componentLabels(found: Resolved): string[] {
-  const own = [...(found.typing.components?.values() ?? [])].map((c) => c.label ?? '');
-  const includes = found.typing.includes ?? [];
-  // From the last: each goes in where it stood among the components before it.
-  for (let i = includes.length - 1; i >= 0; i--) {
-    const { typing, suffix, index } = includes[i] as Include;
-    const included = nested(() => resolve({ ...found, typing, at: undefined }));
-    const labels = included ? (nested(() => componentLabels(included)) ?? []) : [];
-    own.splice(index, 0, ...labels.map((label) => label + suffix));
+const MAX_COMPONENT_LABELS = 4096;
+
+/** Groups a structure's includes by the component index where each was declared. */
+function indexIncludes(includes: readonly Include[]): Map<number, Include[]> {
+  const byIndex = new Map<number, Include[]>();
+  for (const inc of includes) {
+    let list = byIndex.get(inc.index);
+    if (!list) byIndex.set(inc.index, (list = []));
+    list.push(inc);
   }
-  return own;
+  return byIndex;
+}
+
+/** Appends unique component labels from `includes` at one index into `out`, up to the cap. */
+function appendIncludeLabels(
+  found: Resolved,
+  includes: readonly Include[],
+  push: (label: string) => void,
+  state: { active: Set<Typing>; memo: Map<Typing, string[]>; out: string[] },
+): void {
+  for (const { typing, suffix } of includes) {
+    if (state.out.length >= MAX_COMPONENT_LABELS) return;
+    const included = nested(() => resolve({ ...found, typing, at: undefined }));
+    const labels = included
+      ? (nested(() => componentLabels(included, state.active, state.memo)) ?? [])
+      : [];
+    for (const label of labels) {
+      push(label + suffix);
+      if (state.out.length >= MAX_COMPONENT_LABELS) return;
+    }
+  }
+}
+
+/** Collects a structure's own and included component labels into `out`. */
+function collectLabels(
+  found: Resolved,
+  push: (label: string) => void,
+  state: { active: Set<Typing>; memo: Map<Typing, string[]>; out: string[] },
+): void {
+  const own = [...(found.typing.components?.values() ?? [])].map((c) => c.label ?? '');
+  const byIndex = indexIncludes(found.typing.includes ?? []);
+  for (let i = 0; i <= own.length; i++) {
+    const list = byIndex.get(i);
+    if (list) appendIncludeLabels(found, list, push, state);
+    if (i < own.length) push(own[i]!);
+  }
+}
+
+/** The labels of a structure's components, those INCLUDE takes over in its place. */
+function componentLabels(
+  found: Resolved,
+  active = new Set<Typing>(),
+  memo = new Map<Typing, string[]>(),
+): string[] {
+  const cached = memo.get(found.typing);
+  if (cached) return cached;
+  if (active.has(found.typing)) return [];
+  active.add(found.typing);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (label: string) => {
+    if (out.length >= MAX_COMPONENT_LABELS) return;
+    const key = label.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(label);
+  };
+  try {
+    collectLabels(found, push, { active, memo, out });
+  } finally {
+    active.delete(found.typing);
+  }
+  memo.set(found.typing, out);
+  return out;
 }
 
 // The class around a place with those it inherits from, per place: completion asks per member.
@@ -753,24 +851,46 @@ function callOf(node: SyntaxNode, doc: Text): Call | null {
   return first.from < end.from && !COMPONENT_OPERATORS.has(call.operator) ? null : call;
 }
 
+/** Condition keywords before a grouped condition `( a = 1 )` that is not a VALUE tuple. */
+const CONDITION_BEFORE_GROUP = new Set([
+  'where',
+  'until',
+  'while',
+  'not',
+  'and',
+  'or',
+  'when',
+  'equiv',
+]);
+
 /** The callee name of a `ParenGroup`, or of an enclosing `ParenGroup` for table rows `VALUE tt( ( ... ) )`. */
-function groupCallee(group: SyntaxNode): { name: SyntaxNode; nested: boolean } | null {
+function groupCallee(group: SyntaxNode, doc: Text): { name: SyntaxNode; nested: boolean } | null {
   const direct = calleeOf(group);
   if (direct) return { name: direct, nested: false };
+  // Only a bare tuple `(` (not `COND #( ... )`, `xsdbool( ... )`, or `WHERE ( ... )`) inherits its
+  // enclosing component constructor.
+  if (group.prevSibling && group.prevSibling.to === group.from) return null;
+  const before = prevOf(group);
+  if (before?.name === 'Keyword' && CONDITION_BEFORE_GROUP.has(lowerText(before, doc))) return null;
   const outer = group.parent?.name === 'ParenGroup' ? calleeOf(group.parent) : null;
   return outer ? { name: outer, nested: true } : null;
 }
 
+const isAllowedCallKeyword = (keyword: string, isNested: boolean) => {
+  const isComponent = COMPONENT_OPERATORS.has(keyword);
+  if (isNested) return isComponent;
+  return !keyword || keyword === 'new' || isComponent;
+};
+
 /** The call whose parentheses hold `node`: `m( p = 1 )`, `NEW c( p = 1 )`, `VALUE tt( ( c = 1 ) )`. */
 function groupCall(node: SyntaxNode, doc: Text): Call | null {
   const group = node.parent;
-  const hit = group?.name === 'ParenGroup' ? groupCallee(group) : null;
+  const hit = group?.name === 'ParenGroup' ? groupCallee(group, doc) : null;
   const callee = hit && chainAt(hit.name, doc);
   if (!hit || !callee) return null;
   const keyword = constructorOf(chainStart(hit.name), callee, doc);
-  const isComponent = COMPONENT_OPERATORS.has(keyword);
-  if (hit.nested && !isComponent) return null;
-  return { callee, operator: keyword === 'new' || isComponent ? keyword : '' };
+  if (!isAllowedCallKeyword(keyword, hit.nested)) return null;
+  return { callee, operator: keyword === 'new' || COMPONENT_OPERATORS.has(keyword) ? keyword : '' };
 }
 
 /** The name `group` follows without space: `m` of `m( ... )`. */
@@ -1043,6 +1163,69 @@ interface Home {
   scope: Scope;
 }
 
+const isBinderNode = (node: SyntaxNode | null): node is SyntaxNode =>
+  node !== null && (node.name === 'Identifier' || node.name === 'FieldSymbol');
+
+const isLetBinding = (child: SyntaxNode, doc: Text): boolean => {
+  if (!isBinderNode(child)) return false;
+  const op = nextOf(child);
+  return op?.name === 'Operator' && lowerText(op, doc) === '=';
+};
+
+interface BinderScan {
+  limit: number;
+  key: string;
+  doc: Text;
+  inLet: boolean;
+  pending: SyntaxNode | null;
+  match: number | null;
+}
+
+function stepBinderKeyword(child: SyntaxNode, scan: BinderScan): void {
+  const word = lowerText(child, scan.doc);
+  if (word === 'for') {
+    scan.inLet = false;
+    scan.pending = null;
+    const next = nextOf(child);
+    if (isBinderNode(next) && next.from < scan.limit && lowerText(next, scan.doc) === scan.key) {
+      scan.match = next.from;
+    }
+  } else if (word === 'let') {
+    scan.inLet = true;
+    scan.pending = null;
+  } else if (word === 'in' && scan.inLet) {
+    if (scan.pending && lowerText(scan.pending, scan.doc) === scan.key)
+      scan.match = scan.pending.from;
+    scan.pending = null;
+    scan.inLet = false;
+  }
+}
+
+/** Finds a `FOR` or `LET` binder for `key` before `limit` directly inside `group`. */
+function binderInGroup(group: SyntaxNode, limit: number, key: string, doc: Text): number | null {
+  const scan: BinderScan = { limit, key, doc, inLet: false, pending: null, match: null };
+  for (let child = group.firstChild; child && child.from < limit; child = child.nextSibling) {
+    if (child.name === 'LineComment' || child.name === 'Pragma') continue;
+    if (child.name === 'Keyword') {
+      stepBinderKeyword(child, scan);
+    } else if (scan.inLet && isLetBinding(child, doc)) {
+      if (scan.pending && lowerText(scan.pending, doc) === key) scan.match = scan.pending.from;
+      scan.pending = child;
+    }
+  }
+  return scan.match;
+}
+
+/** The `FOR` or `LET` binder in an enclosing `ParenGroup` that binds `key` before `node`, if any. */
+function expressionBinder(node: SyntaxNode, key: string, doc: Text): number | null {
+  for (let group = node.parent; group; group = group.parent) {
+    if (group.name !== 'ParenGroup') continue;
+    const hit = binderInGroup(group, node.from, key, doc);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+
 /** Resolves the names of a document, remembering what a scope's names resolve to. */
 class Resolver {
   private readonly tree: Tree;
@@ -1060,24 +1243,35 @@ class Resolver {
    * for a name the document does not declare a key it shares with the names that resolve alike.
    */
   identity(node: SyntaxNode): Identity {
-    // `END OF s` names the structure it closes, which its own components do not see.
-    const opening = openingName(node);
+    // `END OF s` / `END OF ENUM s` names the structure or enum it closes.
+    const opening = openingName(node, this.doc);
     if (opening) return this.identity(opening);
     const home = this.home(node);
-    if (home.scope.declaring.has(node.from - home.node.from)) return node.from;
+    if (home.scope.declaring.has(node.from - home.node.from) || isBinder(node, this.doc))
+      return node.from;
     const call = callOf(node, this.doc);
-    if (call) {
-      const arg =
-        COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
-          ? (chainAt(node, this.doc)?.join('') ?? nameText(node, this.doc))
-          : nameText(node, this.doc);
-      const callee = `${call.operator} ${call.callee.join('')}( ${arg}`;
-      const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
-      return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
-    }
+    if (call) return this.callIdentity(home, node, call);
+    return this.referenceIdentity(home, node);
+  }
+
+  private callIdentity(home: Home, node: SyntaxNode, call: Call): Identity {
+    const arg =
+      COMPONENT_OPERATORS.has(call.operator) && prevOf(node)?.name === 'StructureSelector'
+        ? (chainAt(node, this.doc)?.join('') ?? nameText(node, this.doc))
+        : nameText(node, this.doc);
+    const callee = `${call.operator} ${call.callee.join('')}( ${arg}`;
+    const scope = `${home.node.from}${this.early(home, call.callee[0], node)}`;
+    return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
+  }
+
+  private referenceIdentity(home: Home, node: SyntaxNode): Identity {
     const reference = referenceAt(node, this.doc);
     if (!reference) return '?';
     const { chain, after, kind } = reference;
+    if (kind === 'data' && chain.length === 1 && !after) {
+      const bound = expressionBinder(node, chain[0]!, this.doc);
+      if (bound !== null) return bound;
+    }
     const scope = `${home.node.from}${this.early(home, chain[0], node)}`;
     const key = `${scope}:${kind}:${chain.join('')}${after}`;
     return this.remember(key, () => this.resolve(node, chain, [after, kind]));
@@ -1261,6 +1455,15 @@ function implementations(state: EditorState, method: string): (node: SyntaxNode)
   };
 }
 
+/** The alias target for `name` on `owner` or its lineage, if any. */
+function aliasTarget(place: Place, owner: string | undefined, name: string): string | undefined {
+  for (const info of lineage(place, owner)) {
+    const alias = classScope(place, info).aliases.get(name);
+    if (alias !== undefined) return alias;
+  }
+  return undefined;
+}
+
 /** Whether a METHOD block implements the method `method`: see implementations. */
 function implementsMethod(tree: Tree, block: SyntaxNode, method: string, doc: Text): boolean {
   const name = headerName(block.firstChild);
@@ -1271,9 +1474,19 @@ function implementsMethod(tree: Tree, block: SyntaxNode, method: string, doc: Te
   if (end.to > name.to) return false;
   // At the block's start the place has its class but not the block's own names.
   const place = placeAt(tree, block.from, doc);
-  return lineage(place, ownerKey(place)).some((info) =>
-    classScope(place, info).aliases.get(key)?.endsWith(`~${method}`),
-  );
+  let owner = ownerKey(place);
+  let current = key;
+  for (let hop = 0; hop < 8; hop++) {
+    const alias = aliasTarget(place, owner, current);
+    if (alias === undefined) return false;
+    const parts = alias.split('~');
+    const target = parts.at(-1);
+    if (target === method) return true;
+    if (parts.length < 2 || !target) return false;
+    owner = parts.at(-2);
+    current = target;
+  }
+  return false;
 }
 
 /** The declaration of the name `node` refers to, if the document has it: see occurrences. */

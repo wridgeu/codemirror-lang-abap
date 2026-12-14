@@ -152,6 +152,25 @@ describe('abapWithSql', () => {
     assert.equal(toggle(state, both), star.replace('* note', ' note'));
   });
 
+  it('does not star SQL lines on disjoint selections that leave SQL boundaries intact', () => {
+    const doc = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '  select x from t;',
+      'ENDMETHOD.',
+      'WRITE lv.',
+    ].join('\n');
+    const multiple = EditorState.allowMultipleSelections.of(true);
+    const state = stateOf(doc, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    const sel = EditorSelection.create([
+      EditorSelection.cursor(doc.indexOf('select x')),
+      EditorSelection.cursor(doc.indexOf('WRITE lv.')),
+    ]);
+    const once = toggle(state, sel);
+    assert.equal(once, doc.replace('WRITE lv.', '*WRITE lv.'));
+    const twice = toggle(stateOf(once!, [abapWithSql(sql({ dialect: PLSQL })), multiple]), sel);
+    assert.equal(twice, doc);
+  });
+
   it('passes its configuration on to abap()', () => {
     assert.ok(keys(stateOf(exec)).includes('Enter'));
     const config = { closeBlocks: false, keywordCase: 'lower' } as const;

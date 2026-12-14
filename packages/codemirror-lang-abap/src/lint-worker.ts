@@ -17,14 +17,16 @@ function answerTo(
 ): Answer | undefined {
   const received = readCheck(data);
   if (!received) return undefined;
-  if ('malformed' in received) return answer(received.malformed, { error: 'malformed check' });
-  const { text, filename, config } = received;
+  if (!received.ok) return answer(received.malformed, { error: 'malformed check' });
+  const { text, filename, config } = received.check;
   try {
-    return answer(received, {
+    return answer(received.check, {
       issues: issuesOf(abaplint, text, filename, getConfig(config)),
     });
   } catch (error) {
-    return answer(received, { error: error instanceof Error ? error.message : String(error) });
+    return answer(received.check, {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 

@@ -11,9 +11,10 @@
 </div>
 
 Highlighting, folding, indentation, keyword-pair matching and completion for ABAP in
-[CodeMirror 6](https://codemirror.net/), built on the [`lezer-abap`](../lezer-abap) grammar and
-structured like `@codemirror/lang-javascript`. Part of the
-[ABAP for CodeMirror 6](../../README.md) monorepo.
+[CodeMirror 6](https://codemirror.net/), built on the
+[`lezer-abap`](https://www.npmjs.com/package/lezer-abap) grammar and structured like
+`@codemirror/lang-javascript`. Part of the
+[ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
 ## Install
 
@@ -283,8 +284,8 @@ const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
 ```
 
 It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
-`Language`. The language it returns is a configured copy of `abapLanguage`, so it parses about a
-third slower than `abapLanguage` itself (see [Limitations](#limitations)).
+`Language`. The language it returns is a fast-mode copy of `abapLanguage` with the SQL overlay
+mounted on `ExecSqlBlock` and `SqlScript` nodes.
 
 ### Pretty printer
 
@@ -399,7 +400,7 @@ const extensions = [abap(), abapHover()];
 ## Features
 
 - Highlighting: the tags `lezer-abap` assigns; see its
-  [highlighting table](../lezer-abap/README.md#highlighting).
+  [highlighting table](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/lezer-abap/README.md#highlighting).
 - Folding: a block folds from the end of its first line (also for multi-line headers) to its
   closing keyword. Branches (ELSE, WHEN, CATCH), class sections and report events fold to their
   last statement.
@@ -477,8 +478,9 @@ inline declaration is typed (`DATA(na`).
 
 ## Development
 
-See the [root README](../../README.md#development). `npm run build` compiles `src/` to `dist/`;
-`npm test` runs the editor tests in `test/`. Changes: [CHANGELOG.md](CHANGELOG.md).
+See the [root README](https://github.com/wridgeu/codemirror-lang-abap#development). `npm run build`
+compiles `src/` to `dist/`; `npm test` runs the editor tests in `test/`. Changes:
+[CHANGELOG.md](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/codemirror-lang-abap/CHANGELOG.md).
 
 ## License
 

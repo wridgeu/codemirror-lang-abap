@@ -531,6 +531,15 @@ const insertNewlineCloseBlock: Command = (view) => {
   const { state } = view;
   if (state.readOnly || !state.selection.ranges.every((range) => mayCloseBlock(state, range)))
     return false;
+  // Decline when multiple cursors share the same header line to avoid duplicate closers.
+  if (state.selection.ranges.length > 1) {
+    const seen = new Set<number>();
+    for (const range of state.selection.ranges) {
+      const lineFrom = state.doc.lineAt(range.head).from;
+      if (seen.has(lineFrom)) return false;
+      seen.add(lineFrom);
+    }
+  }
   // Only the whole document's tree tells that nothing closes the block: the closer may lie past
   // what the editor has parsed. Without it in time, Enter only breaks the line.
   const tree = ensureSyntaxTree(state, state.doc.length, CLOSE_PARSE_BUDGET);
@@ -576,12 +585,30 @@ const toggleStarComment: Command = (view) => {
   const lines = selectedLines(state);
   if (lines.length && lines.every((line) => line.text.startsWith('*')))
     return uncomment(view, lines);
-  if (!lines.some((line) => abapLine(state, line))) return false;
+  const abapLines = lines.filter((line) => abapLine(state, line));
+  if (!abapLines.length) return false;
   if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
-  const changes = lines.map((line) => ({ from: line.from, insert: '*' }));
+  const spansBoundary = abapLines.length < lines.length && changesLanguage(state, abapLines, lines);
+  if (!spansBoundary && abapLines.every((line) => line.text.startsWith('*')))
+    return uncomment(view, abapLines);
+  const starred = spansBoundary ? lines : abapLines;
+  const changes = starred.map((line) => ({ from: line.from, insert: '*' }));
   view.dispatch(state.update({ changes, userEvent: 'input.comment', scrollIntoView: true }));
   return true;
 };
+
+/** Whether starring `abapLines` changes the language of any line in `lines` (e.g. an AMDP header/closer). */
+function changesLanguage(state: EditorState, abapLines: Line[], lines: Line[]): boolean {
+  const changes = state.changes(abapLines.map((line) => ({ from: line.from, insert: '*' })));
+  const changed = state.update({ changes }).state;
+  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), CLOSE_PARSE_BUDGET))
+    return false;
+  const after = changed.update({}).state;
+  return lines.some((line) => {
+    const moved = after.doc.lineAt(changes.mapPos(line.from));
+    return abapLine(state, line) !== abapLine(after, moved);
+  });
+}
 
 /**
  * Takes the `*` off starred lines that are ABAP comments. Off SQL lines too when that makes one of

@@ -86,7 +86,7 @@ function rethrow(failures: unknown[], message: string): void {
 function settle(pending: Pending, done: (caller: Caller) => void): void {
   const callers = [...pending.callers];
   pending.callers.clear();
-  for (const [, timer] of callers) clearTimeout(timer);
+  for (const [, timer] of callers) if (timer !== undefined) clearTimeout(timer);
   const failures: unknown[] = [];
   for (const [caller] of callers) {
     try {
@@ -98,6 +98,8 @@ function settle(pending: Pending, done: (caller: Caller) => void): void {
   rethrow(failures, 'lint callers failed');
 }
 
+const MAX_TIMEOUT = 0x7fffffff;
+
 /** The client of one endpoint. Every source on the endpoint sends its checks through it. */
 export class LintClient {
   readonly #endpoint: AbapLintEndpoint;
@@ -107,6 +109,11 @@ export class LintClient {
   #listening = false;
   #greeted = false;
   #ready = false;
+  #helloPending = false;
+  readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
+  readonly #onMessageError = (): void =>
+    this.#answered(new Error('the abaplint worker sent a message that could not be read'));
+  readonly #onError = (event: object): void => this.#fail(errorOf(event));
   /** The checks to send, each slot's latest, in the order the slots first asked. */
   readonly #queue = new Map<object, Pending>();
   /**
@@ -143,19 +150,32 @@ export class LintClient {
       caller.resolve(known.issues);
       return;
     }
+    if (this.#joinOrSupersedeSent(slot, document, caller, ms)) return;
+    const pending = this.#queuedFor(slot, document);
+    pending.callers.set(caller, this.#schedule(pending, caller, ms));
+    if (!this.#greet()) return;
+    this.#pump();
+  }
+
+  #joinOrSupersedeSent(slot: object, document: Document, caller: Caller, ms: number): boolean {
     const sent = this.#sent;
-    if (sent?.pending?.slot === slot) {
-      if (same(sent.pending.document, document)) {
-        this.#unqueue(slot);
-        const pending = sent.pending;
-        const timer = setTimeout(() => this.#expire(pending, caller, ms), ms);
-        pending.callers.set(caller, timer);
-        return;
+    if (sent?.pending?.slot !== slot) return false;
+    if (same(sent.pending.document, document)) {
+      const pending = sent.pending;
+      this.#unqueue(slot);
+      if (this.#sent === sent && sent.pending === pending) {
+        pending.callers.set(caller, this.#schedule(pending, caller, ms));
+        return true;
       }
-      const superseded = sent.pending;
-      sent.pending = undefined;
-      settle(superseded, (waiting) => waiting.resolve(undefined));
+      return false;
     }
+    const superseded = sent.pending;
+    sent.pending = undefined;
+    settle(superseded, (waiting) => waiting.resolve(undefined));
+    return false;
+  }
+
+  #queuedFor(slot: object, document: Document): Pending {
     let pending = this.#queue.get(slot);
     if (pending && !same(pending.document, document)) {
       const replaced = pending;
@@ -166,10 +186,15 @@ export class LintClient {
     } else if (!pending) {
       this.#queue.set(slot, (pending = { slot, document, callers: new Map() }));
     }
-    const timer = setTimeout(() => this.#expire(pending, caller, ms), ms);
-    pending.callers.set(caller, timer);
-    this.#greet();
-    this.#pump();
+    return pending;
+  }
+
+  #schedule(pending: Pending, caller: Caller, ms: number): unknown {
+    if (!Number.isFinite(ms)) return undefined;
+    return setTimeout(
+      () => this.#expire(pending, caller, ms),
+      Math.min(Math.max(0, ms), MAX_TIMEOUT),
+    );
   }
 
   /** Settles the callers of `slot` with undefined; an answer the worker still sends is dropped. */
@@ -212,29 +237,53 @@ export class LintClient {
   }
 
   /** Starts the handshake on the first check, so a client that never checks never posts. */
-  #greet(): void {
-    if (this.#greeted) return;
+  #greet(): boolean {
+    if (this.#greeted) return true;
     if (!this.#listening) {
-      this.#listening = true;
-      this.#endpoint.addEventListener('message', (event) => this.#receive(dataOf(event)));
-      this.#endpoint.addEventListener('messageerror', () =>
-        this.#answered(new Error('the abaplint worker sent a message that could not be read')),
-      );
-      this.#endpoint.addEventListener('error', (event) => this.#fail(errorOf(event)));
-      this.#endpoint.start?.();
+      const added: Array<['message' | 'messageerror' | 'error', (event: object) => void]> = [];
+      try {
+        this.#endpoint.addEventListener('message', this.#onMessage);
+        added.push(['message', this.#onMessage]);
+        this.#endpoint.addEventListener('messageerror', this.#onMessageError);
+        added.push(['messageerror', this.#onMessageError]);
+        this.#endpoint.addEventListener('error', this.#onError);
+        added.push(['error', this.#onError]);
+        this.#endpoint.start?.();
+        this.#listening = true;
+      } catch (error) {
+        for (const [type, listener] of added) this.#endpoint.removeEventListener(type, listener);
+        this.#fail(error instanceof Error ? error : new Error(String(error)));
+        return false;
+      }
     }
     this.#greeted = true;
-    this.#post(HELLO);
+    this.#helloPending = true;
+    return this.#post(HELLO);
   }
 
   #receive(data: unknown): void {
     if (data === READY) {
-      this.#ready = true;
-      this.#pump();
+      this.#onReady();
       return;
     }
     const answer = readAnswer(data, this.#id);
     if (answer && answer.id === this.#sent?.id) this.#answered(answer.result);
+  }
+
+  #onReady(): void {
+    const restarted = this.#ready && !this.#helloPending;
+    if (this.#ready) this.#helloPending = false;
+    this.#ready = true;
+    const sent = this.#sent;
+    if (sent && (restarted || !sent.pending?.callers.size)) this.#retireSent(sent.pending);
+    this.#pump();
+  }
+
+  #retireSent(pending: Pending | undefined): void {
+    this.#sent = undefined;
+    if (pending?.callers.size && !this.#queue.has(pending.slot)) {
+      this.#queue.set(pending.slot, pending);
+    }
   }
 
   /** Hands the check that is out its result, keeps issues for its slot, and sends the next. */
@@ -242,44 +291,49 @@ export class LintClient {
     const sent = this.#sent;
     if (!sent) return;
     this.#sent = undefined;
+    const ok = !(result instanceof Error);
     try {
       if (sent.pending) {
-        if (!(result instanceof Error)) {
+        if (ok) {
           this.#results.set(sent.pending.slot, { document: sent.pending.document, issues: result });
         }
         settle(sent.pending, deliver(result));
       }
     } finally {
-      this.#pump();
+      this.#pump(ok);
     }
   }
 
-  #pump(): void {
+  #pump(flushServing = true): void {
     if (!this.#ready || this.#sent) return;
     const failures: unknown[] = [];
-    while (this.#queue.size) {
-      const [next] = this.#queue.values();
-      if (!next) break;
-      this.#queue.delete(next.slot);
-      const known = this.#results.get(next.slot);
-      if (known && same(known.document, next.document)) {
-        try {
-          settle(next, (caller) => caller.resolve(known.issues));
-        } catch (error) {
-          failures.push(error);
-        }
-        continue;
-      }
+    const next = this.#takeNextQueued(failures);
+    if (next) {
       this.#sent = { id: this.#next++, pending: next };
       const { text, filename, config } = next.document;
       if (!this.#post(check({ client: this.#id, id: this.#sent.id }, text, filename, config))) {
         rethrow(failures, 'lint callers failed');
         return;
       }
-      break;
     }
-    this.#flushServing(failures);
+    if (flushServing) this.#flushServing(failures);
     rethrow(failures, 'lint callers failed');
+  }
+
+  #takeNextQueued(failures: unknown[]): Pending | undefined {
+    while (this.#queue.size) {
+      const [next] = this.#queue.values();
+      if (!next) return undefined;
+      this.#queue.delete(next.slot);
+      const known = this.#results.get(next.slot);
+      if (!known || !same(known.document, next.document)) return next;
+      try {
+        settle(next, (caller) => caller.resolve(known.issues));
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return undefined;
   }
 
   // After the send: what these run may ask again, and finds the check out.

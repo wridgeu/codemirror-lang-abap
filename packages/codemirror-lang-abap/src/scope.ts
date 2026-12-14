@@ -321,11 +321,21 @@ function structName(node: SyntaxNode): boolean {
   return of?.name === 'Keyword' && prevOf(of)?.name === 'BEGIN';
 }
 
-/** The name a structure's `END OF name` closes: the one after its BEGIN OF. */
-export function openingName(node: SyntaxNode): SyntaxNode | null {
-  const of = prevOf(node);
+/** The `StructBlock` that `END OF name` or `END OF ENUM name` closes, if any. */
+function closedStruct(node: SyntaxNode, isEnum: boolean): SyntaxNode | null {
+  const prev = prevOf(node);
+  const of = isEnum && prev ? prevOf(prev) : prev;
   const block = of && prevOf(of);
-  if (block?.name !== 'StructBlock' || block.lastChild?.name !== 'END') return null;
+  return block?.name === 'StructBlock' && block.lastChild?.name === 'END' ? block : null;
+}
+
+/** The name a structure's `END OF name` or `END OF ENUM name` closes: the one after its BEGIN OF. */
+export function openingName(node: SyntaxNode, doc?: Text): SyntaxNode | null {
+  const prev = prevOf(node);
+  const isEnum = Boolean(prev && doc && isWord(prev, 'enum', doc));
+  const block = closedStruct(node, isEnum);
+  if (!block) return null;
+  if (isEnum) return enumOf(block, doc!)?.name ?? null;
   const opening = nextOf(block.firstChild as SyntaxNode);
   const name = opening && nextOf(opening);
   return name && structName(name) ? name : null;
@@ -410,6 +420,9 @@ function visitEnum(begin: SyntaxNode, doc: Text, visit: Visit): void {
 const isInterfaceMethodPrefix = (declaring: string, node: SyntaxNode): boolean =>
   METHODS.has(declaring) && nextOf(node)?.name === 'InterfaceSelector';
 
+const isDeclaredHead = (node: SyntaxNode, declaring: string) =>
+  NAMES.has(node.name) || (METHODS.has(declaring) && node.name === 'Keyword');
+
 /**
  * The names a declaring statement declares: the first name of each chained part (`DATA: a, b`,
  * `BEGIN OF s`, `DATA x(10)`), parameters (`IMPORTING p TYPE i`, `RETURNING VALUE(r)`), the
@@ -424,7 +437,7 @@ function declarations(keyword: SyntaxNode, type: string, doc: Text, visit: Visit
     if (!prev) continue;
     section = nextSection(node, prev, section, doc);
     visitPart(node, doc, visit);
-    if (NAMES.has(node.name) && heads(prev, nodes[i - 2] ?? null, keyword)) {
+    if (isDeclaredHead(node, declaring) && heads(prev, nodes[i - 2] ?? null, keyword)) {
       if (!isInterfaceMethodPrefix(declaring, node)) visit(node, type, declaring);
       continue;
     }
@@ -585,14 +598,15 @@ function methodNames(cursor: TreeCursor, doc: Text, visit: Visit): void {
   const keyword = METHODS.has(text.toLowerCase()) ? cursor.node : null;
   cursor.parent();
   if (!keyword) return;
+  const declaring = text.toLowerCase();
   let prev = keyword;
   for (let node = nextOf(keyword); node; node = nextOf(node)) {
     if (
-      NAMES.has(node.name) &&
+      isDeclaredHead(node, declaring) &&
       heads(prev, null, keyword) &&
       nextOf(node)?.name !== 'InterfaceSelector'
     ) {
-      visit(node, 'method', text.toLowerCase());
+      visit(node, 'method', declaring);
     }
     prev = node;
   }
@@ -763,7 +777,11 @@ function caught(declaration: SyntaxNode, doc: Text): Typing | undefined {
  */
 function tableLine(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const first = declaration.parent?.firstChild;
-  if (!first || (first.name !== 'LOOP' && !isWord(first, 'read', doc))) return undefined;
+  if (
+    !first ||
+    (first.name !== 'LOOP' && !(isWord(first, 'read', doc) && isWord(nextOf(first), 'table', doc)))
+  )
+    return undefined;
   for (let node = first.nextSibling; node; node = node.nextSibling) {
     if (!NAMES.has(node.name) && node.name !== 'Self') continue;
     const table = chainText(node, doc, operandEnd(node));
@@ -1084,12 +1102,15 @@ class Recorder {
     if (type !== 'class' && type !== 'interface') return;
     if (!block) return;
     const [parent] = namesAfter(node, 'from', this.doc);
-    this.scope.classes.set(label.toLowerCase(), {
-      label,
-      from: block.from - this.base,
-      parent: parent ? lowerText(parent, this.doc) : undefined,
-      friends: namesAfter(node, 'friends', this.doc).map((n) => lowerText(n, this.doc)),
-    });
+    const key = label.toLowerCase();
+    if (!this.scope.classes.has(key)) {
+      this.scope.classes.set(key, {
+        label,
+        from: block.from - this.base,
+        parent: parent ? lowerText(parent, this.doc) : undefined,
+        friends: namesAfter(node, 'friends', this.doc).map((n) => lowerText(n, this.doc)),
+      });
+    }
   }
 
   /** Records a member, an implemented interface or a method parameter of the class scope. */
@@ -1193,6 +1214,13 @@ function mergeTypings(
   }
 }
 
+/** Adds class definitions to the global scope, keeping the first definition of each name. */
+function mergeClasses(scope: Scope, part: Scope, from: number): void {
+  for (const [key, info] of part.classes) {
+    if (!scope.classes.has(key)) scope.classes.set(key, { ...info, from: from + info.from });
+  }
+}
+
 /** The global scope: the parts of the top-level nodes, in document order. */
 function globalScope(tree: Tree, doc: Text): Scope {
   const recorder = new Recorder(null, doc, 0);
@@ -1210,8 +1238,7 @@ function globalScope(tree: Tree, doc: Text): Scope {
     mergeDeclared(scope, part, node.from);
     mergeTypings(scope, scope.data, part.data, node.from);
     mergeTypings(scope, scope.types, part.types, node.from);
-    for (const [key, info] of part.classes)
-      scope.classes.set(key, { ...info, from: node.from + info.from });
+    mergeClasses(scope, part, node.from);
   }
   scope.declaring.clear();
   scope.visible.clear();

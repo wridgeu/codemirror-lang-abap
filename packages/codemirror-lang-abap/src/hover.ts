@@ -27,7 +27,7 @@ const theme = EditorView.baseTheme({
  * abapOccurrences. The tooltip has the class `cm-abap-hover`.
  */
 export function abapHover(): Extension {
-  return [hoverTooltip(declarationTooltip), theme];
+  return [hoverTooltip(declarationTooltip, { hideOnChange: true }), theme];
 }
 
 /** The tooltip abapHover shows at `pos`: the declaration line, or null. */
