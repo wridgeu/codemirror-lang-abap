@@ -196,13 +196,8 @@ export class LintClient {
     const sent = this.#sent;
     if (sent?.pending?.slot !== slot) return undefined;
     if (same(sent.pending.document, document)) {
-      const pending = sent.pending;
-      this.#unqueue(slot);
-      if (this.#sent === sent && sent.pending === pending) {
-        pending.callers.set(caller, this.#schedule(pending, caller, ms));
-        return 'joined';
-      }
-      return undefined;
+      sent.pending.callers.set(caller, this.#schedule(sent.pending, caller, ms));
+      return 'joined';
     }
     const superseded = sent.pending;
     sent.pending = undefined;
@@ -270,12 +265,6 @@ export class LintClient {
     const queued = this.#queue.get(slot);
     this.#queue.delete(slot);
     return queued;
-  }
-
-  /** Drops the check `slot` has queued: its callers get undefined. */
-  #unqueue(slot: object): void {
-    const queued = this.#detachQueued(slot);
-    if (queued) settle(queued, (caller) => caller.resolve(undefined));
   }
 
   #expire(pending: Pending, caller: Caller, ms: number): void {
