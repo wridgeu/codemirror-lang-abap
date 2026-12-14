@@ -1126,8 +1126,7 @@ function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   const term = entry.term;
   if (term === terms.ENDEXEC) {
     // `:endexec` is a native SQL host variable; `endexec.col` / `endexec."ID"` is a qualified name.
-    if (input.peek(-1) === COLON || !closesHere(input, end, true, atLogicalLineStart(input)))
-      return -1;
+    if (input.peek(-1) === COLON || !closesHere(input, end, true)) return -1;
     return term;
   }
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
@@ -1208,23 +1207,20 @@ const periodAfter = (input: InputStream, end: number) =>
  * line, within `limit`). When `lineStart` is true, an ABAP trailing comment (`ENDEXEC." done "ok"`
  * or `ENDEXEC."done "ok"`) is distinguished from a SQL quoted identifier (`"ID" FROM ...`).
  */
-const closesQuotedSql = (input: InputStream, i: number, max: number, lineStart: boolean) =>
-  !lineStart || i + 1 >= max || !isWord(input.peek(i + 1));
+const isSqlIdentChar = (c: number) => isWord(c) || c === SLASH || c === HASH;
 
-function isSqlQuotedIdentifier(
-  input: InputStream,
-  pos: number,
-  lineStart = false,
-  limit = pos + HEADER_LIMIT,
-) {
-  if (lineStart && isLineSpace(input.peek(pos + 1))) return false;
+/**
+ * Whether `"` at `pos` opens a SQL double-quoted identifier (`"COL"`: one or more SQL identifier
+ * characters closed by `"` within `limit`, not followed by a word character), distinguishing
+ * qualified SQL columns (`endexec."ID"`) from ABAP trailing comments (`ENDEXEC." done "ok"`).
+ */
+function isSqlQuotedIdentifier(input: InputStream, pos: number, limit = pos + HEADER_LIMIT) {
   const max = Math.min(pos + HEADER_LIMIT, limit);
-  for (let i = pos + 1; i < max; i++) {
-    const c = input.peek(i);
-    if (c === DQUOTE) return closesQuotedSql(input, i, max, lineStart);
-    if (c === NEWLINE || c === -1) return false;
-  }
-  return false;
+  if (pos + 1 >= max) return false;
+  let i = pos + 1;
+  while (i < max && isSqlIdentChar(input.peek(i))) i++;
+  if (i === pos + 1 || i >= max || input.peek(i) !== DQUOTE) return false;
+  return i + 1 >= max || !isWord(input.peek(i + 1));
 }
 
 /** Skips blanks and pragmas from `end` up to `limit`, returning the offset of the next character. */
@@ -1243,14 +1239,14 @@ function skipPragmas(input: InputStream, end: number, limit: number): number {
  * follows, also after pragmas (`ENDMETHOD ##NEEDED[x].`) and comments (`skipBlank` skips them).
  * Total look ahead is capped at STATEMENT_LIMIT.
  */
-const closesHere = (input: InputStream, end: number, sqlQuoted = true, lineStart = false) => {
+const closesHere = (input: InputStream, end: number, sqlQuoted = true) => {
   const limit = end + STATEMENT_LIMIT;
   const i = skipPragmas(input, end, limit);
   if (i >= limit || input.peek(i) !== PERIOD) return false;
   if (i + 1 >= limit) return true;
   const after = input.peek(i + 1);
   if (isWord(after) || after === STAR) return false;
-  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, lineStart, limit);
+  return !sqlQuoted || after !== DQUOTE || !isSqlQuotedIdentifier(input, i + 1, limit);
 };
 
 /**
@@ -1355,34 +1351,6 @@ function atLineStart(input: InputStream) {
   while (isLineSpace(input.peek(i))) i--;
   const c = input.peek(i);
   return c === NEWLINE || c === -1;
-}
-
-/** Walks backward across a `/* ... *\/` comment ending at `i` (including multiline), or null. */
-function skipSqlCommentBack(input: InputStream, i: number, min: number): number | null {
-  if (input.peek(i) !== SLASH || input.peek(i - 1) !== STAR) return null;
-  let pos = i - 2;
-  while (pos > min) {
-    const c = input.peek(pos);
-    if (c === -1) return null;
-    if (c === STAR && input.peek(pos - 1) === SLASH) return pos - 2;
-    pos--;
-  }
-  return null;
-}
-
-/** Whether only horizontal space and `/* ... *\/` SQL comments precede `input` on its line. */
-function atLogicalLineStart(input: InputStream): boolean {
-  let i = -1;
-  const min = -HEADER_LIMIT;
-  while (i > min) {
-    while (i > min && isLineSpace(input.peek(i))) i--;
-    const c = input.peek(i);
-    if (c === NEWLINE || c === -1) return true;
-    const before = skipSqlCommentBack(input, i, min);
-    if (before === null) return false;
-    i = before;
-  }
-  return false;
 }
 
 /** Whether `input` stands at a trailing ABAP `"` comment on the AMDP METHOD header line. */

@@ -1,6 +1,7 @@
 import type { InputStream } from '@lezer/lr';
 
 import {
+  AMPERSAND,
   AT_SIGN,
   BACKQUOTE,
   BACKSLASH,
@@ -800,6 +801,29 @@ function readLowerWord(input: Chars, i: number) {
   return { word, end };
 }
 
+const CONSTRUCTOR_OPS = new Set([
+  'conv',
+  'value',
+  'new',
+  'cast',
+  'ref',
+  'exact',
+  'corresponding',
+  'cond',
+  'switch',
+  'reduce',
+  'filter',
+]);
+const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH, AMPERSAND]);
+
+function stepInCondOperand(top: InScanFrame, word: string, isCond: boolean): void {
+  if (!CONSTRUCTOR_OPS.has(word)) {
+    top.operand = true;
+    top.maybeCond = Boolean(top.afterParen && isCond);
+  }
+  top.afterParen = false;
+}
+
 /** Updates the top `comparisonInContext` frame for a word token. */
 function stepInWord(
   top: InScanFrame,
@@ -810,24 +834,16 @@ function stepInWord(
   if (top.operand && !spaced) return;
   const isCond = conditionWords.has(word);
   if (top.cond && !top.operand && word !== 'not') {
-    top.operand = true;
-    top.maybeCond = Boolean(top.afterParen && isCond);
-    top.afterParen = false;
+    stepInCondOperand(top, word, isCond);
     return;
   }
   top.afterParen = false;
-  if (isCond) {
-    top.cond = true;
-    top.operand = false;
-    top.maybeCond = false;
-    return;
-  }
-  if (top.operand && !top.maybeCond) top.cond = false;
-  top.operand = true;
+  top.cond = isCond || (top.cond && (!top.operand || Boolean(top.maybeCond)));
+  top.operand = !isCond;
   top.maybeCond = false;
 }
 
-const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH]);
+const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, PLUS, MINUS, HASH]);
 
 /** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
 function stepInBracket(frames: InScanFrame[], c: number): boolean {
@@ -853,6 +869,9 @@ const isStaticSelectorAt = (input: Chars, i: number, c: number) =>
 const continuesInOperand = (top: InScanFrame, spaced: boolean, c: number) =>
   (!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c));
 
+const isArithContinue = (top: InScanFrame, c: number) =>
+  top.cond && top.operand && EXPR_ARITH_OPS.has(c);
+
 /** Updates the `comparisonInContext` frame stack for a non-word, non-literal symbol. */
 function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
   const c = input.peek(i);
@@ -868,7 +887,7 @@ function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
     top.operand = true;
     return i + 1;
   }
-  top.cond = false;
+  top.cond = isArithContinue(top, c);
   top.operand = false;
   return i + 1;
 }

@@ -606,7 +606,9 @@ IF where IN r.
 ENDIF.
 IF ( where IN r ).
 ENDIF.
+IF CONV i( text ) IN r AND -1 IN r AND a + b IN r.
+ENDIF.
 
 ==>
 
-Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,StringTemplate(Interpolation(InterpolationStart,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Identifier,Keyword,Number,")"),InterpolationEnd)),"."),IfBlock(BlockHeader(IF,StringTemplate(Interpolation(InterpolationStart,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),InterpolationEnd)),Operator,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),"."),ENDIF,"."))
+Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,StringTemplate(Interpolation(InterpolationStart,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Identifier,Keyword,Number,")"),InterpolationEnd)),"."),IfBlock(BlockHeader(IF,StringTemplate(Interpolation(InterpolationStart,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),InterpolationEnd)),Operator,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),"."),ENDIF,"."),IfBlock(BlockHeader(IF,Keyword,TypeName,ParenGroup("(",Identifier,")"),OperatorWord,Identifier,OperatorWord,Operator,Number,OperatorWord,Identifier,OperatorWord,Identifier,Operator,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))

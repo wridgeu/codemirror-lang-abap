@@ -152,9 +152,9 @@ The full list is in
 - A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
   SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
   PACKAGE SIZE, or has an aggregate function in its select list (not a window function with OVER)
-  and no GROUP BY. Only the statement's top level counts; subqueries, literals, templates and
-  comments are skipped. WITH follows its main query. Look-ahead stops at 4000 characters per
-  statement; a longer statement is not a loop.
+  with no GROUP BY and no set operation (`UNION`, `INTERSECT`, `EXCEPT`). Only the statement's top
+  level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
+  query. Look-ahead stops at 4000 characters per statement; a longer statement is not a loop.
 - An incremental parse gives the same tree as a fresh parse. Reuse of the old tree stops at the
   code before a change, restarts behind the next statement end after it, and skips nodes that
   hold syntax errors.

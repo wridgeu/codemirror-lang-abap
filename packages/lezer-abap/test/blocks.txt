@@ -789,10 +789,14 @@ EXEC SQL.
   SELECT a FROM t
 ENDEXEC."done "ok"
 WRITE y.
+EXEC SQL.
+  SELECT a FROM t
+ENDEXEC."done "!"
+WRITE z.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,SqlComment,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Keyword,Identifier,"."))
 
 # AMDP trailing comment with quotes after completed SQLScript statement
 
