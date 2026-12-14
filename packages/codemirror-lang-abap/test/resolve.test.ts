@@ -1984,11 +1984,25 @@ describe('inline typing and expressions', () => {
 
     const assignDoc = [
       'TYPES: BEGIN OF ty_s, comp TYPE i, END OF ty_s.',
+      'TYPES: BEGIN OF ty_b, other TYPE i, END OF ty_b.',
       'DATA ls TYPE ty_s.',
       'ASSIGN ls TO FIELD-SYMBOL(<fs>).',
       'WRITE <fs>-comp.',
+      'ASSIGN ls TO FIELD-SYMBOL(<fc>) CASTING TYPE ty_b.',
+      'WRITE <fc>-other.',
     ].join('\n');
     assert.equal(declared(mark(assignDoc, 'comp', 1)), '1: comp TYPE i, END OF ty_s.');
     assert.deepEqual(labels(assignDoc.replace('<fs>-comp.', '<fs>-§')), ['comp']);
+    assert.equal(declared(mark(assignDoc, 'other', 1)), '2: other TYPE i, END OF ty_b.');
+    assert.deepEqual(labels(assignDoc.replace('<fc>-other.', '<fc>-§')), ['other']);
+
+    const badEndMesh = [
+      'DATA mesh TYPE i.',
+      'TYPES: BEGIN OF MESH ty_m, node TYPE STANDARD TABLE OF i, END OF ty_m.',
+    ].join('\n');
+    assert.equal(
+      declared(mark(badEndMesh, 'ty_m', 1)),
+      '2: ty_m, node TYPE STANDARD TABLE OF i, END OF ty_m.',
+    );
   });
 });

@@ -306,10 +306,6 @@ function flat(node: SyntaxNode | null, out: SyntaxNode[] = []): SyntaxNode[] {
   return out;
 }
 
-/**
- * Whether a name after `prev` (and `before` it) starts a declaration: `DATA: a, BEGIN OF b`, and
- * `DATA c` after the period of `DATA BEGIN OF s.`, which goes on to its `DATA END OF s.`.
- */
 /** Whether `prev` is `MESH` right after `BEGIN OF`. */
 const isBeginMesh = (prev: SyntaxNode, before: SyntaxNode | null, doc: Text): boolean =>
   isWord(prev, 'mesh', doc) && before?.name === 'Keyword' && prevOf(before)?.name === 'BEGIN';
@@ -351,7 +347,7 @@ function structOpening(block: SyntaxNode, isMesh: boolean, doc: Text): SyntaxNod
   const next = opening && nextOf(opening);
   if (!next) return null;
   const name = isMesh && isWord(next, 'mesh', doc) ? nextOf(next) : next;
-  return name && structName(name, doc) ? name : null;
+  return name && NAMES.has(name.name) && structName(name, doc) ? name : null;
 }
 
 /** The name a structure's `END OF [ENUM|MESH] name` closes: the one after its BEGIN OF. */
@@ -833,15 +829,17 @@ function whenTyped(declaration: SyntaxNode, doc: Text): Typing | undefined {
   return cls && NAMES.has(cls.name) ? { ref: lowerText(cls, doc) } : undefined;
 }
 
-/** `ASSIGN src TO FIELD-SYMBOL(<fs>)`: like `src` when `src` is a plain data object or table line. */
+/** `ASSIGN src TO FIELD-SYMBOL(<fs>) [CASTING TYPE t]`: cast type, or like `src`. */
 function assignedTo(declaration: SyntaxNode, doc: Text): Typing | undefined {
-  const first = declaration.parent?.firstChild;
+  const first = declaration.parent?.firstChild ?? null;
   const to = prevOf(declaration);
-  if (!isWord(first ?? null, 'assign', doc) || !to || !isWord(to, 'to', doc)) return undefined;
+  if (!isWord(first, 'assign', doc) || !isWord(to, 'to', doc)) return undefined;
+  const casting = nextOf(declaration);
+  if (isWord(casting, 'casting', doc)) return typeClause(casting!, doc);
   const src = nextOf(first!);
   if (!startsChain(src)) return undefined;
   const end = operandEnd(src);
-  return afterOperand(end)?.from === to.from ? { like: chainText(src, doc, end) } : undefined;
+  return afterOperand(end)?.from === to!.from ? { like: chainText(src, doc, end) } : undefined;
 }
 
 /** The typing of an inline declaration, from its constructor expression, table, CATCH, WHEN TYPE or ASSIGN. */

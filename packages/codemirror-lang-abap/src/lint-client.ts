@@ -98,6 +98,19 @@ function settle(pending: Pending, done: (caller: Caller) => void): void {
   rethrow(failures, 'lint callers failed');
 }
 
+function settleSuperseded(...staleList: readonly (Pending | undefined)[]): void {
+  const failures: unknown[] = [];
+  for (const stale of staleList) {
+    if (!stale) continue;
+    try {
+      settle(stale, (waiting) => waiting.resolve(undefined));
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  rethrow(failures, 'lint callers failed');
+}
+
 const MAX_TIMEOUT = 0x7fffffff;
 
 /** The client of one endpoint. Every source on the endpoint sends its checks through it. */
@@ -166,9 +179,9 @@ export class LintClient {
     }
     const sentState = this.#joinOrSupersedeSent(slot, document, caller, ms);
     if (sentState === 'joined') return;
-    this.#enqueue(slot, document, caller, ms);
+    const replaced = this.#enqueue(slot, document, caller, ms);
     try {
-      if (sentState) settle(sentState, (waiting) => waiting.resolve(undefined));
+      settleSuperseded(replaced, sentState);
     } finally {
       if (this.#greet()) this.#pump();
     }
@@ -196,7 +209,7 @@ export class LintClient {
     return superseded;
   }
 
-  #enqueue(slot: object, document: Document, caller: Caller, ms: number): void {
+  #enqueue(slot: object, document: Document, caller: Caller, ms: number): Pending | undefined {
     let pending = this.#queue.get(slot);
     if (pending && !same(pending.document, document)) {
       const replaced = pending;
@@ -204,11 +217,11 @@ export class LintClient {
       // Register caller before settling `replaced` so a reentrant request settles this caller too.
       pending.callers.set(caller, this.#schedule(pending, caller, ms));
       this.#queue.set(slot, pending);
-      settle(replaced, (waiting) => waiting.resolve(undefined));
-      return;
+      return replaced;
     }
     if (!pending) this.#queue.set(slot, (pending = { slot, document, callers: new Map() }));
     pending.callers.set(caller, this.#schedule(pending, caller, ms));
+    return undefined;
   }
 
   #schedule(pending: Pending, caller: Caller, ms: number): unknown {

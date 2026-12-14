@@ -1253,12 +1253,6 @@ function headerKind(node: SyntaxNode, prev: SyntaxNode | null): Kind | undefined
   return headerNamespace(node);
 }
 
-/**
- * What the name that starts a chain at `node` is looked up as, by where it stands: a block
- * header's name in its namespace, a name after `PERFORM` a procedure, one where only a class
- * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) a type,
- * others data. A constructor's operand: see constructorOf.
- */
 /** The keyword directly governing `prev` (`prev` itself, or the keyword before `:` in a chain). */
 function keywordBefore(prev: SyntaxNode | null): SyntaxNode | null {
   if (!prev) return null;
@@ -1269,6 +1263,12 @@ function keywordBefore(prev: SyntaxNode | null): SyntaxNode | null {
   return first?.name === 'Keyword' && nextOf(first)?.name === ':' ? first : null;
 }
 
+/**
+ * What the name that starts a chain at `node` is looked up as, by where it stands: a block
+ * header's name in its namespace, a name after `PERFORM` a procedure, one where only a class
+ * stands (`classAt`) a class, a name after `TYPE` (`TYPE REF TO`, `TYPE TABLE OF`) a type,
+ * others data. A constructor's operand: see constructorOf.
+ */
 function kindAt(node: SyntaxNode, doc: Text): Kind {
   const prev = prevOf(node);
   const header = headerKind(node, prev);
