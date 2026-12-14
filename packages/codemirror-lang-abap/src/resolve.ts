@@ -325,6 +325,7 @@ function componentInIncludes(
 }
 
 const recordMiss = (missed: Map<Typing, Set<string>>, typing: Typing, name: string) => {
+  if (depth !== 0) return;
   let names = missed.get(typing);
   if (!names) missed.set(typing, (names = new Set()));
   names.add(name);
@@ -387,7 +388,12 @@ function implementsInterface(viewer: Place, ref: string, key: string, seen: Set<
 }
 
 /** What a link gives after what the chain before it gives (`left`), to code at `viewer`. */
-function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undefined {
+function step(
+  viewer: Place,
+  left: Found,
+  link: Link & { staticOnly?: boolean },
+  kind: Kind,
+): Found | undefined {
   if (link.after === '=>') return classNamed(left.site, link.name);
   if (link.after === '~') return interfaceOf(viewer, left, link.name);
   const resolved = resolve(left);
@@ -396,7 +402,8 @@ function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undef
   if (link.selector === '-') return component(resolved, name);
   if (resolved.typing.ref === undefined) return undefined;
   const ref = classOf(resolved, left.site);
-  if (ref !== undefined) return classMember(viewer, ref, [name, how], link.selector === '=>');
+  if (ref !== undefined)
+    return classMember(viewer, ref, [name, how], link.staticOnly || link.selector === '=>');
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
   if (name === '*') return target;
@@ -412,11 +419,16 @@ function resolvePath(place: Place, path: string | readonly string[], kind: Kind)
   const parts = typeof path === 'string' ? path.split(SELECTOR_PATTERN) : path;
   return nested(() => {
     let found = start(place, parts[0] ?? '', parts[1] ?? '', kind);
+    let staticOnly = false;
     for (let i = 2; found && i < parts.length; i += 2) {
+      const selector = parts[i - 1] ?? '';
+      if (selector === '=>') staticOnly = true;
+      else if (selector !== '~') staticOnly = false;
       const link = {
-        selector: parts[i - 1] ?? '',
+        selector,
         name: parts[i] ?? '',
         after: parts[i + 1] ?? '',
+        staticOnly,
       };
       found = step(place, found, link, kind);
     }
@@ -510,7 +522,7 @@ function componentLabels(
   } finally {
     active.delete(found.typing);
   }
-  memo.set(found.typing, out);
+  if (depth === 0) memo.set(found.typing, out);
   return out;
 }
 
@@ -823,28 +835,42 @@ const CREATING = new Set([
   'raise shortdump',
 ]);
 
-/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `LET x = 1 y = 2 IN ...`). */
-function isBinder(node: SyntaxNode, doc: Text): boolean {
-  const prev = prevOf(node);
-  if (prev && (isWord(prev, 'for', doc) || isWord(prev, 'let', doc))) return true;
-  if (node.parent?.name !== 'ParenGroup') return false;
-  for (let cur = prev; cur; cur = prevOf(cur)) {
-    if (cur.name === 'Keyword') {
-      const word = lowerText(cur, doc);
-      if (word === 'let') return true;
-      if (word === 'in') return false;
-    }
+/** Whether `node` is a condition keyword/operator word (`WHERE`, `UNTIL`, `AND`, `OR`, `NOT`, ...). */
+const isConditionWord = (node: SyntaxNode | null, doc: Text): boolean =>
+  node !== null &&
+  (node.name === 'Keyword' || node.name === 'OperatorWord') &&
+  CONDITION_BEFORE_GROUP.has(lowerText(node, doc));
+
+/** Whether a `LET` keyword precedes `from` inside its `ParenGroup` before any `IN` or `FOR`. */
+function inLetClause(from: SyntaxNode | null, doc: Text): boolean {
+  for (let cur = from; cur; cur = prevOf(cur)) {
+    if (cur.name !== 'Keyword') continue;
+    const word = lowerText(cur, doc);
+    if (word === 'let') return true;
+    if (word === 'in' || word === 'for') return false;
   }
   return false;
 }
 
+/** Whether `node` introduces a `FOR` or `LET` binding (`FOR i = 1`, `LET x = 1 y = 2 IN ...`). */
+function isBinder(node: SyntaxNode, doc: Text): boolean {
+  if (node.parent?.name !== 'ParenGroup' || !isBinderNode(node)) return false;
+  const prev = prevOf(node);
+  if (prev && isWord(prev, 'for', doc)) return true;
+  return isLetBinding(node, doc) && inLetClause(prev, doc);
+}
+
+const isEqualsAfter = (node: SyntaxNode, doc: Text): boolean => {
+  const operator = nextOf(node);
+  return operator?.name === 'Operator' && lowerText(operator, doc) === '=';
+};
+
 /** The call whose formal parameter (or component) `node` names, before its `=`. */
 function callOf(node: SyntaxNode, doc: Text): Call | null {
   const end = chainEnd(node);
-  const operator = nextOf(end);
-  if (operator?.name !== 'Operator' || lowerText(operator, doc) !== '=') return null;
+  if (!isEqualsAfter(end, doc)) return null;
   const first = chainStart(node);
-  if (isBinder(first, doc)) return null;
+  if (isBinder(first, doc) || isConditionWord(prevOf(first), doc)) return null;
   const call = node.parent?.name === 'Statement' ? statementCall(node, doc) : groupCall(node, doc);
   if (!call) return null;
   // Only component constructors (VALUE, CORRESPONDING) take component chains (`sub-comp = 1`).
@@ -870,8 +896,7 @@ function groupCallee(group: SyntaxNode, doc: Text): { name: SyntaxNode; nested: 
   // Only a bare tuple `(` (not `COND #( ... )`, `xsdbool( ... )`, or `WHERE ( ... )`) inherits its
   // enclosing component constructor.
   if (group.prevSibling && group.prevSibling.to === group.from) return null;
-  const before = prevOf(group);
-  if (before?.name === 'Keyword' && CONDITION_BEFORE_GROUP.has(lowerText(before, doc))) return null;
+  if (isConditionWord(prevOf(group), doc)) return null;
   const outer = group.parent?.name === 'ParenGroup' ? calleeOf(group.parent) : null;
   return outer ? { name: outer, nested: true } : null;
 }
@@ -1471,10 +1496,11 @@ function implementsMethod(tree: Tree, block: SyntaxNode, method: string, doc: Te
   const end = chainEnd(name);
   const key = lowerText(end, doc);
   if (key === method) return true;
-  if (end.to > name.to) return false;
   // At the block's start the place has its class but not the block's own names.
   const place = placeAt(tree, block.from, doc);
-  let owner = ownerKey(place);
+  const qualified =
+    end.to > name.to ? doc.sliceString(name.from, end.to).toLowerCase().split('~') : null;
+  let owner = qualified ? qualified.at(-2) : ownerKey(place);
   let current = key;
   for (let hop = 0; hop < 8; hop++) {
     const alias = aliasTarget(place, owner, current);

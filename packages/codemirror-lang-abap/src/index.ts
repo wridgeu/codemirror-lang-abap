@@ -588,26 +588,28 @@ const toggleStarComment: Command = (view) => {
   const abapLines = lines.filter((line) => abapLine(state, line));
   if (!abapLines.length) return false;
   if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
-  const spansBoundary = abapLines.length < lines.length && changesLanguage(state, abapLines, lines);
-  if (!spansBoundary && abapLines.every((line) => line.text.startsWith('*')))
-    return uncomment(view, abapLines);
-  const starred = spansBoundary ? lines : abapLines;
+  const starred =
+    abapLines.length < lines.length ? affectedByStarring(state, abapLines, lines) : lines;
+  if (starred.every((line) => line.text.startsWith('*'))) return uncomment(view, starred);
   const changes = starred.map((line) => ({ from: line.from, insert: '*' }));
   view.dispatch(state.update({ changes, userEvent: 'input.comment', scrollIntoView: true }));
   return true;
 };
 
-/** Whether starring `abapLines` changes the language of any line in `lines` (e.g. an AMDP header/closer). */
-function changesLanguage(state: EditorState, abapLines: Line[], lines: Line[]): boolean {
+/**
+ * Lines in `lines` to star: all `abapLines`, plus any non-ABAP line whose language changes (or
+ * belongs to a block whose closing delimiter changed language) when `abapLines` are starred.
+ */
+function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]): Line[] {
   const changes = state.changes(abapLines.map((line) => ({ from: line.from, insert: '*' })));
   const changed = state.update({ changes }).state;
   if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), CLOSE_PARSE_BUDGET))
-    return false;
+    return abapLines;
   const after = changed.update({}).state;
-  return lines.some((line) => {
-    const moved = after.doc.lineAt(changes.mapPos(line.from));
-    return abapLine(state, line) !== abapLine(after, moved);
-  });
+  const flipped = (line: Line) =>
+    abapLine(state, line) !== abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
+  const closerFlipped = abapLines.some((line) => flipped(line));
+  return lines.filter((line) => abapLine(state, line) || flipped(line) || closerFlipped);
 }
 
 /**

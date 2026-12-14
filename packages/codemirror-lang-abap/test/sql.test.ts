@@ -169,6 +169,32 @@ describe('abapWithSql', () => {
     assert.equal(once, doc.replace('WRITE lv.', '*WRITE lv.'));
     const twice = toggle(stateOf(once!, [abapWithSql(sql({ dialect: PLSQL })), multiple]), sel);
     assert.equal(twice, doc);
+
+    // Two AMDP methods: starring method 1 header + SQL leaves method 2 SQL untouched and round-trips.
+    const twoMethods = [
+      'METHOD m1 BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '  select 1 from t;',
+      'ENDMETHOD.',
+      'METHOD m2 BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '  select 2 from t;',
+      'ENDMETHOD.',
+    ].join('\n');
+    const s2 = stateOf(twoMethods, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
+    const sel2 = EditorSelection.create([
+      EditorSelection.cursor(0),
+      EditorSelection.cursor(twoMethods.indexOf('select 1')),
+      EditorSelection.cursor(twoMethods.indexOf('select 2')),
+    ]);
+    const starred2 = toggle(s2, sel2);
+    assert.equal(
+      starred2,
+      twoMethods.replace('METHOD m1', '*METHOD m1').replace('  select 1', '*  select 1'),
+    );
+    const restored2 = toggle(
+      stateOf(starred2!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),
+      sel2,
+    );
+    assert.equal(restored2, twoMethods);
   });
 
   it('passes its configuration on to abap()', () => {

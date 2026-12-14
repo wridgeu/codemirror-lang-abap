@@ -291,7 +291,9 @@ export class LintClient {
     const sent = this.#sent;
     if (!sent) return;
     this.#sent = undefined;
+    this.#helloPending = false;
     const ok = !(result instanceof Error);
+    const failedSlot = ok ? undefined : sent.pending?.slot;
     try {
       if (sent.pending) {
         if (ok) {
@@ -300,11 +302,11 @@ export class LintClient {
         settle(sent.pending, deliver(result));
       }
     } finally {
-      this.#pump(ok);
+      this.#pump(failedSlot);
     }
   }
 
-  #pump(flushServing = true): void {
+  #pump(skipSlot?: object): void {
     if (!this.#ready || this.#sent) return;
     const failures: unknown[] = [];
     const next = this.#takeNextQueued(failures);
@@ -316,7 +318,7 @@ export class LintClient {
         return;
       }
     }
-    if (flushServing) this.#flushServing(failures);
+    this.#flushServing(failures, skipSlot);
     rethrow(failures, 'lint callers failed');
   }
 
@@ -337,7 +339,8 @@ export class LintClient {
   }
 
   // After the send: what these run may ask again, and finds the check out.
-  #flushServing(failures: unknown[]): void {
+  #flushServing(failures: unknown[], skipSlot?: object): void {
+    if (skipSlot) this.#serving.delete(skipSlot);
     for (const [slot, run] of Array.from(this.#serving)) {
       if (this.#serving.get(slot) !== run) continue;
       this.#serving.delete(slot);

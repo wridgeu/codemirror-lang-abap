@@ -1731,4 +1731,37 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     assert.equal(options(readReport), null);
   });
+
+  it('does not treat LET RHS, SELECT-OPTIONS FOR, or static interface instance members as valid', () => {
+    const letRhs = [
+      'DATA foo TYPE i.',
+      'DATA(bar) = CONV i( LET x = foo§ IN x ).',
+      'SELECT-OPTIONS s FOR foo.',
+    ].join('\n');
+    assert.equal(declared(letRhs), '1: foo TYPE i.');
+    assert.equal(
+      declared(letRhs.replace('FOR foo.', 'FOR foo§.').replace('foo§', 'foo')),
+      '1: foo TYPE i.',
+    );
+
+    const staticIntf = [
+      'INTERFACE lif.',
+      '  DATA mv TYPE i.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif.',
+      'ENDCLASS.',
+      'WRITE lcl=>lif~mv§.',
+    ].join('\n');
+    assert.equal(declared(staticIntf), null);
+
+    const condAnd = [
+      'TYPES: BEGIN OF ty_s, a TYPE i, b TYPE i, comp TYPE i, END OF ty_s.',
+      'TYPES tt_s TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.',
+      'DATA b TYPE i.',
+      'DATA(lt) = VALUE tt_s( FOR wa IN it WHERE ( a = 1 ) AND ( b§ = 2 ) ( comp = 1 ) ).',
+    ].join('\n');
+    assert.equal(declared(condAnd), '3: b TYPE i.');
+  });
 });

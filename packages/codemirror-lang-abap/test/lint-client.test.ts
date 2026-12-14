@@ -332,16 +332,35 @@ describe('the lint client', () => {
     assert.deepEqual(await next, [issue]);
   });
 
-  it('does not trigger whenServing retries after a late worker error', async () => {
+  it('does not trigger whenServing retries after a late worker error for the failed slot, but wakes unrelated slots', async () => {
     const { endpoint, client, serve } = ready();
     serve();
-    const slot = {};
-    const timedOut = ask(client, slot, 'a', 10);
-    assert.match(String(await timedOut), /gave no answer/u);
-    let retried = 0;
-    client.whenServing(slot, () => retried++);
+    const slotA = {};
+    const slotB = {};
+    const timedOutA = ask(client, slotA, 'a', 10);
+    assert.match(String(await timedOutA), /gave no answer/u);
+    let retriedA = 0;
+    let retriedB = 0;
+    client.whenServing(slotA, () => retriedA++);
+    client.whenServing(slotB, () => retriedB++);
     endpoint.answer(endpoint.checks[0], { error: 'boom' });
-    assert.equal(retried, 0);
+    assert.equal(retriedA, 0);
+    assert.equal(retriedB, 1);
+  });
+
+  it('requeues an in-flight check when a restarted worker sends READY before timeout', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    // Establish the worker session with one answered check, then restart mid-check.
+    const warmup = ask(client, {}, 'warmup', 500);
+    endpoint.answer(endpoint.checks[0]);
+    assert.deepEqual(await warmup, []);
+    const second = ask(client, {}, 'a', 500);
+    assert.equal(endpoint.checks.length, 2);
+    serve();
+    assert.equal(endpoint.checks.length, 3);
+    endpoint.answer(endpoint.checks[2], { issues: [issue] });
+    assert.deepEqual(await second, [issue]);
   });
 
   it('rolls back listeners and fails callers if endpoint.start() throws', async () => {
