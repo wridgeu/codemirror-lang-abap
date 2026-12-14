@@ -1747,6 +1747,7 @@ describe('inline typing and expressions', () => {
     const staticIntf = [
       'INTERFACE lif.',
       '  DATA mv TYPE i.',
+      '  CLASS-DATA ms TYPE i.',
       'ENDINTERFACE.',
       'CLASS lcl DEFINITION.',
       '  PUBLIC SECTION.',
@@ -1755,6 +1756,9 @@ describe('inline typing and expressions', () => {
       'WRITE lcl=>lif~mv§.',
     ].join('\n');
     assert.equal(declared(staticIntf), null);
+    assert.deepEqual(options(staticIntf.replace('WRITE lcl=>lif~mv§.', 'lcl=>lif~§')), [
+      'ms:property',
+    ]);
 
     const condAnd = [
       'TYPES: BEGIN OF ty_s, a TYPE i, b TYPE i, comp TYPE i, END OF ty_s.',

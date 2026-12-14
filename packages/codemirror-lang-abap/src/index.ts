@@ -11,6 +11,7 @@ import {
   LanguageSupport,
   LRLanguage,
   ensureSyntaxTree,
+  syntaxTree,
   type TreeIndentContext,
 } from '@codemirror/language';
 import {
@@ -596,6 +597,18 @@ const toggleStarComment: Command = (view) => {
   return true;
 };
 
+/** Start offset of the enclosing MethodBlock / ExecSqlBlock around `pos`, or -1. */
+function sqlHostBlock(state: EditorState, pos: number): number {
+  for (
+    let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1);
+    node;
+    node = node.parent
+  ) {
+    if (node.name === 'MethodBlock' || node.name === 'ExecSqlBlock') return node.from;
+  }
+  return -1;
+}
+
 /**
  * Lines in `lines` to star: all `abapLines`, plus any non-ABAP line whose language changes (or
  * belongs to a block whose closing delimiter changed language) when `abapLines` are starred.
@@ -608,37 +621,53 @@ function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]
   const after = changed.update({}).state;
   const flipped = (line: Line) =>
     abapLine(state, line) !== abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
-  const closerFlipped = abapLines.some((line) => flipped(line));
-  return lines.filter((line) => abapLine(state, line) || flipped(line) || closerFlipped);
+  const flippedBlocks = new Set(
+    abapLines.filter((line) => flipped(line)).map((line) => sqlHostBlock(state, line.from)),
+  );
+  flippedBlocks.delete(-1);
+  return lines.filter(
+    (line) =>
+      abapLine(state, line) || flipped(line) || flippedBlocks.has(sqlHostBlock(state, line.from)),
+  );
 }
 
 /**
- * Takes the `*` off starred lines that are ABAP comments. Off SQL lines too when that makes one of
- * them ABAP: starring an AMDP header or ENDMETHOD changes what the lines between are, and Mod-/
- * takes off what it put on. A `*` of the SQL itself (`SELECT` on one line, `*` on the next) stays.
+ * Takes the `*` off starred lines that are ABAP comments. Off SQL lines too when taking `*` off
+ * makes them ABAP (or restores the closing delimiter of their own SQL block). A `*` of the SQL
+ * itself (`SELECT` on one line, `*` on the next) stays.
  */
 function uncomment(view: EditorView, lines: Line[]): boolean {
   const { state } = view;
   const comments = lines.filter((line) => abapLine(state, line));
-  const taken = comments.length < lines.length && reopens(state, lines) ? lines : comments;
+  const taken = comments.length < lines.length ? affectedByUnstarring(state, lines) : comments;
   if (!taken.length) return false;
   const changes = taken.map((line) => ({ from: line.from, to: line.from + 1 }));
   view.dispatch(state.update({ changes, userEvent: 'delete.uncomment', scrollIntoView: true }));
   return true;
 }
 
-/** Whether taking the `*` off all `lines` makes one of another language ABAP; no if not parsed in time. */
-function reopens(state: EditorState, lines: Line[]): boolean {
+/** Lines in `lines` to unstar: ABAP lines plus non-ABAP lines that become ABAP or share a reopened block. */
+function affectedByUnstarring(state: EditorState, lines: Line[]): Line[] {
   const changes = state.changes(lines.map((line) => ({ from: line.from, to: line.from + 1 })));
   const changed = state.update({ changes }).state;
-  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), CLOSE_PARSE_BUDGET))
-    return false;
-  // The update moves the finished tree into the state.
+  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), CLOSE_PARSE_BUDGET)) {
+    return lines.filter((line) => abapLine(state, line));
+  }
   const after = changed.update({}).state;
-  return lines.some((line) => {
-    const moved = after.doc.lineAt(changes.mapPos(line.from));
-    return !abapLine(state, line) && abapLine(after, moved);
-  });
+  const becameAbap = (line: Line) =>
+    !abapLine(state, line) && abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
+  const reopenedBlocks = new Set(
+    lines
+      .filter((line) => becameAbap(line))
+      .map((line) => sqlHostBlock(after, changes.mapPos(line.from))),
+  );
+  reopenedBlocks.delete(-1);
+  return lines.filter(
+    (line) =>
+      abapLine(state, line) ||
+      becameAbap(line) ||
+      reopenedBlocks.has(sqlHostBlock(after, changes.mapPos(line.from))),
+  );
 }
 
 /** ABAP language support for a CodeMirror editor, with completion of words, snippets and names. */

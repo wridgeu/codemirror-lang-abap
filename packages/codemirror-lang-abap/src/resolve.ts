@@ -105,10 +105,14 @@ const CONSTRUCTOR = /^(?:new|cast) /u;
 // Following typings through more nested lookups than this means a cycle (`TYPES a TYPE a-b`).
 const MAX_DEPTH = 24;
 let depth = 0;
+let depthLimitHits = 0;
 
 /** `f()`, unless lookups are nested too deep. */
 function nested<T>(f: () => T | undefined): T | undefined {
-  if (depth > MAX_DEPTH) return undefined;
+  if (depth > MAX_DEPTH) {
+    depthLimitHits++;
+    return undefined;
+  }
   depth++;
   try {
     return f();
@@ -324,8 +328,13 @@ function componentInIncludes(
   return undefined;
 }
 
-const recordMiss = (missed: Map<Typing, Set<string>>, typing: Typing, name: string) => {
-  if (depth !== 0) return;
+const recordMiss = (
+  missed: Map<Typing, Set<string>>,
+  typing: Typing,
+  name: string,
+  hits: number,
+) => {
+  if (depthLimitHits !== hits) return;
   let names = missed.get(typing);
   if (!names) missed.set(typing, (names = new Set()));
   names.add(name);
@@ -345,13 +354,14 @@ function component(
   }
   if (seen.has(found.typing) || missed.get(found.typing)?.has(name)) return undefined;
   seen.add(found.typing);
+  const hits = depthLimitHits;
   let hit: Found | undefined;
   try {
     hit = componentInIncludes(found, name, seen, missed);
   } finally {
     seen.delete(found.typing);
   }
-  if (!hit) recordMiss(missed, found.typing, name);
+  if (!hit) recordMiss(missed, found.typing, name, hits);
   return hit;
 }
 
@@ -517,12 +527,13 @@ function componentLabels(
     seen.add(key);
     out.push(label);
   };
+  const hits = depthLimitHits;
   try {
     collectLabels(found, push, { active, memo, out });
   } finally {
     active.delete(found.typing);
   }
-  if (depth === 0) memo.set(found.typing, out);
+  if (depthLimitHits === hits) memo.set(found.typing, out);
   return out;
 }
 
@@ -727,6 +738,14 @@ function classMembers(request: Expansion, key: string): Completion[] | null {
 const selectable = (option: Completion, selector: string | undefined): boolean =>
   option.type !== 'event' && (option.type !== 'type' || selector === '=>');
 
+/** Whether the last non-`~` selector in `parts` is `=>` (`lcl=>`, `lcl=>lif~`). */
+function isStaticSelectorChain(parts: readonly string[]): boolean {
+  for (let i = parts.length - 1; i >= 1; i -= 2) {
+    if (parts[i] !== '~') return parts[i] === '=>';
+  }
+  return false;
+}
+
 /**
  * The options after a selector chain (`lo->`, `zcl=>`, `ls-sub-`, `zif~`, `lr->`, `lr->*-`):
  * members of a class or interface the document defines, or components of a structure it types.
@@ -743,7 +762,7 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
     if (ref !== undefined) {
       const request = {
         place,
-        statics: selector === '=>',
+        statics: isStaticSelectorChain(parts),
         open: new Set<string>(),
         done: new Map(),
       };
