@@ -1242,10 +1242,11 @@ describe('codemirror-lang-abap', () => {
     assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
   });
 
-  it('adds no closer while the closer may lie past what the editor has parsed', () => {
-    const doc = `IF 1 = 1.\n${'  WRITE x.\n'.repeat(10_000)}ENDIF.\n`;
+  it('adds no closer while the closer may lie past what the editor has parsed', (t) => {
+    const doc = `IF 1 = 1.\n${'  WRITE x.\n'.repeat(10_000)}`;
     // A new state has parsed only the start of the document.
     const state = EditorState.create({ doc, extensions: abap() });
+    assert.ok(syntaxTree(state).length < doc.length);
     const view = {
       state: state.update({ selection: { anchor: 'IF 1 = 1.'.length } }).state,
       dispatch(tr: Transaction) {
@@ -1256,8 +1257,13 @@ describe('codemirror-lang-abap', () => {
       .facet(keymap)
       .flat()
       .find((b) => b.key === 'Enter');
-    enter?.run?.(view as unknown as EditorView);
-    assert.equal(view.state.doc.toString().match(/ENDIF/gu)?.length, 1);
+    // Exhaust CLOSE_PARSE_BUDGET on the first step so ensureSyntaxTree cannot reach the end.
+    let now = 0;
+    t.mock.method(Date, 'now', () => (now += 100));
+    const handled = enter?.run?.(view as unknown as EditorView);
+    t.mock.restoreAll();
+    assert.equal(handled, false);
+    assert.equal(view.state.doc.toString().includes('ENDIF.'), false);
   });
 
   it('toggles `*` comments in column 1 as ADT does', () => {

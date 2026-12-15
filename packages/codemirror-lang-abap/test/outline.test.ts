@@ -52,7 +52,8 @@ function show(entries: AbapOutlineEntry[], depth = 0): string[] {
 
 it('lists classes with their methods, procedures and events with their ranges', () => {
   const state = parsed(doc);
-  assert.deepEqual(show(abapOutline(state)), [
+  const outline = abapOutline(state);
+  assert.deepEqual(show(outline), [
     'interface lif "INTERFACE lif. METHODS run. ENDINTERFACE."',
     '  method run "run."',
     'class lcl "ENDCLASS."',
@@ -65,18 +66,22 @@ it('lists classes with their methods, procedures and events with their ranges', 
     'event AT SELECTION-SCREEN OUTPUT "  WRITE 1."',
     'event START-OF-SELECTION "  PERFORM do_it USING 1."',
   ]);
-});
-
-it('starts each entry at its keyword', () => {
-  const state = parsed(doc);
-  const entries = abapOutline(state).flatMap((e) => [e].concat(e.children));
-  assert.equal(entries.length, 11);
-  for (const entry of entries) {
-    assert.match(
-      doc.slice(entry.from),
-      /^(?:CLASS|INTERFACE|METHOD|method|FORM|FUNCTION|MODULE|AT|START|run\.)/u,
-    );
-  }
+  const starts = outline
+    .flatMap((e) => [e].concat(e.children))
+    .map((e) => `${e.kind} ${e.name}: ${doc.slice(e.from, doc.indexOf('\n', e.from))}`);
+  assert.deepEqual(starts, [
+    'interface lif: INTERFACE lif. METHODS run. ENDINTERFACE.',
+    'method run: run. ENDINTERFACE.',
+    'class lcl: CLASS lcl DEFINITION.',
+    'class lcl: CLASS lcl IMPLEMENTATION.',
+    'method lif~run: METHOD lif~run.',
+    'method helper: method helper.',
+    'form do_it: FORM do_it USING p.',
+    'function z_func: FUNCTION z_func.',
+    'module status_0100: MODULE status_0100 OUTPUT.',
+    'event AT SELECTION-SCREEN OUTPUT: AT SELECTION-SCREEN  OUTPUT.',
+    'event START-OF-SELECTION: START-OF-SELECTION.',
+  ]);
 });
 
 it('lists the methods a class definition declares, chained ones too', () => {

@@ -31,6 +31,10 @@ await build({
   ],
 });
 
+if (process.argv.includes('--build-only')) {
+  process.exit(0);
+}
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -56,5 +60,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  process.stdout.write(`codemirror-lang-abap demo running at http://127.0.0.1:${port}\n`);
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  process.stdout.write(`codemirror-lang-abap demo running at http://127.0.0.1:${actualPort}\n`);
 });

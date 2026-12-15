@@ -35,6 +35,7 @@
     "precheck:consumers": "npm run build",
     "check:consumers": "node scripts/check-consumers.ts",
     "demo": "npm run build && node demo/serve.ts",
+    "test:e2e": "npm run build && playwright test",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },
   "devDependencies": {
@@ -43,6 +44,7 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
+    "@playwright/test": "^1.66.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/tap-runner": "^10.1.1",
     "@types/node": "^26.6.12",

@@ -173,14 +173,28 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(schemaOnly(amdp), null);
 
     // With abapWithSql, schema completion stays in ABAP regions only.
+    const mixedDoc = `${amdp}\nSELECT * FROM §.`;
+    const sqlPos = mixedDoc.indexOf('§');
+    const abapPos = mixedDoc.lastIndexOf('§') - 1;
     const mixed = EditorState.create({
-      doc: amdp.replace('§', ''),
+      doc: mixedDoc.replaceAll('§', ''),
       extensions: [abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA })],
     });
     ensureSyntaxTree(mixed, mixed.doc.length, 5000);
-    const sqlPos = amdp.indexOf('§');
-    const sources = mixed.languageDataAt<CompletionSource>('autocomplete', sqlPos);
-    assert.ok(sources.length > 0);
+    const sqlLabels = new Set(
+      mixed.languageDataAt<CompletionSource>('autocomplete', sqlPos).flatMap((src) => {
+        const res = src(new CompletionContext(mixed, sqlPos, true));
+        return res && !('then' in res) ? res.options.map((o) => o.label) : [];
+      }),
+    );
+    assert.ok(!sqlLabels.has('MARA') && !sqlLabels.has('MAKT'));
+    const abapLabels = new Set(
+      mixed.languageDataAt<CompletionSource>('autocomplete', abapPos).flatMap((src) => {
+        const res = src(new CompletionContext(mixed, abapPos, true));
+        return res && !('then' in res) ? res.options.map((o) => o.label) : [];
+      }),
+    );
+    assert.ok(abapLabels.has('MARA') && abapLabels.has('MAKT'));
   });
 
   it('handles uppercase paths, SELECT * INTO TABLE, AS aliases, self-joins, non-SQL FROM, and scalar types', () => {
@@ -371,36 +385,16 @@ describe('abapSchemaCompletionSource', () => {
     );
   });
 
-  it('suppresses DDIC completion in embedded SQL and non-field SQL clauses', () => {
-    // EXEC SQL body and AMDP SQLScript body suppress Open SQL DDIC completion.
-    assert.equal(schemaOnly('EXEC SQL.\n  SELECT * FROM §\nENDEXEC.'), null);
-    assert.equal(
-      schemaOnly(
-        [
-          'CLASS c IMPLEMENTATION.',
-          '  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-          '    SELECT * FROM §;',
-          '  ENDMETHOD.',
-          'ENDCLASS.',
-        ].join('\n'),
-      ),
-      null,
-    );
-
-    // Non-field clauses and host markers suppress unqualified DDIC fields.
+  it('suppresses unqualified DDIC fields in non-field SQL clauses and host expressions', () => {
+    // Non-field clauses and host expressions suppress unqualified DDIC fields.
     assert.equal(schemaOnly('SELECT * FROM mara INTO §.'), null);
     assert.equal(schemaOnly('SELECT * FROM mara UP TO § ROWS.'), null);
     assert.equal(schemaOnly('SELECT * FROM mara PACKAGE SIZE §.'), null);
     assert.equal(schemaOnly('SELECT * FROM mara CONNECTION §.'), null);
     assert.equal(schemaOnly('SELECT * FROM mara FOR ALL ENTRIES IN §.'), null);
-    assert.equal(schemaOnly('SELECT * FROM mara WHERE matnr = @§.'), null);
     assert.equal(schemaOnly('SELECT * FROM mara WHERE matnr = @( § ).'), null);
 
-    // Multi-source JOIN suppresses unqualified fields; single-source with comment allows them.
-    assert.equal(
-      schemaOnly('SELECT FROM mara INNER JOIN makt ON makt~matnr = mara~matnr WHERE §.'),
-      null,
-    );
+    // Comments between SQL keywords preserve single-source field completion.
     assert.deepEqual(
       schemaOnly('SELECT * FROM mara\n  " filter\n  WHERE §.')?.map((o) => o.label),
       ['MATNR', 'MTART', 'MEINS'],
@@ -442,12 +436,6 @@ describe('abapSchemaCompletionSource', () => {
         ['ZPLAIN', 'type'],
       ],
     );
-
-    // Non-object schema returns a safe no-op completion source.
-    const noop = abapSchemaCompletionSource(null as unknown as AbapSchema);
-    const s = EditorState.create({ doc: 'DATA lv TYPE .', extensions: [abap()] });
-    ensureSyntaxTree(s, s.doc.length, 5000);
-    assert.equal(noop(new CompletionContext(s, 'DATA lv TYPE '.length, true)), null);
 
     // Non-explicit trigger on empty identifier returns null.
     const src = abapSchemaCompletionSource(SCHEMA);

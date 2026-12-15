@@ -49,15 +49,21 @@ describe('prettyPrint', () => {
 
   it('keeps the text and the line starts of native SQL and AMDP bodies', () => {
     const exec = "EXEC SQL.\n  select 'a\n     b' from dual\nENDEXEC.\n";
-    assert.equal(pretty(exec.replace('EXEC SQL', 'exec sql')), exec);
+    assert.equal(pretty(exec.replace('EXEC SQL', 'exec sql').replace('ENDEXEC', 'endexec')), exec);
     const amdp = [
       'CLASS c IMPLEMENTATION.',
-      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      'method m by database procedure for hdb language sqlscript.',
       "    select 'x\n       y' from dummy;",
-      'ENDMETHOD.',
+      'endmethod.',
       'ENDCLASS.',
     ].join('\n');
-    const expected = amdp.replace('METHOD m', '  METHOD m').replace('ENDMETHOD', '  ENDMETHOD');
+    const expected = [
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      "    select 'x\n       y' from dummy;",
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
     assert.equal(pretty(amdp), expected);
     assert.equal(pretty(amdp, {}, abapWithSql(sql({ dialect: PLSQL }))), expected);
   });
@@ -136,28 +142,6 @@ describe('prettyPrint', () => {
     assert.equal(
       pretty('IF A = 1.\nWRITE ABAP_TRUE.\nENDIF.', { keywordCase: 'lower' }),
       'if A = 1.\n  write ABAP_TRUE.\nendif.',
-    );
-  });
-
-  it('leaves native SQL and AMDP bodies alone', () => {
-    const doc = [
-      'exec sql.',
-      '  select a from t',
-      'endexec.',
-      'method m by database procedure for hdb language sqlscript.',
-      '  select * from t;',
-      'endmethod.',
-    ].join('\n');
-    assert.equal(
-      pretty(doc),
-      [
-        'EXEC SQL.',
-        '  select a from t',
-        'ENDEXEC.',
-        'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-        '  select * from t;',
-        'ENDMETHOD.',
-      ].join('\n'),
     );
   });
 

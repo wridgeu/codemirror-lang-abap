@@ -67,7 +67,7 @@
   },
   "overrides": [
     {
-      "files": ["**/test/**", "scripts/**"],
+      "files": ["**/test/**", "scripts/**", "demo/serve.ts", "e2e/**", "playwright.config.ts"],
       "env": { "node": true },
       // describe → it → fc.property → callback.
       "rules": { "max-nested-callbacks": ["error", { "max": 4 }] }

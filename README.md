@@ -88,6 +88,8 @@ npm run verify
 | `npm run compare:parse -- <paths>`  | Compares block structure of `.abap` files against `abaplint`.                                                                                                                  |
 | `npm run compare:tokens -- <paths>` | Compares keyword/name classification word-by-word against `abaplint` (supports `--max <n>`).                                                                                   |
 | `npm run test:mutation`             | Runs Stryker mutation tests (HTML report in `reports/mutation/index.html`).                                                                                                    |
+| `npm run demo`                      | Bundles and serves the local CodeMirror 6 interactive playground on `http://127.0.0.1:4173`.                                                                                   |
+| `npm run test:e2e`                  | Runs the Playwright Chromium E2E test suite against the `demo/` playground.                                                                                                    |
 
 ### Notes
 

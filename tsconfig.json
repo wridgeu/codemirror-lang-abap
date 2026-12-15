@@ -8,5 +8,5 @@
     "types": ["node"],
     "customConditions": ["abap-source"]
   },
-  "include": ["packages/*/src", "packages/*/test", "scripts"]
+  "include": ["packages/*/src", "packages/*/test", "scripts", "demo", "e2e", "playwright.config.ts"]
 }

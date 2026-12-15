@@ -1787,8 +1787,14 @@ describe('inline typing and expressions', () => {
     }
     aliasLines.push('WRITE lif26=>ca§.');
     const t0 = performance.now();
-    declared(aliasLines.join('\n'));
+    const cappedAlias = declared(aliasLines.join('\n'));
     assert.ok(performance.now() - t0 < 500, 'alias diamond stayed fast');
+    // Depth 26 exceeds the alias traversal cap, while depth 24 resolves cleanly.
+    assert.equal(cappedAlias, null);
+    assert.equal(
+      declared([...aliasLines.slice(0, -1), 'WRITE lif24=>ca§.'].join('\n')),
+      '121: ca FOR lif23~ca.',
+    );
 
     // Self-referencing multi-way INCLUDE TYPE ty_s-xN.
     const selfInc = [
@@ -2179,8 +2185,14 @@ describe('inline typing and expressions', () => {
     const callState = parsed(callDoc);
     const pa = nameAt(callState, callDoc.indexOf('IMPORTING p') + 10)!;
     const pb = nameAt(callState, callDoc.lastIndexOf('IMPORTING p') + 10)!;
-    assert.equal(occurrences(callState, pa).length, 2);
-    assert.equal(occurrences(callState, pb).length, 2);
+    assert.deepEqual(
+      occurrences(callState, pa).map((n) => n.from),
+      [callDoc.indexOf('IMPORTING p') + 10, callDoc.indexOf('p = 1')],
+    );
+    assert.deepEqual(
+      occurrences(callState, pb).map((n) => n.from),
+      [callDoc.lastIndexOf('IMPORTING p') + 10, callDoc.lastIndexOf('p = 1')],
+    );
 
     // REF #( lt[ 1 ] ), FOR GROUPS g OF wa IN g, FOR m IN GROUP g, and shadowed lt[ 1 ]->m( p = ... ).
     const refTab = [
@@ -2231,7 +2243,13 @@ describe('inline typing and expressions', () => {
     const st = parsed(shadowTab);
     const p1 = nameAt(st, shadowTab.indexOf('IMPORTING p') + 10)!;
     const p2 = nameAt(st, shadowTab.lastIndexOf('IMPORTING p') + 10)!;
-    assert.equal(occurrences(st, p1).length, 2);
-    assert.equal(occurrences(st, p2).length, 2);
+    assert.deepEqual(
+      occurrences(st, p1).map((n) => n.from),
+      [shadowTab.indexOf('IMPORTING p') + 10, shadowTab.indexOf('p = 1')],
+    );
+    assert.deepEqual(
+      occurrences(st, p2).map((n) => n.from),
+      [shadowTab.lastIndexOf('IMPORTING p') + 10, shadowTab.indexOf('p = 2')],
+    );
   });
 });

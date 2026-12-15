@@ -1,4 +1,4 @@
-import type { AbapSchema } from '../packages/codemirror-lang-abap/dist/index.js';
+import type { AbapSchema } from 'codemirror-lang-abap';
 
 export const DEMO_SCHEMA: AbapSchema = {
   tables: {
@@ -38,6 +38,7 @@ export const DEMO_SCHEMA: AbapSchema = {
 export interface DemoSample {
   id: string;
   label: string;
+  filename: string;
   code: string;
 }
 
@@ -45,6 +46,7 @@ export const SAMPLES: readonly DemoSample[] = [
   {
     id: 'modern',
     label: 'Modern 7.40+ (VALUE / FOR / LET / Tables)',
+    filename: 'z_modern_abap.prog.abap',
     code: `REPORT z_modern_abap.
 
 TYPES: BEGIN OF ty_detail,
@@ -108,6 +110,7 @@ START-OF-SELECTION.
   {
     id: 'ddic',
     label: 'DDIC Schema & Open SQL (MARA / MAKT / SFLIGHT)',
+    filename: 'z_ddic_open_sql.prog.abap',
     code: `REPORT z_ddic_open_sql.
 
 START-OF-SELECTION.
@@ -139,6 +142,7 @@ START-OF-SELECTION.
   {
     id: 'oo',
     label: 'OO / Interfaces / Aliases / Visibility',
+    filename: 'z_oo_showcase.prog.abap',
     code: `REPORT z_oo_showcase.
 
 INTERFACE lif_logger.
@@ -190,6 +194,7 @@ START-OF-SELECTION.
   {
     id: 'sql',
     label: 'Native EXEC SQL & AMDP SQLScript',
+    filename: 'zcl_amdp_demo.clas.abap',
     code: `CLASS zcl_amdp_demo DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     INTERFACES if_amdp_marker_hdb.
@@ -232,6 +237,7 @@ ENDCLASS.
   {
     id: 'classic',
     label: 'Classic ABAP (Events / Enums / Mesh / Macros)',
+    filename: 'z_classic_quirks.prog.abap',
     code: `REPORT z_classic_quirks.
 
 TYPES: BEGIN OF ENUM ty_status STRUCTURE st,

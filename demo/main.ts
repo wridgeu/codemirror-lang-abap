@@ -17,7 +17,6 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-
 import {
   type AbapOutlineEntry,
   abapHover,
@@ -26,12 +25,14 @@ import {
   goToAbapDeclaration,
   type KeywordCase,
   prettyPrint,
-} from '../packages/codemirror-lang-abap/dist/index.js';
-import { abapWorkerLinter } from '../packages/codemirror-lang-abap/dist/lint.js';
-import { abapWithSql } from '../packages/codemirror-lang-abap/dist/sql.js';
+} from 'codemirror-lang-abap';
+import { abapWorkerLinter } from 'codemirror-lang-abap/lint';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
+
 import { DEMO_SCHEMA, SAMPLES } from './samples.ts';
 
 const languageCompartment = new Compartment();
+const lintCompartment = new Compartment();
 const themeCompartment = new Compartment();
 
 const darkTheme = EditorView.theme(
@@ -51,6 +52,8 @@ const darkTheme = EditorView.theme(
 
 let keywordCase: KeywordCase = 'auto';
 let dark = false;
+
+const prettyCase = (): 'upper' | 'lower' => (keywordCase === 'lower' ? 'lower' : 'upper');
 
 const abapSupport = () =>
   abapWithSql(sql({ dialect: PLSQL }), {
@@ -141,12 +144,12 @@ const view = new EditorView({
       themeCompartment.of([]),
       abapOccurrences(),
       abapHover(),
-      abapWorkerLinter(worker, { filename: 'z_demo.prog.abap' }),
+      lintCompartment.of(abapWorkerLinter(worker, { filename: SAMPLES[0]!.filename })),
       keymap.of([
         ...completionKeymap,
         ...foldKeymap,
         ...lintKeymap,
-        { key: 'Shift-F1', run: (v) => prettyPrint({ keywordCase })(v) },
+        { key: 'Shift-F1', run: (v) => prettyPrint({ keywordCase: prettyCase() })(v) },
         { key: 'F12', run: goToAbapDeclaration },
       ]),
       EditorView.updateListener.of((update) => {
@@ -165,6 +168,7 @@ presetSelect.addEventListener('change', () => {
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: chosen.code },
     selection: { anchor: 0 },
+    effects: lintCompartment.reconfigure(abapWorkerLinter(worker, { filename: chosen.filename })),
   });
   view.focus();
 });
@@ -175,7 +179,7 @@ caseSelect.addEventListener('change', () => {
 });
 
 document.getElementById('btn-pretty')!.addEventListener('click', () => {
-  prettyPrint({ keywordCase })(view);
+  prettyPrint({ keywordCase: prettyCase() })(view);
   view.focus();
 });
 

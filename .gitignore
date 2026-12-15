@@ -5,9 +5,11 @@ dist/
 packages/lezer-abap/src/parser.ts
 packages/lezer-abap/src/parser.terms.ts
 *.tgz
-# Stryker (npm run test:mutation) and coverage reports
+# Stryker (npm run test:mutation), Playwright E2E, and coverage reports
 reports/
 .stryker-tmp/
 coverage/
+playwright-report/
+test-results/
 # Claude Code agent worktrees and local settings
 .claude/
