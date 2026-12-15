@@ -1061,6 +1061,20 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'SPECIAL'],
     );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT mara~§ FROM: group AS mara INTO TABLE @DATA(it1), group AS mara INTO TABLE @DATA(it2).',
+        { tables: { MARA: ['WRONG'], GROUP: ['SPECIAL'] } },
+      )?.map((o) => o.label),
+      ['SPECIAL'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT mara~§ FROM: where AS mara INTO TABLE @DATA(it1), where AS mara INTO TABLE @DATA(it2).',
+        { tables: { MARA: ['WRONG'], WHERE: ['SPECIAL'] } },
+      )?.map((o) => o.label),
+      ['SPECIAL'],
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

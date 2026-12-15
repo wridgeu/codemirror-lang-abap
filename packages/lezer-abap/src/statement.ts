@@ -450,42 +450,21 @@ const ON_CONT_OPS: ReadonlySet<string | undefined> = new Set([
 ]);
 
 const ARITH_OPS: ReadonlySet<string | undefined> = new Set(['+', '-', '*', '/', '&']);
-const CASE_ATOM_DENY: ReadonlySet<string | undefined> = new Set([
+const CASE_ATOM_DENY: ReadonlySet<string | undefined> = new Set(['=', '<', '>', '*', '/', '&']);
+const CASE_WHEN_DENY: ReadonlySet<string | undefined> = new Set([
+  'on',
   '=',
   '<',
   '>',
   '*',
   '/',
   '&',
-  'and',
-  'or',
-  'join',
-  'inner',
-  'left',
-  'right',
-  'cross',
-  'where',
-  'into',
-  'appending',
-  'group',
-  'having',
-  'order',
-  'up',
-  'union',
-  'intersect',
-  'except',
-  'for',
 ]);
-const CASE_END_NOT_AFTER: ReadonlySet<string | undefined> = new Set([
-  'case',
+const CASE_CONT_OPS: ReadonlySet<string | undefined> = new Set([
+  ...ON_CONT_OPS,
   'when',
   'then',
   'else',
-  'and',
-  'or',
-  'not',
-  ...EXPR_OPS,
-  ...PRED_WORDS,
 ]);
 
 function readCaseAtom(items: Items, start: number): number {
@@ -501,9 +480,15 @@ function readCaseAtom(items: Items, start: number): number {
   return j;
 }
 
+function hasCaseTail(items: Items, whenIdx: number): boolean {
+  if (CASE_WHEN_DENY.has(items[whenIdx + 1])) return false;
+  const thenIdx = items.indexOf('then', whenIdx + 1);
+  return thenIdx !== -1 && items.includes('end', thenIdx + 1);
+}
+
 function isSqlCaseStart(items: Items, i: number): boolean {
   let j = i + 1;
-  if (items[j] === 'when') return items.includes('end', j + 1);
+  if (items[j] === 'when') return hasCaseTail(items, j);
   j = readCaseAtom(items, j);
   if (j < 0) return false;
   while (j < items.length && ARITH_OPS.has(items[j])) {
@@ -511,7 +496,7 @@ function isSqlCaseStart(items: Items, i: number): boolean {
     j = readCaseAtom(items, j + 1);
     if (j < 0) return false;
   }
-  return items[j] === 'when' && items.includes('end', j + 1);
+  return items[j] === 'when' && hasCaseTail(items, j);
 }
 
 function isFieldsStop(items: Items, i: number): boolean {
@@ -531,14 +516,28 @@ function stepOnOperand(items: Items, i: number, state: FieldsScan): void {
   const word = items[i];
   if (EXPR_OPS.has(word)) return;
   if (word === 'not' && UNARY_NOT_PREV.has(items[i - 1])) return;
-  if (word === 'case' && isSqlCaseStart(items, i)) state.caseDepth = 1;
+  if (word === 'case' && isSqlCaseStart(items, i)) {
+    state.caseDepth = 1;
+    return;
+  }
   state.expectOperand = false;
 }
 
 function stepCaseItem(items: Items, i: number, state: FieldsScan): void {
   const word = items[i];
-  if (word === 'case' && isSqlCaseStart(items, i)) state.caseDepth++;
-  else if (word === 'end' && !CASE_END_NOT_AFTER.has(items[i - 1])) state.caseDepth--;
+  if (state.expectOperand) {
+    if (EXPR_OPS.has(word) || word === 'when') return;
+    if (word === 'not' && UNARY_NOT_PREV.has(items[i - 1])) return;
+    if (word === 'case' && isSqlCaseStart(items, i)) {
+      state.caseDepth++;
+      return;
+    }
+    state.expectOperand = false;
+  } else if (word === 'end') {
+    state.caseDepth--;
+  } else if (CASE_CONT_OPS.has(word)) {
+    state.expectOperand = true;
+  }
 }
 
 function stepOnItem(items: Items, i: number, state: FieldsScan): number | 'fields' | 'stop' {

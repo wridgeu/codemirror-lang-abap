@@ -377,7 +377,7 @@ const NON_TABLE_KEYWORDS = new Set([
 function isTableToken(table: SyntaxNode, doc: Text): boolean {
   if (NAME_TOKENS.has(table.name)) return true;
   if (!ALIAS_TOKENS.has(table.name)) return false;
-  return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isWord(nextOf(table), 'as', doc);
+  return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isAsToken(nextOf(table), doc);
 }
 
 /** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
