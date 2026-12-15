@@ -507,13 +507,24 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   } else if (i > end && nameBefore(input, stack, i, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
 }
+const isSqlCommaOperand = (input: InputStream, stack: Stack, entry: Entry, end: number) =>
+  lastOf(stack) === LAST_OPEN &&
+  precedingChar(input).c === COMMA &&
+  SQL_STATEMENTS.has(statementWord(input)) &&
+  input.peek(end) !== LPAREN &&
+  !startsOperand(input, entry, end);
+
 /**
  * Whether a keyword (or a block word that neither opens nor closes here) is a name: by how it is
  * used, or after a keyword it cannot follow. A block word first on a line is not read by the
  * keyword before it (isAddition): there it rather ends a statement typed without its period.
  */
 function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
+  return (
+    usedAsName(input, stack, entry, end) ||
+    nameAfterKeyword(input, stack, entry, end) ||
+    isSqlCommaOperand(input, stack, entry, end)
+  );
 }
 
 const isSqlAsKeyword = (input: InputStream, stack: Stack, word: string) =>

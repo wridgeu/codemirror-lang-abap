@@ -966,6 +966,15 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @!§ INTO @lv.'), null);
   });
 
+  it('keeps FROM clause intact after keyword-named comma projection columns', () => {
+    assert.deepEqual(
+      schemaOnly('SELECT m~ma§tnr, table FROM mara AS m INTO @DATA(row).\nENDSELECT.')?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+  });
+
   it('completes inside deeply nested parentheses in linear time', () => {
     const depth = 1500;
     const text = `IF ${'( '.repeat(depth)}abc = 1${' )'.repeat(depth)}. ENDIF.`;

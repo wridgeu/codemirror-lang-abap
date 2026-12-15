@@ -7,6 +7,7 @@ import {
   BACKSLASH,
   BANG,
   COLON,
+  COMMA,
   EQUALS,
   GT,
   HASH,
@@ -292,12 +293,19 @@ function skipOpaque(input: Chars, c: number, offset: number, limit: number): num
   return c === PIPE ? skipTemplate(input, offset, limit) : skipCode(input, c, offset, limit);
 }
 
+const DEPTH_ZERO_ITEMS: ReadonlyMap<number, string> = new Map([
+  [COLON, ':'],
+  [COMMA, ','],
+  [STAR, '*'],
+]);
+
 /**
- * Hands on `()` for a bracket group opening at depth 0, and `:` for a chain's colon; the bracket
- * depth after `c`.
+ * Hands on `()` for a parenthesised group opening at depth 0, and `:` / `,` / `*` for depth-0
+ * structural markers; returns the bracket depth after `c`.
  */
 function bracketDepth(c: number, depth: number, take: ItemSink): number {
-  if (c === COLON && depth === 0) take(':');
+  const marker = depth === 0 ? DEPTH_ZERO_ITEMS.get(c) : undefined;
+  if (marker !== undefined) take(marker);
   if (c === LPAREN || c === LBRACKET) {
     if (c === LPAREN && depth === 0) take('()');
     return depth + 1;
@@ -412,10 +420,15 @@ export function isSelectLoop(items: Items) {
   return !list || !hasAggregate(items, list[0], list[1]);
 }
 
+const FIELDS_STOP: ReadonlySet<string | undefined> = new Set(
+  'where into appending group having order up offset union intersect except for'.split(' '),
+);
+
 function findFieldsStart(items: Items, start: number): number {
   for (let i = start; i < items.length; i++) {
     if (items[i] === 'as') i++;
     else if (items[i] === 'fields') return i + 1;
+    else if (FIELDS_STOP.has(items[i])) return 0;
   }
   return 0;
 }
@@ -423,7 +436,7 @@ function findFieldsStart(items: Items, start: number): number {
 function scanListEnd(items: Items, start: number, stops: ReadonlySet<string | undefined>): number {
   let end = start;
   while (end < items.length) {
-    if (items[end] === 'as') {
+    if (items[end] === 'as' && end > start && items[end - 1] !== ',') {
       end += 2;
       continue;
     }
