@@ -257,8 +257,15 @@ function groupInChain(group: SyntaxNode): boolean {
   );
 }
 
-/** Whether `node` continues a chain: a name, a selector, or a call/table-index group before one. */
-const inChain = (node: SyntaxNode): boolean => CHAIN.has(node.name) || groupInChain(node);
+/** Whether `node` is a `@<fs>` field-symbol host expression that can root a selector chain. */
+const isFieldSymbolHost = (node: SyntaxNode): boolean =>
+  node.name === 'HostExpression' &&
+  node.firstChild?.name === 'HostMarker' &&
+  node.lastChild?.name === 'FieldSymbol';
+
+/** Whether `node` continues a chain: a name, a selector, a `@<fs>` host, or a call/table-index group before one. */
+const inChain = (node: SyntaxNode): boolean =>
+  CHAIN.has(node.name) || isFieldSymbolHost(node) || groupInChain(node);
 
 /** The last token of the chain that starts at `node` (`lcl=>ty` from `lcl`, through `m( )->`, `t[ 1 ]-`). */
 export function chainEnd(node: SyntaxNode): SyntaxNode {
@@ -277,7 +284,9 @@ export function chainStart(node: SyntaxNode): SyntaxNode {
 
 const chainPart = (node: SyntaxNode, doc: Text): string => {
   if (node.name === 'ParenGroup') return '( )';
-  return node.name === 'BracketGroup' ? '[ ]' : doc.sliceString(nameFrom(node), node.to);
+  if (node.name === 'BracketGroup') return '[ ]';
+  if (isFieldSymbolHost(node)) return doc.sliceString(node.lastChild!.from, node.lastChild!.to);
+  return doc.sliceString(nameFrom(node), node.to);
 };
 
 /**

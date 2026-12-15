@@ -2272,5 +2272,67 @@ describe('inline typing and expressions', () => {
       occurrences(sqlState, nameAt(sqlState, 5)!).map((n) => n.from),
       [5, sqlDoc.indexOf('@matnr')],
     );
+
+    // INTO CORRESPONDING FIELDS OF, dynamic (lv_tab), @<row>-matnr, CTEs, parenthesized @, classic WHERE.
+    const corrDoc = 'DATA ls TYPE i. SELECT SINGLE * FROM mara INTO CORRESPONDING FIELDS OF ls.';
+    const corrState = parsed(corrDoc);
+    assert.deepEqual(
+      occurrences(corrState, nameAt(corrState, 5)!).map((n) => n.from),
+      [5, corrDoc.lastIndexOf('ls')],
+    );
+
+    const dynDoc =
+      'DATA lv_tab TYPE string. SELECT (lv_tab) FROM (lv_tab) WHERE (lv_tab) INTO TABLE @lt.';
+    const dynState = parsed(dynDoc);
+    assert.deepEqual(
+      occurrences(dynState, nameAt(dynState, 5)!).map((n) => n.from),
+      [
+        5,
+        dynDoc.indexOf('(lv_tab)') + 1,
+        dynDoc.indexOf('FROM (lv_tab)') + 6,
+        dynDoc.indexOf('WHERE (lv_tab)') + 7,
+      ],
+    );
+
+    const fsHostDoc = [
+      'TYPES: BEGIN OF ty, matnr TYPE i, END OF ty.',
+      'FIELD-SYMBOLS <row> TYPE ty.',
+      'SELECT * FROM mara WHERE matnr = @<row>-matnr§ INTO TABLE @lt.',
+    ].join('\n');
+    assert.equal(declared(fsHostDoc), '1: matnr TYPE i, END OF ty.');
+
+    const parenHostDoc =
+      'DATA matnr TYPE i. SELECT SINGLE matnr FROM mara INTO ( @lv ) WHERE ( matnr = @id ).';
+    const parenHostState = parsed(parenHostDoc);
+    assert.deepEqual(
+      occurrences(parenHostState, nameAt(parenHostState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const cteDoc =
+      'DATA matnr TYPE i. WITH +cte AS ( SELECT matnr FROM mara ) SELECT matnr FROM +cte INTO TABLE @DATA(lt).';
+    const cteState = parsed(cteDoc);
+    assert.deepEqual(
+      occurrences(cteState, nameAt(cteState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const classicSqlDoc =
+      'DATA matnr TYPE i. DATA lv TYPE i. SELECT SINGLE matnr FROM mara INTO lv WHERE matnr = lv.';
+    const classicSqlState = parsed(classicSqlDoc);
+    assert.deepEqual(
+      occurrences(classicSqlState, nameAt(classicSqlState, 5)!).map((n) => n.from),
+      [5],
+    );
+    assert.deepEqual(
+      occurrences(classicSqlState, nameAt(classicSqlState, classicSqlDoc.indexOf('lv'))!).map(
+        (n) => n.from,
+      ),
+      [
+        classicSqlDoc.indexOf('lv'),
+        classicSqlDoc.indexOf('INTO lv') + 5,
+        classicSqlDoc.lastIndexOf('lv'),
+      ],
+    );
   });
 });

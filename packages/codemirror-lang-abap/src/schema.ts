@@ -166,12 +166,16 @@ function enclosingStatement(
   return null;
 }
 
-function collectSelectScopes(start: SyntaxNode | null, doc: Text): SyntaxNode[] {
+/** Whether `scope` is a `Statement` already terminated by a `.` at or before `pos`. */
+const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
+  scope.name === 'Statement' && scope.lastChild?.name === '.' && scope.lastChild.to <= pos;
+
+function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
   for (let cur = start; cur; cur = cur.parent) {
     if (cur.name === 'ParenGroup' && isSelectScope(cur, doc)) scopes.push(cur);
     if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
-      if (isSelectScope(cur, doc)) scopes.push(cur);
+      if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc)) scopes.push(cur);
       break;
     }
   }
@@ -185,9 +189,9 @@ function enclosingSelectScopes(
   prev: SyntaxNode | null,
   doc: Text,
 ): SyntaxNode[] {
-  const direct = collectSelectScopes(tree.resolveInner(pos, -1), doc);
+  const direct = collectSelectScopes(tree.resolveInner(pos, -1), pos, doc);
   if (direct.length) return direct;
-  return prev?.name === '.' ? [] : collectSelectScopes(prev, doc);
+  return prev?.name === '.' ? [] : collectSelectScopes(prev, pos, doc);
 }
 
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
@@ -254,17 +258,23 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   return { sourceCount, singleTable, aliases };
 }
 
-/** The last meaningful token ending at or before `pos`. */
-function tokenBefore(tree: Tree, pos: number): SyntaxNode | null {
-  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
-  while (node.firstChild) {
-    let child: SyntaxNode | null = node.lastChild;
+/** Descends to the rightmost child starting before `pos`. */
+function descendBefore(node: SyntaxNode, pos: number): SyntaxNode {
+  let cur = node;
+  while (cur.firstChild) {
+    let child: SyntaxNode | null = cur.lastChild;
     while (child && child.from >= pos) child = child.prevSibling;
     if (!child) break;
-    node = child;
+    cur = child;
   }
+  return cur;
+}
+
+/** The last meaningful token ending at or before `pos`. */
+function tokenBefore(tree: Tree, pos: number): SyntaxNode | null {
+  let node: SyntaxNode | null = descendBefore(tree.resolveInner(pos, -1), pos);
   while (node && (node.to > pos || node.name === 'LineComment' || node.name === 'Pragma')) {
-    node = node.prevSibling;
+    node = node.prevSibling ? descendBefore(node.prevSibling, pos) : null;
   }
   return node;
 }
@@ -316,6 +326,7 @@ function stepSqlClause(child: SyntaxNode, current: boolean, doc: Text): boolean 
   if (child.name === 'SELECT') return true;
   if (child.name !== 'Keyword') return current;
   const word = lowerText(child, doc);
+  if (word === 'fields' && isWord(prevOf(child), 'corresponding', doc)) return current;
   if (SQL_FIELD_CLAUSES.has(word)) return true;
   return SQL_NON_FIELD_CLAUSES.has(word) ? false : current;
 }

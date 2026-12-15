@@ -1054,52 +1054,101 @@ const SQL_ABAP_CLAUSES = new Set([
   'client',
 ]);
 const SQL_COND_CLAUSES = new Set(['where', 'on', 'having']);
+const SQL_COMPARE_OPS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=']);
+const SQL_COMPARE_WORDS = new Set([
+  'eq',
+  'ne',
+  'lt',
+  'le',
+  'gt',
+  'ge',
+  'in',
+  'like',
+  'between',
+  'is',
+]);
 
-/** Whether `stmt` (a `SELECT` statement/header) uses `@` host escaping. */
+/** Whether `stmt` (a `SELECT` / `WITH` scope) uses `@` host escaping anywhere inside it. */
 function hasHostEscape(stmt: SyntaxNode): boolean {
-  for (let c = stmt.firstChild; c; c = c.nextSibling) {
-    if (c.name === 'HostVariable' || c.name === 'HostExpression' || c.name === 'HostMarker') {
+  const cur = stmt.cursor();
+  if (!cur.firstChild()) return false;
+  do {
+    if (cur.name === 'HostVariable' || cur.name === 'HostExpression' || cur.name === 'HostMarker') {
       return true;
     }
-  }
+  } while (cur.next() && cur.from < stmt.to);
   return false;
 }
 
-/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` node. */
-function selectClauseAt(stmt: SyntaxNode, pos: number, doc: Text): 'db' | 'abap' | 'cond' {
-  let clause: 'db' | 'abap' | 'cond' = 'db';
-  for (let c = stmt.firstChild; c && c.from < pos; c = c.nextSibling) {
-    if (c.name === 'SELECT') clause = 'db';
-    else if (c.name === 'Keyword') {
-      const w = lowerText(c, doc);
-      if (SQL_DB_CLAUSES.has(w)) clause = 'db';
-      else if (SQL_ABAP_CLAUSES.has(w)) clause = 'abap';
-      else if (SQL_COND_CLAUSES.has(w)) clause = 'cond';
-    }
+type SqlClause = 'db' | 'abap' | 'cond';
+
+function stepSelectClause(c: SyntaxNode, current: SqlClause, doc: Text): SqlClause {
+  if (c.name === 'SELECT') return 'db';
+  if (c.name !== 'Keyword') return current;
+  const w = lowerText(c, doc);
+  if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
+  if (SQL_DB_CLAUSES.has(w)) return 'db';
+  if (SQL_ABAP_CLAUSES.has(w)) return 'abap';
+  return SQL_COND_CLAUSES.has(w) ? 'cond' : current;
+}
+
+/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` / `WITH` node. */
+function selectClauseAt(stmt: SyntaxNode, pos: number, doc: Text): SqlClause {
+  let clause: SqlClause = 'db';
+  const first = stmt.name === 'ParenGroup' ? stmt.firstChild?.nextSibling : stmt.firstChild;
+  for (let c = first ?? null; c && c.from < pos; c = c.nextSibling) {
+    clause = stepSelectClause(c, clause, doc);
   }
   return clause;
 }
 
-/** Enclosing `SELECT` statement/header outside a `HostExpression`, if any. */
+/** Whether `node` starts a `SELECT` or `WITH` query scope. */
+function isSqlQueryScope(cur: SyntaxNode, doc: Text): boolean {
+  const first = cur.name === 'ParenGroup' ? nextOf(cur.firstChild!) : cur.firstChild;
+  if (!first) return false;
+  if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
+  return cur.name !== 'ParenGroup' && (first.name === 'WITH' || isWord(first, 'with', doc));
+}
+
+/** Enclosing `SELECT` / `WITH` query scope outside a `HostExpression`, if any. */
 function enclosingSelect(node: SyntaxNode, doc: Text): SyntaxNode | null {
   for (let cur = node.parent; cur; cur = cur.parent) {
     if (cur.name === 'HostExpression') return null;
+    if (cur.name === 'ParenGroup' && isSqlQueryScope(cur, doc)) return cur;
     if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
-      const first = cur.firstChild;
-      return first && (first.name === 'SELECT' || isWord(first, 'select', doc)) ? cur : null;
+      return isSqlQueryScope(cur, doc) ? cur : null;
     }
   }
   return null;
 }
 
+/** Whether `node` is a single-operand dynamic Open SQL variable like `FROM (lv_tab)`. */
+const isDynamicSqlOperand = (head: SyntaxNode, tail: SyntaxNode): boolean =>
+  head.parent?.name === 'ParenGroup' && prevOf(head)?.name === '(' && nextOf(tail)?.name === ')';
+
+/** Whether `next` is an SQL comparison operator/keyword marking `node` as a predicate LHS column. */
+function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
+  if (!next) return false;
+  if (next.name === 'Operator') return SQL_COMPARE_OPS.has(doc.sliceString(next.from, next.to));
+  return (
+    (next.name === 'OperatorWord' || next.name === 'Keyword') &&
+    SQL_COMPARE_WORDS.has(lowerText(next, doc))
+  );
+}
+
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(node: SyntaxNode, doc: Text): boolean {
-  if (chainStart(node).name === 'HostVariable' || node.parent?.name === 'InlineDeclaration')
-    return false;
+  if (node.parent?.name === 'InlineDeclaration') return false;
   const stmt = enclosingSelect(node, doc);
   if (!stmt) return false;
+  const head = chainStart(node);
+  if (head.name === 'HostVariable' || head.name === 'HostExpression') return false;
+  const tail = chainEnd(node);
+  if (isDynamicSqlOperand(head, tail)) return false;
   const clause = selectClauseAt(stmt, node.from, doc);
-  return clause === 'db' || (clause === 'cond' && hasHostEscape(stmt));
+  if (clause === 'db') return true;
+  if (clause !== 'cond') return false;
+  return hasHostEscape(stmt) || isSqlCompareNext(nextOf(tail), doc);
 }
 
 /**
@@ -2226,10 +2275,14 @@ function find(
  * same declaration, or, undeclared, alike. In `ranges` only, if given, as the editor marks only
  * what it shows.
  */
-/** Whether `target` is declared inside the body (not header) of `proc`. */
+/** Whether `target` is declared inside `proc` (excluding the procedure's own header name). */
 const isProcedureLocal = (proc: SyntaxNode | null, target: number | string): boolean =>
   Boolean(
-    proc && typeof target === 'number' && (proc.firstChild?.to ?? 0) <= target && target < proc.to,
+    proc &&
+    typeof target === 'number' &&
+    proc.from <= target &&
+    target < proc.to &&
+    headerName(proc.firstChild)?.from !== target,
   );
 
 export function occurrences(

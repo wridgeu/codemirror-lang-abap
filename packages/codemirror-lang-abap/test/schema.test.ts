@@ -463,8 +463,14 @@ describe('abapSchemaCompletionSource', () => {
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
 
-    // Statement boundary period stops fallback SELECT scope discovery.
+    // Statement boundary period stops both direct and comment-separated fallback SELECT scopes.
+    assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.§'), null);
     assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.\n§'), null);
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.\n" note\n§'),
+      null,
+    );
+    assert.equal(schemaOnly('SELECT * FROM mara INTO CORRESPONDING FIELDS OF §'), null);
 
     // Direct abapSchemaCompletionSource call inside mounted abapWithSql AMDP body returns null.
     const amdpDoc = [

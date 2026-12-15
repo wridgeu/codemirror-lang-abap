@@ -2148,6 +2148,7 @@ const OPERAND_TERMS = [
   terms.FieldSymbol,
   terms.Number,
   terms.String,
+  terms.SqlString,
   terms.Dereference,
   terms.InterpolationEnd,
 ];
