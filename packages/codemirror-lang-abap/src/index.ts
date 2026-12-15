@@ -17,6 +17,7 @@ import {
 import {
   EditorSelection,
   type EditorState,
+  type Extension,
   type Line,
   Prec,
   type SelectionRange,
@@ -30,6 +31,7 @@ import { EVENTS } from 'lezer-abap/words';
 
 import { abapCompletionSource, type KeywordCase } from './complete.ts';
 import { fastCopyParser } from './nodes.ts';
+import { type AbapSchema, abapSchemaCompletionSource } from './schema.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 export {
@@ -39,6 +41,7 @@ export {
   abapSnippets,
   type KeywordCase,
 } from './complete.ts';
+export { type AbapSchema, abapSchemaCompletionSource } from './schema.ts';
 
 /** Options of abap(). */
 export interface AbapConfig {
@@ -49,6 +52,8 @@ export interface AbapConfig {
   keywordCase?: KeywordCase;
   /** Whether Enter after an unclosed block's opening statement adds its closer. Default true. */
   closeBlocks?: boolean;
+  /** Static ABAP Dictionary metadata (tables/fields and types) for completion. */
+  schema?: AbapSchema;
 }
 export { abapOutline, type AbapOutlineEntry } from './outline.ts';
 export { goToAbapDeclaration } from './resolve.ts';
@@ -684,10 +689,13 @@ function affectedByUnstarring(state: EditorState, lines: Line[]): Line[] {
 export function abap(config: AbapConfig = {}): LanguageSupport {
   const keys = [{ key: 'Mod-/', run: toggleStarComment }];
   if (config.closeBlocks !== false) keys.push({ key: 'Enter', run: insertNewlineCloseBlock });
-  const source = abapCompletionSource(config.keywordCase ?? 'auto');
-  return new LanguageSupport(abapLanguage, [
-    abapLanguage.data.of({ autocomplete: source }),
+  const support: Extension[] = [
+    abapLanguage.data.of({ autocomplete: abapCompletionSource(config.keywordCase ?? 'auto') }),
     starComments,
     Prec.high(keymap.of(keys)),
-  ]);
+  ];
+  if (config.schema) {
+    support.push(abapLanguage.data.of({ autocomplete: abapSchemaCompletionSource(config.schema) }));
+  }
+  return new LanguageSupport(abapLanguage, support);
 }

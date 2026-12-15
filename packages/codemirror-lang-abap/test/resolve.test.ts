@@ -2005,4 +2005,106 @@ describe('inline typing and expressions', () => {
       '2: ty_m, node TYPE STANDARD TABLE OF i, END OF ty_m.',
     );
   });
+
+  it('resolves table expression selector chains and rejects empty table bodies', () => {
+    const doc = [
+      'TYPES: BEGIN OF ty_sub, code TYPE i, END OF ty_sub.',
+      'TYPES: BEGIN OF ty_item, id TYPE i, sub TYPE ty_sub, END OF ty_item.',
+      'TYPES tt_items TYPE STANDARD TABLE OF ty_item WITH EMPTY KEY.',
+      'TYPES tt_matrix TYPE STANDARD TABLE OF tt_items WITH EMPTY KEY.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA items TYPE tt_items.',
+      '    METHODS get_tab RETURNING VALUE(rt) TYPE tt_items.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'DATA lt TYPE tt_items.',
+      'DATA lm TYPE tt_matrix.',
+      'DATA lo TYPE REF TO lcl.',
+      'DATA lt_obj TYPE STANDARD TABLE OF REF TO lcl WITH EMPTY KEY.',
+      'DATA(a) = lt[ 1 ]-id.',
+      'DATA(b) = lo->items[ id = 1 ]-sub-code.',
+      'DATA(c) = lo->get_tab( )[ 1 ]-id.',
+      'DATA(d) = lm[ 1 ][ 2 ]-sub-code.',
+      'lt_obj[ 1 ]->run( ).',
+      'DATA(e) = lt[]-id.',
+    ].join('\n');
+    assert.deepEqual(labels(doc.replace('lt[ 1 ]-id.', 'lt[ 1 ]-§')), ['id', 'sub']);
+    assert.deepEqual(
+      labels(doc.replace('lo->items[ id = 1 ]-sub-code.', 'lo->items[ id = 1 ]-sub-§')),
+      ['code'],
+    );
+    assert.deepEqual(labels(doc.replace('lo->get_tab( )[ 1 ]-id.', 'lo->get_tab( )[ 1 ]-§')), [
+      'id',
+      'sub',
+    ]);
+    assert.deepEqual(labels(doc.replace('lm[ 1 ][ 2 ]-sub-code.', 'lm[ 1 ][ 2 ]-sub-§')), ['code']);
+    assert.deepEqual(labels(doc.replace('lt_obj[ 1 ]->run( ).', 'lt_obj[ 1 ]->§')), [
+      'items',
+      'get_tab',
+      'run',
+    ]);
+    assert.equal(labels(doc.replace('lt[]-id.', 'lt[]-§')), null);
+
+    assert.equal(
+      declared(doc.replace('lt[ 1 ]-id.', 'lt[ 1 ]-id§.')),
+      '2: id TYPE i, sub TYPE ty_sub, END OF ty_item.',
+    );
+    assert.equal(
+      declared(doc.replace('lo->items[ id = 1 ]-sub-code.', 'lo->items[ id = 1 ]-sub-code§.')),
+      '1: code TYPE i, END OF ty_sub.',
+    );
+    assert.equal(
+      declared(doc.replace('lo->get_tab( )[ 1 ]-id.', 'lo->get_tab( )[ 1 ]-id§.')),
+      '2: id TYPE i, sub TYPE ty_sub, END OF ty_item.',
+    );
+    assert.equal(
+      declared(doc.replace('lm[ 1 ][ 2 ]-sub-code.', 'lm[ 1 ][ 2 ]-sub-code§.')),
+      '1: code TYPE i, END OF ty_sub.',
+    );
+    assert.equal(declared(doc.replace('lt_obj[ 1 ]->run( ).', 'lt_obj[ 1 ]->run§( ).')), '9: run.');
+    assert.equal(declared(doc.replace('lt[]-id.', 'lt[]-id§.')), null);
+  });
+
+  it('types FOR IN and LET expression binders without self-recursion or outer leaks', () => {
+    const doc = [
+      'TYPES: BEGIN OF ty_sub, code TYPE i, END OF ty_sub.',
+      'TYPES: BEGIN OF ty_item, id TYPE i, detail TYPE ty_sub, END OF ty_item.',
+      'TYPES tt_items TYPE STANDARD TABLE OF ty_item WITH EMPTY KEY.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'DATA lt TYPE tt_items.',
+      'DATA ls TYPE ty_item.',
+      'DATA(r1) = VALUE string_table( FOR wa IN lt ( wa-id ) ).',
+      'DATA(r2) = CONV i( LET item = ls IN item-id ).',
+      'DATA(r3) = CONV i( LET item2 = lt[ 1 ] IN item2-id ).',
+      'DATA(r4) = VALUE string_table( FOR row IN lt LET sub = row-detail IN ( sub-code ) ).',
+      'DATA(r5) = CONV i( LET ls = ls-detail IN ls-code ).',
+      'DATA(r6) = CONV i( LET o = NEW lcl( ) IN o->run( ) ).',
+    ].join('\n');
+    assert.deepEqual(labels(doc.replace('( wa-id )', '( wa-§ )')), ['id', 'detail']);
+    assert.ok(labels(doc.replace('( wa-id )', '( w§ )'))?.includes('wa'));
+    assert.deepEqual(labels(doc.replace('IN item-id', 'IN item-§')), ['id', 'detail']);
+    assert.deepEqual(labels(doc.replace('IN item2-id', 'IN item2-§')), ['id', 'detail']);
+    assert.deepEqual(labels(doc.replace('( sub-code )', '( sub-§ )')), ['code']);
+    assert.deepEqual(labels(doc.replace('IN ls-code', 'IN ls-§')), ['code']);
+    assert.deepEqual(labels(doc.replace('IN o->run( )', 'IN o->§')), ['run']);
+
+    assert.equal(declared(doc.replace('( wa-id )', '( wa§-id )')), '10: wa IN lt ( wa-id ) ).');
+    assert.equal(
+      declared(doc.replace('( wa-id )', '( wa-id§ )')),
+      '2: id TYPE i, detail TYPE ty_sub, END OF ty_item.',
+    );
+    assert.equal(
+      declared(doc.replace('( sub-code )', '( sub-code§ )')),
+      '1: code TYPE i, END OF ty_sub.',
+    );
+    assert.equal(
+      declared(doc.replace('IN ls-code', 'IN ls-code§')),
+      '1: code TYPE i, END OF ty_sub.',
+    );
+    assert.equal(declared(doc.replace('IN o->run( )', 'IN o->run§( )')), '6: run.');
+  });
 });

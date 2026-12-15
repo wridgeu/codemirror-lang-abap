@@ -62,18 +62,19 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 
 ## API
 
-| Export                  | Type                                      | What it is                                                         |
-| ----------------------- | ----------------------------------------- | ------------------------------------------------------------------ |
-| `abap(config?)`         | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion`. Add this to an editor.       |
-| `abapLanguage`          | `LRLanguage`                              | The language without completion.                                   |
-| `abapCompletion`        | `CompletionSource`                        | The completion source `abap()` registers.                          |
-| `abapSnippets`          | `readonly Completion[]`                   | The block snippets `abapCompletion` offers.                        |
-| `abapCompletionPath`    | `(context) => AbapCompletionPath \| null` | The selector chain before the cursor, for your own sources.        |
-| `prettyPrint(options?)` | `StateCommand`                            | Formats the document as SAP's pretty printer; see below.           |
-| `abapOutline(state)`    | `AbapOutlineEntry[]`                      | The document's classes, methods, procedures and events; see below. |
-| `abapOccurrences()`     | `Extension`                               | Highlights the occurrences of the name at the cursor in its scope. |
-| `goToAbapDeclaration`   | `StateCommand`                            | Selects the declaration of the name at the cursor.                 |
-| `abapHover()`           | `Extension`                               | Shows the declaration line of the name under the pointer.          |
+| Export                               | Type                                      | What it is                                                                  |
+| ------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------- |
+| `abap(config?)`                      | `LanguageSupport`                         | `abapLanguage` plus `abapCompletion` (and schema completion if configured). |
+| `abapLanguage`                       | `LRLanguage`                              | The language without completion.                                            |
+| `abapCompletion`                     | `CompletionSource`                        | The completion source `abap()` registers.                                   |
+| `abapSchemaCompletionSource(schema)` | `CompletionSource`                        | Completes DDIC tables, fields and types from a static `AbapSchema`.         |
+| `abapSnippets`                       | `readonly Completion[]`                   | The block snippets `abapCompletion` offers.                                 |
+| `abapCompletionPath`                 | `(context) => AbapCompletionPath \| null` | The selector chain before the cursor, for your own sources.                 |
+| `prettyPrint(options?)`              | `StateCommand`                            | Formats the document as SAP's pretty printer; see below.                    |
+| `abapOutline(state)`                 | `AbapOutlineEntry[]`                      | The document's classes, methods, procedures and events; see below.          |
+| `abapOccurrences()`                  | `Extension`                               | Highlights the occurrences of the name at the cursor in its scope.          |
+| `goToAbapDeclaration`                | `StateCommand`                            | Selects the declaration of the name at the cursor.                          |
+| `abapHover()`                        | `Extension`                               | Shows the declaration line of the name under the pointer.                   |
 
 `abap()` takes an optional `AbapConfig`:
 
@@ -81,6 +82,27 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | ------------- | -------- | ---------------------------------------------------------------------------------------------------- |
 | `closeBlocks` | `true`   | Enter at the end of a block's opening statement that nothing closes yet adds its closer (see below). |
 | `keywordCase` | `'auto'` | Case of completed keywords: as typed (`auto`), `upper` or `lower`.                                   |
+| `schema`      | —        | Static ABAP Dictionary metadata (`AbapSchema`: `tables` and `types`) for completion.                 |
+
+Pass `schema` to complete external DDIC tables, fields (`FROM`/`JOIN`, `TYPE table-`, `table~` /
+`alias~`, typed variables, single-table `SELECT` clauses) and data elements. Document-declared
+structures and types win over schema entries:
+
+```js
+import { abap } from 'codemirror-lang-abap';
+
+const extensions = [
+  abap({
+    schema: {
+      tables: {
+        MARA: ['MATNR', { label: 'MTART', detail: 'Material type' }, 'MEINS'],
+        MAKT: ['MATNR', 'SPRAS', 'MAKTX'],
+      },
+      types: ['MATNR', 'WERKS_D'],
+    },
+  }),
+];
+```
 
 To use your own completion source, register it next to the language:
 

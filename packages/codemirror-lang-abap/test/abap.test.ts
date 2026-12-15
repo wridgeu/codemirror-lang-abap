@@ -982,7 +982,17 @@ describe('codemirror-lang-abap', () => {
       name: '',
     });
     assert.deepEqual(path('x = NEW lcl( )->'), { path: ['NEW lcl( )', '->'], name: '' });
-    assert.equal(path('x = lt[ 1 ]-'), null);
+    assert.deepEqual(path('x = lt[ 1 ]-'), { path: ['lt[ ]', '-'], name: '' });
+    assert.deepEqual(path('x = lt[ 1 ]-co'), { path: ['lt[ ]', '-'], name: 'co' });
+    assert.deepEqual(path('x = lo->items[ key = val ]-sub-'), {
+      path: ['lo', '->', 'items[ ]', '-', 'sub', '-'],
+      name: '',
+    });
+    assert.deepEqual(path('x = lo->get_tab( )[ 1 ]-co'), {
+      path: ['lo', '->', 'get_tab( )[ ]', '-'],
+      name: 'co',
+    });
+    assert.equal(path('x = lt[]-'), null);
   });
 
   it('gives no path that starts before what matchBefore reads', () => {
@@ -1394,6 +1404,7 @@ describe('codemirror-lang-abap', () => {
       'abapLanguage',
       'abapOccurrences',
       'abapOutline',
+      'abapSchemaCompletionSource',
       'abapSnippets',
       'goToAbapDeclaration',
       'prettyPrint',

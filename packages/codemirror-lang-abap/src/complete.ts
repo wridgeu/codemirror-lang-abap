@@ -25,8 +25,8 @@ import {
 import { CHAIN, SELECTORS } from './nodes.ts';
 import {
   declaredMembers,
+  expressionBindersAt,
   inStaticMethod,
-  isExpressionBound,
   membersAfter,
   SELECTOR_PATTERN,
   sees,
@@ -34,6 +34,7 @@ import {
 import {
   chainOf,
   chainStart,
+  isTableIndex,
   lineage,
   lowerText,
   methodAt,
@@ -243,8 +244,8 @@ const DASH_PREFIXES = new Set(
 export interface AbapCompletionPath {
   /**
    * Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. A call is its
-   * name with `( )`, arguments left out (`'create( )'`), a constructor its operator too (`'NEW
-   * lcl( )'`). Empty for a plain name.
+   * name with `( )`, arguments left out (`'create( )'`), a table expression its name with `[ ]`
+   * (`'tab[ ]'`), a constructor its operator too (`'NEW lcl( )'`). Empty for a plain name.
    */
   path: readonly string[];
   /** The name typed so far (empty right after a selector). */
@@ -256,9 +257,9 @@ export interface AbapCompletionPath {
  * it, for completion sources that know more members than the document declares (a backend's
  * classes or dictionary): `lo_obj->attr-co` gives `{ path: ['lo_obj', '->', 'attr', '-'], name:
  * 'co' }`, `zcl_x=>` `{ path: ['zcl_x', '=>'], name: '' }`, `zcl_x=>create( iv = 1 )->` `{ path:
- * ['zcl_x', '=>', 'create( )', '->'], name: '' }`, a plain name an empty path. A dash that
- * continues a keyword (`CLASS-DA`) is part of the name. Null when a selector follows something
- * other than a name or call (`tab[ 1 ]-`).
+ * ['zcl_x', '=>', 'create( )', '->'], name: '' }`, `lt[ 1 ]-co` `{ path: ['lt[ ]', '-'], name:
+ * 'co' }`, a plain name an empty path. A dash that continues a keyword (`CLASS-DA`) is part of the
+ * name. Null when a selector follows something other than a name, call, or table expression.
  */
 export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
   const match = pathBefore(context);
@@ -289,19 +290,23 @@ function pathBefore(context: CompletionContext): { from: number; text: string } 
   return doc.sliceString(match.from - 1, context.pos).search(PATH_TO_END) === 0 ? null : match;
 }
 
+const isChainGroup = (group: SyntaxNode | null): group is SyntaxNode =>
+  group?.name === 'ParenGroup' || isTableIndex(group);
+
 /**
- * The text of the chain that ends with the selector before `pos` and passes a call on the way
- * (`lcl=>create( )->`), as abapCompletionPath gives it; null if the syntax tree reads none there.
+ * The text of the chain that ends with the selector before `pos` and passes a call or table
+ * expression on the way (`lcl=>create( )->`, `lt[ 1 ]-`), as abapCompletionPath gives it; null if
+ * the syntax tree reads none there.
  */
 function callChainBefore(context: CompletionContext, pos: number): string | null {
   const { doc } = context.state;
   let last = syntaxTree(context.state).resolveInner(pos, -1);
   if (last.to !== pos) return null;
   let dash = '';
-  // Before a name follows, the parser reads the dash after a call as a minus: `get( )-`.
+  // Before a name follows, the parser reads the dash after a call or table expression as a minus.
   if (last.name === 'Operator' && doc.sliceString(last.from, last.to) === '-') {
     const group = last.prevSibling;
-    if (group?.name !== 'ParenGroup' || group.to !== last.from) return null;
+    if (!isChainGroup(group) || group.to !== last.from) return null;
     last = group;
     dash = '-';
   } else if (!SELECTORS.has(last.name)) return null;
@@ -339,10 +344,18 @@ function ownMembers(place: Place, names: Completion[]): Set<string> {
  * the document defines. A nearer name hides a farther one of the same name, in any case; a member
  * of the class around the place that it does not see hides only the method suggestions.
  */
-function namesAt(place: Place): Completion[] {
-  const near = place.local ? [...place.local.names].filter(([key]) => seesLocal(place, key)) : [];
-  const names = near.map(([, option]) => option);
+function localNames(place: Place): Completion[] {
+  const names =
+    place.pos !== undefined ? expressionBindersAt(place.tree, place.pos, place.doc) : [];
+  if (place.local) {
+    for (const [key, option] of place.local.names) if (seesLocal(place, key)) names.push(option);
+  }
   names.push(...(methodAt(place)?.parameters.options ?? []));
+  return names;
+}
+
+function namesAt(place: Place): Completion[] {
+  const names = localNames(place);
   const own = ownMembers(place, names);
   const seen = new Set<string>();
   const unseen = (key: string) => !seen.has(key) && !!seen.add(key);
@@ -409,30 +422,20 @@ function inNewName(context: CompletionContext, tree: Tree): boolean {
 // One source per keyword case, so abap() registers the same function each time.
 const SOURCES = new Map<KeywordCase, AbapCompletionSource>();
 
-/** Whether the root of a data selector chain (`wa-`) is shadowed by an enclosing `FOR`/`LET` binder. */
-function isBoundRoot(tree: Tree, pos: number, path: readonly string[], doc: Text): boolean {
-  const root = path[0]?.toLowerCase();
-  const nextSel = path[1];
-  return (
-    root !== undefined &&
-    nextSel !== '=>' &&
-    nextSel !== '~' &&
-    isExpressionBound(tree, pos, root, doc)
-  );
+/** Whether the cursor sits in a comment, literal, pragma, or inline declaration name. */
+export function isNoCompletion(context: CompletionContext, tree: Tree): boolean {
+  return NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name) || inNewName(context, tree);
 }
 
 /** The completion source of abapCompletionSource. */
 function completionSource(keywordCase: KeywordCase): AbapCompletionSource {
   return (context) => {
     const tree = syntaxTree(context.state);
-    if (NO_COMPLETION.has(tree.resolveInner(context.pos, -1).name)) return null;
-    // A new name: nothing to complete it from.
-    if (inNewName(context, tree)) return null;
+    if (isNoCompletion(context, tree)) return null;
     const place = placeAt(tree, context.pos, context.state.doc);
     const path = pathAt(context, place);
     if (!path) return null;
     if (!path.path.length) return completeWord(context, place, path.name, keywordCase);
-    if (isBoundRoot(tree, context.pos, path.path, context.state.doc)) return null;
     const from = context.pos - path.name.length;
     const members = membersAfter(place, path.path);
     return members?.length ? { from, options: members, validFor: /^[\w%$/~]*$/u } : null;

@@ -20,6 +20,7 @@ import {
   SELECTORS,
 } from './nodes.ts';
 import {
+  afterOperand,
   chainEnd,
   chainOf,
   chainStart,
@@ -29,6 +30,7 @@ import {
   globalPart,
   headerName,
   headerNamespace,
+  isTableIndex,
   isWord,
   lineage,
   localDeclared,
@@ -41,6 +43,7 @@ import {
   NAMESPACES,
   type Namespace,
   openingName,
+  operandEnd,
   type Place,
   placeAt,
   type Include,
@@ -98,8 +101,9 @@ interface Link {
 
 // The selectors in a chain's text.
 export const SELECTOR_PATTERN = /(->|=>|~|-)/u;
-// How a chain's text writes a call: `create( )`, `new lcl( )`.
+// How a chain's text writes a call or table expression: `create( )`, `tab[ ]`.
 const CALL = '( )';
+const ROW = '[ ]';
 // Constructor operators a chain may start with: `NEW lcl( )->`, `CAST lif( ref )->`.
 const CONSTRUCTOR = /^(?:new|cast) /u;
 // Following typings through more nested lookups than this means a cycle (`TYPES a TYPE a-b`).
@@ -223,6 +227,18 @@ function globalName(place: Place, key: string, kind: Kind, namespace: Namespace)
 
 /** The name `key` as code at the place sees it, in the namespaces of its kind: see lookupIn. */
 function lookup(place: Place, key: string, kind: Kind): Found | undefined {
+  if (kind === 'data' && place.pos !== undefined) {
+    const binder = findExpressionBinder(place.tree, place.pos, key, place.doc);
+    if (binder) {
+      if (!binder.source) return undefined;
+      return {
+        typing: binder.source.typing,
+        site: placeAt(place.tree, binder.source.resolveAt, place.doc),
+        base: 0,
+        at: binder.at,
+      };
+    }
+  }
   for (const namespace of LOOKUP[kind]) {
     const found = lookupIn(place, key, kind, namespace);
     if (found) return found;
@@ -303,9 +319,16 @@ function ownMember(place: Place, key: string, kind: Kind, namespace: Namespace) 
   return undefined;
 }
 
-/** A link's name without its call (`get` of `get( )`), and the kind it is looked up as. */
+/** Removes trailing `[ ]` table-expression markers (`tab[ ]` -> `tab`, `get( )[ ]` -> `get( )`). */
+function stripRow(name: string): string {
+  while (name.endsWith(ROW)) name = name.slice(0, -ROW.length);
+  return name;
+}
+
+/** A link's name without its row/call markers (`get` of `get( )[ ]`), and the kind it is looked up as. */
 function called(name: string, kind: Kind): [string, Kind] {
-  return name.endsWith(CALL) ? [name.slice(0, -CALL.length), 'call'] : [name, kind];
+  const base = stripRow(name);
+  return base.endsWith(CALL) ? [base.slice(0, -CALL.length), 'call'] : [base, kind];
 }
 
 /**
@@ -493,6 +516,32 @@ function resolve(found: Found | undefined): Resolved | undefined {
     }
     return undefined;
   });
+}
+
+function externalStep(typing: Typing): { path: string; kind: Kind } | undefined {
+  if (typing.ref !== undefined || typing.components) return undefined;
+  if (typing.like !== undefined) return { path: typing.like, kind: 'data' };
+  return typing.type !== undefined ? { path: typing.type, kind: 'type' } : undefined;
+}
+
+function followExternalType(startFound: Found | undefined): string | undefined {
+  let found = startFound;
+  for (let i = 0; found?.typing && i < MAX_DEPTH; i++) {
+    const next = externalStep(found.typing);
+    if (!next) return undefined;
+    const resolved = resolvePath(found.site, next.path, next.kind);
+    if (!resolved) return next.kind === 'type' ? next.path : undefined;
+    found = resolved;
+  }
+  return undefined;
+}
+
+/**
+ * The unresolved external type name at the end of a data chain (`ls-` where `DATA ls TYPE mara` ->
+ * `'mara'`), or undefined if the chain resolves inside the document or has no type name.
+ */
+export function terminalTypeName(place: Place, path: readonly string[]): string | undefined {
+  return nested(() => followExternalType(resolvePath(place, path, 'data')));
 }
 
 const MAX_COMPONENT_LABELS = 4096;
@@ -960,9 +1009,9 @@ function procedureAt(tree: Tree, pos: number): SyntaxNode | null {
 
 /**
  * The chain of names and selectors that ends with the name `node`, split at its selectors and
- * lower-cased, calls as `name( )`: `['lo', '->', 'run']`, `['lcl', '=>', 'create( )', '->',
- * 'run']`, `['new lcl( )', '->', 'run']`, `['run']` alone. Null when it starts with a selector:
- * it follows a table expression (`tab[ 1 ]-comp`).
+ * lower-cased, calls as `name( )` and table expressions as `name[ ]`: `['lo', '->', 'run']`,
+ * `['lcl', '=>', 'create( )', '->', 'run']`, `['lt[ ]', '-', 'comp']`, `['run']` alone. Null when
+ * it starts with a selector (e.g. after an empty `tab[]-`).
  */
 function chainAt(node: SyntaxNode, doc: Text): string[] | null {
   const first = chainStart(node);
@@ -1361,9 +1410,16 @@ const isLetBinding = (child: SyntaxNode, doc: Text): boolean => {
   return op?.name === 'Operator' && lowerText(op, doc) === '=';
 };
 
+interface BinderSource {
+  typing: Typing;
+  resolveAt: number;
+}
+
 interface BinderEntry {
   at: number;
   visibleFrom: number;
+  label: string;
+  source?: BinderSource | undefined;
 }
 
 interface GroupBinders {
@@ -1376,15 +1432,68 @@ interface BinderIndexScan {
   binders: GroupBinders;
   inLet: boolean;
   pending: SyntaxNode | null;
+  pendingSource: BinderSource | undefined;
 }
 
-function recordBinder(candidate: SyntaxNode | null, fromPos: number, scan: BinderIndexScan): void {
+const isBinderChainStart = (node: SyntaxNode | null): node is SyntaxNode =>
+  node !== null && (NAME_TOKENS.has(node.name) || node.name === 'Self');
+
+/** Whether `node` ends a `LET` binding's RHS expression (`IN`, `)`, or the next `x =`). */
+const endsLetRhs = (node: SyntaxNode | null, doc: Text): boolean =>
+  node === null || node.name === ')' || isWord(node, 'in', doc) || isLetBinding(node, doc);
+
+/** Typing of `FOR target IN src` at `forKw`, when `src` is a plain chain/table operand. */
+function forSource(forKw: SyntaxNode, target: SyntaxNode, doc: Text): BinderSource | undefined {
+  const inKw = nextOf(target);
+  if (!isWord(inKw, 'in', doc)) return undefined;
+  const src = nextOf(inKw!);
+  if (!isBinderChainStart(src)) return undefined;
+  const end = operandEnd(src);
+  return { typing: { like: chainOf(src, end, doc).toLowerCase() }, resolveAt: forKw.from };
+}
+
+/** Typing of `LET x = rhs` (constructor or plain operand) when `rhs` ends cleanly before `IN`/next binding. */
+function letSource(nameNode: SyntaxNode, doc: Text): BinderSource | undefined {
+  const op = nextOf(nameNode);
+  const first = op && nextOf(op);
+  if (!first) return undefined;
+  if (first.name === 'Keyword') return letCtorSource(nameNode, first, doc);
+  if (!isBinderChainStart(first)) return undefined;
+  const end = operandEnd(first);
+  if (!endsLetRhs(afterOperand(end), doc)) return undefined;
+  return { typing: { like: chainOf(first, end, doc).toLowerCase() }, resolveAt: nameNode.from };
+}
+
+/** Typing of `LET x = NEW|CAST|VALUE|CONV|... t( )` when it ends cleanly before `IN`/next binding. */
+function letCtorSource(
+  nameNode: SyntaxNode,
+  keyword: SyntaxNode,
+  doc: Text,
+): BinderSource | undefined {
+  const word = lowerText(keyword, doc);
+  if (!CONSTRUCTORS.has(word)) return undefined;
+  const target = nextOf(keyword);
+  if (!target || !NAME_TOKENS.has(target.name)) return undefined;
+  const end = operandEnd(target);
+  if (end.name !== 'ParenGroup' || !endsLetRhs(afterOperand(end), doc)) return undefined;
+  const refName = chainOf(target, target, doc).toLowerCase();
+  const isRef = word === 'new' || word === 'cast' || word === 'ref';
+  return { typing: isRef ? { ref: refName } : { type: refName }, resolveAt: nameNode.from };
+}
+
+function recordBinder(
+  candidate: SyntaxNode | null,
+  fromPos: number,
+  scan: BinderIndexScan,
+  source?: BinderSource,
+): void {
   if (!isBinderNode(candidate)) return;
   scan.binders.declarations.add(candidate.from);
-  const key = lowerText(candidate, scan.doc);
+  const label = scan.doc.sliceString(nameFrom(candidate), candidate.to);
+  const key = label.toLowerCase();
   let list = scan.binders.byName.get(key);
   if (!list) scan.binders.byName.set(key, (list = []));
-  list.push({ at: candidate.from, visibleFrom: fromPos });
+  list.push({ at: candidate.from, visibleFrom: fromPos, label, source });
 }
 
 function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void {
@@ -1392,8 +1501,9 @@ function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void 
   if (word === 'for') {
     scan.inLet = false;
     scan.pending = null;
+    scan.pendingSource = undefined;
     const target = nextOf(child);
-    if (target) recordBinder(target, target.to, scan);
+    if (target) recordBinder(target, target.to, scan, forSource(child, target, scan.doc));
   } else if (word === 'index') {
     const into = nextOf(child);
     const target = into && isWord(into, 'into', scan.doc) ? nextOf(into) : null;
@@ -1401,9 +1511,11 @@ function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void 
   } else if (word === 'let') {
     scan.inLet = true;
     scan.pending = null;
+    scan.pendingSource = undefined;
   } else if (word === 'in' && scan.inLet) {
-    recordBinder(scan.pending, child.from, scan);
+    recordBinder(scan.pending, child.from, scan, scan.pendingSource);
     scan.pending = null;
+    scan.pendingSource = undefined;
     scan.inLet = false;
   }
 }
@@ -1411,14 +1523,21 @@ function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void 
 /** Indexes all `FOR`, `INDEX INTO`, and `LET` binders directly inside `group` once. */
 function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
   const binders: GroupBinders = { byName: new Map(), declarations: new Set() };
-  const scan: BinderIndexScan = { doc, binders, inLet: false, pending: null };
+  const scan: BinderIndexScan = {
+    doc,
+    binders,
+    inLet: false,
+    pending: null,
+    pendingSource: undefined,
+  };
   for (let child = group.firstChild; child; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     if (child.name === 'Keyword') {
       stepBinderIndexKeyword(child, scan);
     } else if (scan.inLet && isLetBinding(child, doc)) {
-      recordBinder(scan.pending, child.from, scan);
+      recordBinder(scan.pending, child.from, scan, scan.pendingSource);
       scan.pending = child;
+      scan.pendingSource = letSource(child, doc);
     }
   }
   // Incomplete `LET x = 1` without `IN` still declares `x` as a binder.
@@ -1427,7 +1546,7 @@ function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
 }
 
 /** Binary-searches the latest binder for `key` visible at `pos` inside `binders`, or null. */
-function lookupGroupBinder(binders: GroupBinders, key: string, pos: number): number | null {
+function lookupGroupBinder(binders: GroupBinders, key: string, pos: number): BinderEntry | null {
   const list = binders.byName.get(key);
   if (!list?.length || list[0]!.visibleFrom > pos) return null;
   let lo = 0;
@@ -1437,23 +1556,55 @@ function lookupGroupBinder(binders: GroupBinders, key: string, pos: number): num
     if (list[mid]!.visibleFrom <= pos) lo = mid;
     else hi = mid - 1;
   }
-  return list[lo]!.at;
+  return list[lo]!;
+}
+
+/** Innermost enclosing `FOR`/`LET` binder for `key` visible at `pos`, or null. */
+function findExpressionBinder(tree: Tree, pos: number, key: string, doc: Text): BinderEntry | null {
+  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
+    if (group.name !== 'ParenGroup') continue;
+    const hit = lookupGroupBinder(indexGroupBinders(group, doc), key, pos);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /** Whether `key` (lower case) is bound by an enclosing `FOR` or `LET` expression at `pos`. */
 export function isExpressionBound(tree: Tree, pos: number, key: string, doc: Text): boolean {
-  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
-    if (group.name !== 'ParenGroup') continue;
-    if (lookupGroupBinder(indexGroupBinders(group, doc), key, pos) !== null) return true;
-  }
-  return false;
+  return findExpressionBinder(tree, pos, key, doc) !== null;
 }
 
-/** The adjacent selector after `node` (skipping an immediately following call `ParenGroup`), or null. */
+/** Completion options for `FOR`/`LET` expression binders visible at `pos`, nearest first. */
+export function expressionBindersAt(tree: Tree, pos: number, doc: Text): Completion[] {
+  const seen = new Set<string>();
+  const options: Completion[] = [];
+  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
+    if (group.name !== 'ParenGroup') continue;
+    const binders = indexGroupBinders(group, doc);
+    for (const key of binders.byName.keys()) {
+      if (seen.has(key)) continue;
+      const entry = lookupGroupBinder(binders, key, pos);
+      if (!entry) continue;
+      seen.add(key);
+      options.push({ label: entry.label, type: 'variable' });
+    }
+  }
+  return options;
+}
+
+/** The adjacent selector after `node` (skipping an attached call `ParenGroup` / table `BracketGroup`s). */
 function nextAdjacentSelector(node: SyntaxNode): SyntaxNode | null {
-  let next = node.nextSibling;
-  if (next?.name === 'ParenGroup' && next.from === node.to) next = next.nextSibling;
-  return next && next.from >= node.to && SELECTORS.has(next.name) ? next : null;
+  let cur = node;
+  let next = cur.nextSibling;
+  if (next?.name === 'ParenGroup' && next.from === cur.to) {
+    cur = next;
+    next = cur.nextSibling;
+  }
+  while (isTableIndex(next) && next.from === cur.to) {
+    cur = next;
+    next = cur.nextSibling;
+  }
+  return next && next.from === cur.to && SELECTORS.has(next.name) ? next : null;
 }
 
 interface ChainLinkState {
@@ -1530,13 +1681,17 @@ class Resolver {
     return binders;
   }
 
-  private expressionBinder(node: SyntaxNode, key: string): number | null {
+  private expressionBinderEntry(node: SyntaxNode, key: string): BinderEntry | null {
     for (let group = node.parent; group; group = group.parent) {
       if (group.name !== 'ParenGroup') continue;
       const hit = lookupGroupBinder(this.bindersOf(group), key, node.from);
-      if (hit !== null) return hit;
+      if (hit) return hit;
     }
     return null;
+  }
+
+  private expressionBinder(node: SyntaxNode, key: string): number | null {
+    return this.expressionBinderEntry(node, key)?.at ?? null;
   }
 
   private boundCallRoot(node: SyntaxNode, call: Call): number | null {
@@ -1544,7 +1699,8 @@ class Resolver {
     if (!root || COMPONENT_OPERATORS.has(call.operator) || call.operator === 'new') return null;
     if (call.operator !== 'object' && call.callee[1] !== '->' && call.callee[1] !== '-')
       return null;
-    return this.expressionBinder(node, root);
+    const binder = this.expressionBinderEntry(node, stripRow(root));
+    return binder && !binder.source ? binder.at : null;
   }
 
   private callIdentity(home: Home, node: SyntaxNode, call: Call): Identity {
@@ -1685,13 +1841,22 @@ class Resolver {
   private boundRootLink(node: SyntaxNode, reference: Reference): ChainLinkState | null {
     const { chain, after, kind, constructorOp } = reference;
     if (kind !== 'data' || after === '=>' || after === '~') return null;
-    const bound = this.expressionBinder(node, chain[0]!);
-    if (bound === null) return null;
+    const rootName = stripRow(chain[0]!);
+    const binder = this.expressionBinderEntry(node, rootName);
+    if (!binder) return null;
+    const found: Found | undefined = binder.source
+      ? {
+          typing: binder.source.typing,
+          site: placeAt(this.tree, binder.source.resolveAt, this.doc),
+          base: 0,
+          at: binder.at,
+        }
+      : undefined;
     const state: ChainLinkState = {
-      found: undefined,
-      identity: bound,
+      found,
+      identity: binder.at,
       staticOnly: false,
-      boundKey: `binder:${bound}:${chain[0]}`,
+      boundKey: found ? null : `binder:${binder.at}:${rootName}`,
       kind: 'data',
       constructorOp,
     };

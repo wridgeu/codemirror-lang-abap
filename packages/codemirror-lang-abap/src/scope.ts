@@ -229,33 +229,43 @@ export const lowerText = (node: SyntaxNode, doc: Text): string =>
 export const isWord = (node: SyntaxNode | null, word: string, doc: Text): boolean =>
   node?.name === 'Keyword' && lowerText(node, doc) === word;
 
-/** Whether `group` holds a call's arguments inside a chain: `create( )` of `lcl=>create( )->get`. */
-function callInChain(group: SyntaxNode): boolean {
-  if (group.name !== 'ParenGroup') return false;
-  const name = group.prevSibling;
-  const selector = group.nextSibling;
+/** Whether `group` is a completed, non-empty table expression `[ ... ]` (not `tab[]`). */
+export function isTableIndex(group: SyntaxNode | null): group is SyntaxNode {
+  if (group?.name !== 'BracketGroup' || group.lastChild?.name !== ']') return false;
+  const inner = group.firstChild && nextOf(group.firstChild);
+  return inner !== null && inner.from < group.lastChild.from;
+}
+
+const isChainOperand = (node: SyntaxNode | null): boolean =>
+  !!node && CHAIN.has(node.name) && !SELECTORS.has(node.name);
+
+const isChainContinuation = (node: SyntaxNode | null): boolean =>
+  !!node && (SELECTORS.has(node.name) || isTableIndex(node));
+
+/** Whether `group` is a call `( )` or table expression `[ ... ]` inside a selector chain. */
+function groupInChain(group: SyntaxNode): boolean {
+  const prev = group.prevSibling;
+  const next = group.nextSibling;
+  if (!prev || !next || prev.to !== group.from || next.from !== group.to) return false;
+  if (!isChainContinuation(next)) return false;
+  if (group.name === 'ParenGroup') return isChainOperand(prev);
   return (
-    !!name &&
-    CHAIN.has(name.name) &&
-    !SELECTORS.has(name.name) &&
-    name.to === group.from &&
-    !!selector &&
-    SELECTORS.has(selector.name) &&
-    selector.from === group.to
+    isTableIndex(group) &&
+    (isChainOperand(prev) || prev.name === 'ParenGroup' || isTableIndex(prev))
   );
 }
 
-/** Whether `node` continues a chain: a name, a selector, a call's parentheses before a selector. */
-const inChain = (node: SyntaxNode): boolean => CHAIN.has(node.name) || callInChain(node);
+/** Whether `node` continues a chain: a name, a selector, or a call/table-index group before one. */
+const inChain = (node: SyntaxNode): boolean => CHAIN.has(node.name) || groupInChain(node);
 
-/** The last token of the chain that starts at `node` (`lcl=>ty` from `lcl`, through `m( )->`). */
+/** The last token of the chain that starts at `node` (`lcl=>ty` from `lcl`, through `m( )->`, `t[ 1 ]-`). */
 export function chainEnd(node: SyntaxNode): SyntaxNode {
   let end = node;
   for (let n = node.nextSibling; n && inChain(n) && n.from === end.to; n = n.nextSibling) end = n;
   return end;
 }
 
-/** The first token of the chain that ends with `node`: `lcl` of `lcl=>create( )->get`. */
+/** The first token of the chain that ends with `node`: `lcl` of `lcl=>create( )->get`, `t` of `t[ 1 ]-c`. */
 export function chainStart(node: SyntaxNode): SyntaxNode {
   let first = node;
   for (let n = node.prevSibling; n && inChain(n) && n.to === first.from; n = n.prevSibling)
@@ -263,15 +273,20 @@ export function chainStart(node: SyntaxNode): SyntaxNode {
   return first;
 }
 
+const chainPart = (node: SyntaxNode, doc: Text): string => {
+  if (node.name === 'ParenGroup') return '( )';
+  return node.name === 'BracketGroup' ? '[ ]' : doc.sliceString(nameFrom(node), node.to);
+};
+
 /**
- * The text of the chain from `first` to `last`, as typed but with a call's arguments left out
- * (`lcl=>create( )->get`), and the constructor operator before a class it calls on (`NEW lcl(
- * )->run`, `CAST lif( x )->run` give `NEW lcl( )->run`, `CAST lif( )->run`).
+ * The text of the chain from `first` to `last`, as typed but with call arguments and table
+ * expressions normalized (`lcl=>create( )->get`, `lt[ ]-comp`), and the constructor operator
+ * before a class it calls on (`NEW lcl( )->run`, `CAST lif( x )->run`).
  */
 export function chainOf(first: SyntaxNode, last: SyntaxNode, doc: Text): string {
   let text = '';
   for (let n: SyntaxNode | null = first; n; n = n.nextSibling) {
-    text += n.name === 'ParenGroup' ? '( )' : doc.sliceString(nameFrom(n), n.to);
+    text += chainPart(n, doc);
     if (n.to >= last.to) break;
   }
   const word =
@@ -285,7 +300,7 @@ const chainText = (node: SyntaxNode, doc: Text, last = chainEnd(node)): string =
   chainOf(node, last, doc).toLowerCase();
 
 /** The end of the operand that starts at `node`: its chain, and the call that ends it (`get( )`). */
-function operandEnd(node: SyntaxNode): SyntaxNode {
+export function operandEnd(node: SyntaxNode): SyntaxNode {
   const end = chainEnd(node);
   const group = end.nextSibling;
   return group?.name === 'ParenGroup' && group.from === end.to ? group : end;
@@ -768,7 +783,7 @@ function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
 }
 
 /** The first meaningful token after an operand ending at `end` (skipping an attached `[ ... ]`). */
-function afterOperand(end: SyntaxNode): SyntaxNode | null {
+export function afterOperand(end: SyntaxNode): SyntaxNode | null {
   const next = end.nextSibling;
   return next?.name === 'BracketGroup' && next.from === end.to ? nextOf(next) : nextOf(end);
 }
