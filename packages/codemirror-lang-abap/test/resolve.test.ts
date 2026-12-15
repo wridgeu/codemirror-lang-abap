@@ -2620,5 +2620,32 @@ describe('inline typing and expressions', () => {
       occurrences(hostSubstrState, nameAt(hostSubstrState, lenDecl)!).map((n) => n.from),
       [lenDecl, hostSubstrDoc.lastIndexOf('lv_len')],
     );
+
+    // Chained offset (`ls_pos-off`) and field-symbol offset (`<off>`) preserve length/offset resolution.
+    const chainedSubstrDoc = [
+      'DATA: BEGIN OF ls_pos, off TYPE i, END OF ls_pos.',
+      'FIELD-SYMBOLS <off> TYPE i.',
+      'DATA lv_len TYPE i.',
+      'DATA lv_text TYPE c LENGTH 40.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+ls_pos-off(lv_len) INTO @lv.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+<off>(lv_len) INTO @lv.',
+    ].join('\n');
+    const chainedSubstrState = parsed(chainedSubstrDoc);
+    const fsOffDecl = chainedSubstrDoc.indexOf('<off>');
+    const chainedLenDecl = chainedSubstrDoc.indexOf('lv_len');
+    assert.deepEqual(
+      occurrences(chainedSubstrState, nameAt(chainedSubstrState, fsOffDecl)!).map((n) => n.from),
+      [fsOffDecl, chainedSubstrDoc.lastIndexOf('<off>')],
+    );
+    assert.deepEqual(
+      occurrences(chainedSubstrState, nameAt(chainedSubstrState, chainedLenDecl)!).map(
+        (n) => n.from,
+      ),
+      [
+        chainedLenDecl,
+        chainedSubstrDoc.indexOf('(lv_len)') + 1,
+        chainedSubstrDoc.lastIndexOf('(lv_len)') + 1,
+      ],
+    );
   });
 });

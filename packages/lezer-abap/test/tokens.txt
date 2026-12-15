@@ -656,7 +656,8 @@ WITH +data AS ( SELECT matnr FROM mara ) SELECT FROM +data AS t FIELDS t~matnr I
 WITH +data( zzcol ) AS ( SELECT matnr FROM mara ) SELECT FROM +data FIELDS zzcol INTO TABLE @lt.
 CHECK is-flag = abap_true.
 SELECT FROM mara AS in FIELDS in~matnr INTO TABLE @lt.
+SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+<off>(lv_len) INTO @lv.
 
 ==>
 
-Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,FieldSymbol,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."))

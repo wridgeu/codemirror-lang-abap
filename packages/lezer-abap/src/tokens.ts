@@ -1916,7 +1916,7 @@ function readMinus(input: InputStream, afterOperand: boolean) {
  * between blanks.
  */
 function readOffset(input: InputStream, afterOperand: boolean) {
-  if (afterOperand && isWord(input.peek(1))) {
+  if (afterOperand && (isWord(input.peek(1)) || isFieldSymbolAt(input, 1))) {
     input.acceptToken(terms.OffsetSelector, 1);
   }
 }

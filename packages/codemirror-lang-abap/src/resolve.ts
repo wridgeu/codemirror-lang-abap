@@ -1294,23 +1294,22 @@ function isHostOffsetRoot(tree: Tree, node: SyntaxNode): boolean {
   return base !== null && base.to === sel.from && isHostRooted(tree, base);
 }
 
-/** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
-function isHostBracketGroup(tree: Tree, group: SyntaxNode): boolean {
-  const prev = group.prevSibling;
-  return prev !== null && prev.to === group.from && isHostRooted(tree, prev);
-}
+const isHostChainStart = (tree: Tree, head: SyntaxNode): boolean =>
+  head.name === 'HostVariable' || head.name === 'HostExpression' || isHostOffsetRoot(tree, head);
 
-/** Whether `group` is a substring length `ParenGroup` attached to a host variable or host offset. */
-function isHostLengthGroup(tree: Tree, group: SyntaxNode): boolean {
+/** Whether `group` is a table-index `BracketGroup` or substring length `ParenGroup` on a host chain. */
+function isHostAttachedGroup(tree: Tree, group: SyntaxNode): boolean {
   const prev = group.prevSibling;
-  if (!prev || prev.to !== group.from) return false;
-  return isHostRooted(tree, prev) || isHostOffsetRoot(tree, prev);
+  return (
+    prev !== null &&
+    prev.to === group.from &&
+    isHostChainStart(tree, cachedChainBounds(tree, prev).start)
+  );
 }
 
 const isHostBoundary = (tree: Tree, node: SyntaxNode): boolean =>
   node.name === 'HostExpression' ||
-  (node.name === 'BracketGroup' && isHostBracketGroup(tree, node)) ||
-  (node.name === 'ParenGroup' && isHostLengthGroup(tree, node));
+  ((node.name === 'BracketGroup' || node.name === 'ParenGroup') && isHostAttachedGroup(tree, node));
 
 /** Innermost Open SQL scope and outermost enclosing SQL statement (outside host expressions/indexes). */
 function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing | null {
@@ -1489,9 +1488,6 @@ function activeSqlClause(tree: Tree, scope: SyntaxNode, node: SyntaxNode, doc: T
   }
   return 'db';
 }
-
-const isHostChainStart = (tree: Tree, head: SyntaxNode): boolean =>
-  head.name === 'HostVariable' || head.name === 'HostExpression' || isHostOffsetRoot(tree, head);
 
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
