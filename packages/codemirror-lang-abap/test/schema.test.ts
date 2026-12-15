@@ -856,6 +856,15 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    // Escaped host chains and INTO targets do not leak DDIC table fields.
+    assert.equal(
+      schemaOnly('INTERFACE mara.\nENDINTERFACE.\nSELECT SINGLE matnr FROM mara INTO @mara~§attr.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly('INTERFACE mara.\nENDINTERFACE.\nSELECT SINGLE matnr FROM mara INTO mara~§attr.'),
+      null,
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

@@ -1110,6 +1110,7 @@ interface SqlClauseSpan {
 interface SqlTreeCache {
   hostEscape: Map<number, boolean>;
   clauses: Map<number, readonly SqlClauseSpan[]>;
+  sources: Map<number, ReadonlySet<string>>;
   chainBounds: Map<number, { start: SyntaxNode; end: SyntaxNode }>;
 }
 const sqlTreeCache = new WeakMap<Tree, SqlTreeCache>();
@@ -1117,7 +1118,12 @@ const sqlTreeCache = new WeakMap<Tree, SqlTreeCache>();
 function sqlCacheFor(tree: Tree): SqlTreeCache {
   let cache = sqlTreeCache.get(tree);
   if (!cache) {
-    cache = { hostEscape: new Map(), clauses: new Map(), chainBounds: new Map() };
+    cache = {
+      hostEscape: new Map(),
+      clauses: new Map(),
+      sources: new Map(),
+      chainBounds: new Map(),
+    };
     sqlTreeCache.set(tree, cache);
   }
   return cache;
@@ -1340,23 +1346,90 @@ function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
   );
 }
 
-const isSqlCondColumn = (head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean =>
-  isSqlCompareNext(nextOf(tail), doc) ||
-  (head.nextSibling?.name === 'InterfaceSelector' &&
-    head.nextSibling.nextSibling?.from === tail.from);
+function pushJoinSourceGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void {
+  const first = group.firstChild ? nextOf(group.firstChild) : null;
+  if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
+  stack.push(first);
+  for (let c = first.nextSibling; c; c = c.nextSibling) {
+    if (!isWord(c, 'join', doc)) continue;
+    const next = nextOf(c);
+    if (next) stack.push(next);
+  }
+}
+
+function recordSqlSourceName(cur: SyntaxNode, names: Set<string>, doc: Text): void {
+  const after = nextOf(cur);
+  const anchor = after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
+  const asKw = nextOf(anchor);
+  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
+  if (alias) names.add(lowerText(alias, doc));
+  else if (NAME_TOKENS.has(cur.name)) names.add(lowerText(cur, doc));
+}
+
+function collectSqlSourceNames(node: SyntaxNode | null, names: Set<string>, doc: Text): void {
+  if (!node) return;
+  const stack: SyntaxNode[] = [node];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.name === 'ParenGroup') pushJoinSourceGroup(cur, stack, doc);
+    else recordSqlSourceName(cur, names, doc);
+  }
+}
+
+/** Cached table/alias qualifier names declared in `FROM`/`JOIN` of `scope`. */
+function sqlSourceNames(tree: Tree, scope: SyntaxNode, doc: Text): ReadonlySet<string> {
+  const map = sqlCacheFor(tree).sources;
+  const cached = map.get(scope.from);
+  if (cached) return cached;
+  const names = new Set<string>();
+  for (let c = scopeFirstToken(scope); c; c = c.nextSibling) {
+    if (c.name === 'Keyword' && (isWord(c, 'from', doc) || isWord(c, 'join', doc))) {
+      collectSqlSourceNames(nextOf(c), names, doc);
+    }
+  }
+  map.set(scope.from, names);
+  return names;
+}
+
+function isVisibleSqlQualifier(
+  tree: Tree,
+  scope: SqlEnclosing,
+  head: SyntaxNode,
+  doc: Text,
+): boolean {
+  const name = lowerText(head, doc);
+  for (let cur: SyntaxNode | null = scope.inner; cur; cur = cur.parent) {
+    if (cur === scope.inner || isSubqueryGroup(tree, cur, doc) || cur === scope.outer) {
+      if (sqlSourceNames(tree, cur, doc).has(name)) return true;
+    }
+    if (cur === scope.outer) break;
+  }
+  return false;
+}
+
+const isSqlCondColumn = (
+  tree: Tree,
+  scope: SqlEnclosing,
+  bounds: { start: SyntaxNode; end: SyntaxNode },
+  doc: Text,
+): boolean =>
+  isSqlCompareNext(nextOf(bounds.end), doc) ||
+  (bounds.start.nextSibling?.name === 'InterfaceSelector' &&
+    bounds.start.nextSibling.nextSibling?.from === bounds.end.from &&
+    isVisibleSqlQualifier(tree, scope, bounds.start, doc));
 
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
   const scope = enclosingSelect(tree, node, doc);
   if (!scope) return false;
-  const { start: head, end: tail } = cachedChainBounds(tree, node);
-  if (head.name === 'HostVariable' || head.name === 'HostExpression') return false;
-  if (isDynamicSqlOperand(head, tail, doc)) return false;
+  const bounds = cachedChainBounds(tree, node);
+  if (bounds.start.name === 'HostVariable' || bounds.start.name === 'HostExpression') return false;
+  if (isDynamicSqlOperand(bounds.start, bounds.end, doc)) return false;
   const clause = selectClauseAt(tree, scope.inner, node.from, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
-  return hasHostEscape(tree, scope.outer) || isSqlCondColumn(head, tail, doc);
+  return hasHostEscape(tree, scope.outer) || isSqlCondColumn(tree, scope, bounds, doc);
 }
 
 /**

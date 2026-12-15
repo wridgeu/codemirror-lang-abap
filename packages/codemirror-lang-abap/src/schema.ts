@@ -616,7 +616,14 @@ function completeTilde(
   head: string,
   from: number,
 ): CompletionResult | null {
-  const scopes = enclosingSelectScopes(place.tree, from, tokenBefore(place.tree, from), place.doc);
+  const origin = chainOrigin(place.tree, from);
+  if (place.doc.sliceString(origin, origin + 1) === '@') return null;
+  const before = tokenBefore(place.tree, from);
+  const scopes = enclosingSelectScopes(place.tree, from, before, place.doc);
+  const inner = scopes[0];
+  if (inner && !isSqlFieldClause(inner, origin, tokenBefore(place.tree, origin), place)) {
+    return null;
+  }
   const match = resolveSqlAlias(scopes, head, from, place.doc);
   if (!match) return null;
   // Do not shadow a document-declared interface outside a resolved SQL source.

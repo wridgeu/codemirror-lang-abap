@@ -2528,5 +2528,30 @@ describe('inline typing and expressions', () => {
       occurrences(joinState, nameAt(joinState, matnrDecl)!).map((n) => n.from),
       [matnrDecl],
     );
+
+    // Classic Open SQL RHS interface attribute (`mara~attr`) resolves when `mara` is not a query source.
+    const intfRhsDoc = [
+      'INTERFACE mara.',
+      '  DATA attr TYPE c LENGTH 18.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES mara.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD m.',
+      '    DATA lv TYPE c LENGTH 18.',
+      '    SELECT SINGLE matnr FROM makt INTO lv WHERE matnr = mara~attr.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const intfRhsState = parsed(intfRhsDoc);
+    const attrDecl = intfRhsDoc.indexOf('attr TYPE c');
+    const attrUse = intfRhsDoc.lastIndexOf('attr');
+    assert.deepEqual(
+      occurrences(intfRhsState, nameAt(intfRhsState, attrDecl)!).map((n) => n.from),
+      [attrDecl, attrUse],
+    );
   });
 });
