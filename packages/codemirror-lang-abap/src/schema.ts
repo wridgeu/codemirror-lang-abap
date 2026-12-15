@@ -11,7 +11,7 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
 import { NAME_TOKENS } from './nodes.ts';
 import { hasVisibleName, membersAfter, SELECTOR_PATTERN, terminalTypeName } from './resolve.ts';
-import { chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
+import { chainEnd, chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 
 /**
@@ -228,10 +228,19 @@ interface SqlSources {
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
   summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
 
+const ALIAS_TOKENS = new Set([
+  ...NAME_TOKENS,
+  'Keyword',
+  'TypeName',
+  'BuiltinFunction',
+  'OperatorWord',
+  'Self',
+]);
+
 function readAliasAfter(node: SyntaxNode, doc: Text): string | undefined {
   const asKw = nextOf(node);
   const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
-  return alias && NAME_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
+  return alias && ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
 }
 
 /** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
@@ -243,10 +252,18 @@ function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: 
   return alias ? { table: lowerText(table, doc), alias } : { table: lowerText(table, doc) };
 }
 
-function recordDynamicSource(group: SyntaxNode, sources: SqlSources, doc: Text): void {
+function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text): void {
   sources.hasDynamic = true;
-  const alias = readAliasAfter(group, doc);
+  const alias = readAliasAfter(anchor, doc);
   if (alias) sources.aliases.set(alias, null);
+}
+
+function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
+  if (node.name === 'HostVariable' || node.name === 'HostExpression') return chainEnd(node);
+  if (node.name === 'Operator' && doc.sliceString(node.from, node.to) === '+') {
+    return nextOf(node);
+  }
+  return null;
 }
 
 function pushJoinGroup(
@@ -264,7 +281,7 @@ function pushJoinGroup(
     if (next) joins.push(next);
   }
   if (joins.length === 0 && first.name !== 'ParenGroup') {
-    recordDynamicSource(group, sources, doc);
+    recordOpaqueSource(group, sources, doc);
     return;
   }
   stack.push(first, ...joins);
@@ -278,6 +295,11 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
     const cur = stack.pop()!;
     if (cur.name === 'ParenGroup') {
       pushJoinGroup(cur, stack, sources, doc);
+      continue;
+    }
+    const opaque = opaqueSourceAnchor(cur, doc);
+    if (opaque) {
+      recordOpaqueSource(opaque, sources, doc);
       continue;
     }
     const entry = readTableEntry(cur, doc);

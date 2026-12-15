@@ -648,4 +648,55 @@ describe('abapSchemaCompletionSource', () => {
       ['TEXT_ID', 'DESCRIPTION'],
     );
   });
+
+  it('handles CTE sources, host table chains, and keyword-tokenized aliases', () => {
+    // CTE source `+t AS mara` does not fall back to static MARA or single-table completion.
+    assert.equal(
+      schemaOnly(
+        'WITH +t AS ( SELECT * FROM makt )\nSELECT FROM +t AS mara FIELDS mara~§ INTO TABLE @DATA(lt).',
+      ),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        'WITH +t AS ( SELECT * FROM makt )\nSELECT FROM +t INNER JOIN mara AS m FIELDS ma§ INTO TABLE @DATA(lt).',
+      ),
+      null,
+    );
+    // Structured host table `@ls-rows AS mara` does not leak static MARA or outer alias fields.
+    assert.equal(
+      schemaOnly('SELECT FROM @ls-rows AS mara FIELDS mara~§ INTO TABLE @DATA(lt).'),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        [
+          'SELECT * FROM makt AS m',
+          '  WHERE EXISTS ( SELECT * FROM @ls-rows AS m WHERE m~m§ = @x )',
+          '  INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    // Keyword-tokenized aliases (`AS text`) resolve for both ordinary and parameterized sources.
+    const cdsSchema: AbapSchema = {
+      tables: {
+        MAKT: ['MATNR', 'SPRAS', 'MAKTX'],
+        ZI_TEXT: ['TEXT_ID', 'DESCRIPTION'],
+      },
+    };
+    assert.deepEqual(
+      schemaOnly('SELECT FROM makt AS text FIELDS text~§ INTO TABLE @DATA(lt).', cdsSchema)?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM zi_text( p_lang = @sy-langu ) AS text FIELDS text~§ INTO TABLE @DATA(lt).',
+        cdsSchema,
+      )?.map((o) => o.label),
+      ['TEXT_ID', 'DESCRIPTION'],
+    );
+  });
 });
