@@ -2251,5 +2251,26 @@ describe('inline typing and expressions', () => {
       occurrences(st, p2).map((n) => n.from),
       [shadowTab.lastIndexOf('IMPORTING p') + 10, shadowTab.indexOf('p = 2')],
     );
+
+    // FORM header name occurrences include both internal and external PERFORM callers.
+    const formDoc = 'FORM foo. PERFORM foo. ENDFORM. PERFORM foo.';
+    const formState = parsed(formDoc);
+    assert.deepEqual(
+      occurrences(formState, nameAt(formState, 5)!).map((n) => n.from),
+      [5, 18, 40],
+    );
+    assert.deepEqual(
+      occurrences(formState, nameAt(formState, 18)!).map((n) => n.from),
+      [5, 18, 40],
+    );
+
+    // Unescaped Open SQL column names do not resolve to same-named ABAP variables.
+    const sqlDoc = 'DATA matnr TYPE i. SELECT SINGLE matnr FROM mara INTO @matnr.';
+    const sqlState = parsed(sqlDoc);
+    assert.equal(nameAt(sqlState, sqlDoc.indexOf('matnr FROM')), null);
+    assert.deepEqual(
+      occurrences(sqlState, nameAt(sqlState, 5)!).map((n) => n.from),
+      [5, sqlDoc.indexOf('@matnr')],
+    );
   });
 });

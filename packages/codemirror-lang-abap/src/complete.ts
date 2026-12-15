@@ -220,6 +220,7 @@ const lowerCase = (keywordCase: KeywordCase, typed: string): boolean =>
 // Inside these nodes no word is completed (literal text, comments, pragmas).
 const NO_COMPLETION = new Set([
   'LineComment',
+  'SqlComment',
   'String',
   'StringTemplate',
   'TemplateEscape',

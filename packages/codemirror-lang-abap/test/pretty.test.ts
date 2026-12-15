@@ -50,6 +50,9 @@ describe('prettyPrint', () => {
   it('keeps the text and the line starts of native SQL and AMDP bodies', () => {
     const exec = "EXEC SQL.\n  select 'a\n     b' from dual\nENDEXEC.\n";
     assert.equal(pretty(exec.replace('EXEC SQL', 'exec sql').replace('ENDEXEC', 'endexec')), exec);
+    const execWithCloserInString =
+      "EXEC SQL.\n SELECT 'a\nendexec.\nwrite hello\nx' FROM dual\nENDEXEC.\n";
+    assert.equal(pretty(execWithCloserInString), execWithCloserInString);
     const amdp = [
       'CLASS c IMPLEMENTATION.',
       'method m by database procedure for hdb language sqlscript.',

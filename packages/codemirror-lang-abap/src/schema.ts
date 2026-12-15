@@ -186,7 +186,8 @@ function enclosingSelectScopes(
   doc: Text,
 ): SyntaxNode[] {
   const direct = collectSelectScopes(tree.resolveInner(pos, -1), doc);
-  return direct.length ? direct : collectSelectScopes(prev, doc);
+  if (direct.length) return direct;
+  return prev?.name === '.' ? [] : collectSelectScopes(prev, doc);
 }
 
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
@@ -226,14 +227,23 @@ function readSqlSource(keyword: SyntaxNode, doc: Text): { table: string; alias?:
     : { table: tableKey };
 }
 
-/** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` directly in a `SELECT` scope. */
-function sqlSources(scope: SyntaxNode, doc: Text): SqlSources {
+const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
+
+/** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
+function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   let sourceCount = 0;
   let singleTable: string | undefined;
   const aliases = new Map<string, string>();
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name !== 'Keyword') continue;
     const word = lowerText(child, doc);
+    if (SQL_SET_OPS.has(word)) {
+      if (child.from >= from) break;
+      sourceCount = 0;
+      singleTable = undefined;
+      aliases.clear();
+      continue;
+    }
     if (word !== 'from' && word !== 'join') continue;
     const entry = readSqlSource(child, doc);
     if (!entry) continue;
@@ -349,9 +359,14 @@ function isSqlFieldClause(
 }
 
 /** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
-function resolveSqlAlias(scopes: readonly SyntaxNode[], head: string, doc: Text): string {
+function resolveSqlAlias(
+  scopes: readonly SyntaxNode[],
+  head: string,
+  from: number,
+  doc: Text,
+): string {
   for (const scope of scopes) {
-    const found = sqlSources(scope, doc).aliases.get(head);
+    const found = sqlSources(scope, from, doc).aliases.get(head);
     if (found) return found;
   }
   return head;
@@ -388,7 +403,7 @@ function completeTilde(
   from: number,
 ): CompletionResult | null {
   const scopes = enclosingSelectScopes(place.tree, from, tokenBefore(place.tree, from), place.doc);
-  const target = resolveSqlAlias(scopes, head, place.doc);
+  const target = resolveSqlAlias(scopes, head, from, place.doc);
   // Do not shadow a document-declared interface outside a resolved SQL alias.
   if (target === head && place.global.declared.class.has(head)) return null;
   const fields = schema.tables.get(target);
@@ -457,7 +472,7 @@ function completePlain(
   }
   const inner = selectScopes[0];
   if (!inner || !isSqlFieldClause(inner, from, prev, place)) return null;
-  const { sourceCount, singleTable } = sqlSources(inner, place.doc);
+  const { sourceCount, singleTable } = sqlSources(inner, from, place.doc);
   return sourceCount === 1 && singleTable
     ? plainResult(from, schema.tables.get(singleTable))
     : null;
@@ -475,8 +490,7 @@ export function abapSchemaCompletionSource(schema: AbapSchema): CompletionSource
   const normalized = normalizeSchema(schema);
   return (context: CompletionContext): CompletionResult | null => {
     const tree = syntaxTree(context.state);
-    if (isNoCompletion(context, tree) || inEmbeddedSql(tree.resolveInner(context.pos, -1)))
-      return null;
+    if (isNoCompletion(context, tree) || inEmbeddedSql(tree.resolve(context.pos, -1))) return null;
     const path = abapCompletionPath(context);
     if (!path) return null;
     const place = placeAt(tree, context.pos, context.state.doc);

@@ -1038,20 +1038,80 @@ export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   const tree = syntaxTree(state);
   for (const side of [-1, 1] as const) {
     const node = tree.resolve(pos, side);
-    if (isName(node)) return node;
+    if (isName(node, state.doc)) return node;
   }
   return null;
 }
 
+const SQL_DB_CLAUSES = new Set(['select', 'fields', 'from', 'join', 'group', 'order']);
+const SQL_ABAP_CLAUSES = new Set([
+  'into',
+  'appending',
+  'for',
+  'up',
+  'package',
+  'connection',
+  'client',
+]);
+const SQL_COND_CLAUSES = new Set(['where', 'on', 'having']);
+
+/** Whether `stmt` (a `SELECT` statement/header) uses `@` host escaping. */
+function hasHostEscape(stmt: SyntaxNode): boolean {
+  for (let c = stmt.firstChild; c; c = c.nextSibling) {
+    if (c.name === 'HostVariable' || c.name === 'HostExpression' || c.name === 'HostMarker') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` node. */
+function selectClauseAt(stmt: SyntaxNode, pos: number, doc: Text): 'db' | 'abap' | 'cond' {
+  let clause: 'db' | 'abap' | 'cond' = 'db';
+  for (let c = stmt.firstChild; c && c.from < pos; c = c.nextSibling) {
+    if (c.name === 'SELECT') clause = 'db';
+    else if (c.name === 'Keyword') {
+      const w = lowerText(c, doc);
+      if (SQL_DB_CLAUSES.has(w)) clause = 'db';
+      else if (SQL_ABAP_CLAUSES.has(w)) clause = 'abap';
+      else if (SQL_COND_CLAUSES.has(w)) clause = 'cond';
+    }
+  }
+  return clause;
+}
+
+/** Enclosing `SELECT` statement/header outside a `HostExpression`, if any. */
+function enclosingSelect(node: SyntaxNode, doc: Text): SyntaxNode | null {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (cur.name === 'HostExpression') return null;
+    if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
+      const first = cur.firstChild;
+      return first && (first.name === 'SELECT' || isWord(first, 'select', doc)) ? cur : null;
+    }
+  }
+  return null;
+}
+
+/** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
+function isOpenSqlName(node: SyntaxNode, doc: Text): boolean {
+  if (chainStart(node).name === 'HostVariable' || node.parent?.name === 'InlineDeclaration')
+    return false;
+  const stmt = enclosingSelect(node, doc);
+  if (!stmt) return false;
+  const clause = selectClauseAt(stmt, node.from, doc);
+  return clause === 'db' || (clause === 'cond' && hasHostEscape(stmt));
+}
+
 /**
  * Whether a token names what the document declares: in native SQL (EXEC SQL) only a host
- * variable (`:lv`, `:ls-comp`), the other names there are the database's.
+ * variable (`:lv`, `:ls-comp`), and in Open SQL not unescaped column/table/alias names.
  */
-function isName(node: SyntaxNode): boolean {
+function isName(node: SyntaxNode, doc: Text): boolean {
   if (!NAME_TOKENS.has(node.name)) return false;
   let block = node.parent;
   while (block?.name === 'ParenGroup') block = block.parent;
-  return block?.name !== 'ExecSqlBlock' || chainStart(node).prevSibling?.name === ':';
+  if (block?.name === 'ExecSqlBlock') return chainStart(node).prevSibling?.name === ':';
+  return !isOpenSqlName(node, doc);
 }
 
 /** The procedure around `pos`, if any. */
@@ -2150,7 +2210,7 @@ function find(
           ref.from >= from &&
           ref.to - nameFrom(ref) === key.length &&
           nameText(ref.node, state.doc) === key &&
-          isName(ref.node) &&
+          isName(ref.node, state.doc) &&
           keep(ref.node)
         ) {
           found.push(ref.node);
@@ -2166,6 +2226,12 @@ function find(
  * same declaration, or, undeclared, alike. In `ranges` only, if given, as the editor marks only
  * what it shows.
  */
+/** Whether `target` is declared inside the body (not header) of `proc`. */
+const isProcedureLocal = (proc: SyntaxNode | null, target: number | string): boolean =>
+  Boolean(
+    proc && typeof target === 'number' && (proc.firstChild?.to ?? 0) <= target && target < proc.to,
+  );
+
 export function occurrences(
   state: EditorState,
   node: SyntaxNode,
@@ -2174,10 +2240,10 @@ export function occurrences(
   const tree = syntaxTree(state);
   const resolver = new Resolver(state);
   const target = resolver.identity(node);
-  // A name a procedure declares occurs only in it.
+  // A name a procedure body declares occurs only in it; its header name is visible outside.
   const proc = procedureAt(tree, node.to);
-  const local = proc && typeof target === 'number' && proc.from <= target && target < proc.to;
-  const area = local ? proc : tree.topNode;
+  const local = isProcedureLocal(proc, target);
+  const area = local && proc ? proc : tree.topNode;
   const key = nameText(node, state.doc);
   // A method's parameter occurs only in its declaration and the method's implementations; a
   // procedure's own name is none, and the class needs no reading for it.

@@ -1968,12 +1968,37 @@ function readSqlQuotedIdentifier(input: InputStream): boolean {
   return true;
 }
 
-/** Reads an embedded SQL body, comment, or quoted identifier when the active block expects one. */
+/** Reads a multiline single-quoted SQL string (`'...'`, `''` escapes) inside `ExecSqlBlock`. */
+function readSqlString(input: InputStream): boolean {
+  let i = 1;
+  for (;;) {
+    const c = input.peek(i);
+    if (c === -1) {
+      input.acceptToken(terms.SqlString, i);
+      return true;
+    }
+    if (c === QUOTE) {
+      if (input.peek(i + 1) === QUOTE) {
+        i += 2;
+        continue;
+      }
+      input.acceptToken(terms.SqlString, i + 1);
+      return true;
+    }
+    i++;
+  }
+}
+
+/** Reads an embedded SQL body, comment, string, or quoted identifier when the active block expects one. */
 function readEmbeddedSql(input: InputStream, stack: Stack, ch: number): boolean {
   const opener = contextOf(stack).opener;
   if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) return readSqlScript(input);
   if (opener === terms.EXEC && stack.canShift(terms.SqlComment)) {
-    return readSqlComment(input, ch) || (ch === DQUOTE && readSqlQuotedIdentifier(input));
+    return (
+      readSqlComment(input, ch) ||
+      (ch === QUOTE && readSqlString(input)) ||
+      (ch === DQUOTE && readSqlQuotedIdentifier(input))
+    );
   }
   return false;
 }

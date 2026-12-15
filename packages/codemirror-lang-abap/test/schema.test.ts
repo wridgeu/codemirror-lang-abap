@@ -450,5 +450,38 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('CLASS mara DEFINITION.\nENDCLASS.\nDATA lr TYPE REF TO mara.\nWRITE lr->§.'),
       null,
     );
+
+    // UNION branches keep their own SQL aliases without overwriting earlier branches.
+    const unionDoc =
+      'SELECT m~matnr FROM mara AS m\nUNION SELECT m~maktx FROM makt AS m\nINTO TABLE @DATA(r).';
+    assert.deepEqual(
+      schemaOnly(unionDoc.replace('m~matnr', 'm~ma§tnr'))?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(unionDoc.replace('m~maktx', 'm~ma§ktx'))?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+
+    // Statement boundary period stops fallback SELECT scope discovery.
+    assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.\n§'), null);
+
+    // Direct abapSchemaCompletionSource call inside mounted abapWithSql AMDP body returns null.
+    const amdpDoc = [
+      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '  SELECT * FROM ',
+      'ENDMETHOD.',
+    ].join('\n');
+    let mixedState = EditorState.create({
+      doc: amdpDoc,
+      extensions: [abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA })],
+    });
+    ensureSyntaxTree(mixedState, amdpDoc.length, 5000);
+    mixedState = mixedState.update({}).state;
+    const amdpPos = amdpDoc.indexOf('FROM ') + 5;
+    assert.equal(src(new CompletionContext(mixedState, amdpPos, true)), null);
+
+    // Native SQL comments suppress ABAP keyword completions.
+    assert.deepEqual(complete('EXEC SQL.\n  -- sel§\nENDEXEC.'), []);
   });
 });
