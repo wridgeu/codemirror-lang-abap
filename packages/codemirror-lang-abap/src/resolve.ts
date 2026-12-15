@@ -1059,7 +1059,7 @@ const SQL_CLAUSE_MAP = new Map<string, SqlClause>([
   ['for', 'abap'],
   ['up', 'abap'],
   ['package', 'abap'],
-  ['connection', 'abap'],
+  ['connection', 'db'],
   ['client', 'abap'],
   ['using', 'abap'],
   ['values', 'abap'],
@@ -1086,6 +1086,7 @@ const DYNAMIC_SQL_PREVS = new Set([
   'insert',
   'modify',
   'delete',
+  'connection',
 ]);
 const SQL_COMPARE_OPS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=']);
 const SQL_COMPARE_WORDS = new Set([
@@ -1219,15 +1220,23 @@ function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): 
   return spans[lo]!.clause;
 }
 
-const DB_DML_ADDITIONS = new Set(['using', 'client', 'connection']);
+const DB_DML_ADDITIONS = new Set(['client', 'connection']);
+const DB_DML_USING_NEXT = new Set(['client', 'clients', 'all']);
 
-/** Whether `first` is `INSERT/MODIFY/DELETE <table> [USING/CLIENT/CONNECTION] FROM` (database DML). */
+function isDbDmlAddition(after: SyntaxNode, word: string, doc: Text): boolean {
+  if (DB_DML_ADDITIONS.has(word)) return true;
+  if (word !== 'using') return false;
+  const next = nextOf(after);
+  return next !== null && DB_DML_USING_NEXT.has(lowerText(next, doc));
+}
+
+/** Whether `first` is `INSERT/MODIFY/DELETE <table> [USING CLIENT|CLIENT|CONNECTION] FROM` (database DML). */
 function isDbTableDml(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text): boolean {
   const target = nextOf(first);
   const after = target ? nextOf(target) : null;
   if (!after || after.name !== 'Keyword') return false;
   const word = lowerText(after, doc);
-  if (DB_DML_ADDITIONS.has(word)) return true;
+  if (isDbDmlAddition(after, word, doc)) return true;
   if (word !== 'from') return false;
   return (
     isWord(first, 'insert', doc) || isWord(nextOf(after), 'table', doc) || hasHostEscape(tree, stmt)

@@ -226,10 +226,9 @@ interface SqlSources {
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
   summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
 
-/** Reads the table and optional `AS alias` following a `FROM` or `JOIN` keyword. */
-function readSqlSource(keyword: SyntaxNode, doc: Text): { table: string; alias?: string } | null {
-  const table = nextOf(keyword);
-  if (!table || !NAME_TOKENS.has(table.name)) return null;
+/** Reads a single table and optional `AS alias` starting at `table`. */
+function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: string } | null {
+  if (!NAME_TOKENS.has(table.name)) return null;
   const tableKey = lowerText(table, doc);
   const asKw = nextOf(table);
   const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
@@ -238,28 +237,51 @@ function readSqlSource(keyword: SyntaxNode, doc: Text): { table: string; alias?:
     : { table: tableKey };
 }
 
+function pushJoinGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void {
+  const first = group.firstChild ? nextOf(group.firstChild) : null;
+  if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
+  stack.push(first);
+  for (let child = first.nextSibling; child; child = child.nextSibling) {
+    if (child.name !== 'Keyword' || lowerText(child, doc) !== 'join') continue;
+    const next = nextOf(child);
+    if (next) stack.push(next);
+  }
+}
+
+/** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`. */
+function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): void {
+  if (!node) return;
+  const stack: SyntaxNode[] = [node];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.name === 'ParenGroup') {
+      pushJoinGroup(cur, stack, doc);
+      continue;
+    }
+    const entry = readTableEntry(cur, doc);
+    if (!entry) continue;
+    sources.summary = addSource(sources.summary, entry.table);
+    if (entry.alias) sources.aliases.set(entry.alias, entry.table);
+  }
+}
+
 const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
 function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
-  let summary: SourceSummary = { kind: 'none' };
-  const aliases = new Map<string, string>();
+  const sources: SqlSources = { summary: { kind: 'none' }, aliases: new Map() };
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name !== 'Keyword') continue;
     const word = lowerText(child, doc);
     if (SQL_SET_OPS.has(word)) {
       if (child.from >= from) break;
-      summary = { kind: 'none' };
-      aliases.clear();
+      sources.summary = { kind: 'none' };
+      sources.aliases.clear();
       continue;
     }
-    if (word !== 'from' && word !== 'join') continue;
-    const entry = readSqlSource(child, doc);
-    if (!entry) continue;
-    summary = addSource(summary, entry.table);
-    if (entry.alias) aliases.set(entry.alias, entry.table);
+    if (word === 'from' || word === 'join') collectSqlSource(nextOf(child), sources, doc);
   }
-  return { summary, aliases };
+  return sources;
 }
 
 /** Descends to the rightmost child starting before `pos`. */

@@ -537,4 +537,30 @@ describe('abapSchemaCompletionSource', () => {
     // Native SQL comments suppress ABAP keyword completions.
     assert.deepEqual(complete('EXEC SQL.\n  -- sel§\nENDEXEC.'), []);
   });
+
+  it('traverses parenthesized join sources while keeping subqueries isolated', () => {
+    const parenJoin = [
+      'SELECT mtart, t~§',
+      '  FROM mara AS m',
+      '  INNER JOIN ( makt AS t INNER JOIN makt AS u ON t~matnr = u~matnr )',
+      '    ON m~matnr = t~matnr',
+      '  INTO TABLE @DATA(result).',
+    ].join('\n');
+    assert.deepEqual(
+      schemaOnly(parenJoin)?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.equal(
+      schemaOnly(
+        [
+          'SELECT m§',
+          '  FROM mara AS m',
+          '  INNER JOIN ( makt AS t INNER JOIN makt AS u ON t~matnr = u~matnr )',
+          '    ON m~matnr = t~matnr',
+          '  INTO TABLE @DATA(result).',
+        ].join('\n'),
+      ),
+      null,
+    );
+  });
 });

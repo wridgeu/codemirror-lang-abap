@@ -2474,5 +2474,45 @@ describe('inline typing and expressions', () => {
       occurrences(dynInsIntoState, nameAt(dynInsIntoState, 5)!).map((n) => n.from),
       [5, dynInsIntoDoc.indexOf('(lv_table)') + 1],
     );
+
+    // Internal-table DELETE USING KEY preserves variable resolution (range and WHERE forms).
+    const delKeyDoc = [
+      'DATA itab TYPE STANDARD TABLE OF i WITH NON-UNIQUE SORTED KEY sec COMPONENTS table_line.',
+      'DELETE itab USING KEY sec FROM 2 TO 4.',
+      'DELETE itab USING KEY sec WHERE table_line = 1.',
+    ].join('\n');
+    const delKeyState = parsed(delKeyDoc);
+    assert.deepEqual(
+      occurrences(delKeyState, nameAt(delKeyState, 5)!).map((n) => n.from),
+      [
+        5,
+        delKeyDoc.indexOf('DELETE itab USING KEY sec FROM') + 7,
+        delKeyDoc.indexOf('DELETE itab USING KEY sec WHERE') + 7,
+      ],
+    );
+
+    // Static CONNECTION con is a DB connection name; dynamic CONNECTION (con) resolves as ABAP variable.
+    const staticConState = parsed(
+      [
+        'DATA con TYPE string.',
+        'INSERT mara CONNECTION con FROM @wa.',
+        'SELECT * FROM mara CONNECTION con INTO TABLE @lt.',
+      ].join('\n'),
+    );
+    assert.deepEqual(
+      occurrences(staticConState, nameAt(staticConState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const dynConDoc = [
+      'DATA con TYPE string.',
+      'INSERT mara CONNECTION (con) FROM @wa.',
+      'SELECT * FROM mara CONNECTION (con) INTO TABLE @lt.',
+    ].join('\n');
+    const dynConState = parsed(dynConDoc);
+    assert.deepEqual(
+      occurrences(dynConState, nameAt(dynConState, 5)!).map((n) => n.from),
+      [5, dynConDoc.indexOf('(con)') + 1, dynConDoc.lastIndexOf('(con)') + 1],
+    );
   });
 });
