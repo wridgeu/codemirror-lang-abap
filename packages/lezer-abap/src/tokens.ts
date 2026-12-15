@@ -644,15 +644,16 @@ function listItem(input: InputStream) {
   return c === LPAREN || c === COMMA || c === COLON;
 }
 
-// Keywords that come before TYPE / LIKE: `CASTING TYPE`, `DISPLAY LIKE`, `NOT LIKE`.
-const KEYWORDS_BEFORE_TYPE = wordSet(
-  'casting case when shortdump display not base program extension',
-);
+// Keywords not in KEYWORD_FOLLOWERS (no name can follow them) that still precede TYPE / LIKE:
+// `CASTING TYPE`, `DISPLAY LIKE`, `EXTENSION TYPE`. Keywords in KEYWORD_FOLLOWERS (`CASE TYPE`,
+// `NOT LIKE`, `BASE TYPE`, ...) are derived automatically from followers.ts.
+const KEYWORDS_BEFORE_TYPE = wordSet('casting display extension');
 // Comparisons a name comes before: `name IS INITIAL`, `id IN lt_range`, `x BETWEEN a AND b`.
 const COMPARISONS = wordSet('is in between');
-// Keywords that come before IN / IS / BETWEEN: `NOT IN`, `FOR ALL ENTRIES IN`, `DESTINATION IN
-// GROUP`, `VALUE IS INITIAL`, `ROWS BETWEEN`.
-const KEYWORDS_BEFORE_IN = wordSet('not entries destination places value rows range except');
+// Keywords not in KEYWORD_FOLLOWERS that precede IN / IS / BETWEEN: `FOR ALL ENTRIES IN`, `PLACES
+// IN`, `ROWS BETWEEN`, `RANGE IN`. Keywords in KEYWORD_FOLLOWERS (`NOT IN`, `EXCEPT IN`,
+// `DESTINATION IN`, `VALUE IS`, ...) are derived automatically from followers.ts.
+const KEYWORDS_BEFORE_IN = wordSet('entries places rows range');
 // Words after IN that make it no comparison: `IN CHARACTER MODE`, `IN UPDATE TASK`, ...
 const IN_ADDITIONS = wordSet(
   'character byte text binary legacy group update background program local',
@@ -700,15 +701,23 @@ function nextNameKeyword(input: InputStream, i: number, first: number) {
   }
 }
 
+const followsAsKeyword = (input: InputStream, word: string, next: string) =>
+  followsHere(input, findEntry(word)?.followers?.get(next));
+
 /** Whether `next` (from `nextNameKeyword`) at `i` makes the keyword `word` before it a name (see nameBefore). */
 function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
   const end = i + next.length;
   const after = skipBlank(input, end, i + HEADER_LIMIT);
   if (after === end) return false;
   if (next === 'type' || next === 'like') {
-    return typeFollows(input, after, next) && !keptBeforeType(input, word);
+    return typeFollows(input, after, next) && !keptBeforeType(input, word, next);
   }
-  return COMPARISONS.has(next) && !KEYWORDS_BEFORE_IN.has(word) && comparisonAt(input, next, after);
+  return (
+    COMPARISONS.has(next) &&
+    !KEYWORDS_BEFORE_IN.has(word) &&
+    !followsAsKeyword(input, word, next) &&
+    comparisonAt(input, next, after)
+  );
 }
 
 /** Whether IS / IN / BETWEEN (`next`), followed by what is at `after`, compares. */
@@ -741,7 +750,7 @@ function typeFollows(input: InputStream, i: number, word: string) {
  * `RAISE EXCEPTION TYPE`, `PROGRAM TYPE` (INSERT REPORT); not as the first word of a chain item
  * (`DATA: program TYPE`).
  */
-function keptBeforeType(input: InputStream, word: string) {
+function keptBeforeType(input: InputStream, word: string, next: string) {
   const { c } = precedingChar(input);
   if (c === COMMA || c === COLON) return false;
   // No statement starts with a name: `INCLUDE TYPE`, `SELECT type tadir INTO`.
@@ -750,7 +759,7 @@ function keptBeforeType(input: InputStream, word: string) {
     const prev = previousEntry(input)?.word;
     return prev === 'raise' || prev === 'resumable';
   }
-  return KEYWORDS_BEFORE_TYPE.has(word);
+  return KEYWORDS_BEFORE_TYPE.has(word) || followsAsKeyword(input, word, next);
 }
 
 /** The table entry of the word (with hyphens) that starts at `i`: undefined for a name. */

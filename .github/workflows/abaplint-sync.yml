@@ -41,6 +41,7 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts @abaplint/core@latest
           curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
+          git clone --depth 1 --quiet https://github.com/SAP-samples/abap-cheat-sheets.git abap-cheat-sheets
 
       - name: Word lists
         run: npm run test:words 2>&1 | tee words.log
@@ -48,6 +49,10 @@ jobs:
       - name: Block structure on abapGit (about 165,000 lines)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: npm run compare:parse -- --require-structure zabapgit.abap 2>&1 | tee parse.log
+
+      - name: Block structure on SAP ABAP cheat sheets (modern ABAP Cloud / RAP / SQL)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: npm run compare:parse -- abap-cheat-sheets/src 2>&1 | tee cheatsheets.log
 
       - id: prepare
         name: Prepare bounded issue report
@@ -58,7 +63,7 @@ jobs:
           version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('./node_modules/@abaplint/core/package.json','utf8')).version)")
           {
             echo "Checked against @abaplint/core $version: $RUN_URL"
-            for log in words.log parse.log; do
+            for log in words.log parse.log cheatsheets.log; do
               if [ -f "$log" ]; then
                 printf '\n<details><summary>%s</summary>\n\n~~~~~~\n%s\n~~~~~~\n</details>\n' "$log" "$(tail -n 150 "$log" | head -c 25000)"
               fi
