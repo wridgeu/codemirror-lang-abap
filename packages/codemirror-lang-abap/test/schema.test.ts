@@ -737,6 +737,31 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
+    assert.deepEqual(
+      schemaOnly(
+        "SELECT CASE WHEN matnr = 'A' THEN 1 ELSE 0 END AS like FROM mara WHERE ma§tnr = @x INTO TABLE @lt.",
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Main-query aliases do not leak into CTE definitions, while correlated subqueries inside CTEs still see CTE aliases.
+    assert.equal(
+      schemaOnly(
+        [
+          'WITH +t AS ( SELECT m~ma§ FROM mara AS a )',
+          '  SELECT FROM makt AS m JOIN +t AS t ON m~matnr = t~matnr FIELDS m~matnr INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    assert.deepEqual(
+      schemaOnly(
+        [
+          'WITH +t AS ( SELECT * FROM mara AS a WHERE EXISTS ( SELECT * FROM makt WHERE a~ma§ = matnr ) )',
+          '  SELECT FROM +t FIELDS * INTO TABLE @lt.',
+        ].join('\n'),
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
     // Explicit table-body selectors `@rows[] AS m` and `@ls-rows[] AS m` shadow outer aliases.
     assert.equal(
       schemaOnly(

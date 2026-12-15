@@ -510,7 +510,10 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
 }
 
 const isSqlAsKeyword = (input: InputStream, stack: Stack, word: string) =>
-  word === 'as' && lastOf(stack) === LAST_OPERAND && SQL_STATEMENTS.has(statementWord(input));
+  word === 'as' &&
+  (lastOf(stack) === LAST_OPERAND ||
+    (lastOf(stack) === LAST_KEYWORD && previousEntry(input)?.word === 'end')) &&
+  SQL_STATEMENTS.has(statementWord(input));
 
 const isSqlAlias = (input: InputStream, prev: Entry | null | undefined) =>
   prev?.word === 'as' && SQL_STATEMENTS.has(statementWord(input));

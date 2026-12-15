@@ -644,7 +644,8 @@ SELECT FROM mara AS
   if FIELDS matnr INTO TABLE @lt.
 SELECT FROM mara AS
   loop FIELDS matnr INTO TABLE @lt.
+SELECT CASE WHEN matnr = 'A' THEN 1 ELSE 0 END AS like FROM mara INTO TABLE @lt.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Operator,String,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))

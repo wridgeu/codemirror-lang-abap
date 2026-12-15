@@ -179,7 +179,10 @@ const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
   for (let cur = start; cur; cur = cur.parent) {
-    if (cur.name === 'ParenGroup' && isSelectScope(cur, doc)) scopes.push(cur);
+    if (cur.name === 'ParenGroup' && isSelectScope(cur, doc)) {
+      scopes.push(cur);
+      if (isWord(prevOf(cur), 'as', doc)) break;
+    }
     if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
       if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc)) scopes.push(cur);
       break;
