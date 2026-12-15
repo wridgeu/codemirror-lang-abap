@@ -226,6 +226,10 @@ function globalName(place: Place, key: string, kind: Kind, namespace: Namespace)
   return { typing, site, base: (typing && global.bases.get(typing)) ?? 0, at };
 }
 
+/** Whether `key` (lower case) is visibly declared in `namespace` at `place` (local, class, global). */
+export const hasVisibleName = (place: Place, key: string, namespace: 'type' | 'data'): boolean =>
+  lookupIn(place, key, namespace, namespace) !== undefined;
+
 /** The name `key` as code at the place sees it, in the namespaces of its kind: see lookupIn. */
 function lookup(place: Place, key: string, kind: Kind): Found | undefined {
   if (kind === 'data' && place.pos !== undefined) {
@@ -519,39 +523,47 @@ function resolve(found: Found | undefined): Resolved | undefined {
   });
 }
 
-function externalStep(typing: Typing): { path: string; kind: Kind } | undefined {
+function externalStep(
+  typing: Typing,
+): { path: string; kind: Kind; strict?: boolean | undefined } | undefined {
   if (typing.ref !== undefined || typing.components) return undefined;
   if (typing.like !== undefined) return { path: typing.like, kind: 'data' };
-  return typing.type !== undefined ? { path: typing.type, kind: 'type' } : undefined;
+  if (typing.type !== undefined)
+    return { path: typing.type, kind: 'type', strict: typing.externalType };
+  return undefined;
 }
 
 function followExternalType(startFound: Found | undefined): string | undefined {
   let found = startFound;
+  const visited = new Set<number>();
   for (let i = 0; found?.typing && i < MAX_DEPTH; i++) {
+    if (found.at !== undefined) visited.add(found.at);
     const next = externalStep(found.typing);
     if (!next) return undefined;
-    const resolved = resolvePath(found.site, next.path, next.kind);
-    if (!resolved) return next.path;
+    const resolved = next.strict
+      ? lookupIn(found.site, next.path, 'type', 'type')
+      : resolvePath(found.site, next.path, next.kind);
+    if (!resolved || (resolved.at !== undefined && visited.has(resolved.at))) return next.path;
     found = resolved;
   }
   return undefined;
 }
 
-/** External target type of a dereferenced data reference (`lr->*-` where `lr TYPE REF TO mara`). */
-function dereferencedExternalType(place: Place, parts: readonly string[]): string | undefined {
-  const beforeStar = parts.slice(0, -2);
-  const resolved = resolve(resolvePath(place, beforeStar, 'data'));
+/** External target type of a dereferenced data reference (`lr->*-` or `lr->` where `lr TYPE REF TO mara`). */
+function dereferencedExternalType(place: Place, beforeRef: readonly string[]): string | undefined {
+  const resolved = resolve(resolvePath(place, beforeRef, 'data'));
   const ref = resolved?.typing.ref;
   if (!resolved || ref === undefined || classOf(resolved, resolved.site) !== undefined)
     return undefined;
-  if (resolved.typing.refData) return followExternalType(resolvePath(resolved.site, ref, 'data'));
-  return resolvePath(resolved.site, ref, 'type') ? undefined : ref;
+  const target = resolvePath(resolved.site, ref, resolved.typing.refData ? 'data' : 'type');
+  if (target) return followExternalType(target);
+  return resolved.typing.refData ? undefined : ref;
 }
 
 /**
  * The unresolved external type name at the end of a chain (`ls-` where `DATA ls TYPE mara` ->
- * `'mara'`, `lr->*-` where `DATA lr TYPE REF TO mara` -> `'mara'`), or undefined if resolved
- * inside the document or untyped.
+ * `'mara'`, `lr->` / `lr->*-` where `DATA lr TYPE REF TO mara` -> `'mara'`), or undefined if
+ * resolved inside the document or untyped.
  */
 export function terminalTypeName(
   place: Place,
@@ -560,9 +572,10 @@ export function terminalTypeName(
 ): string | undefined {
   const parts = path.map((part) => part.toLowerCase());
   return nested(() => {
-    if (kind === 'data' && parts.length >= 4 && parts.at(-2) === '*' && parts.at(-3) === '->') {
+    if (kind === 'data' && parts.length >= 4 && parts.at(-2) === '*' && parts.at(-3) === '->')
+      return dereferencedExternalType(place, parts.slice(0, -2));
+    if (kind === 'data' && parts.length >= 2 && parts.at(-1) === '->')
       return dereferencedExternalType(place, parts);
-    }
     return followExternalType(resolvePath(place, parts, kind));
   });
 }
@@ -1443,6 +1456,8 @@ interface BinderEntry {
   visibleFrom: number;
   label: string;
   source?: BinderSource | undefined;
+  /** Row source retained on a `FOR GROUPS g OF wa IN src` binder for `FOR m IN GROUP g`. */
+  groupRow?: BinderSource | undefined;
 }
 
 interface GroupBinders {
@@ -1472,19 +1487,25 @@ function endOfForSource(src: SyntaxNode): number {
   return end.to + 1;
 }
 
-/** Typing and visibility start of `FOR target IN src` at `forKw`, when `src` is a chain operand. */
+/** Typing and visibility start of `FOR target IN [GROUP] src` at `forKw`. */
 function forSource(
   forKw: SyntaxNode,
   target: SyntaxNode,
-  doc: Text,
-): { source?: BinderSource; fromPos: number } {
+  scan: BinderIndexScan,
+): { source?: BinderSource | undefined; fromPos: number } {
   const inKw = nextOf(target);
-  if (!isWord(inKw, 'in', doc)) return { fromPos: target.to };
+  if (!isWord(inKw, 'in', scan.doc)) return { fromPos: target.to };
   const src = nextOf(inKw!);
+  if (isWord(src, 'group', scan.doc)) {
+    const grp = nextOf(src!);
+    if (!grp || !isBinderNode(grp)) return { fromPos: target.to };
+    const entry = lookupGroupBinder(scan.binders, lowerText(grp, scan.doc), forKw.from);
+    return { source: entry?.groupRow, fromPos: grp.to + 1 };
+  }
   if (!isBinderChainStart(src)) return { fromPos: target.to };
   const end = operandEnd(src);
   return {
-    source: { typing: { like: chainOf(src, end, doc).toLowerCase() }, resolveAt: forKw.from },
+    source: { typing: { like: chainOf(src, end, scan.doc).toLowerCase() }, resolveAt: forKw.from },
     fromPos: endOfForSource(src),
   };
 }
@@ -1519,7 +1540,7 @@ function recordBinder(
   candidate: SyntaxNode | null,
   fromPos: number,
   scan: BinderIndexScan,
-  source?: BinderSource,
+  extra?: { source?: BinderSource | undefined; groupRow?: BinderSource | undefined },
 ): void {
   if (!isBinderNode(candidate)) return;
   scan.binders.declarations.add(candidate.from);
@@ -1527,7 +1548,13 @@ function recordBinder(
   const key = label.toLowerCase();
   let list = scan.binders.byName.get(key);
   if (!list) scan.binders.byName.set(key, (list = []));
-  list.push({ at: candidate.from, visibleFrom: fromPos, label, source });
+  list.push({
+    at: candidate.from,
+    visibleFrom: fromPos,
+    label,
+    source: extra?.source,
+    groupRow: extra?.groupRow,
+  });
 }
 
 function recordForBinders(forKw: SyntaxNode, scan: BinderIndexScan): void {
@@ -1536,16 +1563,19 @@ function recordForBinders(forKw: SyntaxNode, scan: BinderIndexScan): void {
   if (isWord(first, 'groups', scan.doc)) {
     const group = nextOf(first);
     if (!group) return;
-    recordBinder(group, group.to, scan);
     const ofKw = nextOf(group);
     const line = isWord(ofKw, 'of', scan.doc) ? nextOf(ofKw!) : null;
-    if (!line) return;
-    const { source, fromPos } = forSource(forKw, line, scan.doc);
-    recordBinder(line, fromPos, scan, source);
+    if (!line) {
+      recordBinder(group, group.to, scan);
+      return;
+    }
+    const { source, fromPos } = forSource(forKw, line, scan);
+    recordBinder(group, fromPos, scan, { groupRow: source });
+    recordBinder(line, fromPos, scan, { source });
     return;
   }
-  const { source, fromPos } = forSource(forKw, first, scan.doc);
-  recordBinder(first, fromPos, scan, source);
+  const { source, fromPos } = forSource(forKw, first, scan);
+  recordBinder(first, fromPos, scan, { source });
 }
 
 function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void {
@@ -1564,7 +1594,7 @@ function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void 
     scan.pending = null;
     scan.pendingSource = undefined;
   } else if (word === 'in' && scan.inLet) {
-    recordBinder(scan.pending, child.from, scan, scan.pendingSource);
+    recordBinder(scan.pending, child.from, scan, { source: scan.pendingSource });
     scan.pending = null;
     scan.pendingSource = undefined;
     scan.inLet = false;
@@ -1586,7 +1616,7 @@ function indexGroupBinders(group: SyntaxNode, doc: Text): GroupBinders {
     if (child.name === 'Keyword') {
       stepBinderIndexKeyword(child, scan);
     } else if (scan.inLet && isLetBinding(child, doc)) {
-      recordBinder(scan.pending, child.from, scan, scan.pendingSource);
+      recordBinder(scan.pending, child.from, scan, { source: scan.pendingSource });
       scan.pending = child;
       scan.pendingSource = letSource(child, doc);
     }
@@ -1770,7 +1800,7 @@ class Resolver {
     if (binder && !binder.source) return `binder:${binder.at}:call:${call.callee.join('')}( ${arg}`;
     const callee = `${call.operator} ${call.callee.join('')}( ${arg}`;
     const binderTag = binder ? `@${binder.at}` : '';
-    const scope = `${home.node.from}${this.early(home, call.callee[0], node)}${binderTag}`;
+    const scope = `${home.node.from}${this.early(home, call.callee[0] && stripRow(call.callee[0]), node)}${binderTag}`;
     return this.remember(`${scope}:${callee}`, () => this.argument(node, call));
   }
 

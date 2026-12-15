@@ -45,6 +45,8 @@ export interface Typing {
   components?: Map<string, Typing>;
   /** INCLUDE TYPE / INCLUDE STRUCTURE inside BEGIN OF ... END OF: components taken over. */
   includes?: Include[];
+  /** Whether `type` came from an Open SQL `FROM <table>` source (never shadowed by a data object). */
+  externalType?: boolean;
 }
 
 /** `INCLUDE TYPE name [RENAMING WITH SUFFIX suffix]` in a structure. */
@@ -744,8 +746,10 @@ function referenced(hash: SyntaxNode, doc: Text, ends: EndCheck): Typing | undef
   if (group?.name !== 'ParenGroup' || !ends(nextOf(group))) return undefined;
   const first = group.firstChild && nextOf(group.firstChild);
   if (!startsChain(first)) return undefined;
-  const end = chainEnd(first);
-  return nextOf(end)?.name === ')' ? { ref: chainText(first, doc, end), refData: true } : undefined;
+  const end = operandEnd(first);
+  return afterOperand(end)?.name === ')'
+    ? { ref: chainText(first, doc, end), refData: true }
+    : undefined;
 }
 
 /** The typing of a chained constructor call (`NEW c( )->m( )`, `VALUE s( )-comp`). */
@@ -872,12 +876,45 @@ function selectIntoMarker(declaration: SyntaxNode, doc: Text): SyntaxNode | null
   return isWord(before, 'into', doc) || isWord(before, 'appending', doc) ? before : null;
 }
 
+const WILDCARD_BEFORE = new Set(['select', 'single', 'distinct', 'fields']);
+const WILDCARD_AFTER = new Set([
+  'from',
+  'into',
+  'appending',
+  'where',
+  'group',
+  'order',
+  'having',
+  'up',
+  'package',
+  'for',
+  'connection',
+  'bypassing',
+  'client',
+]);
+
+const isWildcardBefore = (prev: SyntaxNode | null, doc: Text): boolean =>
+  prev?.name === 'SELECT' ||
+  (prev?.name === 'Keyword' && WILDCARD_BEFORE.has(lowerText(prev, doc)));
+
+/** Whether `*` at `node` is a `SELECT *` / `FIELDS *` wildcard rather than multiplication. */
+function isSelectWildcard(node: SyntaxNode, doc: Text): boolean {
+  if (node.name !== 'Operator' || doc.sliceString(node.from, node.to) !== '*') return false;
+  if (!isWildcardBefore(prevOf(node), doc)) return false;
+  const next = nextOf(node);
+  return (
+    !next ||
+    next.name === '.' ||
+    (next.name === 'Keyword' && WILDCARD_AFTER.has(lowerText(next, doc)))
+  );
+}
+
 /** The single database table of `SELECT * FROM tab`, or null if joined/dynamic/non-star. */
 function singleSelectStarTable(first: SyntaxNode, doc: Text): string | null {
   let star = false;
   let table: string | null = null;
   for (let n = nextOf(first); n; n = nextOf(n)) {
-    if (n.name === 'Operator' && doc.sliceString(n.from, n.to) === '*') {
+    if (isSelectWildcard(n, doc)) {
       star = true;
     } else if (isWord(n, 'join', doc)) {
       return null;
@@ -896,7 +933,7 @@ function selectedTable(declaration: SyntaxNode, doc: Text): Typing | undefined {
   if (!first || (first.name !== 'SELECT' && !isWord(first, 'select', doc))) return undefined;
   if (!selectIntoMarker(declaration, doc)) return undefined;
   const table = singleSelectStarTable(first, doc);
-  return table ? { type: table } : undefined;
+  return table ? { type: table, externalType: true } : undefined;
 }
 
 /** The typing of an inline declaration, from its constructor expression, table, CATCH, WHEN TYPE, ASSIGN or SELECT. */

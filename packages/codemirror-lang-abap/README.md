@@ -492,8 +492,9 @@ and pragmas, or while the name of an inline declaration is typed (`DATA(na`).
 
 ## Limitations
 
-- Completion knows only names declared in the current document, not DDIC objects or global
-  classes and their members (see `abapCompletionPath` to add them).
+- Completion knows names declared in the current document, plus any static DDIC tables, fields and
+  types passed via `schema` / `abapSchemaCompletionSource`. Dynamic backend lookups (such as global
+  classes and their members) can be added with a custom source using `abapCompletionPath`.
 - Analysis is limited to what `lezer-abap` parses: block structure and token types, no syntax
   check.
 - `abapLanguage.parser` is a pre-configured copy that V8 keeps in fast mode. Calling

@@ -10,8 +10,8 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
 import { NAME_TOKENS } from './nodes.ts';
-import { membersAfter, terminalTypeName } from './resolve.ts';
-import { isWord, lowerText, type Place, placeAt } from './scope.ts';
+import { hasVisibleName, membersAfter, SELECTOR_PATTERN, terminalTypeName } from './resolve.ts';
+import { chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 
 /**
@@ -138,6 +138,19 @@ function inEmbeddedSql(node: SyntaxNode): boolean {
   return false;
 }
 
+/** The first meaningful token inside a `SELECT` statement, header, or subquery `ParenGroup`. */
+function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
+  const first = scope.firstChild;
+  if (!first) return null;
+  return scope.name === 'ParenGroup' ? nextOf(first) : first;
+}
+
+/** Whether `scope` is a `SELECT` statement, `SELECT ... ENDSELECT` header, or subquery `ParenGroup`. */
+function isSelectScope(scope: SyntaxNode | null, doc: Text): boolean {
+  const first = scope && selectFirstToken(scope);
+  return first !== null && (first.name === 'SELECT' || isWord(first, 'select', doc));
+}
+
 /** The enclosing `Statement` or `BlockHeader` around `pos` (falling back to `prev`'s parent at EOF). */
 function enclosingStatement(
   tree: Tree,
@@ -153,21 +166,46 @@ function enclosingStatement(
   return null;
 }
 
-/** Whether `stmt` is a `SELECT` statement or `SELECT ... ENDSELECT` header. */
-function isSelectStatement(stmt: SyntaxNode | null, doc: Text): boolean {
-  const first = stmt?.firstChild ?? null;
-  return first !== null && (first.name === 'SELECT' || isWord(first, 'select', doc));
+function collectSelectScopes(start: SyntaxNode | null, doc: Text): SyntaxNode[] {
+  const scopes: SyntaxNode[] = [];
+  for (let cur = start; cur; cur = cur.parent) {
+    if (cur.name === 'ParenGroup' && isSelectScope(cur, doc)) scopes.push(cur);
+    if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
+      if (isSelectScope(cur, doc)) scopes.push(cur);
+      break;
+    }
+  }
+  return scopes;
 }
 
+/** Enclosing `SELECT` scopes from innermost subquery `ParenGroup` out to the `SELECT` statement. */
+function enclosingSelectScopes(
+  tree: Tree,
+  pos: number,
+  prev: SyntaxNode | null,
+  doc: Text,
+): SyntaxNode[] {
+  const direct = collectSelectScopes(tree.resolveInner(pos, -1), doc);
+  return direct.length ? direct : collectSelectScopes(prev, doc);
+}
+
+const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
+  isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
+
 /** Whether `stmt` is an Open SQL statement where `FROM` introduces a database table. */
-function isSqlFromStatement(stmt: SyntaxNode | null, prev: SyntaxNode, doc: Text): boolean {
-  if (!stmt) return false;
-  if (isSelectStatement(stmt, doc)) return true;
-  const first = stmt.firstChild;
+function isSqlFromStatement(
+  stmt: SyntaxNode | null,
+  selectScopes: readonly SyntaxNode[],
+  prev: SyntaxNode,
+  doc: Text,
+): boolean {
+  if (selectScopes.length > 0) return true;
+  const first = stmt?.firstChild ?? null;
   if (!first) return false;
   if (first.name === 'WITH' || isWord(first, 'with', doc)) return true;
-  if (isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc)) return true;
-  return isWord(first, 'delete', doc) && prevOf(prev)?.from === first.from;
+  return (
+    isOpenCursor(first, doc) || (isWord(first, 'delete', doc) && prevOf(prev)?.from === first.from)
+  );
 }
 
 interface SqlSources {
@@ -188,12 +226,12 @@ function readSqlSource(keyword: SyntaxNode, doc: Text): { table: string; alias?:
     : { table: tableKey };
 }
 
-/** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` directly in a `SELECT`. */
-function sqlSources(stmt: SyntaxNode, doc: Text): SqlSources {
+/** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` directly in a `SELECT` scope. */
+function sqlSources(scope: SyntaxNode, doc: Text): SqlSources {
   let sourceCount = 0;
   let singleTable: string | undefined;
   const aliases = new Map<string, string>();
-  for (let child = stmt.firstChild; child; child = child.nextSibling) {
+  for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name !== 'Keyword') continue;
     const word = lowerText(child, doc);
     if (word !== 'from' && word !== 'join') continue;
@@ -222,18 +260,28 @@ function tokenBefore(tree: Tree, pos: number): SyntaxNode | null {
 }
 
 /** Whether `prev` is `FROM` or `JOIN` introducing a database table inside an Open SQL statement. */
-function isTableContext(stmt: SyntaxNode | null, prev: SyntaxNode | null, doc: Text): boolean {
+function isTableContext(
+  stmt: SyntaxNode | null,
+  selectScopes: readonly SyntaxNode[],
+  prev: SyntaxNode | null,
+  doc: Text,
+): boolean {
   if (prev?.name !== 'Keyword') return false;
   const word = lowerText(prev, doc);
   if (word === 'join') return true;
-  return word === 'from' && isSqlFromStatement(stmt, prev, doc);
+  return word === 'from' && isSqlFromStatement(stmt, selectScopes, prev, doc);
 }
 
-/** Whether `prev` sits in a `TYPE` or `LIKE` type-name position (`TYPE t`, `TYPE TABLE OF t`). */
-function isTypeContext(prev: SyntaxNode | null, doc: Text): 'type' | 'like' | null {
+/** Whether `prev` sits in a `TYPE` or `LIKE` declaration-type position (not an SQL `LIKE` predicate). */
+function isTypeContext(
+  prev: SyntaxNode | null,
+  selectScopes: readonly SyntaxNode[],
+  doc: Text,
+): 'type' | 'like' | null {
   for (let cur = prev; cur?.name === 'Keyword'; cur = prevOf(cur)) {
     const word = lowerText(cur, doc);
-    if (word === 'type' || word === 'like') return word;
+    if (word === 'type') return 'type';
+    if (word === 'like') return selectScopes.length > 0 ? null : 'like';
     if (!TYPE_MODIFIERS.has(word)) return null;
   }
   return null;
@@ -249,14 +297,17 @@ function stepSqlClause(child: SyntaxNode, current: boolean, doc: Text): boolean 
 }
 
 const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
-  isWord(last, 'as', doc) || last?.name === 'HostMarker' || last?.name === 'HostExpression';
+  isWord(last, 'as', doc) ||
+  isWord(last, 'like', doc) ||
+  last?.name === 'HostMarker' ||
+  last?.name === 'HostExpression';
 
-/** Whether `from` inside a `SELECT` statement lies in a clause where unqualified columns are valid. */
-function isSqlFieldClause(stmt: SyntaxNode, from: number, doc: Text): boolean {
+/** Whether `from` inside a `SELECT` scope lies in a clause where unqualified columns are valid. */
+function isSqlFieldClause(scope: SyntaxNode, from: number, doc: Text): boolean {
   if (doc.sliceString(Math.max(0, from - 1), from) === '@') return false;
   let inFieldClause = false;
   let last: SyntaxNode | null = null;
-  for (let child = stmt.firstChild; child && child.from < from; child = child.nextSibling) {
+  for (let child = selectFirstToken(scope); child && child.from < from; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
     inFieldClause = stepSqlClause(child, inFieldClause, doc);
@@ -264,7 +315,24 @@ function isSqlFieldClause(stmt: SyntaxNode, from: number, doc: Text): boolean {
   return inFieldClause && !blocksSqlField(last, doc);
 }
 
-/** Completes fields after `table~` / `alias~` or `table-` / `var-` using the static schema. */
+/** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
+function resolveSqlAlias(scopes: readonly SyntaxNode[], head: string, doc: Text): string {
+  for (const scope of scopes) {
+    const found = sqlSources(scope, doc).aliases.get(head);
+    if (found) return found;
+  }
+  return head;
+}
+
+/** Start offset of the selector chain ending right before `from`, using the syntax tree. */
+function chainOrigin(tree: Tree, from: number): number {
+  const before = tokenBefore(tree, from);
+  if (!before) return from;
+  const anchor = before.name === 'Operator' ? (before.prevSibling ?? before) : before;
+  return chainStart(anchor).from;
+}
+
+/** Completes fields after `table~` / `alias~`, `table-` / `var-`, or `ref->` using the static schema. */
 function completeSelector(
   schema: NormalizedSchema,
   place: Place,
@@ -275,8 +343,8 @@ function completeSelector(
   if (selector === '~' && path.length === 2) {
     return completeTilde(schema, place, path[0]!.toLowerCase(), from);
   }
-  if (selector !== '-') return null;
-  const fields = dashFields(schema, place, path, from);
+  if (selector !== '-' && selector !== '->') return null;
+  const fields = selectorFields(schema, place, path, from);
   return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
 }
 
@@ -286,19 +354,13 @@ function completeTilde(
   head: string,
   from: number,
 ): CompletionResult | null {
-  const stmt = enclosingStatement(place.tree, from);
-  const target =
-    stmt && isSelectStatement(stmt, place.doc)
-      ? (sqlSources(stmt, place.doc).aliases.get(head) ?? head)
-      : head;
+  const scopes = enclosingSelectScopes(place.tree, from, tokenBefore(place.tree, from), place.doc);
+  const target = resolveSqlAlias(scopes, head, place.doc);
   // Do not shadow a document-declared interface outside a resolved SQL alias.
   if (target === head && place.global.declared.class.has(head)) return null;
   const fields = schema.tables.get(target);
   return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
 }
-
-const isDeclaredType = (place: Place, key: string): boolean =>
-  place.global.declared.type.has(key) || place.local?.declared.type.has(key) === true;
 
 function typeDashFields(
   schema: NormalizedSchema,
@@ -306,28 +368,27 @@ function typeDashFields(
   path: readonly string[],
   kind: 'type' | 'like',
 ): readonly Completion[] | undefined {
-  const head = path[0]!.toLowerCase();
-  if (kind === 'type') {
-    if (isDeclaredType(place, head)) {
-      const target = terminalTypeName(place, path, 'type');
-      return target ? schema.tables.get(target) : undefined;
-    }
-    return schema.tables.get(head);
-  }
   if (membersAfter(place, path)?.length) return undefined;
-  const target = terminalTypeName(place, path, 'data');
-  return target ? schema.tables.get(target) : schema.tables.get(head);
+  const ns = kind === 'type' ? 'type' : 'data';
+  const head = path[0]!.toLowerCase();
+  const target = terminalTypeName(place, path, ns);
+  if (target) return schema.tables.get(target);
+  return path.length === 2 && !hasVisibleName(place, head, ns)
+    ? schema.tables.get(head)
+    : undefined;
 }
 
-function dashFields(
+function selectorFields(
   schema: NormalizedSchema,
   place: Place,
   path: readonly string[],
   from: number,
 ): readonly Completion[] | undefined {
-  if (path.length === 2) {
-    const startPos = from - path[0]!.length - 1;
-    const typeKind = isTypeContext(tokenBefore(place.tree, startPos), place.doc);
+  if (path.at(-1) === '-') {
+    const startPos = chainOrigin(place.tree, from);
+    const prev = tokenBefore(place.tree, startPos);
+    const scopes = enclosingSelectScopes(place.tree, startPos, prev, place.doc);
+    const typeKind = isTypeContext(prev, scopes, place.doc);
     if (typeKind) return typeDashFields(schema, place, path, typeKind);
   }
   // Document-declared structures and classes always win over schema tables.
@@ -349,16 +410,20 @@ function completePlain(
 ): CompletionResult | null {
   const prev = tokenBefore(place.tree, from);
   const stmt = enclosingStatement(place.tree, from, prev);
-  if (isTableContext(stmt, prev, place.doc)) return plainResult(from, schema.tableOptions);
-  if (isTypeContext(prev, place.doc)) {
+  const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
+  if (isTableContext(stmt, selectScopes, prev, place.doc))
+    return plainResult(from, schema.tableOptions);
+  if (isTypeContext(prev, selectScopes, place.doc)) {
     return plainResult(
       from,
-      schema.typeOptions.filter((option) => !isDeclaredType(place, option.label.toLowerCase())),
+      schema.typeOptions.filter(
+        (option) => !hasVisibleName(place, option.label.toLowerCase(), 'type'),
+      ),
     );
   }
-  if (!stmt || !isSelectStatement(stmt, place.doc) || !isSqlFieldClause(stmt, from, place.doc))
-    return null;
-  const { sourceCount, singleTable } = sqlSources(stmt, place.doc);
+  const inner = selectScopes[0];
+  if (!inner || !isSqlFieldClause(inner, from, place.doc)) return null;
+  const { sourceCount, singleTable } = sqlSources(inner, place.doc);
   return sourceCount === 1 && singleTable
     ? plainResult(from, schema.tables.get(singleTable))
     : null;
@@ -372,6 +437,7 @@ function completePlain(
  * `abapLanguage.data.of({ autocomplete: abapSchemaCompletionSource(schema) })`.
  */
 export function abapSchemaCompletionSource(schema: AbapSchema): CompletionSource {
+  if (!schema || typeof schema !== 'object') return () => null;
   const normalized = normalizeSchema(schema);
   return (context: CompletionContext): CompletionResult | null => {
     const tree = syntaxTree(context.state);
@@ -379,10 +445,17 @@ export function abapSchemaCompletionSource(schema: AbapSchema): CompletionSource
       return null;
     const path = abapCompletionPath(context);
     if (!path) return null;
-    const from = context.pos - path.name.length;
     const place = placeAt(tree, context.pos, context.state.doc);
-    if (path.path.length) return completeSelector(normalized, place, path.path, from);
+    if (path.path.length)
+      return completeSelector(normalized, place, path.path, context.pos - path.name.length);
+    // Names matching a keyword prefix (`line-`, `top-`) may still select fields of a DDIC structure.
+    if (path.name.includes('-')) {
+      const parts = path.name.split(SELECTOR_PATTERN);
+      const tail = parts.pop() ?? '';
+      const dash = completeSelector(normalized, place, parts, context.pos - tail.length);
+      if (dash) return dash;
+    }
     if (!path.name && !context.explicit) return null;
-    return completePlain(normalized, place, from);
+    return completePlain(normalized, place, context.pos - path.name.length);
   };
 }

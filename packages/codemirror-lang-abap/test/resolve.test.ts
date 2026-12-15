@@ -2181,5 +2181,48 @@ describe('inline typing and expressions', () => {
     const pb = nameAt(callState, callDoc.lastIndexOf('IMPORTING p') + 10)!;
     assert.equal(occurrences(callState, pa).length, 2);
     assert.equal(occurrences(callState, pb).length, 2);
+
+    // REF #( lt[ 1 ] ), FOR GROUPS g OF wa IN g, FOR m IN GROUP g, and shadowed lt[ 1 ]->m( p = ... ).
+    const refTab = [
+      'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
+      'DATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'DATA(x) = CONV i( LET lr = REF #( lt[ 1 ] ) IN lr->id ).',
+      'DATA(y) = VALUE string_table( FOR GROUPS g OF wa IN lt GROUP BY wa-id FOR m IN GROUP g ( m-id ) ).',
+    ].join('\n');
+    assert.deepEqual(labels(refTab.replace('IN lr->id', 'IN lr->§')), ['id']);
+    assert.deepEqual(labels(refTab.replace('( m-id )', '( m-§ )')), ['id']);
+    assert.equal(declared(refTab.replace('( m-id )', '( m-id§ )')), '1: id TYPE i, END OF ty.');
+
+    const grpSelf = [
+      'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
+      'DATA g TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'DATA(a) = VALUE string_table( FOR GROUPS g OF wa IN g GROUP BY wa-id ( g ) ).',
+    ].join('\n');
+    assert.equal(
+      declared(grpSelf.replace('IN g GROUP', 'IN g§ GROUP')),
+      '2: g TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+    );
+
+    const shadowTab = [
+      'CLASS lcl_a DEFINITION. PUBLIC SECTION. METHODS m IMPORTING p TYPE i. ENDCLASS.',
+      'CLASS lcl_b DEFINITION. PUBLIC SECTION. METHODS m IMPORTING p TYPE i. ENDCLASS.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    DATA lt TYPE STANDARD TABLE OF REF TO lcl_a WITH EMPTY KEY.',
+      '    METHODS run.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD run.',
+      '    lt[ 1 ]->m( p = 1 ).',
+      '    DATA lt TYPE STANDARD TABLE OF REF TO lcl_b WITH EMPTY KEY.',
+      '    lt[ 1 ]->m( p = 2 ).',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const st = parsed(shadowTab);
+    const p1 = nameAt(st, shadowTab.indexOf('IMPORTING p') + 10)!;
+    const p2 = nameAt(st, shadowTab.lastIndexOf('IMPORTING p') + 10)!;
+    assert.equal(occurrences(st, p1).length, 2);
+    assert.equal(occurrences(st, p2).length, 2);
   });
 });

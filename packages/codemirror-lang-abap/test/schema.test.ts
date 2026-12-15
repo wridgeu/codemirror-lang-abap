@@ -213,10 +213,10 @@ describe('abapSchemaCompletionSource', () => {
     );
     assert.equal(schemaOnly('TYPES mara TYPE i.\nDATA lv TYPE mara-§.'), null);
     assert.deepEqual(
-      schemaOnly('DATA: BEGIN OF mara, x TYPE i, END OF mara.\nDATA lv TYPE mara-§.')?.map(
+      complete('DATA: BEGIN OF mara, x TYPE i, END OF mara.\nDATA lv TYPE mara-§.').map(
         (o) => o.label,
       ),
-      ['MATNR', 'MTART', 'MEINS'],
+      ['x'],
     );
 
     // Projection after AS alias resumes; self-join suppresses unqualified fields.
@@ -267,5 +267,77 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('DATA x TYPE mara-§', dup)?.map((o) => o.label),
       ['A'],
     );
+    assert.equal(schemaOnly('SELECT * FROM §', null as never), null);
+    assert.equal(schemaOnly('SELECT * FROM §', 42 as never), null);
+  });
+
+  it('handles subqueries, keyword-prefix names, class-local types, SQL LIKE, and SELECT multiplication', () => {
+    // Multiplication in SELECT is not SELECT *.
+    assert.equal(
+      schemaOnly('SELECT qty * 2 AS doubled FROM mara INTO TABLE @DATA(lt).\nWRITE lt[ 1 ]-§.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT matnr FROM mara WHERE qty = 2 * 3 INTO TABLE @DATA(lt).\nWRITE lt[ 1 ]-§.',
+      ),
+      null,
+    );
+    // Same-named INTO @DATA(mara) still resolves MARA fields.
+    assert.deepEqual(
+      schemaOnly('SELECT SINGLE * FROM mara INTO @DATA(mara).\nWRITE mara-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Nested SELECT subquery uses inner alias and table, not outer.
+    const subDoc =
+      'SELECT FROM mara AS m FIELDS m~matnr WHERE EXISTS ( SELECT * FROM makt AS m WHERE m~§ ).';
+    assert.deepEqual(
+      schemaOnly(subDoc)?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly('SELECT * FROM mara WHERE matnr IN ( SELECT matnr FROM makt WHERE § )')?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    // Keyword-prefix variable names (`line-`), `lr->` without `*-`, and `REF TO` type alias.
+    assert.deepEqual(
+      schemaOnly('DATA line TYPE mara.\nWRITE line-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('TYPES ty TYPE mara.\nDATA lr TYPE REF TO ty.\nWRITE lr->*-§.')?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('DATA lr TYPE REF TO mara.\nWRITE lr->§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Class-local scalar type shadows DDIC; multi-segment TYPE chain works; untyped DATA under LIKE does not leak.
+    const clsDoc = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES mara TYPE i.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m.',
+      '    DATA lv TYPE mara-§.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(schemaOnly(clsDoc), null);
+    assert.deepEqual(
+      schemaOnly(
+        'TYPES: BEGIN OF ty_o, inner TYPE mara, END OF ty_o.\nDATA ty_o TYPE i.\nDATA lv TYPE ty_o-inner-§.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(schemaOnly('DATA mara.\nDATA lv LIKE mara-§.'), null);
+    // SQL WHERE LIKE predicate does not suggest DDIC types.
+    assert.equal(schemaOnly('SELECT FROM mara FIELDS matnr WHERE matnr LIKE §.'), null);
   });
 });
