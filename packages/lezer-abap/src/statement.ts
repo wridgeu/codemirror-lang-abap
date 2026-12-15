@@ -336,12 +336,16 @@ function hasAggregate(items: Items, from: number, to: number) {
 const pairAt = (items: Items, i: number, first: string, second: string) =>
   items[i] === first && items[i + 1] === second;
 
+const inRange = (range: [number, number] | null, i: number) =>
+  range !== null && i >= range[0] && i < range[1];
+
 /** Whether the target is an internal table without PACKAGE SIZE, and whether GROUP BY is given. */
-function selectClauses(items: Items) {
+function selectClauses(items: Items, list: [number, number] | null) {
   let tableTarget = false;
   let packageSize = false;
   let groupBy = false;
   for (let i = 0; i < items.length; i++) {
+    if (inRange(list, i)) continue;
     const item = items[i];
     if (item === 'into' || item === 'appending') tableTarget ||= intoTable(items, i + 1);
     else if (tableTarget && pairAt(items, i, 'package', 'size')) packageSize = true;
@@ -383,10 +387,10 @@ function setOperation(items: Items, k: number) {
   return next === 'select' || next === '()';
 }
 
-function hasSetOperation(items: Items): boolean {
+function hasSetOperation(items: Items, list: [number, number] | null): boolean {
   for (let k = 0; k < items.length; k++) {
-    if (items[k] === 'as') k++;
-    else if (setOperation(items, k)) return true;
+    if (inRange(list, k)) continue;
+    if (setOperation(items, k)) return true;
   }
   return false;
 }
@@ -401,10 +405,10 @@ function hasSetOperation(items: Items): boolean {
  */
 export function isSelectLoop(items: Items) {
   if (items.truncated || !items.includes('from') || items[0] === 'single') return false;
-  const { tableTarget, packageSize, groupBy } = selectClauses(items);
-  if (tableTarget) return false;
-  if (packageSize || groupBy || hasSetOperation(items)) return true;
   const list = selectList(items, items[0] === 'distinct' ? 1 : 0);
+  const { tableTarget, packageSize, groupBy } = selectClauses(items, list);
+  if (tableTarget) return false;
+  if (packageSize || groupBy || hasSetOperation(items, list)) return true;
   return !list || !hasAggregate(items, list[0], list[1]);
 }
 
