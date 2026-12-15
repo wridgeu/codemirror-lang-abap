@@ -437,28 +437,30 @@ const SOURCE_INTRO: ReadonlySet<string | undefined> = new Set(['from', 'join', '
 const FIELDS_STOP: ReadonlySet<string | undefined> = new Set(
   'where into appending group having order up offset union intersect except for'.split(' '),
 );
-const NO_ALIAS_BEFORE: ReadonlySet<string | undefined> = new Set([
-  ',',
-  '=',
-  '<',
-  '>',
-  '+',
-  '-',
-  '*',
-  '/',
-  '&',
-]);
+const EXPR_OPS: ReadonlySet<string | undefined> = new Set(['=', '<', '>', '+', '-', '*', '/', '&']);
+const PRED_WORDS: ReadonlySet<string | undefined> = new Set(
+  'eq ne lt le gt ge is in like between'.split(' '),
+);
+const NOT_PRED: ReadonlySet<string | undefined> = new Set(['in', 'like', 'between']);
+
+function isPredicateOperand(items: Items, i: number): boolean {
+  const prev = items[i - 1];
+  const next = items[i + 1];
+  if (EXPR_OPS.has(prev) || PRED_WORDS.has(prev)) return true;
+  if (EXPR_OPS.has(next) || PRED_WORDS.has(next)) return true;
+  return next === 'not' && NOT_PRED.has(items[i + 2]);
+}
 
 function isFieldsStop(items: Items, i: number): boolean {
   const word = items[i];
-  if (!FIELDS_STOP.has(word)) return false;
+  if (!FIELDS_STOP.has(word) || isPredicateOperand(items, i)) return false;
   const second = CLAUSE_SECOND.get(word);
   return second === undefined || items[i + 1] === second;
 }
 
 function findFieldsStart(items: Items, start: number): number {
   for (let i = start; i < items.length; i++) {
-    if (SOURCE_INTRO.has(items[i])) i++;
+    if (SOURCE_INTRO.has(items[i]) && !isPredicateOperand(items, i)) i++;
     else if (items[i] === 'fields') return i + 1;
     else if (isFieldsStop(items, i)) return 0;
   }
@@ -468,7 +470,12 @@ function findFieldsStart(items: Items, start: number): number {
 function scanListEnd(items: Items, start: number, stops: ReadonlySet<string | undefined>): number {
   let end = start;
   while (end < items.length) {
-    if (items[end] === 'as' && end > start && !NO_ALIAS_BEFORE.has(items[end - 1])) {
+    if (
+      items[end] === 'as' &&
+      end > start &&
+      items[end - 1] !== ',' &&
+      !EXPR_OPS.has(items[end - 1])
+    ) {
       end += 2;
       continue;
     }

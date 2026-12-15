@@ -442,6 +442,43 @@ function resetSources(sources: SqlSources): void {
   sources.hasDynamic = false;
 }
 
+function cloneSources(sources: SqlSources): SqlSources {
+  return {
+    summary: sources.summary,
+    aliases: new Map(sources.aliases),
+    tables: new Set(sources.tables),
+    hasDynamic: sources.hasDynamic,
+  };
+}
+
+function restoreSources(target: SqlSources, snapshot: SqlSources): void {
+  target.summary = snapshot.summary;
+  target.aliases = new Map(snapshot.aliases);
+  target.tables = new Set(snapshot.tables);
+  target.hasDynamic = snapshot.hasDynamic;
+}
+
+function stepSqlSourceToken(
+  child: SyntaxNode,
+  from: number,
+  sources: SqlSources,
+  doc: Text,
+): boolean {
+  if (isRecoveredFrom(child, from, doc)) {
+    collectSqlSource(nextOf(child), sources, doc);
+    return false;
+  }
+  if (child.name !== 'Keyword') return false;
+  const word = lowerText(child, doc);
+  if (SQL_SET_OPS.has(word)) {
+    if (child.from >= from) return true;
+    resetSources(sources);
+    return false;
+  }
+  if (word === 'from' || word === 'join') collectSqlSource(nextOf(child), sources, doc);
+  return false;
+}
+
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
 function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   const sources: SqlSources = {
@@ -450,19 +487,16 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
     tables: new Set(),
     hasDynamic: false,
   };
+  let chainPrefix: SqlSources | null = null;
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
-    if (isRecoveredFrom(child, from, doc)) {
-      collectSqlSource(nextOf(child), sources, doc);
-      continue;
-    }
-    if (child.name !== 'Keyword') continue;
-    const word = lowerText(child, doc);
-    if (SQL_SET_OPS.has(word)) {
+    if (child.name === ':') {
+      chainPrefix = cloneSources(sources);
+    } else if (child.name === ',' && chainPrefix !== null) {
       if (child.from >= from) break;
-      resetSources(sources);
-      continue;
+      restoreSources(sources, chainPrefix);
+    } else if (stepSqlSourceToken(child, from, sources, doc)) {
+      break;
     }
-    if (word === 'from' || word === 'join') collectSqlSource(nextOf(child), sources, doc);
   }
   return sources;
 }
@@ -586,6 +620,7 @@ function scanClauseIn(
   doc: Text,
 ): { clause: SqlFieldClause; last: SyntaxNode | null } {
   let clause = initial;
+  let chainClause: SqlFieldClause | null = null;
   let last: SyntaxNode | null = null;
   for (
     let child = selectFirstToken(container);
@@ -594,7 +629,9 @@ function scanClauseIn(
   ) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
-    clause = stepSqlClause(child, clause, doc);
+    if (child.name === ':') chainClause = clause;
+    else if (child.name === ',' && chainClause !== null) clause = chainClause;
+    else clause = stepSqlClause(child, clause, doc);
   }
   return { clause, last };
 }
