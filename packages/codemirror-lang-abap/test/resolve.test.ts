@@ -2600,5 +2600,25 @@ describe('inline typing and expressions', () => {
       occurrences(groupedDynState, nameAt(groupedDynState, 5)!).map((n) => n.from),
       [5, groupedDynDoc.indexOf('(lv_tab)') + 1],
     );
+
+    // Escaped host-variable substring offset and length operands retain ABAP variable resolution.
+    const hostSubstrDoc = [
+      'DATA lv_off TYPE i.',
+      'DATA lv_len TYPE i.',
+      'DATA lv_text TYPE c LENGTH 40.',
+      'DATA lv TYPE mara-matnr.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+lv_off(lv_len) INTO @lv.',
+    ].join('\n');
+    const hostSubstrState = parsed(hostSubstrDoc);
+    const offDecl = hostSubstrDoc.indexOf('lv_off');
+    const lenDecl = hostSubstrDoc.indexOf('lv_len');
+    assert.deepEqual(
+      occurrences(hostSubstrState, nameAt(hostSubstrState, offDecl)!).map((n) => n.from),
+      [offDecl, hostSubstrDoc.lastIndexOf('lv_off')],
+    );
+    assert.deepEqual(
+      occurrences(hostSubstrState, nameAt(hostSubstrState, lenDecl)!).map((n) => n.from),
+      [lenDecl, hostSubstrDoc.lastIndexOf('lv_len')],
+    );
   });
 });

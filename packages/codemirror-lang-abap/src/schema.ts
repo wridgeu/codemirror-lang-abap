@@ -233,13 +233,33 @@ const isCteBody = (group: SyntaxNode, doc: Text): boolean => {
   return prev !== null && lowerText(prev, doc) === 'as';
 };
 
+function isHostRooted(node: SyntaxNode | null): boolean {
+  if (!node) return false;
+  const root = chainStart(node);
+  return root.name === 'HostVariable' || root.name === 'HostExpression';
+}
+
+function isHostOffsetSelector(node: SyntaxNode | null, pos?: number): boolean {
+  if (!node || node.name !== 'OffsetSelector') return false;
+  if (pos !== undefined && node.to !== pos) return false;
+  const base = node.prevSibling;
+  return base !== null && base.to === node.from && isHostRooted(base);
+}
+
+function isHostLengthGroup(group: SyntaxNode): boolean {
+  const prev = group.prevSibling;
+  if (!prev || prev.to !== group.from) return false;
+  if (isHostRooted(prev)) return true;
+  const sel = prev.prevSibling;
+  return sel !== null && sel.to === prev.from && isHostOffsetSelector(sel);
+}
+
 function isHostScopeBoundary(node: SyntaxNode): boolean {
   if (node.name === 'HostExpression') return true;
+  if (node.name === 'ParenGroup') return isHostLengthGroup(node);
   if (node.name !== 'BracketGroup') return false;
   const prev = node.prevSibling;
-  if (!prev || prev.to !== node.from) return false;
-  const root = chainStart(prev);
-  return root.name === 'HostVariable' || root.name === 'HostExpression';
+  return prev !== null && prev.to === node.from && isHostRooted(prev);
 }
 
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
@@ -707,6 +727,7 @@ function completePlain(
 ): CompletionResult | null {
   if (place.doc.sliceString(Math.max(0, from - 1), from) === '@') return null;
   const prev = tokenBefore(place.tree, from);
+  if (isHostOffsetSelector(prev, from)) return null;
   const stmt = enclosingStatement(place.tree, from, prev);
   const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
   if (isTableContext(stmt, selectScopes, prev, place.doc))

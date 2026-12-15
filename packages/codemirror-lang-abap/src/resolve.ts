@@ -1280,17 +1280,37 @@ const isStatementNode = (node: SyntaxNode): boolean =>
 const isSubqueryGroup = (tree: Tree, node: SyntaxNode, doc: Text): boolean =>
   node.name === 'ParenGroup' && isSqlQueryScope(tree, node, doc);
 
+function isHostRooted(tree: Tree, node: SyntaxNode | null): boolean {
+  if (!node) return false;
+  const root = cachedChainBounds(tree, node).start;
+  return root.name === 'HostVariable' || root.name === 'HostExpression';
+}
+
+/** Whether `node` is an offset operand attached via `OffsetSelector` (`+`) to a host chain. */
+function isHostOffsetRoot(tree: Tree, node: SyntaxNode): boolean {
+  const sel = node.prevSibling;
+  if (!sel || sel.name !== 'OffsetSelector' || sel.to !== node.from) return false;
+  const base = sel.prevSibling;
+  return base !== null && base.to === sel.from && isHostRooted(tree, base);
+}
+
 /** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
 function isHostBracketGroup(tree: Tree, group: SyntaxNode): boolean {
   const prev = group.prevSibling;
+  return prev !== null && prev.to === group.from && isHostRooted(tree, prev);
+}
+
+/** Whether `group` is a substring length `ParenGroup` attached to a host variable or host offset. */
+function isHostLengthGroup(tree: Tree, group: SyntaxNode): boolean {
+  const prev = group.prevSibling;
   if (!prev || prev.to !== group.from) return false;
-  const root = cachedChainBounds(tree, prev).start;
-  return root.name === 'HostVariable' || root.name === 'HostExpression';
+  return isHostRooted(tree, prev) || isHostOffsetRoot(tree, prev);
 }
 
 const isHostBoundary = (tree: Tree, node: SyntaxNode): boolean =>
   node.name === 'HostExpression' ||
-  (node.name === 'BracketGroup' && isHostBracketGroup(tree, node));
+  (node.name === 'BracketGroup' && isHostBracketGroup(tree, node)) ||
+  (node.name === 'ParenGroup' && isHostLengthGroup(tree, node));
 
 /** Innermost Open SQL scope and outermost enclosing SQL statement (outside host expressions/indexes). */
 function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing | null {
@@ -1470,13 +1490,16 @@ function activeSqlClause(tree: Tree, scope: SyntaxNode, node: SyntaxNode, doc: T
   return 'db';
 }
 
+const isHostChainStart = (tree: Tree, head: SyntaxNode): boolean =>
+  head.name === 'HostVariable' || head.name === 'HostExpression' || isHostOffsetRoot(tree, head);
+
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
   const scope = enclosingSelect(tree, node, doc);
   if (!scope) return false;
   const bounds = cachedChainBounds(tree, node);
-  if (bounds.start.name === 'HostVariable' || bounds.start.name === 'HostExpression') return false;
+  if (isHostChainStart(tree, bounds.start)) return false;
   if (isDynamicSqlOperand(bounds.start, bounds.end, doc)) return false;
   const clause = activeSqlClause(tree, scope.inner, node, doc);
   if (clause === 'db') return true;

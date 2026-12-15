@@ -883,6 +883,15 @@ describe('abapSchemaCompletionSource', () => {
       ),
       null,
     );
+    // Escaped host-variable substring offset and length operands do not leak DDIC fields.
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+ma§(lv_len) INTO @lv.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+lv_off(ma§) INTO @lv.'),
+      null,
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {
