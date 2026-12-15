@@ -497,6 +497,14 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('OPEN CURSOR @cur FOR SELECT a~ma§tnr FROM mara AS a.')?.map((o) => o.label),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    assert.deepEqual(
+      schemaOnly('SELECT SINGLE FOR UPDATE ma§ FROM mara INTO @x.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(
+      schemaOnly('SELECT * FROM mara WHERE matnr = @x AND (§cond_text) INTO TABLE @y.'),
+      null,
+    );
     assert.equal(schemaOnly('SELECT matnr FROM mara WHERE matnr = 1 USING CLIENT §'), null);
 
     const mutableTables: Record<string, string[]> = { MARA: ['MATNR'] };

@@ -199,7 +199,8 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
 function itemOf(input: Chars, word: string, end: number, scan: Scan) {
   // `@(` opens a host expression: ABAP, no item comes from it.
   if (word === '@' && input.peek(end) === LPAREN) scan.query = scan.depth + 1;
-  return scan.depth === 0 ? word : nestedItem(input, word, end, scan);
+  if (scan.depth > 0) return nestedItem(input, word, end, scan);
+  return AGGREGATES.has(word) && input.peek(end) === LPAREN ? '(agg)' : word;
 }
 
 /**
@@ -295,9 +296,10 @@ const OLD_LIST_END: ReadonlySet<string | undefined> = new Set(['from', 'into', '
  */
 function hasAggregate(items: Items, from: number, to: number) {
   for (let i = from; i < to; i++) {
-    const item = items[i];
-    if (item === '(agg)' && items[i + 1] !== '(over)') return true;
-    if (AGGREGATES.has(item) && items[i + 1] === '()' && items[i + 2] !== 'over') return true;
+    if (items[i] !== '(agg)') continue;
+    if (items[i + 1] === '(over)') continue;
+    if (items[i + 1] === '()' && items[i + 2] === 'over') continue;
+    return true;
   }
   return false;
 }

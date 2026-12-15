@@ -335,6 +335,7 @@ function stepSqlClause(child: SyntaxNode, current: SqlFieldClause, doc: Text): S
   if (child.name !== 'Keyword') return current;
   const word = lowerText(child, doc);
   if (word === 'fields' && isWord(prevOf(child), 'corresponding', doc)) return current;
+  if (word === 'for' && isWord(nextOf(child), 'update', doc)) return current;
   if (SQL_FIELD_CLAUSES.has(word)) return 'field';
   return SQL_NON_FIELD_CLAUSES.has(word) ? 'nonField' : current;
 }
@@ -353,15 +354,21 @@ function isHostBracket(group: SyntaxNode): boolean {
   return root.name === 'HostVariable' || root.name === 'HostExpression';
 }
 
-/** Whether `from` lies inside a `HostExpression` (`@( ... )`) or host table index (`@t[ ... ]`). */
+const isHostContextNode = (node: SyntaxNode, from: number): boolean =>
+  node.name === 'HostExpression' ||
+  (node.name === 'BracketGroup' && isHostBracket(node)) ||
+  (node.name === 'ParenGroup' &&
+    node.firstChild?.to === from &&
+    node.prevSibling?.to !== node.from);
+
+/** Whether `from` lies inside a `HostExpression` (`@( ... )`), host table index (`@t[ ... ]`), or tight dynamic `(var)`. */
 function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean {
   for (
     let cur: SyntaxNode | null = tree.resolveInner(from, -1);
     cur && cur.from >= scope.from;
     cur = cur.parent
   ) {
-    if (cur.name === 'HostExpression' || (cur.name === 'BracketGroup' && isHostBracket(cur)))
-      return true;
+    if (isHostContextNode(cur, from)) return true;
     if (cur.from === scope.from && cur.to === scope.to) break;
   }
   return false;

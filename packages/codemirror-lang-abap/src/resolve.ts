@@ -1051,6 +1051,9 @@ const SQL_CLAUSE_MAP = new Map<string, SqlClause>([
   ['group', 'db'],
   ['order', 'db'],
   ['update', 'db'],
+  ['insert', 'db'],
+  ['modify', 'db'],
+  ['delete', 'db'],
   ['into', 'abap'],
   ['appending', 'abap'],
   ['for', 'abap'],
@@ -1072,10 +1075,16 @@ const DYNAMIC_SQL_PREVS = new Set([
   'from',
   'join',
   'where',
+  'and',
+  'or',
+  'not',
   'by',
   'having',
   'set',
   'update',
+  'insert',
+  'modify',
+  'delete',
 ]);
 const SQL_COMPARE_OPS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=']);
 const SQL_COMPARE_WORDS = new Set([
@@ -1150,37 +1159,44 @@ function hasHostEscape(tree: Tree, outer: SyntaxNode): boolean {
   return found;
 }
 
+const DML_FROM_ABAP = new Set(['update', 'insert', 'modify', 'delete']);
+
+const isForDbClause = (c: SyntaxNode, doc: Text): boolean => {
+  const next = nextOf(c);
+  return isWord(next, 'select', doc) || isWord(next, 'update', doc);
+};
+
 function stepSelectClause(
   c: SyntaxNode,
   current: SqlClause,
-  isUpdate: boolean,
+  fromIsAbap: boolean,
   doc: Text,
 ): SqlClause {
   if (c.name === 'SELECT') return 'db';
   if (c.name !== 'Keyword') return current;
   const w = lowerText(c, doc);
   if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
-  if (w === 'from' && isUpdate) return 'abap';
-  if (w === 'for' && isWord(nextOf(c), 'select', doc)) return 'db';
+  if (w === 'from' && fromIsAbap) return 'abap';
+  if (w === 'for' && isForDbClause(c, doc)) return 'db';
   return SQL_CLAUSE_MAP.get(w) ?? current;
 }
+
+const scopeFirstToken = (scope: SyntaxNode): SyntaxNode | null =>
+  (scope.name === 'ParenGroup' ? scope.firstChild?.nextSibling : scope.firstChild) ?? null;
 
 /** Cached clause transition table for an Open SQL scope. */
 function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlClauseSpan[] {
   const map = sqlCacheFor(tree).clauses;
   const cached = map.get(scope.from);
   if (cached) return cached;
-  const first = scope.name === 'ParenGroup' ? scope.firstChild?.nextSibling : scope.firstChild;
-  const isUpdate = isWord(first ?? null, 'update', doc);
-  const initial: SqlClause = isWord(first ?? null, 'open', doc) ? 'abap' : 'db';
-  const spans: SqlClauseSpan[] = [{ from: scope.from, clause: initial }];
-  let clause: SqlClause = initial;
-  for (let c = first ?? null; c; c = c.nextSibling) {
-    const next = stepSelectClause(c, clause, isUpdate, doc);
-    if (next !== clause) {
-      clause = next;
-      spans.push({ from: c.from, clause });
-    }
+  const first = scopeFirstToken(scope);
+  const headWord = first?.name === 'Keyword' ? lowerText(first, doc) : '';
+  const fromIsAbap = DML_FROM_ABAP.has(headWord) && !isWord(nextOf(first!), 'from', doc);
+  let clause: SqlClause = headWord === 'open' ? 'abap' : 'db';
+  const spans: SqlClauseSpan[] = [{ from: scope.from, clause }];
+  for (let c = first; c; c = c.nextSibling) {
+    const next = stepSelectClause(c, clause, fromIsAbap, doc);
+    if (next !== clause) spans.push({ from: c.from, clause: (clause = next) });
   }
   map.set(scope.from, spans);
   return spans;
@@ -1199,20 +1215,32 @@ function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): 
   return spans[lo]!.clause;
 }
 
-/** Whether `first` begins a non-SELECT Open SQL statement (`WITH`, `OPEN CURSOR`, `UPDATE`, `DELETE FROM`). */
-function isOtherSqlHead(first: SyntaxNode, doc: Text): boolean {
-  if (first.name === 'WITH' || isWord(first, 'with', doc)) return true;
-  if (isWord(first, 'update', doc)) return true;
+/** Whether `first` is `INSERT/MODIFY/DELETE <table> FROM` (database DML, not internal-table ops). */
+function isDbTableDml(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text): boolean {
+  const target = nextOf(first);
+  if (!target || !isWord(nextOf(target), 'from', doc)) return false;
+  return !isWord(first, 'modify', doc) || hasHostEscape(tree, stmt);
+}
+
+/** Whether `first` begins a non-SELECT Open SQL statement (`WITH`, `OPEN CURSOR`, `UPDATE`, DB `INSERT`/`MODIFY`/`DELETE`). */
+function isOtherSqlHead(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text): boolean {
+  if (first.name === 'WITH' || isWord(first, 'with', doc) || isWord(first, 'update', doc))
+    return true;
   if (isWord(first, 'open', doc)) return isWord(nextOf(first), 'cursor', doc);
-  return isWord(first, 'delete', doc) && isWord(nextOf(first), 'from', doc);
+  if (isWord(first, 'delete', doc))
+    return isWord(nextOf(first), 'from', doc) || isDbTableDml(tree, stmt, first, doc);
+  if (isWord(first, 'insert', doc) || isWord(first, 'modify', doc)) {
+    return isDbTableDml(tree, stmt, first, doc);
+  }
+  return false;
 }
 
 /** Whether `node` starts an Open SQL query or DML scope. */
-function isSqlQueryScope(cur: SyntaxNode, doc: Text): boolean {
+function isSqlQueryScope(tree: Tree, cur: SyntaxNode, doc: Text): boolean {
   const first = cur.name === 'ParenGroup' ? nextOf(cur.firstChild!) : cur.firstChild;
   if (!first) return false;
   if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
-  return cur.name !== 'ParenGroup' && isOtherSqlHead(first, doc);
+  return cur.name !== 'ParenGroup' && isOtherSqlHead(tree, cur, first, doc);
 }
 
 interface SqlEnclosing {
@@ -1223,8 +1251,8 @@ interface SqlEnclosing {
 const isStatementNode = (node: SyntaxNode): boolean =>
   node.name === 'Statement' || node.name === 'BlockHeader';
 
-const isSubqueryGroup = (node: SyntaxNode, doc: Text): boolean =>
-  node.name === 'ParenGroup' && isSqlQueryScope(node, doc);
+const isSubqueryGroup = (tree: Tree, node: SyntaxNode, doc: Text): boolean =>
+  node.name === 'ParenGroup' && isSqlQueryScope(tree, node, doc);
 
 /** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
 function isHostBracketGroup(tree: Tree, group: SyntaxNode): boolean {
@@ -1244,10 +1272,10 @@ function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing 
   for (let cur = node.parent; cur; cur = cur.parent) {
     if (isHostBoundary(tree, cur)) return null;
     if (isStatementNode(cur)) {
-      const scope = inner ?? (isSqlQueryScope(cur, doc) ? cur : null);
+      const scope = inner ?? (isSqlQueryScope(tree, cur, doc) ? cur : null);
       return scope ? { inner: scope, outer: cur } : null;
     }
-    if (!inner && isSubqueryGroup(cur, doc)) inner = cur;
+    if (!inner && isSubqueryGroup(tree, cur, doc)) inner = cur;
   }
   return null;
 }
@@ -1255,17 +1283,19 @@ function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing 
 const isDynamicClauseKeyword = (node: SyntaxNode | null, doc: Text): boolean =>
   node !== null &&
   (node.name === 'SELECT' ||
-    (node.name === 'Keyword' && DYNAMIC_SQL_PREVS.has(lowerText(node, doc))));
+    ((node.name === 'Keyword' || node.name === 'OperatorWord') &&
+      DYNAMIC_SQL_PREVS.has(lowerText(node, doc))));
 
-/** Whether `node` is a dynamic Open SQL `(var)` operand after a clause keyword (not `MAX( col )` or `IN ( col )`). */
+const isSoleParenChain = (head: SyntaxNode, tail: SyntaxNode): boolean =>
+  prevOf(head)?.name === '(' && nextOf(tail)?.name === ')';
+
+/** Whether `node` is a dynamic Open SQL `(var)` operand (not `MAX( col )`, `IN ( col )`, or `( qty ) + 1`). */
 function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean {
   const group = head.parent;
   if (group?.name !== 'ParenGroup' || group.prevSibling?.to === group.from) return false;
-  return (
-    prevOf(head)?.name === '(' &&
-    nextOf(tail)?.name === ')' &&
-    isDynamicClauseKeyword(prevOf(group), doc)
-  );
+  if (!isSoleParenChain(head, tail) || !isDynamicClauseKeyword(prevOf(group), doc)) return false;
+  const after = nextOf(group);
+  return after?.name !== 'Operator' && !isSqlCompareNext(after, doc);
 }
 
 /** Whether `next` is an SQL comparison operator/keyword marking `node` as a predicate LHS column. */

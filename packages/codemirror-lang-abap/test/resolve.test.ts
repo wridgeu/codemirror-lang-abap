@@ -2407,5 +2407,28 @@ describe('inline typing and expressions', () => {
       occurrences(dynModState, nameAt(dynModState, dynModDoc.indexOf('dbtab'))!).map((n) => n.from),
       [dynModDoc.indexOf('dbtab'), dynModDoc.indexOf('(dbtab)') + 1],
     );
+
+    // Parenthesized SQL arithmetic, INSERT/MODIFY/DELETE dbtab FROM @wa, and AND (cond_text).
+    const parenArithState = parsed('DATA qty TYPE i. SELECT SINGLE ( qty ) + 1 FROM ztab INTO @x.');
+    assert.deepEqual(
+      occurrences(parenArithState, nameAt(parenArithState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const dbModState = parsed(
+      'DATA mara TYPE i.\nINSERT mara FROM @wa.\nMODIFY mara FROM @wa.\nDELETE mara FROM @wa.',
+    );
+    assert.deepEqual(
+      occurrences(dbModState, nameAt(dbModState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const andDynDoc =
+      'DATA cond_text TYPE string. SELECT * FROM mara WHERE matnr = @x AND (cond_text) INTO TABLE @y.';
+    const andDynState = parsed(andDynDoc);
+    assert.deepEqual(
+      occurrences(andDynState, nameAt(andDynState, 5)!).map((n) => n.from),
+      [5, andDynDoc.indexOf('(cond_text)') + 1],
+    );
   });
 });

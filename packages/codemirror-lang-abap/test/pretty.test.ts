@@ -146,6 +146,13 @@ describe('prettyPrint', () => {
       pretty('IF A = 1.\nWRITE ABAP_TRUE.\nENDIF.', { keywordCase: 'lower' }),
       'if A = 1.\n  write ABAP_TRUE.\nendif.',
     );
+    // Column named `max` followed by comma and `( a + b )` stays a SelectLoop, not an aggregate.
+    assert.equal(
+      pretty(
+        'SELECT max, ( a + b ) AS total FROM ztab INTO @DATA(row).\nWRITE row-total.\nENDSELECT.',
+      ),
+      'SELECT max, ( a + b ) AS total FROM ztab INTO @DATA(row).\n  WRITE row-total.\nENDSELECT.',
+    );
   });
 
   it('resumes formatting between SQL blocks and after the last block', () => {
