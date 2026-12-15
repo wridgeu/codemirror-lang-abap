@@ -1054,6 +1054,9 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
+  });
+
+  it('resolves keyword-named chained FROM: sources', () => {
     assert.deepEqual(
       schemaOnly(
         'SELECT mara~§ FROM: table AS mara INTO TABLE @DATA(it1), table AS mara INTO TABLE @DATA(it2).',
@@ -1072,6 +1075,13 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly(
         'SELECT mara~§ FROM: where AS mara INTO TABLE @DATA(it1), where AS mara INTO TABLE @DATA(it2).',
         { tables: { MARA: ['WRONG'], WHERE: ['SPECIAL'] } },
+      )?.map((o) => o.label),
+      ['SPECIAL'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM: union AS mara FIELDS mara~§ INTO TABLE @DATA(it1), union AS mara FIELDS mara~special INTO TABLE @DATA(it2).',
+        { tables: { MARA: ['WRONG'], UNION: ['SPECIAL'] } },
       )?.map((o) => o.label),
       ['SPECIAL'],
     );

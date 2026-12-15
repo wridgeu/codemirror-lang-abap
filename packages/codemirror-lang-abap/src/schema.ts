@@ -537,15 +537,17 @@ function applyChainPending(
   pending: ChainPending,
   sources: SqlSources,
   doc: Text,
-): void {
+): SyntaxNode | null {
+  const next = nextOf(sep);
   if (pending.kind === 'source') {
-    collectSqlSource(nextOf(sep), sources, doc);
-  } else if (pending.kind === 'alias') {
-    const alias = nextOf(sep);
-    if (alias && ALIAS_TOKENS.has(alias.name)) {
-      sources.aliases.set(lowerText(alias, doc), pending.table);
-    }
+    collectSqlSource(next, sources, doc);
+    return next;
   }
+  if (pending.kind === 'alias' && next && ALIAS_TOKENS.has(next.name)) {
+    sources.aliases.set(lowerText(next, doc), pending.table);
+    return next;
+  }
+  return null;
 }
 
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
@@ -562,11 +564,11 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
     if (child.name === ':') {
       pending = sources.pendingColon === child.from ? sources.pending! : { kind: 'none' };
       chainPrefix = cloneSources(sources);
-      applyChainPending(child, pending, sources, doc);
+      child = applyChainPending(child, pending, sources, doc) ?? child;
     } else if (child.name === ',' && chainPrefix !== null) {
       if (child.from >= from) break;
       restoreSources(sources, chainPrefix);
-      applyChainPending(child, pending, sources, doc);
+      child = applyChainPending(child, pending, sources, doc) ?? child;
     } else if (stepSqlSourceToken(child, from, sources, doc)) {
       break;
     }
