@@ -1062,6 +1062,7 @@ const SQL_CLAUSE_MAP = new Map<string, SqlClause>([
   ['connection', 'abap'],
   ['client', 'abap'],
   ['using', 'abap'],
+  ['values', 'abap'],
   ['where', 'cond'],
   ['on', 'cond'],
   ['having', 'cond'],
@@ -1166,6 +1167,9 @@ const isForDbClause = (c: SyntaxNode, doc: Text): boolean => {
   return isWord(next, 'select', doc) || isWord(next, 'update', doc);
 };
 
+const isContextDbClause = (c: SyntaxNode, w: string, doc: Text): boolean =>
+  (w === 'into' && isWord(prevOf(c), 'insert', doc)) || (w === 'for' && isForDbClause(c, doc));
+
 function stepSelectClause(
   c: SyntaxNode,
   current: SqlClause,
@@ -1177,7 +1181,7 @@ function stepSelectClause(
   const w = lowerText(c, doc);
   if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
   if (w === 'from' && fromIsAbap) return 'abap';
-  if (w === 'for' && isForDbClause(c, doc)) return 'db';
+  if (isContextDbClause(c, w, doc)) return 'db';
   return SQL_CLAUSE_MAP.get(w) ?? current;
 }
 
@@ -1218,8 +1222,13 @@ function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): 
 /** Whether `first` is `INSERT/MODIFY/DELETE <table> FROM` (database DML, not internal-table ops). */
 function isDbTableDml(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text): boolean {
   const target = nextOf(first);
-  if (!target || !isWord(nextOf(target), 'from', doc)) return false;
-  return !isWord(first, 'modify', doc) || hasHostEscape(tree, stmt);
+  const fromKw = target ? nextOf(target) : null;
+  if (!fromKw || !isWord(fromKw, 'from', doc)) return false;
+  return (
+    isWord(first, 'insert', doc) ||
+    isWord(nextOf(fromKw), 'table', doc) ||
+    hasHostEscape(tree, stmt)
+  );
 }
 
 /** Whether `first` begins a non-SELECT Open SQL statement (`WITH`, `OPEN CURSOR`, `UPDATE`, DB `INSERT`/`MODIFY`/`DELETE`). */
@@ -1227,12 +1236,11 @@ function isOtherSqlHead(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Te
   if (first.name === 'WITH' || isWord(first, 'with', doc) || isWord(first, 'update', doc))
     return true;
   if (isWord(first, 'open', doc)) return isWord(nextOf(first), 'cursor', doc);
+  if (isWord(first, 'insert', doc))
+    return isWord(nextOf(first), 'into', doc) || isDbTableDml(tree, stmt, first, doc);
   if (isWord(first, 'delete', doc))
     return isWord(nextOf(first), 'from', doc) || isDbTableDml(tree, stmt, first, doc);
-  if (isWord(first, 'insert', doc) || isWord(first, 'modify', doc)) {
-    return isDbTableDml(tree, stmt, first, doc);
-  }
-  return false;
+  return isWord(first, 'modify', doc) && isDbTableDml(tree, stmt, first, doc);
 }
 
 /** Whether `node` starts an Open SQL query or DML scope. */
@@ -1286,8 +1294,14 @@ const isDynamicClauseKeyword = (node: SyntaxNode | null, doc: Text): boolean =>
     ((node.name === 'Keyword' || node.name === 'OperatorWord') &&
       DYNAMIC_SQL_PREVS.has(lowerText(node, doc))));
 
-const isSoleParenChain = (head: SyntaxNode, tail: SyntaxNode): boolean =>
-  prevOf(head)?.name === '(' && nextOf(tail)?.name === ')';
+/** Whether `head..tail` is tightly parenthesized `(var)` as required for ABAP dynamic Open SQL. */
+function isSoleParenChain(head: SyntaxNode, tail: SyntaxNode): boolean {
+  const open = prevOf(head);
+  const close = nextOf(tail);
+  return (
+    open?.name === '(' && close?.name === ')' && open.to === head.from && tail.to === close.from
+  );
+}
 
 /** Whether `node` is a dynamic Open SQL `(var)` operand (not `MAX( col )`, `IN ( col )`, or `( qty ) + 1`). */
 function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean {

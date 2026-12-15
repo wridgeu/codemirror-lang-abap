@@ -2430,5 +2430,28 @@ describe('inline typing and expressions', () => {
       occurrences(andDynState, nameAt(andDynState, 5)!).map((n) => n.from),
       [5, andDynDoc.indexOf('(cond_text)') + 1],
     );
+
+    // Internal-table DELETE FROM range, INSERT INTO dbtab VALUES, and spaced `( qty ) AS total`.
+    const delItabDoc =
+      'DATA lt_rows TYPE STANDARD TABLE OF i WITH EMPTY KEY.\nDELETE lt_rows FROM 2 TO 4.';
+    const delItabState = parsed(delItabDoc);
+    assert.deepEqual(
+      occurrences(delItabState, nameAt(delItabState, 5)!).map((n) => n.from),
+      [5, delItabDoc.lastIndexOf('lt_rows')],
+    );
+
+    const insIntoState = parsed('DATA mara TYPE i.\nINSERT INTO mara VALUES @wa.');
+    assert.deepEqual(
+      occurrences(insIntoState, nameAt(insIntoState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const spacedColState = parsed(
+      'DATA qty TYPE i.\nSELECT SINGLE ( qty ) AS total FROM ztab INTO @DATA(x).',
+    );
+    assert.deepEqual(
+      occurrences(spacedColState, nameAt(spacedColState, 5)!).map((n) => n.from),
+      [5],
+    );
   });
 });

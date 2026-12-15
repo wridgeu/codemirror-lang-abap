@@ -279,7 +279,9 @@ function bracketDepth(c: number, depth: number, take: ItemSink): number {
 }
 
 const AGGREGATES: ReadonlySet<string | undefined> = new Set(
-  'avg count max min sum string_agg median stddev var corr corr_spearman grouping'.split(' '),
+  'avg count max min sum string_agg product median stddev var corr corr_spearman grouping'.split(
+    ' ',
+  ),
 );
 const LIST_END: ReadonlySet<string | undefined> = new Set(
   'where group having order into appending up offset union intersect except for bypassing connection client using privileged with'.split(
