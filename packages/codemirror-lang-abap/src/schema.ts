@@ -348,12 +348,36 @@ const ALIAS_TOKENS = new Set([
   'Self',
 ]);
 
+const isAsToken = (node: SyntaxNode | null, doc: Text): boolean =>
+  !!node &&
+  (node.name === 'Keyword' || node.name === 'Identifier') &&
+  lowerText(node, doc) === 'as';
+
 function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
   const asKw = nextOf(node);
-  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
+  const alias = isAsToken(asKw, doc) ? nextOf(asKw!) : null;
   if (!alias) return undefined;
   if (alias.name === ':') return alias;
   return ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
+}
+
+const NON_TABLE_KEYWORDS = new Set([
+  'where',
+  'into',
+  'appending',
+  'fields',
+  'group',
+  'having',
+  'on',
+  'union',
+  'intersect',
+  'except',
+]);
+
+function isTableToken(table: SyntaxNode, doc: Text): boolean {
+  if (NAME_TOKENS.has(table.name)) return true;
+  if (!ALIAS_TOKENS.has(table.name)) return false;
+  return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isWord(nextOf(table), 'as', doc);
 }
 
 /** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
@@ -361,7 +385,7 @@ function readTableEntry(
   table: SyntaxNode,
   doc: Text,
 ): { table: string; alias?: string | SyntaxNode } | null {
-  if (!NAME_TOKENS.has(table.name)) return null;
+  if (!isTableToken(table, doc)) return null;
   const after = nextOf(table);
   const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
   const alias = readAliasAfter(anchor, doc);
