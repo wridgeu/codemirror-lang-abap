@@ -376,3 +376,14 @@ WRITE n.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."))
+
+# Host offset operands named like aggregates do not suppress SELECT loops
+
+SELECT FROM mara FIELDS matnr, @lv_text+!count(2) AS part INTO @DATA(row).
+ENDSELECT.
+SELECT FROM mara FIELDS matnr, @lv_text+/abc/cl_pos=>count(2) AS part INTO @DATA(row).
+ENDSELECT.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))

@@ -239,11 +239,13 @@ function isHostRooted(node: SyntaxNode | null): boolean {
   return root.name === 'HostVariable' || root.name === 'HostExpression';
 }
 
+const TRAILING_OFFSET_OPS = new Set(['+', '+<', '+/', '+!']);
+
 function isTrailingOffsetPlus(node: SyntaxNode, pos?: number, doc?: Text): boolean {
   if (pos === undefined || doc === undefined || node.name !== 'Operator') return false;
   const text = doc.sliceString(node.from, node.to);
-  if (text === '+') return node.to === pos;
-  return text === '+<' && (node.to === pos || node.from + 1 === pos);
+  if (!TRAILING_OFFSET_OPS.has(text)) return false;
+  return node.to === pos || (text.length > 1 && node.from + 1 === pos);
 }
 
 const isOffsetAdjacent = (sel: SyntaxNode, pos: number, doc?: Text): boolean =>
@@ -734,10 +736,11 @@ const plainResult = (
   options: readonly Completion[] | undefined,
 ): CompletionResult | null => (options?.length ? { from, options, validFor: VALID_PLAIN } : null);
 
-const isHostPlainPrefix = (prev: SyntaxNode | null, from: number, doc: Text): boolean =>
-  doc.sliceString(Math.max(0, from - 1), from) === '@' ||
-  isHostOffsetSelector(prev, from, doc) ||
-  isHostOffsetSelector(prev?.nextSibling ?? null, from, doc);
+const isHostPlainPrefix = (place: Place, prev: SyntaxNode | null, from: number): boolean =>
+  place.doc.sliceString(Math.max(0, from - 1), from) === '@' ||
+  isHostOffsetSelector(prev, from, place.doc) ||
+  isHostOffsetSelector(place.tree.resolveInner(from, 1), from, place.doc) ||
+  isHostOffsetSelector(place.tree.resolveInner(from, -1), from, place.doc);
 
 /** Completes plain words from the schema in `FROM`/`JOIN`, `TYPE`/`LIKE`, or single-table `SELECT`. */
 function completePlain(
@@ -746,7 +749,7 @@ function completePlain(
   from: number,
 ): CompletionResult | null {
   const prev = tokenBefore(place.tree, from);
-  if (isHostPlainPrefix(prev, from, place.doc)) return null;
+  if (isHostPlainPrefix(place, prev, from)) return null;
   const stmt = enclosingStatement(place.tree, from, prev);
   const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
   if (isTableContext(stmt, selectScopes, prev, place.doc))

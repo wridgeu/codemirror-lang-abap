@@ -169,6 +169,11 @@ interface Scan {
 const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT, PLUS]);
 const isItemChar = (c: number) => isWord(c) || ITEM_SYMBOLS.has(c);
 
+const NON_AGG_PREVS = new Set([BANG, GT, PLUS, MINUS, TILDE]);
+
+const isAggregateCall = (input: Chars, word: string, start: number, end: number) =>
+  AGGREGATES.has(word) && input.peek(end) === LPAREN && !NON_AGG_PREVS.has(input.peek(start - 1));
+
 /**
  * Offset after the word (with `-`, `/`, `~`, `@`, `<`, `>`) at `offset`; hands on its item
  * (itemOf). A word crossing the scan's limit counts whole, as far as its item reads (32
@@ -186,7 +191,9 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
   if (scan.query === 0) {
-    const item = itemOf(input, word, i, scan);
+    // `@(` opens a host expression: ABAP, no item comes from it.
+    if (word === '@' && input.peek(i) === LPAREN) scan.query = scan.depth + 1;
+    const item = itemOf(word, isAggregateCall(input, word, offset, i), scan);
     if (item) take(item);
   }
   return i;
@@ -194,13 +201,11 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
 
 /**
  * The item of a word outside a subquery or host expression: the word at depth 0, what nestedItem
- * makes of it deeper, or null. `@(` starts a host expression, which the scan then skips.
+ * makes of it deeper, or null.
  */
-function itemOf(input: Chars, word: string, end: number, scan: Scan) {
-  // `@(` opens a host expression: ABAP, no item comes from it.
-  if (word === '@' && input.peek(end) === LPAREN) scan.query = scan.depth + 1;
-  if (scan.depth > 0) return nestedItem(input, word, end, scan);
-  return AGGREGATES.has(word) && input.peek(end) === LPAREN ? '(agg)' : word;
+function itemOf(word: string, isAgg: boolean, scan: Scan) {
+  if (scan.depth > 0) return nestedItem(word, isAgg, scan);
+  return isAgg ? '(agg)' : word;
 }
 
 /**
@@ -208,10 +213,10 @@ function itemOf(input: Chars, word: string, end: number, scan: Scan) {
  * call (`coalesce( abs( MAX( a ) ), 0 )`) and `(over)` for the OVER of a window function. A
  * subquery starts at its SELECT: nothing in it counts.
  */
-function nestedItem(input: Chars, word: string, end: number, scan: Scan) {
+function nestedItem(word: string, isAgg: boolean, scan: Scan) {
   if (word === 'select') scan.query = scan.depth;
   else if (word === 'over') return '(over)';
-  else if (AGGREGATES.has(word) && input.peek(end) === LPAREN) return '(agg)';
+  else if (isAgg) return '(agg)';
   return null;
 }
 
