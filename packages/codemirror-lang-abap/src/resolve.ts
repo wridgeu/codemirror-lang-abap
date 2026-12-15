@@ -1038,7 +1038,7 @@ export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   const tree = syntaxTree(state);
   for (const side of [-1, 1] as const) {
     const node = tree.resolve(pos, side);
-    if (isName(node, state.doc)) return node;
+    if (isName(tree, node, state.doc)) return node;
   }
   return null;
 }
@@ -1068,19 +1068,47 @@ const SQL_COMPARE_WORDS = new Set([
   'is',
 ]);
 
-/** Whether `stmt` (a `SELECT` / `WITH` scope) uses `@` host escaping anywhere inside it. */
-function hasHostEscape(stmt: SyntaxNode): boolean {
-  const cur = stmt.cursor();
-  if (!cur.firstChild()) return false;
-  do {
-    if (cur.name === 'HostVariable' || cur.name === 'HostExpression' || cur.name === 'HostMarker') {
-      return true;
-    }
-  } while (cur.next() && cur.from < stmt.to);
-  return false;
+type SqlClause = 'db' | 'abap' | 'cond';
+interface SqlClauseSpan {
+  from: number;
+  clause: SqlClause;
+}
+interface SqlTreeCache {
+  hostEscape: Map<number, boolean>;
+  clauses: Map<number, readonly SqlClauseSpan[]>;
+}
+const sqlTreeCache = new WeakMap<Tree, SqlTreeCache>();
+
+function sqlCacheFor(tree: Tree): SqlTreeCache {
+  let cache = sqlTreeCache.get(tree);
+  if (!cache) {
+    cache = { hostEscape: new Map(), clauses: new Map() };
+    sqlTreeCache.set(tree, cache);
+  }
+  return cache;
 }
 
-type SqlClause = 'db' | 'abap' | 'cond';
+const isHostNode = (name: string): boolean =>
+  name === 'HostVariable' || name === 'HostExpression' || name === 'HostMarker';
+
+/** Whether `outer` (outermost `SELECT` / `WITH` statement) uses `@` host escaping anywhere inside it. */
+function hasHostEscape(tree: Tree, outer: SyntaxNode): boolean {
+  const map = sqlCacheFor(tree).hostEscape;
+  const cached = map.get(outer.from);
+  if (cached !== undefined) return cached;
+  let found = false;
+  const cur = outer.cursor();
+  if (cur.firstChild()) {
+    do {
+      if (isHostNode(cur.name)) {
+        found = true;
+        break;
+      }
+    } while (cur.next() && cur.from < outer.to);
+  }
+  map.set(outer.from, found);
+  return found;
+}
 
 function stepSelectClause(c: SyntaxNode, current: SqlClause, doc: Text): SqlClause {
   if (c.name === 'SELECT') return 'db';
@@ -1092,14 +1120,36 @@ function stepSelectClause(c: SyntaxNode, current: SqlClause, doc: Text): SqlClau
   return SQL_COND_CLAUSES.has(w) ? 'cond' : current;
 }
 
-/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` / `WITH` node. */
-function selectClauseAt(stmt: SyntaxNode, pos: number, doc: Text): SqlClause {
+/** Cached clause transition table for a `SELECT` / `WITH` scope. */
+function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlClauseSpan[] {
+  const map = sqlCacheFor(tree).clauses;
+  const cached = map.get(scope.from);
+  if (cached) return cached;
+  const spans: SqlClauseSpan[] = [{ from: scope.from, clause: 'db' }];
   let clause: SqlClause = 'db';
-  const first = stmt.name === 'ParenGroup' ? stmt.firstChild?.nextSibling : stmt.firstChild;
-  for (let c = first ?? null; c && c.from < pos; c = c.nextSibling) {
-    clause = stepSelectClause(c, clause, doc);
+  const first = scope.name === 'ParenGroup' ? scope.firstChild?.nextSibling : scope.firstChild;
+  for (let c = first ?? null; c; c = c.nextSibling) {
+    const next = stepSelectClause(c, clause, doc);
+    if (next !== clause) {
+      clause = next;
+      spans.push({ from: c.from, clause });
+    }
   }
-  return clause;
+  map.set(scope.from, spans);
+  return spans;
+}
+
+/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` / `WITH` node. */
+function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): SqlClause {
+  const spans = clauseSpansOf(tree, scope, doc);
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (spans[mid]!.from < pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return spans[lo]!.clause;
 }
 
 /** Whether `node` starts a `SELECT` or `WITH` query scope. */
@@ -1110,57 +1160,82 @@ function isSqlQueryScope(cur: SyntaxNode, doc: Text): boolean {
   return cur.name !== 'ParenGroup' && (first.name === 'WITH' || isWord(first, 'with', doc));
 }
 
-/** Enclosing `SELECT` / `WITH` query scope outside a `HostExpression`, if any. */
-function enclosingSelect(node: SyntaxNode, doc: Text): SyntaxNode | null {
+interface SqlEnclosing {
+  inner: SyntaxNode;
+  outer: SyntaxNode;
+}
+
+const isStatementNode = (node: SyntaxNode): boolean =>
+  node.name === 'Statement' || node.name === 'BlockHeader';
+
+const isSubqueryGroup = (node: SyntaxNode, doc: Text): boolean =>
+  node.name === 'ParenGroup' && isSqlQueryScope(node, doc);
+
+/** Innermost `SELECT` / `WITH` scope and outermost enclosing SQL statement (outside `HostExpression`). */
+function enclosingSelect(node: SyntaxNode, doc: Text): SqlEnclosing | null {
+  let inner: SyntaxNode | null = null;
   for (let cur = node.parent; cur; cur = cur.parent) {
     if (cur.name === 'HostExpression') return null;
-    if (cur.name === 'ParenGroup' && isSqlQueryScope(cur, doc)) return cur;
-    if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
-      return isSqlQueryScope(cur, doc) ? cur : null;
+    if (isStatementNode(cur)) {
+      const scope = inner ?? (isSqlQueryScope(cur, doc) ? cur : null);
+      return scope ? { inner: scope, outer: cur } : null;
     }
+    if (!inner && isSubqueryGroup(cur, doc)) inner = cur;
   }
   return null;
 }
 
-/** Whether `node` is a single-operand dynamic Open SQL variable like `FROM (lv_tab)`. */
-const isDynamicSqlOperand = (head: SyntaxNode, tail: SyntaxNode): boolean =>
-  head.parent?.name === 'ParenGroup' && prevOf(head)?.name === '(' && nextOf(tail)?.name === ')';
+/** Whether `node` is a single-operand dynamic Open SQL variable like `FROM (lv_tab)` (not `MAX( col )`). */
+function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode): boolean {
+  const group = head.parent;
+  return (
+    group?.name === 'ParenGroup' &&
+    !(group.prevSibling && group.prevSibling.to === group.from) &&
+    prevOf(head)?.name === '(' &&
+    nextOf(tail)?.name === ')'
+  );
+}
 
 /** Whether `next` is an SQL comparison operator/keyword marking `node` as a predicate LHS column. */
 function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
-  if (!next) return false;
-  if (next.name === 'Operator') return SQL_COMPARE_OPS.has(doc.sliceString(next.from, next.to));
-  return (
+  const isNot =
+    next !== null &&
     (next.name === 'OperatorWord' || next.name === 'Keyword') &&
-    SQL_COMPARE_WORDS.has(lowerText(next, doc))
+    lowerText(next, doc) === 'not';
+  const token = isNot ? nextOf(next) : next;
+  if (!token) return false;
+  if (token.name === 'Operator') return SQL_COMPARE_OPS.has(doc.sliceString(token.from, token.to));
+  return (
+    (token.name === 'OperatorWord' || token.name === 'Keyword') &&
+    SQL_COMPARE_WORDS.has(lowerText(token, doc))
   );
 }
 
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
-function isOpenSqlName(node: SyntaxNode, doc: Text): boolean {
+function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
-  const stmt = enclosingSelect(node, doc);
-  if (!stmt) return false;
+  const scope = enclosingSelect(node, doc);
+  if (!scope) return false;
   const head = chainStart(node);
   if (head.name === 'HostVariable' || head.name === 'HostExpression') return false;
   const tail = chainEnd(node);
   if (isDynamicSqlOperand(head, tail)) return false;
-  const clause = selectClauseAt(stmt, node.from, doc);
+  const clause = selectClauseAt(tree, scope.inner, node.from, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
-  return hasHostEscape(stmt) || isSqlCompareNext(nextOf(tail), doc);
+  return hasHostEscape(tree, scope.outer) || isSqlCompareNext(nextOf(tail), doc);
 }
 
 /**
  * Whether a token names what the document declares: in native SQL (EXEC SQL) only a host
  * variable (`:lv`, `:ls-comp`), and in Open SQL not unescaped column/table/alias names.
  */
-function isName(node: SyntaxNode, doc: Text): boolean {
+function isName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (!NAME_TOKENS.has(node.name)) return false;
   let block = node.parent;
   while (block?.name === 'ParenGroup') block = block.parent;
   if (block?.name === 'ExecSqlBlock') return chainStart(node).prevSibling?.name === ':';
-  return !isOpenSqlName(node, doc);
+  return !isOpenSqlName(tree, node, doc);
 }
 
 /** The procedure around `pos`, if any. */
@@ -2259,7 +2334,7 @@ function find(
           ref.from >= from &&
           ref.to - nameFrom(ref) === key.length &&
           nameText(ref.node, state.doc) === key &&
-          isName(ref.node, state.doc) &&
+          isName(tree, ref.node, state.doc) &&
           keep(ref.node)
         ) {
           found.push(ref.node);

@@ -148,7 +148,9 @@ function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
 /** Whether `scope` is a `SELECT` statement, `SELECT ... ENDSELECT` header, or subquery `ParenGroup`. */
 function isSelectScope(scope: SyntaxNode | null, doc: Text): boolean {
   const first = scope && selectFirstToken(scope);
-  return first !== null && (first.name === 'SELECT' || isWord(first, 'select', doc));
+  if (!first) return false;
+  if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
+  return scope.name !== 'ParenGroup' && (first.name === 'WITH' || isWord(first, 'with', doc));
 }
 
 /** The enclosing `Statement` or `BlockHeader` around `pos` (falling back to `prev`'s parent at EOF). */
@@ -166,9 +168,11 @@ function enclosingStatement(
   return null;
 }
 
-/** Whether `scope` is a `Statement` already terminated by a `.` at or before `pos`. */
+/** Whether `scope` is a `Statement` or `BlockHeader` already terminated by a `.` at or before `pos`. */
 const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
-  scope.name === 'Statement' && scope.lastChild?.name === '.' && scope.lastChild.to <= pos;
+  (scope.name === 'Statement' || scope.name === 'BlockHeader') &&
+  scope.lastChild?.name === '.' &&
+  scope.lastChild.to <= pos;
 
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
@@ -302,7 +306,9 @@ function isSqlPredicateContext(
 ): boolean {
   if (selectScopes.length > 0) return true;
   const first = stmt?.firstChild ?? null;
-  return first?.name === 'Keyword' && SQL_PREDICATE_HEADS.has(lowerText(first, doc));
+  if (!first) return false;
+  if (first.name === 'SELECT' || first.name === 'WITH') return true;
+  return first.name === 'Keyword' && SQL_PREDICATE_HEADS.has(lowerText(first, doc));
 }
 
 /** Whether `prev` sits in a `TYPE` or `LIKE` declaration-type position (not an SQL `LIKE` predicate). */

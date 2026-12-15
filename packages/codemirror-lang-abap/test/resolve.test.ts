@@ -2334,5 +2334,36 @@ describe('inline typing and expressions', () => {
         classicSqlDoc.lastIndexOf('lv'),
       ],
     );
+
+    // Aggregate MAX( matnr ), subquery/CTE host-escape inheritance, NOT IN, and @<tab>[ 1 ]-matnr.
+    const aggState = parsed('DATA matnr TYPE i. SELECT MAX( matnr ) FROM mara INTO @lv.');
+    assert.deepEqual(
+      occurrences(aggState, nameAt(aggState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const subEscState = parsed(
+      'DATA matnr TYPE i. SELECT SINGLE * FROM mara INTO @ls WHERE EXISTS ( SELECT * FROM makt WHERE maktx = matnr ).',
+    );
+    assert.deepEqual(
+      occurrences(subEscState, nameAt(subEscState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const notInState = parsed(
+      'DATA matnr TYPE i. SELECT SINGLE * FROM mara INTO ls WHERE matnr NOT IN s_mat.',
+    );
+    assert.deepEqual(
+      occurrences(notInState, nameAt(notInState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const fsTabDoc = [
+      'TYPES: BEGIN OF ty, matnr TYPE i, END OF ty.',
+      'FIELD-SYMBOLS <tab> TYPE STANDARD TABLE OF ty.',
+      'SELECT * FROM mara WHERE matnr = @<tab>[ 1 ]-matnr§ INTO TABLE @lt.',
+    ].join('\n');
+    assert.equal(declared(fsTabDoc), '1: matnr TYPE i, END OF ty.');
+    assert.deepEqual(labels(fsTabDoc.replace('matnr§', '§')), ['matnr']);
   });
 });

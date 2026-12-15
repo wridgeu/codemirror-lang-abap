@@ -471,6 +471,19 @@ describe('abapSchemaCompletionSource', () => {
       null,
     );
     assert.equal(schemaOnly('SELECT * FROM mara INTO CORRESPONDING FIELDS OF §'), null);
+    // Terminated SelectBlock BlockHeader and WITH LIKE predicate do not leak DDIC completions.
+    assert.equal(schemaOnly('SELECT * FROM mara INTO @lv WHERE matnr = @id.§'), null);
+    assert.equal(
+      schemaOnly('WITH +cte AS ( SELECT * FROM mara ) SELECT * FROM mara WHERE matnr LIKE §'),
+      null,
+    );
+    // Main query of a WITH statement resolves its own table aliases.
+    assert.deepEqual(
+      schemaOnly(
+        'WITH +t AS ( SELECT matnr FROM makt ) SELECT FROM +t AS t INNER JOIN mara AS m ON t~matnr = m~matnr FIELDS m~ma§ INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
 
     // Direct abapSchemaCompletionSource call inside mounted abapWithSql AMDP body returns null.
     const amdpDoc = [

@@ -238,8 +238,15 @@ export function isTableIndex(group: SyntaxNode | null): group is SyntaxNode {
   return inner !== null && inner.from < group.lastChild.from;
 }
 
-const isChainOperand = (node: SyntaxNode | null): boolean =>
-  !!node && CHAIN.has(node.name) && !SELECTORS.has(node.name);
+/** Whether `node` is a `@<fs>` field-symbol host expression that can root a selector chain. */
+const isFieldSymbolHost = (node: SyntaxNode): boolean =>
+  node.name === 'HostExpression' &&
+  node.firstChild?.name === 'HostMarker' &&
+  node.lastChild?.name === 'FieldSymbol';
+
+/** Whether `node` is a chain operand (name, field symbol, or `@<fs>` host, not a selector). */
+export const isChainOperand = (node: SyntaxNode | null): boolean =>
+  !!node && ((CHAIN.has(node.name) && !SELECTORS.has(node.name)) || isFieldSymbolHost(node));
 
 const isChainContinuation = (node: SyntaxNode | null): boolean =>
   !!node && (SELECTORS.has(node.name) || isTableIndex(node));
@@ -256,12 +263,6 @@ function groupInChain(group: SyntaxNode): boolean {
     (isChainOperand(prev) || prev.name === 'ParenGroup' || isTableIndex(prev))
   );
 }
-
-/** Whether `node` is a `@<fs>` field-symbol host expression that can root a selector chain. */
-const isFieldSymbolHost = (node: SyntaxNode): boolean =>
-  node.name === 'HostExpression' &&
-  node.firstChild?.name === 'HostMarker' &&
-  node.lastChild?.name === 'FieldSymbol';
 
 /** Whether `node` continues a chain: a name, a selector, a `@<fs>` host, or a call/table-index group before one. */
 const inChain = (node: SyntaxNode): boolean =>

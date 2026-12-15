@@ -22,7 +22,7 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { CHAIN, SELECTORS } from './nodes.ts';
+import { SELECTORS } from './nodes.ts';
 import {
   declaredMembers,
   expressionBindersAt,
@@ -34,6 +34,7 @@ import {
 import {
   chainOf,
   chainStart,
+  isChainOperand,
   isTableIndex,
   lineage,
   lowerText,
@@ -312,8 +313,7 @@ function callChainBefore(context: CompletionContext, pos: number): string | null
     dash = '-';
   } else if (!SELECTORS.has(last.name)) return null;
   const first = chainStart(last);
-  const name = CHAIN.has(first.name) && !SELECTORS.has(first.name);
-  return name ? chainOf(first, last, doc) + dash : null;
+  return isChainOperand(first) ? chainOf(first, last, doc) + dash : null;
 }
 
 /** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
