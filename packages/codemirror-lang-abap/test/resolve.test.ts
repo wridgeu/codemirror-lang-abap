@@ -2553,5 +2553,30 @@ describe('inline typing and expressions', () => {
       occurrences(intfRhsState, nameAt(intfRhsState, attrDecl)!).map((n) => n.from),
       [attrDecl, attrUse],
     );
+
+    // Dynamic JOIN alias `(lv_tab) AS b` is a visible SQL qualifier, not an interface attribute.
+    const dynJoinDoc = [
+      'INTERFACE b.',
+      '  DATA matnr TYPE i.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES b.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD m.',
+      "    DATA lv_tab TYPE string VALUE 'MAKT'.",
+      '    DATA lv TYPE i.',
+      '    SELECT SINGLE a~matnr INTO lv FROM mara AS a INNER JOIN (lv_tab) AS b ON a~matnr = b~matnr.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const dynJoinState = parsed(dynJoinDoc);
+    const dynMatnrDecl = dynJoinDoc.indexOf('matnr TYPE i');
+    assert.deepEqual(
+      occurrences(dynJoinState, nameAt(dynJoinState, dynMatnrDecl)!).map((n) => n.from),
+      [dynMatnrDecl],
+    );
   });
 });

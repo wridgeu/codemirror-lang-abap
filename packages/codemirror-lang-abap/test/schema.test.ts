@@ -865,6 +865,13 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('INTERFACE mara.\nENDINTERFACE.\nSELECT SINGLE matnr FROM mara INTO mara~§attr.'),
       null,
     );
+    // Qualified completion inside a parenthesized join's ON clause still resolves its alias.
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT SINGLE a~matnr FROM ( mara AS a INNER JOIN makt AS b ON a~matnr = b~ma§tnr ) INTO @lv.',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

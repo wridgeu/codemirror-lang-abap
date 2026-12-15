@@ -543,6 +543,26 @@ function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean 
   return false;
 }
 
+function scanClauseIn(
+  container: SyntaxNode,
+  from: number,
+  initial: SqlFieldClause,
+  doc: Text,
+): { clause: SqlFieldClause; last: SyntaxNode | null } {
+  let clause = initial;
+  let last: SyntaxNode | null = null;
+  for (
+    let child = selectFirstToken(container);
+    child && child.from < from;
+    child = child.nextSibling
+  ) {
+    if (child.name === 'LineComment' || child.name === 'Pragma') continue;
+    last = child;
+    clause = stepSqlClause(child, clause, doc);
+  }
+  return { clause, last };
+}
+
 /** Whether `from` inside a `SELECT` scope lies in a clause where unqualified columns are valid. */
 function isSqlFieldClause(
   scope: SyntaxNode,
@@ -551,12 +571,9 @@ function isSqlFieldClause(
   place: Place,
 ): boolean {
   if (blocksSqlField(prev, place.doc) || inHostExpression(place.tree, scope, from)) return false;
-  let clause: SqlFieldClause = 'nonField';
-  let last: SyntaxNode | null = null;
-  for (let child = selectFirstToken(scope); child && child.from < from; child = child.nextSibling) {
-    if (child.name === 'LineComment' || child.name === 'Pragma') continue;
-    last = child;
-    clause = stepSqlClause(child, clause, place.doc);
+  let { clause, last } = scanClauseIn(scope, from, 'nonField', place.doc);
+  while (clause === 'nonField' && last?.name === 'ParenGroup' && last.to >= from) {
+    ({ clause, last } = scanClauseIn(last, from, 'nonField', place.doc));
   }
   return clause === 'field' && !blocksSqlField(last, place.doc);
 }

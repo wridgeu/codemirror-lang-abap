@@ -1346,24 +1346,52 @@ function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
   );
 }
 
-function pushJoinSourceGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void {
+function recordAliasAfter(anchor: SyntaxNode, names: Set<string>, doc: Text): boolean {
+  const asKw = nextOf(anchor);
+  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
+  if (!alias) return false;
+  names.add(lowerText(alias, doc));
+  return true;
+}
+
+function pushJoinSourceGroup(
+  group: SyntaxNode,
+  stack: SyntaxNode[],
+  names: Set<string>,
+  doc: Text,
+): void {
   const first = group.firstChild ? nextOf(group.firstChild) : null;
   if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
-  stack.push(first);
+  const joins: SyntaxNode[] = [];
   for (let c = first.nextSibling; c; c = c.nextSibling) {
     if (!isWord(c, 'join', doc)) continue;
     const next = nextOf(c);
-    if (next) stack.push(next);
+    if (next) joins.push(next);
   }
+  if (joins.length === 0 && first.name !== 'ParenGroup') {
+    recordAliasAfter(group, names, doc);
+    return;
+  }
+  stack.push(first, ...joins);
+}
+
+function hostSourceEnd(cur: SyntaxNode): SyntaxNode {
+  const end = chainEnd(cur);
+  const next = end.nextSibling;
+  return next?.name === 'BracketGroup' && end.to === next.from ? next : end;
+}
+
+function sourceAnchor(cur: SyntaxNode, doc: Text): SyntaxNode | null {
+  if (cur.name === 'HostVariable' || cur.name === 'HostExpression') return hostSourceEnd(cur);
+  if (cur.name === 'Operator' && doc.sliceString(cur.from, cur.to) === '+') return nextOf(cur);
+  const after = nextOf(cur);
+  return after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
 }
 
 function recordSqlSourceName(cur: SyntaxNode, names: Set<string>, doc: Text): void {
-  const after = nextOf(cur);
-  const anchor = after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
-  const asKw = nextOf(anchor);
-  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
-  if (alias) names.add(lowerText(alias, doc));
-  else if (NAME_TOKENS.has(cur.name)) names.add(lowerText(cur, doc));
+  const anchor = sourceAnchor(cur, doc);
+  if (!anchor || recordAliasAfter(anchor, names, doc)) return;
+  if (NAME_TOKENS.has(cur.name)) names.add(lowerText(cur, doc));
 }
 
 function collectSqlSourceNames(node: SyntaxNode | null, names: Set<string>, doc: Text): void {
@@ -1371,7 +1399,7 @@ function collectSqlSourceNames(node: SyntaxNode | null, names: Set<string>, doc:
   const stack: SyntaxNode[] = [node];
   while (stack.length > 0) {
     const cur = stack.pop()!;
-    if (cur.name === 'ParenGroup') pushJoinSourceGroup(cur, stack, doc);
+    if (cur.name === 'ParenGroup') pushJoinSourceGroup(cur, stack, names, doc);
     else recordSqlSourceName(cur, names, doc);
   }
 }
