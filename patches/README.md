@@ -4,9 +4,9 @@
 `postinstall`). They change only this repository's `node_modules`: users of the published
 packages get the unpatched dependency.
 
-## `@lezer+lr+1.4.13.patch`
+## `@lezer+lr+1.4.14.patch`
 
-Three bugs in `@lezer/lr` 1.4.13. Two lose a node's `NodeProp.lookAhead`, so
+Three bugs in `@lezer/lr` 1.4.14 (unchanged from 1.4.13). Two lose a node's `NodeProp.lookAhead`, so
 an incremental parse can reuse the node across a change that the token after it had read:
 
 1. `Stack.storeNode`, when a reduced node must sink below skipped nodes (comments, pragmas), also

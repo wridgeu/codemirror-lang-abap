@@ -21,8 +21,9 @@ function complete(marked: string, schema: AbapSchema = SCHEMA, explicit = true) 
   const pos = marked.indexOf('§');
   assert.ok(pos >= 0, 'missing cursor mark §');
   const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-  const state = EditorState.create({ doc, extensions: [abap({ schema })] });
+  let state = EditorState.create({ doc, extensions: [abap({ schema })] });
   ensureSyntaxTree(state, doc.length, 5000);
+  state = state.update({}).state;
   const sources = state.languageDataAt<CompletionSource>('autocomplete', pos);
   const context = new CompletionContext(state, pos, explicit);
   const options = [];
@@ -37,8 +38,9 @@ function schemaOnly(marked: string, schema: AbapSchema = SCHEMA, explicit = true
   const pos = marked.indexOf('§');
   assert.ok(pos >= 0, 'missing cursor mark §');
   const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-  const state = EditorState.create({ doc, extensions: [abapLanguage] });
+  let state = EditorState.create({ doc, extensions: [abapLanguage] });
   ensureSyntaxTree(state, doc.length, 5000);
+  state = state.update({}).state;
   const res = abapSchemaCompletionSource(schema)(new CompletionContext(state, pos, explicit));
   return res && !('then' in res) ? res.options : null;
 }

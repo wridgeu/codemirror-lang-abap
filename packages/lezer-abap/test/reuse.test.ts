@@ -181,11 +181,11 @@ describe('incremental reuse', () => {
 
   it('reuses nodes around syntax errors, but no node that holds one', () => {
     const broken = doc.replace(
-      '    ENDIF.\n  ENDMETHOD.\n  METHOD m20.',
-      '  ENDMETHOD.\n  METHOD m20.',
+      '    ENDIF.\n  ENDMETHOD.\n  METHOD m25.',
+      '  ENDMETHOD.\n  METHOD m25.',
     );
-    const at = broken.indexOf('x = y + 60');
-    const errorAt = broken.indexOf('METHOD m20');
+    const at = broken.indexOf('x = y + 55');
+    const errorAt = broken.indexOf('METHOD m25');
     const { starts, tree } = reparse(broken, at, ' ');
     assert.ok(tree.toString().includes('⚠'));
     assert.ok(starts.some((s) => s < errorAt - 500));

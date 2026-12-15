@@ -32,8 +32,8 @@ ascending appending as connection for generate into let load multiple next nulls
   transporting using where @with except intersect union @delete,with offset up @open with
 assert @assert condition fields id not subkey
 assign @assign component local table
-assigned and bit equiv for let next or then @loop,modify assigning using @provide between @loop from
-  group into reference step to transporting @delete not where @wait up @while vary
+assigned and bit equiv for let next or then @loop,modify assigning reference using @provide between
+  @loop from group into step to transporting @delete not where @wait up @while vary
 assigning
 association
 at @truncate current @field cursor-selection @at,class,methods end @module exit-command @at first
@@ -48,8 +48,8 @@ bit
 block
 blocks @scan enhancement enhancements frame from id include keywords levels line message offset
   overflow preserving program replacing statements structures to tokens with without word
-bound and bit equiv for let next or then @loop,modify assigning using @provide between @loop from
-  group into reference step to transporting @delete not where @wait up @while vary
+bound and bit equiv for let next or then @loop,modify assigning reference using @provide between
+  @loop from group into step to transporting @delete not where @wait up @while vary
 bounds
 break-point @break at id
 buffer appending bypassing client connection except fields for from group having intersect into
@@ -83,7 +83,7 @@ columns appending bypassing client connection fields for from group having into 
   options order package privileged reader up using where @class,data,types boxed lob writer @open
   with
 comment
-comparing @delete all
+comparing @delete all @read transporting
 component
 components index @delete not
 compute @compute exact
@@ -137,7 +137,7 @@ divide
 do @do varying
 dynpro @submit and archive copies cover dataset department destination exporting immediately keep
   language layout line-count line-size list new receiver sap spool to user using via with
-else case throw @assign unassign
+else case throw unassign
 elseif @elseif not
 enabling
 end and appending as ascending between bypassing case client connection cross descending else end
@@ -237,8 +237,8 @@ init @communication id
 initial and appending bit bypassing client connection cross decimals equiv except fields for
   generate group having inner intersect into join left length let like load measures multiple next
   on options or order package privileged right siblings size then type union up using where with
-  @loop,modify assigning @provide between @class,data,types boxed @class,methods changing exceptions
-  exporting preferred raising returning @loop from reference step to transporting
+  @loop,modify assigning reference @provide between @class,data,types boxed @class,methods changing
+  exceptions exporting preferred raising returning @loop from step to transporting
   @append,assign,insert line @delete not offset @class,events,methods optional value @class,data
   read-only @while vary @merge when
 inner case exact exists join many not one where
@@ -264,10 +264,10 @@ let
 level @class critical dangerous harmless
 like hashed index line range ref sorted standard table
 line index initial of value with @append,insert assigning reference @class,data,types boxed @append
-  casting from sorted @write centered currency ddmmyy decimals environment exponent frames hotspot
-  input inverse left-justified mmddyy no-gap no-grouping no-sign no-zero quickinfo reset
-  right-justified style time under using yymmdd @modify,write color intensified @modify,read field
-  line @modify format @insert,scan into @class,data read-only @append,write to
+  casting from sorted step @write centered currency ddmmyy decimals environment exponent frames
+  hotspot input inverse left-justified mmddyy no-gap no-grouping no-sign no-zero quickinfo reset
+  right-justified style time under yymmdd @modify,write color intensified @modify,read field line
+  @modify format @insert,scan into @class,data read-only @append,write to using
 line-count
 line-size
 lines of @selection no @set off on
@@ -293,12 +293,12 @@ message id @raise exporting @scan into
 message-id
 method @call of
 methods @interfaces abstract final
-mode ignoring @import accepting endian @search and ending starting @open at encoding filter for
-  message skipping @shift by circular deleting left right up @import,open code @describe components
-  decimals edit help-id output-length @modify,read entity operations @find from in match of
-  submatches to @describe,replace into @find,replace length results @import,open,replace replacement
-  @concatenate,find,replace respecting @commit response responses @concatenate separated
-  @describe,open type @open,replace with
+mode ignoring response responses @import accepting endian @search and ending starting @open at
+  encoding filter for message skipping @shift by circular deleting left right up @import,open code
+  @describe components decimals edit help-id output-length @modify,read entity operations @find from
+  in match of submatches to @describe,replace into @find,replace length results @import,open,replace
+  replacement @concatenate,find,replace respecting @concatenate separated @describe,open type
+  @open,replace with
 modifier
 modify @modify current entities entity line table @class,methods importing
 module
@@ -391,8 +391,8 @@ replacing
 report @report line-count line-size message-id no using
 reported late
 request for @field module select
-requested and bit equiv for let next or then @loop,modify assigning using @provide between @loop
-  from group into reference step to transporting @delete not where @wait up @while vary
+requested and bit equiv for let next or then @loop,modify assigning reference using @provide between
+  @loop from group into step to transporting @delete not where @wait up @while vary
 reserve
 result @call xml
 results @receive from
@@ -448,15 +448,15 @@ substring
 subtract
 subtract-corresponding
 suffix
-supplied and bit equiv for let next or then @loop,modify assigning using @provide between @loop from
-  group into reference step to transporting @delete not where @wait up @while vary
+supplied and bit equiv for let next or then @loop,modify assigning reference using @provide between
+  @loop from group into step to transporting @delete not where @wait up @while vary
 supply
 switch
 sybase
 system-call
 system-exceptions
-table for new of value @class,data,types boxed @class,form,methods changing raising @class,methods
-  exceptions exporting function preferred returning @assign field @delete,read key
+table for key new of value @class,data,types boxed @class,form,methods changing raising
+  @class,methods exceptions exporting function preferred returning @assign field
   @class,events,methods optional @class,data read-only @form using with
 tables @move keeping @form value
 task @call as calling destination exception-table exporting in keeping parameter-table performing
@@ -490,7 +490,8 @@ type-pools @scan enhancement enhancements frame from id include keywords levels 
   overflow preserving program replacing statements structures to tokens with without word
 types @types begin end
 uline @uline at no-gap @selection modif
-unassign
+unassign @read binary casting comparing transporting with @loop,read from @loop group step to
+  @insert,read index @loop,modify,read using @loop,modify where
 under
 unpack
 until not
