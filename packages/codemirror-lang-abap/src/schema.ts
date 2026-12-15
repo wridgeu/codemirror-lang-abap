@@ -145,18 +145,57 @@ function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
   isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
 
-function unwrapSelectFirst(scope: SyntaxNode | null): SyntaxNode | null {
+const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
+
+const canUnwrapQueryGroup = (first: SyntaxNode, doc: Text): boolean => {
+  const after = nextOf(first);
+  return (
+    after?.name === ')' || (after?.name === 'Keyword' && SQL_SET_OPS.has(lowerText(after, doc)))
+  );
+};
+
+const isUnwrappable = (cur: SyntaxNode | null, first: SyntaxNode | null, doc: Text): boolean =>
+  cur?.name === 'ParenGroup' && first?.name === 'ParenGroup' && canUnwrapQueryGroup(first, doc);
+
+function recordUnwrapped(
+  memo: Map<number, SyntaxNode | null> | undefined,
+  visited: readonly number[],
+  cur: SyntaxNode | null,
+  first: SyntaxNode | null,
+): void {
+  if (!memo) return;
+  for (const from of visited) memo.set(from, first);
+  if (cur?.name === 'ParenGroup') memo.set(cur.from, first);
+}
+
+function unwrapSelectFirst(
+  scope: SyntaxNode | null,
+  doc: Text,
+  memo?: Map<number, SyntaxNode | null>,
+): SyntaxNode | null {
   let cur = scope;
   let first = cur && selectFirstToken(cur);
-  while (cur?.name === 'ParenGroup' && first?.name === 'ParenGroup') {
+  const visited: number[] = [];
+  while (isUnwrappable(cur, first, doc)) {
+    const cached = memo?.get(cur!.from);
+    if (cached !== undefined) {
+      first = cached;
+      break;
+    }
+    visited.push(cur!.from);
     cur = first;
-    first = selectFirstToken(cur);
+    first = selectFirstToken(cur!);
   }
+  recordUnwrapped(memo, visited, cur, first);
   return first;
 }
 
-function isSelectScope(scope: SyntaxNode | null, doc: Text): boolean {
-  const first = unwrapSelectFirst(scope);
+function isSelectScope(
+  scope: SyntaxNode | null,
+  doc: Text,
+  memo?: Map<number, SyntaxNode | null>,
+): boolean {
+  const first = unwrapSelectFirst(scope, doc, memo);
   if (!first) return false;
   if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
   return (
@@ -205,14 +244,15 @@ function isHostScopeBoundary(node: SyntaxNode): boolean {
 
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
+  const memo = new Map<number, SyntaxNode | null>();
   for (let cur = start; cur; cur = cur.parent) {
     if (isHostScopeBoundary(cur)) break;
     if (cur.name === 'ParenGroup') {
-      if (isSelectScope(cur, doc)) scopes.push(cur);
+      if (isSelectScope(cur, doc, memo)) scopes.push(cur);
       if (isCteBody(cur, doc)) break;
     }
     if (isStatementNode(cur)) {
-      if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc)) scopes.push(cur);
+      if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc, memo)) scopes.push(cur);
       break;
     }
   }
@@ -346,8 +386,6 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
     else sources.tables.add(entry.table);
   }
 }
-
-const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
 /** `FROM` tokenized as `Identifier` after a space-separated incomplete `~` selector. */
 function isRecoveredFrom(child: SyntaxNode, from: number, doc: Text): boolean {

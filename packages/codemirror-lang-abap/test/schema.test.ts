@@ -842,5 +842,27 @@ describe('abapSchemaCompletionSource', () => {
       ),
       null,
     );
+    // Parenthesized predicate starting with a scalar subquery keeps the outer SELECT scope.
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM mara FIELDS matnr WHERE ( ( SELECT SINGLE matnr FROM makt ) = ma§ ) INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+  });
+
+  it('completes inside deeply nested parentheses in linear time', () => {
+    const depth = 1500;
+    const text = `IF ${'( '.repeat(depth)}abc = 1${' )'.repeat(depth)}. ENDIF.`;
+    let state = EditorState.create({ doc: text, extensions: [abap()] });
+    ensureSyntaxTree(state, text.length, 5000);
+    state = state.update({}).state;
+    const pos = text.indexOf('abc') + 3;
+    const src = abapSchemaCompletionSource(SCHEMA);
+    const t0 = performance.now();
+    const res = src(new CompletionContext(state, pos, true));
+    const elapsed = performance.now() - t0;
+    assert.equal(res, null);
+    assert.ok(elapsed < 100, `expected linear completion (<100ms), got ${elapsed.toFixed(1)}ms`);
   });
 });
