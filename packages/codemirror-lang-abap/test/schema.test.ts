@@ -597,4 +597,55 @@ describe('abapSchemaCompletionSource', () => {
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
   });
+
+  it('handles inner aliased tables, mixed dynamic joins, dynamic aliases, and parameterized CDS views', () => {
+    // Inner aliased table (`mara AS b`) does not shadow outer alias `makt AS mara`.
+    assert.deepEqual(
+      schemaOnly(
+        [
+          'SELECT * FROM makt AS mara',
+          '  WHERE EXISTS ( SELECT * FROM mara AS b WHERE b~matnr = mara~m§ )',
+          '  INTO TABLE @lt.',
+        ].join('\n'),
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    // Mixed dynamic + static join suppresses unqualified single-table field completion.
+    assert.equal(
+      schemaOnly('SELECT FROM (lv_tab) CROSS JOIN makt AS m FIELDS ma§ INTO TABLE @lt.'),
+      null,
+    );
+    // Inner dynamic alias (`(lv_tab) AS m`) shadows outer alias `makt AS m`.
+    assert.equal(
+      schemaOnly(
+        [
+          'SELECT * FROM makt AS m',
+          '  WHERE EXISTS ( SELECT * FROM (lv_tab) AS m WHERE m~m§ = @x )',
+          '  INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    // Parameterized CDS view preserves its AS alias.
+    const cdsSchema: AbapSchema = {
+      tables: {
+        MARA: ['MATNR', 'MTART', 'MEINS'],
+        ZI_TEXT: ['TEXT_ID', 'DESCRIPTION'],
+      },
+    };
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM zi_text( p_lang = @sy-langu ) AS mara FIELDS mara~§ INTO TABLE @lt.',
+        cdsSchema,
+      )?.map((o) => o.label),
+      ['TEXT_ID', 'DESCRIPTION'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM zi_text( p_lang = @sy-langu ) AS t FIELDS t~§ INTO TABLE @lt.',
+        cdsSchema,
+      )?.map((o) => o.label),
+      ['TEXT_ID', 'DESCRIPTION'],
+    );
+  });
 });

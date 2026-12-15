@@ -220,7 +220,7 @@ type SourceSummary = { kind: 'none' } | { kind: 'single'; table: string } | { ki
 
 interface SqlSources {
   summary: SourceSummary;
-  aliases: Map<string, string>;
+  aliases: Map<string, string | null>;
   tables: Set<string>;
   hasDynamic: boolean;
 }
@@ -228,15 +228,25 @@ interface SqlSources {
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
   summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
 
-/** Reads a single table and optional `AS alias` starting at `table`. */
+function readAliasAfter(node: SyntaxNode, doc: Text): string | undefined {
+  const asKw = nextOf(node);
+  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
+  return alias && NAME_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
+}
+
+/** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
 function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: string } | null {
   if (!NAME_TOKENS.has(table.name)) return null;
-  const tableKey = lowerText(table, doc);
-  const asKw = nextOf(table);
-  const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
-  return alias && NAME_TOKENS.has(alias.name)
-    ? { table: tableKey, alias: lowerText(alias, doc) }
-    : { table: tableKey };
+  const after = nextOf(table);
+  const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
+  const alias = readAliasAfter(anchor, doc);
+  return alias ? { table: lowerText(table, doc), alias } : { table: lowerText(table, doc) };
+}
+
+function recordDynamicSource(group: SyntaxNode, sources: SqlSources, doc: Text): void {
+  sources.hasDynamic = true;
+  const alias = readAliasAfter(group, doc);
+  if (alias) sources.aliases.set(alias, null);
 }
 
 function pushJoinGroup(
@@ -254,7 +264,7 @@ function pushJoinGroup(
     if (next) joins.push(next);
   }
   if (joins.length === 0 && first.name !== 'ParenGroup') {
-    sources.hasDynamic = true;
+    recordDynamicSource(group, sources, doc);
     return;
   }
   stack.push(first, ...joins);
@@ -273,8 +283,8 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
     const entry = readTableEntry(cur, doc);
     if (!entry) continue;
     sources.summary = addSource(sources.summary, entry.table);
-    sources.tables.add(entry.table);
     if (entry.alias) sources.aliases.set(entry.alias, entry.table);
+    else sources.tables.add(entry.table);
   }
 }
 
@@ -464,8 +474,7 @@ function resolveSqlAlias(
   let sawDynamic = false;
   for (const scope of scopes) {
     const sources = sqlSources(scope, from, doc);
-    const found = sources.aliases.get(head);
-    if (found) return found;
+    if (sources.aliases.has(head)) return sources.aliases.get(head) ?? null;
     if (sources.tables.has(head)) return head;
     if (sources.hasDynamic) sawDynamic = true;
   }
@@ -574,8 +583,10 @@ function completePlain(
   }
   const inner = selectScopes[0];
   if (!inner || !isSqlFieldClause(inner, from, prev, place)) return null;
-  const { summary } = sqlSources(inner, from, place.doc);
-  return summary.kind === 'single' ? plainResult(from, schema.tables.get(summary.table)) : null;
+  const { summary, hasDynamic } = sqlSources(inner, from, place.doc);
+  return !hasDynamic && summary.kind === 'single'
+    ? plainResult(from, schema.tables.get(summary.table))
+    : null;
 }
 
 /**
