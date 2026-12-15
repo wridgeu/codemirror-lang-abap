@@ -239,13 +239,15 @@ function isHostRooted(node: SyntaxNode | null): boolean {
   return root.name === 'HostVariable' || root.name === 'HostExpression';
 }
 
-const TRAILING_OFFSET_OPS = new Set(['+', '+<', '+/', '+!']);
+const TRAILING_OFFSET_OPS = new Set(['+', '+<', '+<>', '+/', '+!']);
 
 function isTrailingOffsetPlus(node: SyntaxNode, pos?: number, doc?: Text): boolean {
   if (pos === undefined || doc === undefined || node.name !== 'Operator') return false;
   const text = doc.sliceString(node.from, node.to);
   if (!TRAILING_OFFSET_OPS.has(text)) return false;
-  return node.to === pos || (text.length > 1 && node.from + 1 === pos);
+  if (node.to === pos) return true;
+  if (text.length > 1 && node.from + 1 === pos) return true;
+  return text === '+<>' && node.from + 2 === pos;
 }
 
 const isOffsetAdjacent = (sel: SyntaxNode, pos: number, doc?: Text): boolean =>

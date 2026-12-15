@@ -36,9 +36,14 @@ export const NAME_TOKENS = new Set([
   'HostVariable',
 ]);
 
-/** Where the name in a name token starts: past the `@` of a host variable (`@lv`). */
-export const nameFrom = (node: { name: string; from: number }): number =>
-  node.from + (node.name === 'HostVariable' ? 1 : 0);
+/** Where the name in a name token starts: past the `@` or `@!` of a host variable (`@lv`, `@!lv`). */
+export const nameFrom = (
+  node: { name: string; from: number },
+  doc?: { sliceString(from: number, to: number): string },
+): number => {
+  if (node.name !== 'HostVariable') return node.from;
+  return node.from + (doc?.sliceString(node.from + 1, node.from + 2) === '!' ? 2 : 1);
+};
 
 /** Blocks whose declarations are local: offered and found only inside the same block. */
 export const PROCEDURES = new Set(['MethodBlock', 'FormBlock', 'FunctionBlock', 'ModuleBlock']);

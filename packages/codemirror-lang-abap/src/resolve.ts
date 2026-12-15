@@ -1028,7 +1028,7 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
 
 /** A name token's name, lower-cased: `lv` of `@lv`. */
 const nameText = (node: SyntaxNode, doc: Text): string =>
-  doc.sliceString(nameFrom(node), node.to).toLowerCase();
+  doc.sliceString(nameFrom(node, doc), node.to).toLowerCase();
 
 /**
  * The name token at `pos` (before or after it), if any, in the ABAP tree: native SQL that
@@ -2049,7 +2049,7 @@ function recordBinder(
 ): void {
   if (!isBinderNode(candidate)) return;
   scan.binders.declarations.add(candidate.from);
-  const label = scan.doc.sliceString(nameFrom(candidate), candidate.to);
+  const label = scan.doc.sliceString(nameFrom(candidate, scan.doc), candidate.to);
   const key = label.toLowerCase();
   let list = scan.binders.byName.get(key);
   if (!list) scan.binders.byName.set(key, (list = []));
@@ -2621,7 +2621,7 @@ function find(
         if (
           NAME_TOKENS.has(ref.name) &&
           ref.from >= from &&
-          ref.to - nameFrom(ref) === key.length &&
+          ref.to - nameFrom(ref, state.doc) === key.length &&
           nameText(ref.node, state.doc) === key &&
           isName(tree, ref.node, state.doc) &&
           keep(ref.node)

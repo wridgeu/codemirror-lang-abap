@@ -32,7 +32,7 @@ const sameRange = (node: SyntaxNode | null, last: { from: number; to: number } |
 function occurrenceMarks(view: EditorView, node: SyntaxNode | null): DecorationSet {
   if (!node) return Decoration.none;
   const found = occurrences(view.state, node, view.visibleRanges);
-  return Decoration.set(found.map((n) => mark.range(nameFrom(n), n.to)));
+  return Decoration.set(found.map((n) => mark.range(nameFrom(n, view.state.doc), n.to)));
 }
 
 const plugin = ViewPlugin.fromClass(

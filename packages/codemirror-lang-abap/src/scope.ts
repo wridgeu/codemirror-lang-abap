@@ -287,7 +287,7 @@ const chainPart = (node: SyntaxNode, doc: Text): string => {
   if (node.name === 'ParenGroup') return '( )';
   if (node.name === 'BracketGroup') return '[ ]';
   if (isFieldSymbolHost(node)) return doc.sliceString(node.lastChild!.from, node.lastChild!.to);
-  return doc.sliceString(nameFrom(node), node.to);
+  return doc.sliceString(nameFrom(node, doc), node.to);
 };
 
 /**

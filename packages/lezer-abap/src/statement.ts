@@ -169,10 +169,22 @@ interface Scan {
 const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT, PLUS]);
 const isItemChar = (c: number) => isWord(c) || ITEM_SYMBOLS.has(c);
 
-const NON_AGG_PREVS = new Set([BANG, GT, PLUS, MINUS, TILDE]);
+function isOperandEnd(input: Chars, at: number): boolean {
+  const c = input.peek(at);
+  return (
+    isWord(c) ||
+    c === RPAREN ||
+    c === RBRACKET ||
+    c === GT ||
+    (c === STAR && input.peek(at - 1) === GT && input.peek(at - 2) === MINUS)
+  );
+}
 
-const isAggregateCall = (input: Chars, word: string, start: number, end: number) =>
-  AGGREGATES.has(word) && input.peek(end) === LPAREN && !NON_AGG_PREVS.has(input.peek(start - 1));
+function isQualifiedWord(input: Chars, start: number): boolean {
+  const prev = input.peek(start - 1);
+  if (prev === BANG || prev === GT || prev === TILDE) return true;
+  return (prev === MINUS || prev === PLUS) && isOperandEnd(input, start - 2);
+}
 
 /**
  * Offset after the word (with `-`, `/`, `~`, `@`, `<`, `>`) at `offset`; hands on its item
@@ -191,9 +203,10 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
   if (scan.query === 0) {
+    if (isQualifiedWord(input, offset)) return i;
     // `@(` opens a host expression: ABAP, no item comes from it.
     if (word === '@' && input.peek(i) === LPAREN) scan.query = scan.depth + 1;
-    const item = itemOf(word, isAggregateCall(input, word, offset, i), scan);
+    const item = itemOf(word, AGGREGATES.has(word) && input.peek(i) === LPAREN, scan);
     if (item) take(item);
   }
   return i;

@@ -946,6 +946,22 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+!§ INTO @lv.'),
       null,
     );
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @!lv+ma§(len) INTO @lv.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+<§>(2) INTO @lv.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @<fs>+<§>(2) INTO @lv.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lt[ 1 ]+<§>(2) INTO @lv.'),
+      null,
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

@@ -14,7 +14,12 @@ export function declarationHover(
   // On the declaration itself there is nothing to add.
   if (!node || !decl || decl.from === node.from) return null;
   const line = state.doc.lineAt(decl.from);
-  return { from: nameFrom(node), to: node.to, line: line.number, text: line.text.trim() };
+  return {
+    from: nameFrom(node, state.doc),
+    to: node.to,
+    line: line.number,
+    text: line.text.trim(),
+  };
 }
 
 const theme = EditorView.baseTheme({

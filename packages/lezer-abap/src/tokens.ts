@@ -1936,17 +1936,22 @@ function isFieldSymbolAt(input: InputStream, offset: number) {
   return i > offset + 1 && input.peek(i) === GT;
 }
 
-/** Host expressions: `@lv`, `@( ... )`, `@DATA( ... )`, `@<fs>`. */
+const isHostMarkerStart = (input: InputStream, next: number) =>
+  next === LPAREN || (next === LT && isFieldSymbolAt(input, 1));
+
+const isHostDecl = (input: InputStream, start: number, h: number) =>
+  start === 1 && input.peek(nameEnd) === LPAREN && lookup(h, bufLen)?.declaration === true;
+
+/** Host expressions: `@lv`, `@!lv`, `@( ... )`, `@DATA( ... )`, `@<fs>`. */
 function readHost(input: InputStream) {
   const next = input.peek(1);
-  if (next === LPAREN || (next === LT && isFieldSymbolAt(input, 1))) {
-    return input.acceptToken(terms.HostMarker, 1);
-  }
-  const prefix = next === SLASH ? namespaceLength(input, 1) : 0;
-  if (!prefix && !isStart(next)) return;
-  const h = readName(input, 1, prefix);
-  const entry = input.peek(nameEnd) === LPAREN ? lookup(h, bufLen) : undefined;
-  if (entry?.declaration) input.acceptToken(terms.HostMarker, 1);
+  if (isHostMarkerStart(input, next)) return input.acceptToken(terms.HostMarker, 1);
+  const start = next === BANG ? 2 : 1;
+  const ch = input.peek(start);
+  const prefix = ch === SLASH ? namespaceLength(input, start) : 0;
+  if (!prefix && !isStart(ch)) return;
+  const h = readName(input, start, prefix);
+  if (isHostDecl(input, start, h)) input.acceptToken(terms.HostMarker, 1);
   else input.acceptToken(terms.HostVariable, nameEnd);
 }
 

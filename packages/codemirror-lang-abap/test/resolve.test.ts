@@ -2670,5 +2670,29 @@ describe('inline typing and expressions', () => {
         escapedOffDoc.lastIndexOf('(lv_len)') + 1,
       ],
     );
+
+    // Escaped host root `@!lv+off(len)` resolves `@!lv`, `off`, and `len`.
+    const escHostDoc = [
+      'DATA lv TYPE c LENGTH 40.',
+      'DATA off TYPE i.',
+      'DATA len TYPE i.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @!lv+off(len) INTO @lv.',
+    ].join('\n');
+    const escHostState = parsed(escHostDoc);
+    const lvDecl = escHostDoc.indexOf('lv TYPE');
+    const offDecl2 = escHostDoc.indexOf('off TYPE');
+    const lenDecl2 = escHostDoc.indexOf('len TYPE');
+    assert.deepEqual(
+      occurrences(escHostState, nameAt(escHostState, lvDecl)!).map((n) => n.from),
+      [lvDecl, escHostDoc.indexOf('@!lv'), escHostDoc.lastIndexOf('@lv')],
+    );
+    assert.deepEqual(
+      occurrences(escHostState, nameAt(escHostState, offDecl2)!).map((n) => n.from),
+      [offDecl2, escHostDoc.indexOf('+off') + 1],
+    );
+    assert.deepEqual(
+      occurrences(escHostState, nameAt(escHostState, lenDecl2)!).map((n) => n.from),
+      [lenDecl2, escHostDoc.indexOf('(len)') + 1],
+    );
   });
 });

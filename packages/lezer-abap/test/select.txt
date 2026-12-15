@@ -383,7 +383,11 @@ SELECT FROM mara FIELDS matnr, @lv_text+!count(2) AS part INTO @DATA(row).
 ENDSELECT.
 SELECT FROM mara FIELDS matnr, @lv_text+/abc/cl_pos=>count(2) AS part INTO @DATA(row).
 ENDSELECT.
+SELECT FROM mara FIELDS @lv_text+cl_pos=>offset(2) AS part, COUNT( * ) AS n INTO @DATA(row).
+WRITE row-n.
+SELECT -SUM( price ) FROM sflight INTO @lv.
+WRITE lv.
 
 ==>
 
-Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
+Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,"."))
