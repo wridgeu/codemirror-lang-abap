@@ -439,43 +439,24 @@ const FIELDS_STOP: ReadonlySet<string | undefined> = new Set(
 );
 const EXPR_OPS: ReadonlySet<string | undefined> = new Set(['=', '<', '>', '+', '-', '*', '/', '&']);
 const PRED_WORDS: ReadonlySet<string | undefined> = new Set(
-  'eq ne lt le gt ge is in like between'.split(' '),
+  'eq ne lt le gt ge is in like between escape'.split(' '),
 );
-const ON_OPERAND_PREV: ReadonlySet<string | undefined> = new Set([
-  'on',
-  'and',
-  'or',
-  'not',
-  ...EXPR_OPS,
-]);
-const NOT_CASE_NEXT: ReadonlySet<string | undefined> = new Set([
-  undefined,
+const UNARY_NOT_PREV: ReadonlySet<string | undefined> = new Set(['on', 'and', 'or', 'is', 'not']);
+const ON_CONT_OPS: ReadonlySet<string | undefined> = new Set([
   ...EXPR_OPS,
   ...PRED_WORDS,
   'and',
   'or',
-  'not',
-  'fields',
-  'where',
-  'into',
-  'appending',
-  'join',
-  'inner',
-  'left',
-  'right',
-  'cross',
 ]);
 
-function expectsOperand(items: Items, i: number): boolean {
-  const prev = items[i - 1];
-  if (ON_OPERAND_PREV.has(prev)) return true;
-  return (
-    PRED_WORDS.has(prev) && !ON_OPERAND_PREV.has(items[i - 2]) && !PRED_WORDS.has(items[i - 2])
-  );
-}
-
 function isSqlCaseStart(items: Items, i: number): boolean {
-  return !NOT_CASE_NEXT.has(items[i + 1]) && items.includes('end', i + 1);
+  let j = i + 1;
+  if (items[j] === 'when') return true;
+  while (items[j] === '+' || items[j] === '-') j++;
+  if (j >= items.length) return false;
+  j++;
+  while (j < items.length && EXPR_OPS.has(items[j])) j += 2;
+  return items[j] === 'when';
 }
 
 function isFieldsStop(items: Items, i: number): boolean {
@@ -488,19 +469,32 @@ function isFieldsStop(items: Items, i: number): boolean {
 interface FieldsScan {
   mode: 'source' | 'on';
   caseDepth: number;
+  expectOperand: boolean;
+}
+
+function stepOnOperand(items: Items, i: number, state: FieldsScan): void {
+  const word = items[i];
+  if (EXPR_OPS.has(word)) return;
+  if (word === 'not' && UNARY_NOT_PREV.has(items[i - 1])) return;
+  if (word === 'case' && isSqlCaseStart(items, i)) state.caseDepth = 1;
+  state.expectOperand = false;
 }
 
 function stepOnItem(items: Items, i: number, state: FieldsScan): number | 'fields' | 'stop' {
   const word = items[i];
-  if (word === 'case' && isSqlCaseStart(items, i)) {
-    state.caseDepth++;
-    return i;
-  }
   if (state.caseDepth > 0) {
-    if (word === 'end') state.caseDepth--;
+    if (word === 'case' && isSqlCaseStart(items, i)) state.caseDepth++;
+    else if (word === 'end') state.caseDepth--;
     return i;
   }
-  if (expectsOperand(items, i)) return i;
+  if (state.expectOperand) {
+    stepOnOperand(items, i, state);
+    return i;
+  }
+  if (ON_CONT_OPS.has(word)) {
+    state.expectOperand = true;
+    return i;
+  }
   if (word === 'join') {
     state.mode = 'source';
     return i + 1;
@@ -510,13 +504,15 @@ function stepOnItem(items: Items, i: number, state: FieldsScan): number | 'field
 }
 
 function findFieldsStart(items: Items, start: number): number {
-  const state: FieldsScan = { mode: 'source', caseDepth: 0 };
+  const state: FieldsScan = { mode: 'source', caseDepth: 0, expectOperand: false };
   for (let i = start; i < items.length; i++) {
     if (state.mode === 'source') {
       const word = items[i];
       if (SOURCE_INTRO.has(word)) i++;
-      else if (word === 'on') state.mode = 'on';
-      else if (word === 'fields') return i + 1;
+      else if (word === 'on') {
+        state.mode = 'on';
+        state.expectOperand = true;
+      } else if (word === 'fields') return i + 1;
       else if (isFieldsStop(items, i)) return 0;
     } else {
       const res = stepOnItem(items, i, state);

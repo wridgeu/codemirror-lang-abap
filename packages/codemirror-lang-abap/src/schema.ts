@@ -476,6 +476,15 @@ function restoreSources(target: SqlSources, snapshot: SqlSources): void {
   target.hasDynamic = snapshot.hasDynamic;
 }
 
+function collectOrPendingSource(target: SyntaxNode | null, sources: SqlSources, doc: Text): void {
+  if (target?.name === ':') {
+    sources.pendingColon = target.from;
+    sources.pending = { kind: 'source' };
+  } else {
+    collectSqlSource(target, sources, doc);
+  }
+}
+
 function stepSqlSourceToken(
   child: SyntaxNode,
   from: number,
@@ -483,7 +492,7 @@ function stepSqlSourceToken(
   doc: Text,
 ): boolean {
   if (isRecoveredFrom(child, from, doc)) {
-    collectSqlSource(nextOf(child), sources, doc);
+    collectOrPendingSource(nextOf(child), sources, doc);
     return false;
   }
   if (child.name !== 'Keyword') return false;
@@ -493,15 +502,7 @@ function stepSqlSourceToken(
     resetSources(sources);
     return false;
   }
-  if (word === 'from' || word === 'join') {
-    const target = nextOf(child);
-    if (target?.name === ':') {
-      sources.pendingColon = target.from;
-      sources.pending = { kind: 'source' };
-    } else {
-      collectSqlSource(target, sources, doc);
-    }
-  }
+  if (word === 'from' || word === 'join') collectOrPendingSource(nextOf(child), sources, doc);
   return false;
 }
 
