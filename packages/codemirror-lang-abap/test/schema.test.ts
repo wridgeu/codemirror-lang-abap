@@ -698,7 +698,7 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['TEXT_ID', 'DESCRIPTION'],
     );
-    // `AS text` preserves subsequent SQL clause keywords (`FIELDS`, bare `JOIN`).
+    // `AS text` and `AS case` preserve subsequent SQL clause keywords (`FIELDS`, bare `JOIN`).
     assert.deepEqual(
       schemaOnly('SELECT FROM makt AS text FIELDS ma§ INTO TABLE @lt.')?.map((o) => o.label),
       ['MATNR', 'SPRAS', 'MAKTX'],
@@ -712,6 +712,18 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(
       schemaOnly(
         'SELECT FROM makt AS text JOIN mara AS m ON m~matnr = text~matnr FIELDS ma§ INTO TABLE @lt.',
+      ),
+      null,
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM makt AS case JOIN mara AS m ON m~matnr = case~matnr FIELDS m~ma§ INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT FROM makt AS case JOIN mara AS m ON m~matnr = case~matnr FIELDS ma§ INTO TABLE @lt.',
       ),
       null,
     );

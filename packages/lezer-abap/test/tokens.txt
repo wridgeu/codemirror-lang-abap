@@ -630,7 +630,9 @@ Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Id
 
 SELECT FROM makt AS text FIELDS text~maktx INTO TABLE @lt.
 SELECT FROM makt AS text JOIN mara AS m ON m~matnr = text~matnr FIELDS m~matnr INTO TABLE @lt.
+SELECT FROM makt AS case JOIN mara AS m ON m~matnr = case~matnr FIELDS m~matnr INTO TABLE @lt.
+SELECT CASE WHEN a = 1 THEN 1 END AS case FROM t INTO TABLE @lt.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))

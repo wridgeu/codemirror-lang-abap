@@ -373,18 +373,25 @@ export function isSelectLoop(items: Items) {
   return !list || !hasAggregate(items, list[0], list[1]);
 }
 
+function findFieldsStart(items: Items, start: number): number {
+  for (let i = start; i < items.length; i++) {
+    if (items[i] === 'fields' && items[i - 1] !== 'as') return i + 1;
+  }
+  return 0;
+}
+
+function scanListEnd(items: Items, start: number, stops: ReadonlySet<string | undefined>): number {
+  let end = start;
+  while (end < items.length && (!stops.has(items[end]) || (end > start && items[end - 1] === 'as')))
+    end++;
+  return end;
+}
+
 /** The select list's item range, old form before FROM / INTO, new form after FIELDS, or null. */
 function selectList(items: Items, start: number): [number, number] | null {
-  if (items[start] !== 'from') {
-    let end = start;
-    while (end < items.length && !OLD_LIST_END.has(items[end])) end++;
-    return [start, end];
-  }
-  const from = items.indexOf('fields', start) + 1;
-  if (from === 0) return null;
-  let end = from;
-  while (end < items.length && !LIST_END.has(items[end])) end++;
-  return [from, end];
+  if (items[start] !== 'from') return [start, scanListEnd(items, start, OLD_LIST_END)];
+  const from = findFieldsStart(items, start);
+  return from === 0 ? null : [from, scanListEnd(items, from, LIST_END)];
 }
 
 /** Whether a WITH statement's main query (after the common table expressions) opens a loop. */

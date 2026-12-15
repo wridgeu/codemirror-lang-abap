@@ -66,6 +66,7 @@ import {
   isSelectLoop,
   isTypeChar,
   isWithLoop,
+  SQL_STATEMENTS,
   statementItems,
   statementWord,
 } from './statement.ts';
@@ -508,25 +509,23 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
 }
 
-// Open SQL statements where `AS text` is always an alias, never the `AS TEXT` keyword phrase.
-const SQL_ALIAS_STATEMENTS = wordSet('select with open update modify insert delete merge');
-
-const isSqlTextAlias = (input: InputStream, prev: Entry, entry: Entry) =>
-  prev.word === 'as' && entry.word === 'text' && SQL_ALIAS_STATEMENTS.has(statementWord(input));
+const isSqlAlias = (input: InputStream, prev: Entry) =>
+  prev.word === 'as' && SQL_STATEMENTS.has(statementWord(input));
 
 /**
  * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
  * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`, or none that starts like
  * the open statement (`TYPES BEGIN OF line`, not `SELECTION-SCREEN BEGIN OF LINE`). A keyword that
- * starts an operand (`VALUE #(`, `lines(`) is one whatever comes before it.
+ * starts an operand (`VALUE #(`, `lines(`) is one whatever comes before it, except an SQL alias
+ * directly after `AS`.
  */
 function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (lastOf(stack) !== LAST_KEYWORD) return false;
   const prev = previousEntry(input);
   const followers = prev?.followers;
   if (!followers) return false;
-  if (!isSqlTextAlias(input, prev, entry) && followsHere(input, followers.get(entry.word)))
-    return false;
+  if (isSqlAlias(input, prev)) return input.peek(end) !== LPAREN;
+  if (followsHere(input, followers.get(entry.word))) return false;
   return input.peek(end) !== LPAREN && !startsOperand(input, entry, end);
 }
 

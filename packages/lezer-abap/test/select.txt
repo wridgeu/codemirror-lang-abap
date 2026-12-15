@@ -361,3 +361,14 @@ x = 1.
 ==>
 
 Program(Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Number,"."))
+
+# Projection aliases named like SQL clauses do not hide subsequent aggregates
+
+SELECT FROM mara FIELDS @x AS client, COUNT( * ) AS total INTO @ls.
+WRITE ls-total.
+SELECT @x AS from, COUNT( * ) AS total FROM mara INTO @ls.
+WRITE ls-total.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."))
