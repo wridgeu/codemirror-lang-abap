@@ -2647,5 +2647,28 @@ describe('inline typing and expressions', () => {
         chainedSubstrDoc.lastIndexOf('(lv_len)') + 1,
       ],
     );
+
+    // Escaped (`+!lv_off`) and namespaced (`+/abc/cl_pos=>off`) offsets preserve length/offset resolution.
+    const escapedOffDoc = [
+      'DATA lv_off TYPE i.',
+      'DATA lv_len TYPE i.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+!lv_off(lv_len) INTO @lv.',
+      'SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+/abc/cl_pos=>off(lv_len) INTO @lv.',
+    ].join('\n');
+    const escapedOffState = parsed(escapedOffDoc);
+    const escOffDecl = escapedOffDoc.indexOf('lv_off');
+    const escLenDecl = escapedOffDoc.indexOf('lv_len');
+    assert.deepEqual(
+      occurrences(escapedOffState, nameAt(escapedOffState, escOffDecl)!).map((n) => n.from),
+      [escOffDecl, escapedOffDoc.lastIndexOf('lv_off')],
+    );
+    assert.deepEqual(
+      occurrences(escapedOffState, nameAt(escapedOffState, escLenDecl)!).map((n) => n.from),
+      [
+        escLenDecl,
+        escapedOffDoc.indexOf('(lv_len)') + 1,
+        escapedOffDoc.lastIndexOf('(lv_len)') + 1,
+      ],
+    );
   });
 });

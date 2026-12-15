@@ -355,11 +355,18 @@ function nameOnlyAt(input: InputStream, start: number) {
 }
 
 /** Whether a component selector starts at `offset` (directly after a name). */
+function offsetTargetAt(input: InputStream, offset: number) {
+  const c = input.peek(offset);
+  if (isWord(c) || isFieldSymbolAt(input, offset)) return true;
+  if (c === BANG) return isStart(input.peek(offset + 1));
+  return c === SLASH && isWord(input.peek(offset + 1));
+}
+
 function selectorAt(input: InputStream, offset: number) {
   const c = input.peek(offset);
   const next = input.peek(offset + 1);
   if (c === MINUS) return minusSelects(next);
-  if (c === PLUS) return isWord(next);
+  if (c === PLUS) return offsetTargetAt(input, offset + 1);
   if (c === EQUALS) {
     // `=>(name)` calls a dynamic method: (lv_class)=>(lv_method).
     const after = input.peek(offset + 2);
@@ -1916,7 +1923,7 @@ function readMinus(input: InputStream, afterOperand: boolean) {
  * between blanks.
  */
 function readOffset(input: InputStream, afterOperand: boolean) {
-  if (afterOperand && (isWord(input.peek(1)) || isFieldSymbolAt(input, 1))) {
+  if (afterOperand && selectorAt(input, 0)) {
     input.acceptToken(terms.OffsetSelector, 1);
   }
 }

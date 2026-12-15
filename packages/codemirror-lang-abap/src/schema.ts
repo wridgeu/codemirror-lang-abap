@@ -239,41 +239,46 @@ function isHostRooted(node: SyntaxNode | null): boolean {
   return root.name === 'HostVariable' || root.name === 'HostExpression';
 }
 
-const isTrailingOffsetPlus = (node: SyntaxNode, pos?: number, doc?: Text): boolean =>
-  pos !== undefined &&
-  doc !== undefined &&
-  node.name === 'Operator' &&
-  node.to === pos &&
-  doc.sliceString(node.from, node.to) === '+';
+function isTrailingOffsetPlus(node: SyntaxNode, pos?: number, doc?: Text): boolean {
+  if (pos === undefined || doc === undefined || node.name !== 'Operator') return false;
+  const text = doc.sliceString(node.from, node.to);
+  if (text === '+') return node.to === pos;
+  return text === '+<' && (node.to === pos || node.from + 1 === pos);
+}
+
+const isOffsetAdjacent = (sel: SyntaxNode, pos: number, doc?: Text): boolean =>
+  sel.to === pos ||
+  (doc !== undefined && sel.to + 1 === pos && doc.sliceString(sel.to, pos) === '!');
 
 function isHostOffsetSelector(node: SyntaxNode | null, pos?: number, doc?: Text): boolean {
   if (!node) return false;
-  if (node.name !== 'OffsetSelector' && !isTrailingOffsetPlus(node, pos, doc)) return false;
-  if (pos !== undefined && node.to !== pos) return false;
+  const isOffset = node.name === 'OffsetSelector';
+  if (!isOffset && !isTrailingOffsetPlus(node, pos, doc)) return false;
+  if (isOffset && pos !== undefined && !isOffsetAdjacent(node, pos, doc)) return false;
   const base = node.prevSibling;
   return base !== null && base.to === node.from && isHostRooted(base);
 }
 
-function isHostChain(node: SyntaxNode | null): boolean {
+function isHostChain(node: SyntaxNode | null, doc: Text): boolean {
   if (!node) return false;
   const root = chainStart(node);
   if (root.name === 'HostVariable' || root.name === 'HostExpression') return true;
   const sel = root.prevSibling;
-  return sel !== null && sel.to === root.from && isHostOffsetSelector(sel);
+  return sel !== null && isOffsetAdjacent(sel, root.from, doc) && isHostOffsetSelector(sel);
 }
 
-function isHostScopeBoundary(node: SyntaxNode): boolean {
+function isHostScopeBoundary(node: SyntaxNode, doc: Text): boolean {
   if (node.name === 'HostExpression') return true;
   if (node.name !== 'ParenGroup' && node.name !== 'BracketGroup') return false;
   const prev = node.prevSibling;
-  return prev !== null && prev.to === node.from && isHostChain(prev);
+  return prev !== null && prev.to === node.from && isHostChain(prev, doc);
 }
 
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
   const memo = new Map<number, SyntaxNode | null>();
   for (let cur = start; cur; cur = cur.parent) {
-    if (isHostScopeBoundary(cur)) break;
+    if (isHostScopeBoundary(cur, doc)) break;
     if (cur.name === 'ParenGroup') {
       if (isSelectScope(cur, doc, memo)) scopes.push(cur);
       if (isCteBody(cur, doc)) break;
@@ -654,12 +659,17 @@ function completeSelector(
   return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
 }
 
-function inAnyHostBoundary(tree: Tree, pos: number): boolean {
+function inAnyHostBoundary(tree: Tree, pos: number, doc: Text): boolean {
   for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
-    if (isHostScopeBoundary(cur)) return true;
+    if (isHostScopeBoundary(cur, doc)) return true;
   }
   return false;
 }
+
+const isHostTildeOrigin = (place: Place, origin: number, from: number): boolean =>
+  place.doc.sliceString(origin, origin + 1) === '@' ||
+  inAnyHostBoundary(place.tree, from, place.doc) ||
+  isHostOffsetSelector(tokenBefore(place.tree, origin), origin, place.doc);
 
 function completeTilde(
   schema: NormalizedSchema,
@@ -668,9 +678,7 @@ function completeTilde(
   from: number,
 ): CompletionResult | null {
   const origin = chainOrigin(place.tree, from);
-  if (place.doc.sliceString(origin, origin + 1) === '@' || inAnyHostBoundary(place.tree, from)) {
-    return null;
-  }
+  if (isHostTildeOrigin(place, origin, from)) return null;
   const before = tokenBefore(place.tree, from);
   const scopes = enclosingSelectScopes(place.tree, from, before, place.doc);
   const inner = scopes[0];
@@ -726,15 +734,19 @@ const plainResult = (
   options: readonly Completion[] | undefined,
 ): CompletionResult | null => (options?.length ? { from, options, validFor: VALID_PLAIN } : null);
 
+const isHostPlainPrefix = (prev: SyntaxNode | null, from: number, doc: Text): boolean =>
+  doc.sliceString(Math.max(0, from - 1), from) === '@' ||
+  isHostOffsetSelector(prev, from, doc) ||
+  isHostOffsetSelector(prev?.nextSibling ?? null, from, doc);
+
 /** Completes plain words from the schema in `FROM`/`JOIN`, `TYPE`/`LIKE`, or single-table `SELECT`. */
 function completePlain(
   schema: NormalizedSchema,
   place: Place,
   from: number,
 ): CompletionResult | null {
-  if (place.doc.sliceString(Math.max(0, from - 1), from) === '@') return null;
   const prev = tokenBefore(place.tree, from);
-  if (isHostOffsetSelector(prev, from, place.doc)) return null;
+  if (isHostPlainPrefix(prev, from, place.doc)) return null;
   const stmt = enclosingStatement(place.tree, from, prev);
   const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
   if (isTableContext(stmt, selectScopes, prev, place.doc))

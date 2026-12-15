@@ -1286,36 +1286,42 @@ function isHostRooted(tree: Tree, node: SyntaxNode | null): boolean {
   return root.name === 'HostVariable' || root.name === 'HostExpression';
 }
 
+const isOffsetAdjacent = (sel: SyntaxNode, toPos: number, doc: Text): boolean =>
+  sel.to === toPos || (sel.to + 1 === toPos && doc.sliceString(sel.to, toPos) === '!');
+
 /** Whether `node` is an offset operand attached via `OffsetSelector` (`+`) to a host chain. */
-function isHostOffsetRoot(tree: Tree, node: SyntaxNode): boolean {
+function isHostOffsetRoot(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   const sel = node.prevSibling;
-  if (!sel || sel.name !== 'OffsetSelector' || sel.to !== node.from) return false;
+  if (!sel || sel.name !== 'OffsetSelector' || !isOffsetAdjacent(sel, node.from, doc)) return false;
   const base = sel.prevSibling;
   return base !== null && base.to === sel.from && isHostRooted(tree, base);
 }
 
-const isHostChainStart = (tree: Tree, head: SyntaxNode): boolean =>
-  head.name === 'HostVariable' || head.name === 'HostExpression' || isHostOffsetRoot(tree, head);
+const isHostChainStart = (tree: Tree, head: SyntaxNode, doc: Text): boolean =>
+  head.name === 'HostVariable' ||
+  head.name === 'HostExpression' ||
+  isHostOffsetRoot(tree, head, doc);
 
 /** Whether `group` is a table-index `BracketGroup` or substring length `ParenGroup` on a host chain. */
-function isHostAttachedGroup(tree: Tree, group: SyntaxNode): boolean {
+function isHostAttachedGroup(tree: Tree, group: SyntaxNode, doc: Text): boolean {
   const prev = group.prevSibling;
   return (
     prev !== null &&
     prev.to === group.from &&
-    isHostChainStart(tree, cachedChainBounds(tree, prev).start)
+    isHostChainStart(tree, cachedChainBounds(tree, prev).start, doc)
   );
 }
 
-const isHostBoundary = (tree: Tree, node: SyntaxNode): boolean =>
+const isHostBoundary = (tree: Tree, node: SyntaxNode, doc: Text): boolean =>
   node.name === 'HostExpression' ||
-  ((node.name === 'BracketGroup' || node.name === 'ParenGroup') && isHostAttachedGroup(tree, node));
+  ((node.name === 'BracketGroup' || node.name === 'ParenGroup') &&
+    isHostAttachedGroup(tree, node, doc));
 
 /** Innermost Open SQL scope and outermost enclosing SQL statement (outside host expressions/indexes). */
 function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing | null {
   let inner: SyntaxNode | null = null;
   for (let cur = node.parent; cur; cur = cur.parent) {
-    if (isHostBoundary(tree, cur)) return null;
+    if (isHostBoundary(tree, cur, doc)) return null;
     if (isStatementNode(cur)) {
       const scope = inner ?? (isSqlQueryScope(tree, cur, doc) ? cur : null);
       return scope ? { inner: scope, outer: cur } : null;
@@ -1495,7 +1501,7 @@ function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   const scope = enclosingSelect(tree, node, doc);
   if (!scope) return false;
   const bounds = cachedChainBounds(tree, node);
-  if (isHostChainStart(tree, bounds.start)) return false;
+  if (isHostChainStart(tree, bounds.start, doc)) return false;
   if (isDynamicSqlOperand(bounds.start, bounds.end, doc)) return false;
   const clause = activeSqlClause(tree, scope.inner, node, doc);
   if (clause === 'db') return true;
