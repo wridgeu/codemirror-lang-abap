@@ -872,6 +872,17 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
+    // Fallback DDIC tilde completion does not leak inside ABAP host expressions or host table indexes.
+    assert.equal(
+      schemaOnly('SELECT SINGLE matnr FROM makt WHERE matnr = @( mara~ma§tnr ) INTO @lv.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT SINGLE matnr FROM makt WHERE matnr = @lt[ key = mara~ma§tnr ]-matnr INTO @lv.',
+      ),
+      null,
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

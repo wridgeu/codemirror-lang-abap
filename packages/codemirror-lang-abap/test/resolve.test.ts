@@ -2578,5 +2578,27 @@ describe('inline typing and expressions', () => {
       occurrences(dynJoinState, nameAt(dynJoinState, dynMatnrDecl)!).map((n) => n.from),
       [dynMatnrDecl],
     );
+
+    // Classic host variable inside a parenthesized join's ON clause retains occurrences.
+    const groupedOnDoc = [
+      'DATA lv_lang TYPE string.',
+      'SELECT SINGLE a~matnr INTO lv FROM ( mara AS a INNER JOIN makt AS b ON a~matnr = b~matnr AND b~spras = lv_lang ).',
+    ].join('\n');
+    const groupedOnState = parsed(groupedOnDoc);
+    assert.deepEqual(
+      occurrences(groupedOnState, nameAt(groupedOnState, 5)!).map((n) => n.from),
+      [5, groupedOnDoc.lastIndexOf('lv_lang')],
+    );
+
+    // Dynamic first source `(lv_tab)` inside a parenthesized join retains variable resolution.
+    const groupedDynDoc = [
+      'DATA lv_tab TYPE string.',
+      'SELECT SINGLE a~matnr INTO lv FROM ( (lv_tab) AS a INNER JOIN makt AS b ON a~matnr = b~matnr ).',
+    ].join('\n');
+    const groupedDynState = parsed(groupedDynDoc);
+    assert.deepEqual(
+      occurrences(groupedDynState, nameAt(groupedDynState, 5)!).map((n) => n.from),
+      [5, groupedDynDoc.indexOf('(lv_tab)') + 1],
+    );
   });
 });

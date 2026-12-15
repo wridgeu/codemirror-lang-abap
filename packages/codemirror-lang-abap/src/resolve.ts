@@ -1322,11 +1322,21 @@ function isSoleParenChain(head: SyntaxNode, tail: SyntaxNode): boolean {
   );
 }
 
+function isDynamicPrev(group: SyntaxNode, doc: Text): boolean {
+  let cur = group;
+  let prev = prevOf(cur);
+  while (prev?.name === '(' && cur.parent?.name === 'ParenGroup') {
+    cur = cur.parent;
+    prev = prevOf(cur);
+  }
+  return isDynamicClauseKeyword(prev, doc);
+}
+
 /** Whether `node` is a dynamic Open SQL `(var)` operand (not `MAX( col )`, `IN ( col )`, or `( qty ) + 1`). */
 function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean {
   const group = head.parent;
   if (group?.name !== 'ParenGroup' || group.prevSibling?.to === group.from) return false;
-  if (!isSoleParenChain(head, tail) || !isDynamicClauseKeyword(prevOf(group), doc)) return false;
+  if (!isSoleParenChain(head, tail) || !isDynamicPrev(group, doc)) return false;
   const after = nextOf(group);
   return after?.name !== 'Operator' && !isSqlCompareNext(after, doc);
 }
@@ -1446,6 +1456,20 @@ const isSqlCondColumn = (
     bounds.start.nextSibling.nextSibling?.from === bounds.end.from &&
     isVisibleSqlQualifier(tree, scope, bounds.start, doc));
 
+function activeSqlClause(tree: Tree, scope: SyntaxNode, node: SyntaxNode, doc: Text): SqlClause {
+  const outer = selectClauseAt(tree, scope, node.from, doc);
+  if (outer !== 'db') return outer;
+  const groups: SyntaxNode[] = [];
+  for (let cur = node.parent; cur && cur !== scope; cur = cur.parent) {
+    if (cur.name === 'ParenGroup') groups.push(cur);
+  }
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const innerClause = selectClauseAt(tree, groups[i]!, node.from, doc);
+    if (innerClause !== 'db') return innerClause;
+  }
+  return 'db';
+}
+
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
@@ -1454,7 +1478,7 @@ function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   const bounds = cachedChainBounds(tree, node);
   if (bounds.start.name === 'HostVariable' || bounds.start.name === 'HostExpression') return false;
   if (isDynamicSqlOperand(bounds.start, bounds.end, doc)) return false;
-  const clause = selectClauseAt(tree, scope.inner, node.from, doc);
+  const clause = activeSqlClause(tree, scope.inner, node, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
   return hasHostEscape(tree, scope.outer) || isSqlCondColumn(tree, scope, bounds, doc);

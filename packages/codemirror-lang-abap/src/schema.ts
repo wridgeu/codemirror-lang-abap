@@ -627,6 +627,13 @@ function completeSelector(
   return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
 }
 
+function inAnyHostBoundary(tree: Tree, pos: number): boolean {
+  for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
+    if (isHostScopeBoundary(cur)) return true;
+  }
+  return false;
+}
+
 function completeTilde(
   schema: NormalizedSchema,
   place: Place,
@@ -634,7 +641,9 @@ function completeTilde(
   from: number,
 ): CompletionResult | null {
   const origin = chainOrigin(place.tree, from);
-  if (place.doc.sliceString(origin, origin + 1) === '@') return null;
+  if (place.doc.sliceString(origin, origin + 1) === '@' || inAnyHostBoundary(place.tree, from)) {
+    return null;
+  }
   const before = tokenBefore(place.tree, from);
   const scopes = enclosingSelectScopes(place.tree, from, before, place.doc);
   const inner = scopes[0];
