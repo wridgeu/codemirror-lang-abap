@@ -962,6 +962,8 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @lt[ 1 ]+<§>(2) INTO @lv.'),
       null,
     );
+    assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @!ma§ INTO @lv.'), null);
+    assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara WHERE matnr = @!§ INTO @lv.'), null);
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

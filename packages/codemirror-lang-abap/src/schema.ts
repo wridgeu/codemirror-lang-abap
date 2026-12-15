@@ -738,8 +738,12 @@ const plainResult = (
   options: readonly Completion[] | undefined,
 ): CompletionResult | null => (options?.length ? { from, options, validFor: VALID_PLAIN } : null);
 
+const hasHostPrefix = (doc: Text, from: number): boolean =>
+  doc.sliceString(Math.max(0, from - 1), from) === '@' ||
+  doc.sliceString(Math.max(0, from - 2), from) === '@!';
+
 const isHostPlainPrefix = (place: Place, prev: SyntaxNode | null, from: number): boolean =>
-  place.doc.sliceString(Math.max(0, from - 1), from) === '@' ||
+  hasHostPrefix(place.doc, from) ||
   isHostOffsetSelector(prev, from, place.doc) ||
   isHostOffsetSelector(place.tree.resolveInner(from, 1), from, place.doc) ||
   isHostOffsetSelector(place.tree.resolveInner(from, -1), from, place.doc);

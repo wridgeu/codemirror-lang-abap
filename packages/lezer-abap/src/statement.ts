@@ -203,10 +203,14 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
     if (word.length < 32) word += String.fromCharCode(fold(d));
   }
   if (scan.query === 0) {
-    if (isQualifiedWord(input, offset)) return i;
     // `@(` opens a host expression: ABAP, no item comes from it.
     if (word === '@' && input.peek(i) === LPAREN) scan.query = scan.depth + 1;
-    const item = itemOf(word, AGGREGATES.has(word) && input.peek(i) === LPAREN, scan);
+    const item = itemOf(
+      word,
+      AGGREGATES.has(word) && input.peek(i) === LPAREN,
+      scan,
+      isQualifiedWord(input, offset),
+    );
     if (item) take(item);
   }
   return i;
@@ -216,7 +220,8 @@ function readItemWord(input: Chars, offset: number, scan: Scan, take: ItemSink):
  * The item of a word outside a subquery or host expression: the word at depth 0, what nestedItem
  * makes of it deeper, or null.
  */
-function itemOf(word: string, isAgg: boolean, scan: Scan) {
+function itemOf(word: string, isAgg: boolean, scan: Scan, qualified: boolean) {
+  if (qualified) return scan.depth === 0 ? '!' : null;
   if (scan.depth > 0) return nestedItem(word, isAgg, scan);
   return isAgg ? '(agg)' : word;
 }
@@ -268,6 +273,7 @@ function scanItems(input: Chars, scan: Scan, take: ItemSink): void {
     } else if (isItemStart(input, c, i)) {
       i = readItemWord(input, i, scan, take);
     } else {
+      if (c === LBRACKET && scan.query === 0) scan.query = scan.depth + 1;
       scan.depth = bracketDepth(c, scan.depth, take);
       // The bracket that opened the subquery or host expression closes.
       if (scan.depth < scan.query) scan.query = 0;
@@ -292,11 +298,11 @@ function skipOpaque(input: Chars, c: number, offset: number, limit: number): num
  */
 function bracketDepth(c: number, depth: number, take: ItemSink): number {
   if (c === COLON && depth === 0) take(':');
-  if (c === LPAREN) {
-    if (depth === 0) take('()');
+  if (c === LPAREN || c === LBRACKET) {
+    if (c === LPAREN && depth === 0) take('()');
     return depth + 1;
   }
-  return c === RPAREN ? Math.max(depth - 1, 0) : depth;
+  return c === RPAREN || c === RBRACKET ? Math.max(depth - 1, 0) : depth;
 }
 
 const AGGREGATES: ReadonlySet<string | undefined> = new Set(
