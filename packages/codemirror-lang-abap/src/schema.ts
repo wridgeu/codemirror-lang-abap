@@ -562,20 +562,28 @@ function isSqlFieldClause(
 }
 
 /** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
+type SqlAliasMatch =
+  | { kind: 'resolved'; table: string }
+  | { kind: 'fallback'; table: string }
+  | null;
+
 function resolveSqlAlias(
   scopes: readonly SyntaxNode[],
   head: string,
   from: number,
   doc: Text,
-): string | null {
+): SqlAliasMatch {
   let sawDynamic = false;
   for (const scope of scopes) {
     const sources = sqlSources(scope, from, doc);
-    if (sources.aliases.has(head)) return sources.aliases.get(head) ?? null;
-    if (sources.tables.has(head)) return head;
+    if (sources.aliases.has(head)) {
+      const table = sources.aliases.get(head);
+      return table ? { kind: 'resolved', table } : null;
+    }
+    if (sources.tables.has(head)) return { kind: 'resolved', table: head };
     if (sources.hasDynamic) sawDynamic = true;
   }
-  return sawDynamic ? null : head;
+  return sawDynamic ? null : { kind: 'fallback', table: head };
 }
 
 /** Start offset of the selector chain ending right before `from`, using the syntax tree. */
@@ -609,11 +617,11 @@ function completeTilde(
   from: number,
 ): CompletionResult | null {
   const scopes = enclosingSelectScopes(place.tree, from, tokenBefore(place.tree, from), place.doc);
-  const target = resolveSqlAlias(scopes, head, from, place.doc);
-  if (!target) return null;
-  // Do not shadow a document-declared interface outside a resolved SQL alias.
-  if (target === head && place.global.declared.class.has(head)) return null;
-  const fields = schema.tables.get(target);
+  const match = resolveSqlAlias(scopes, head, from, place.doc);
+  if (!match) return null;
+  // Do not shadow a document-declared interface outside a resolved SQL source.
+  if (match.kind === 'fallback' && place.global.declared.class.has(head)) return null;
+  const fields = schema.tables.get(match.table);
   return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
 }
 

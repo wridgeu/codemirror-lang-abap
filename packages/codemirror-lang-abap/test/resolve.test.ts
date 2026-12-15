@@ -2514,5 +2514,19 @@ describe('inline typing and expressions', () => {
       occurrences(dynConState, nameAt(dynConState, 5)!).map((n) => n.from),
       [5, dynConDoc.indexOf('(con)') + 1, dynConDoc.lastIndexOf('(con)') + 1],
     );
+
+    // Classic Open SQL JOIN qualified column (`b~matnr`) does not resolve to an ABAP interface member.
+    const joinDoc = [
+      'INTERFACE b.',
+      '  DATA matnr TYPE i.',
+      'ENDINTERFACE.',
+      'SELECT SINGLE a~matnr INTO lv FROM mara AS a INNER JOIN makt AS b ON a~matnr = b~matnr.',
+    ].join('\n');
+    const joinState = parsed(joinDoc);
+    const matnrDecl = joinDoc.indexOf('matnr TYPE i');
+    assert.deepEqual(
+      occurrences(joinState, nameAt(joinState, matnrDecl)!).map((n) => n.from),
+      [matnrDecl],
+    );
   });
 });

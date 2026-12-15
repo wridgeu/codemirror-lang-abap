@@ -849,6 +849,13 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    // Explicit SQL table source is not suppressed by a same-named document interface.
+    assert.deepEqual(
+      schemaOnly(
+        'INTERFACE mara.\nENDINTERFACE.\nSELECT FROM mara FIELDS mara~ma§tnr INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

@@ -1340,6 +1340,11 @@ function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
   );
 }
 
+const isSqlCondColumn = (head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean =>
+  isSqlCompareNext(nextOf(tail), doc) ||
+  (head.nextSibling?.name === 'InterfaceSelector' &&
+    head.nextSibling.nextSibling?.from === tail.from);
+
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
@@ -1351,7 +1356,7 @@ function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   const clause = selectClauseAt(tree, scope.inner, node.from, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
-  return hasHostEscape(tree, scope.outer) || isSqlCompareNext(nextOf(tail), doc);
+  return hasHostEscape(tree, scope.outer) || isSqlCondColumn(head, tail, doc);
 }
 
 /**
