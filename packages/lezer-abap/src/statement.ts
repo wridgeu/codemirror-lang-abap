@@ -166,7 +166,7 @@ interface Scan {
   state: ScanState;
 }
 
-const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT]);
+const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT, PLUS]);
 const isItemChar = (c: number) => isWord(c) || ITEM_SYMBOLS.has(c);
 
 /**
@@ -226,6 +226,9 @@ export function statementItems(input: Chars, offset: number): Items {
   return items;
 }
 
+const isItemStart = (input: Chars, c: number, i: number) =>
+  isWord(c) || c === AT_SIGN || c === SLASH || (c === PLUS && isWord(input.peek(i + 1)));
+
 /**
  * Reads the depth-0 items from `scan.i` up to its limit or the statement's period, handing each to
  * `take`, and leaves `scan` where it stopped. Continuing a scan that is not `cut` reads exactly
@@ -244,7 +247,7 @@ function scanItems(input: Chars, scan: Scan, take: ItemSink): void {
     if (next !== i) {
       i = next;
       if (i >= limit) scan.state = 'cut';
-    } else if (isWord(c) || c === AT_SIGN || c === SLASH) {
+    } else if (isItemStart(input, c, i)) {
       i = readItemWord(input, i, scan, take);
     } else {
       scan.depth = bracketDepth(c, scan.depth, take);

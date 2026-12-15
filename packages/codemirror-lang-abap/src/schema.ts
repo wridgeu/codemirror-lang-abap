@@ -145,12 +145,22 @@ function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
   isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
 
+function unwrapSelectFirst(scope: SyntaxNode | null): SyntaxNode | null {
+  let cur = scope;
+  let first = cur && selectFirstToken(cur);
+  while (cur?.name === 'ParenGroup' && first?.name === 'ParenGroup') {
+    cur = first;
+    first = selectFirstToken(cur);
+  }
+  return first;
+}
+
 function isSelectScope(scope: SyntaxNode | null, doc: Text): boolean {
-  const first = scope && selectFirstToken(scope);
+  const first = unwrapSelectFirst(scope);
   if (!first) return false;
   if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
   return (
-    scope.name !== 'ParenGroup' &&
+    scope!.name !== 'ParenGroup' &&
     (first.name === 'WITH' || isWord(first, 'with', doc) || isOpenCursor(first, doc))
   );
 }

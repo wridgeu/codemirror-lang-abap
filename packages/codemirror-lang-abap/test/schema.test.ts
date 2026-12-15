@@ -802,6 +802,25 @@ describe('abapSchemaCompletionSource', () => {
       ),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    // Second UNION branch inside a CTE with a parenthesized first branch resolves its local alias.
+    assert.deepEqual(
+      schemaOnly(
+        [
+          'WITH +t AS ( ( SELECT matnr FROM makt ) UNION ALL SELECT a~ma§tnr FROM mara AS a )',
+          '  SELECT FROM +t FIELDS matnr INTO TABLE @lt.',
+        ].join('\n'),
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        [
+          'WITH +t AS ( ( SELECT matnr FROM makt ) UNION ALL SELECT makt~ma§tnr FROM mara AS makt )',
+          '  SELECT FROM +t FIELDS matnr INTO TABLE @lt.',
+        ].join('\n'),
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
     // Explicit table-body selectors `@rows[] AS m` and `@ls-rows[] AS m` shadow outer aliases.
     assert.equal(
       schemaOnly(

@@ -370,7 +370,9 @@ SELECT @x AS from, COUNT( * ) AS total FROM mara INTO @ls.
 WRITE ls-total.
 SELECT FROM mara AS as FIELDS MAX( as~matnr ) INTO @DATA(result).
 WRITE result.
+WITH +as AS ( SELECT matnr FROM mara ) SELECT FROM +as FIELDS COUNT( * ) INTO @DATA(n).
+WRITE n.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."))
+Program(Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,HostVariable,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."))

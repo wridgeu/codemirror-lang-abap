@@ -1625,12 +1625,11 @@ function continuesStatement(input: InputStream, stack: Stack, c: number, end: nu
 function declaredName(input: InputStream) {
   let i = precedingChar(input).at;
   if (input.peek(i) === BANG) i = precedingChar(input, i - 1).at;
-  return (
-    input.peek(i) === LPAREN &&
-    entryEndingAt(input, i - 1)?.declaration === true &&
-    // CAST data( r ) names the generic type.
-    !CONSTRUCTOR_OPERATOR_SET.has(wordBeforeEntry(input) ?? '')
-  );
+  if (input.peek(i) !== LPAREN) return false;
+  const decl = entryEndingAt(input, i - 1);
+  if (!decl?.declaration || input.peek(i - 1 - decl.word.length) === PLUS) return false;
+  // CAST data( r ) names the generic type.
+  return !CONSTRUCTOR_OPERATOR_SET.has(wordBeforeEntry(input) ?? '');
 }
 
 /**
@@ -1687,7 +1686,7 @@ KIND_TERMS[SYSVAR] = terms.SystemVariable;
 /** The token of a known word: a format option's value is a keyword, whatever it spells. */
 function knownWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (formatValue(input, stack)) return terms.Keyword;
-  if (input.peek(-1) === PLUS && SQL_STATEMENTS.has(statementWord(input))) return terms.Identifier;
+  if (input.peek(-1) === PLUS && statementWord(input) === 'with') return terms.Identifier;
   return wordTerm(input, stack, entry, end);
 }
 
@@ -1857,7 +1856,11 @@ function readWord(input: InputStream, stack: Stack, prefix: number) {
   const h = readName(input, 0, prefix);
   // Only `(` comes before a declared name (possibly escaped as `DATA(!x)`): other words skip reading
   // back past comments.
-  if (lastOf(stack) === LAST_PAREN && declaredName(input)) {
+  if (
+    lastOf(stack) === LAST_PAREN &&
+    stack.canShift(terms.VariableDefinition) &&
+    declaredName(input)
+  ) {
     return input.acceptToken(terms.VariableDefinition, nameEnd);
   }
   if (nameOnlyAt(input, 0)) return input.acceptToken(terms.Identifier, nameEnd);
