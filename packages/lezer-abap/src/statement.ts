@@ -33,6 +33,7 @@ import {
   commentAt,
   fold,
   isLineSpace,
+  isQuote,
   isWord,
   lineBreakBefore,
   lineEnd,
@@ -253,6 +254,13 @@ export function statementItems(input: Chars, offset: number): Items {
 const isItemStart = (input: Chars, c: number, i: number) =>
   isWord(c) || c === AT_SIGN || c === SLASH || (c === PLUS && isWord(input.peek(i + 1)));
 
+function stepSymbol(c: number, scan: Scan, take: ItemSink): void {
+  if (c === LBRACKET && scan.query === 0) scan.query = scan.depth + 1;
+  scan.depth = bracketDepth(c, scan.depth, take);
+  // The bracket that opened the subquery or host expression closes.
+  if (scan.depth < scan.query) scan.query = 0;
+}
+
 /**
  * Reads the depth-0 items from `scan.i` up to its limit or the statement's period, handing each to
  * `take`, and leaves `scan` where it stopped. Continuing a scan that is not `cut` reads exactly
@@ -269,15 +277,13 @@ function scanItems(input: Chars, scan: Scan, take: ItemSink): void {
     }
     const next = skipOpaque(input, c, i, limit);
     if (next !== i) {
+      if (scan.depth === 0 && isQuote(c)) take("'");
       i = next;
       if (i >= limit) scan.state = 'cut';
     } else if (isItemStart(input, c, i)) {
       i = readItemWord(input, i, scan, take);
     } else {
-      if (c === LBRACKET && scan.query === 0) scan.query = scan.depth + 1;
-      scan.depth = bracketDepth(c, scan.depth, take);
-      // The bracket that opened the subquery or host expression closes.
-      if (scan.depth < scan.query) scan.query = 0;
+      stepSymbol(c, scan, take);
       i++;
     }
   }
@@ -297,6 +303,12 @@ const DEPTH_ZERO_ITEMS: ReadonlyMap<number, string> = new Map([
   [COLON, ':'],
   [COMMA, ','],
   [STAR, '*'],
+  [EQUALS, '='],
+  [LT, '<'],
+  [GT, '>'],
+  [PLUS, '+'],
+  [MINUS, '-'],
+  [AMPERSAND, '&'],
 ]);
 
 /**
@@ -377,6 +389,7 @@ const CLAUSE_SECOND: ReadonlyMap<string | undefined, string> = new Map([
   ['order', 'by'],
   ['group', 'by'],
   ['up', 'to'],
+  ['for', 'all'],
 ]);
 
 /** Whether `items[k]` starts a clause (`WHERE a`, `ORDER BY`), not names a target (`order.`). */
@@ -420,15 +433,34 @@ export function isSelectLoop(items: Items) {
   return !list || !hasAggregate(items, list[0], list[1]);
 }
 
+const SOURCE_INTRO: ReadonlySet<string | undefined> = new Set(['from', 'join', 'as']);
 const FIELDS_STOP: ReadonlySet<string | undefined> = new Set(
   'where into appending group having order up offset union intersect except for'.split(' '),
 );
+const NO_ALIAS_BEFORE: ReadonlySet<string | undefined> = new Set([
+  ',',
+  '=',
+  '<',
+  '>',
+  '+',
+  '-',
+  '*',
+  '/',
+  '&',
+]);
+
+function isFieldsStop(items: Items, i: number): boolean {
+  const word = items[i];
+  if (!FIELDS_STOP.has(word)) return false;
+  const second = CLAUSE_SECOND.get(word);
+  return second === undefined || items[i + 1] === second;
+}
 
 function findFieldsStart(items: Items, start: number): number {
   for (let i = start; i < items.length; i++) {
-    if (items[i] === 'as') i++;
+    if (SOURCE_INTRO.has(items[i])) i++;
     else if (items[i] === 'fields') return i + 1;
-    else if (FIELDS_STOP.has(items[i])) return 0;
+    else if (isFieldsStop(items, i)) return 0;
   }
   return 0;
 }
@@ -436,7 +468,7 @@ function findFieldsStart(items: Items, start: number): number {
 function scanListEnd(items: Items, start: number, stops: ReadonlySet<string | undefined>): number {
   let end = start;
   while (end < items.length) {
-    if (items[end] === 'as' && end > start && items[end - 1] !== ',') {
+    if (items[end] === 'as' && end > start && !NO_ALIAS_BEFORE.has(items[end - 1])) {
       end += 2;
       continue;
     }

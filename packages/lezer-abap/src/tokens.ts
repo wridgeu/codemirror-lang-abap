@@ -510,6 +510,7 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
 const isSqlCommaOperand = (input: InputStream, stack: Stack, entry: Entry, end: number) =>
   lastOf(stack) === LAST_OPEN &&
   precedingChar(input).c === COMMA &&
+  !chainWord(input) &&
   SQL_STATEMENTS.has(statementWord(input)) &&
   input.peek(end) !== LPAREN &&
   !startsOperand(input, entry, end);

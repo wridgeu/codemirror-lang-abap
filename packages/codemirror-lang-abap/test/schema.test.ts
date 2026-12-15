@@ -973,6 +973,12 @@ describe('abapSchemaCompletionSource', () => {
       ),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT: FROM mara AS a FIELDS a~matnr INTO TABLE @DATA(it1), FROM makt AS b FIELDS b~§ INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {
