@@ -562,5 +562,10 @@ describe('abapSchemaCompletionSource', () => {
       ),
       null,
     );
+    // Dynamic FROM (var) whose name collides with a schema table must not suggest static fields.
+    assert.equal(
+      schemaOnly("DATA mara TYPE string VALUE 'MAKT'.\nSELECT § FROM (mara) INTO TABLE @lt."),
+      null,
+    );
   });
 });

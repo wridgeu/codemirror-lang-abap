@@ -240,12 +240,14 @@ function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: 
 function pushJoinGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void {
   const first = group.firstChild ? nextOf(group.firstChild) : null;
   if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
-  stack.push(first);
+  const joins: SyntaxNode[] = [];
   for (let child = first.nextSibling; child; child = child.nextSibling) {
-    if (child.name !== 'Keyword' || lowerText(child, doc) !== 'join') continue;
+    if (!isWord(child, 'join', doc)) continue;
     const next = nextOf(child);
-    if (next) stack.push(next);
+    if (next) joins.push(next);
   }
+  if (joins.length === 0 && first.name !== 'ParenGroup') return;
+  stack.push(first, ...joins);
 }
 
 /** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`. */

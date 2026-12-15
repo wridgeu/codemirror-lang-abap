@@ -1717,7 +1717,7 @@ const CONDITION_WORDS = wordSet(
  */
 function comparisonIn(input: InputStream, stack: Stack) {
   if (contextOf(stack).opener === terms.EXEC) return false;
-  if (previousEntry(input)?.word === 'not') return true;
+  if (lastOf(stack) === LAST_KEYWORD && previousEntry(input)?.word === 'not') return true;
   if (lastOf(stack) !== LAST_OPERAND) return false;
   return comparisonInContext(input, CONDITION_WORDS);
 }
