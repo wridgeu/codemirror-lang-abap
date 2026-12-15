@@ -1219,15 +1219,18 @@ function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): 
   return spans[lo]!.clause;
 }
 
-/** Whether `first` is `INSERT/MODIFY/DELETE <table> FROM` (database DML, not internal-table ops). */
+const DB_DML_ADDITIONS = new Set(['using', 'client', 'connection']);
+
+/** Whether `first` is `INSERT/MODIFY/DELETE <table> [USING/CLIENT/CONNECTION] FROM` (database DML). */
 function isDbTableDml(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text): boolean {
   const target = nextOf(first);
-  const fromKw = target ? nextOf(target) : null;
-  if (!fromKw || !isWord(fromKw, 'from', doc)) return false;
+  const after = target ? nextOf(target) : null;
+  if (!after || after.name !== 'Keyword') return false;
+  const word = lowerText(after, doc);
+  if (DB_DML_ADDITIONS.has(word)) return true;
+  if (word !== 'from') return false;
   return (
-    isWord(first, 'insert', doc) ||
-    isWord(nextOf(fromKw), 'table', doc) ||
-    hasHostEscape(tree, stmt)
+    isWord(first, 'insert', doc) || isWord(nextOf(after), 'table', doc) || hasHostEscape(tree, stmt)
   );
 }
 
@@ -1291,6 +1294,7 @@ function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing 
 const isDynamicClauseKeyword = (node: SyntaxNode | null, doc: Text): boolean =>
   node !== null &&
   (node.name === 'SELECT' ||
+    (isWord(node, 'into', doc) && isWord(prevOf(node), 'insert', doc)) ||
     ((node.name === 'Keyword' || node.name === 'OperatorWord') &&
       DYNAMIC_SQL_PREVS.has(lowerText(node, doc))));
 

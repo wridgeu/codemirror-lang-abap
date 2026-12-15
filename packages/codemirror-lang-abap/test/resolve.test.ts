@@ -2453,5 +2453,26 @@ describe('inline typing and expressions', () => {
       occurrences(spacedColState, nameAt(spacedColState, 5)!).map((n) => n.from),
       [5],
     );
+
+    // DB DML with USING CLIENT / CONNECTION additions and dynamic INSERT INTO (lv_table).
+    const dmlAddState = parsed(
+      [
+        'DATA mara TYPE string.',
+        'INSERT mara USING CLIENT @mandt FROM @wa.',
+        'MODIFY mara USING CLIENT @mandt FROM @wa.',
+        'DELETE mara CONNECTION con FROM @wa.',
+      ].join('\n'),
+    );
+    assert.deepEqual(
+      occurrences(dmlAddState, nameAt(dmlAddState, 5)!).map((n) => n.from),
+      [5],
+    );
+
+    const dynInsIntoDoc = 'DATA lv_table TYPE string.\nINSERT INTO (lv_table) VALUES @wa.';
+    const dynInsIntoState = parsed(dynInsIntoDoc);
+    assert.deepEqual(
+      occurrences(dynInsIntoState, nameAt(dynInsIntoState, 5)!).map((n) => n.from),
+      [5, dynInsIntoDoc.indexOf('(lv_table)') + 1],
+    );
   });
 });
