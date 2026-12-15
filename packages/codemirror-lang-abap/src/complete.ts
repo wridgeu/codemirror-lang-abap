@@ -291,7 +291,7 @@ function pathBefore(context: CompletionContext): { from: number; text: string } 
 }
 
 const isChainGroup = (group: SyntaxNode | null): group is SyntaxNode =>
-  group?.name === 'ParenGroup' || isTableIndex(group);
+  group?.name === 'ParenGroup' || group?.name === 'Dereference' || isTableIndex(group);
 
 /**
  * The text of the chain that ends with the selector before `pos` and passes a call or table

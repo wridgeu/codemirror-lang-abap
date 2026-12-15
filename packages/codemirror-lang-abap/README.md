@@ -122,8 +122,8 @@ source that reads the selector chain before the cursor with `abapCompletionPath`
 `{ path: ['lo_obj', '->', 'attr', '-'], name: 'co' }`: names and the selectors after them, then
 the name typed so far. A call is its name with `( )`, without its arguments, and a constructor
 keeps its operator: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )', '->']`, `NEW lcl(
-)->` gives `['NEW lcl( )', '->']`. A plain name has an empty path; a selector after a table
-expression (`tab[ 1 ]-`) gives null.
+)->` gives `['NEW lcl( )', '->']`, and a table expression keeps `[ ]`: `tab[ 1 ]-` gives
+`['tab[ ]', '-']`. A plain name has an empty path; an empty table body (`tab[]-`) gives null.
 
 ```js
 import { abap, abapCompletionPath, abapLanguage } from 'codemirror-lang-abap';

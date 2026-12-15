@@ -735,12 +735,13 @@ function startsChain(node: SyntaxNode | null): node is SyntaxNode {
   return Boolean(node && CHAIN.has(node.name) && !SELECTORS.has(node.name));
 }
 
+type EndCheck = (after: SyntaxNode | null) => boolean;
+const endsStatement: EndCheck = (after) => !after || after.name === '.';
+
 /** `REF #( x )` at the `#`: a reference to the data object `x`, if it is one alone. */
-function referenced(hash: SyntaxNode, doc: Text): Typing | undefined {
+function referenced(hash: SyntaxNode, doc: Text, ends: EndCheck): Typing | undefined {
   const group = nextOf(hash);
-  if (group?.name !== 'ParenGroup') return undefined;
-  const after = nextOf(group);
-  if (after && after.name !== '.') return undefined;
+  if (group?.name !== 'ParenGroup' || !ends(nextOf(group))) return undefined;
   const first = group.firstChild && nextOf(group.firstChild);
   if (!startsChain(first)) return undefined;
   const end = chainEnd(first);
@@ -754,14 +755,19 @@ function chainedConstructed(word: string, text: string): Typing | undefined {
 }
 
 /** The typing of a constructor expression (`word target( ... )` or chained `target( )->...`). */
-function constructed(word: string, target: SyntaxNode, doc: Text): Typing | undefined {
+export function constructed(
+  word: string,
+  target: SyntaxNode,
+  doc: Text,
+  ends: EndCheck = endsStatement,
+): Typing | undefined {
   if (word === 'ref' && doc.sliceString(target.from, target.to) === '#')
-    return referenced(target, doc);
-  const end = NAMES.has(target.name) ? aloneOperand(target) : null;
+    return referenced(target, doc, ends);
+  const end = NAMES.has(target.name) ? aloneOperand(target, ends) : null;
   if (!end) return undefined;
   if (hasChainCall(target, end)) return chainedConstructed(word, chainText(target, doc, end));
   if (end.name !== 'ParenGroup') return undefined;
-  const name = chainText(target, doc);
+  const name = chainText(target, doc, end.prevSibling!);
   return REF_OPERATORS.has(word) || word === 'ref' ? { ref: name } : { type: name };
 }
 
@@ -789,14 +795,13 @@ export function afterOperand(end: SyntaxNode): SyntaxNode | null {
 }
 
 /**
- * The end of the operand at `first` (`get( )` with its call, `lt[ 1 ]` before its brackets) if it
- * is all that is left of the statement.
+ * The end of the operand at `first` (`get( )` with its call, `lt[ 1 ]` before its brackets) if
+ * `ends` accepts the token after it.
  */
-function aloneOperand(first: SyntaxNode): SyntaxNode | null {
+function aloneOperand(first: SyntaxNode, ends: EndCheck = endsStatement): SyntaxNode | null {
   if (!CHAIN.has(first.name) || SELECTORS.has(first.name)) return null;
   const end = operandEnd(first);
-  const after = afterOperand(end);
-  return !after || after.name === '.' ? end : null;
+  return ends(afterOperand(end)) ? end : null;
 }
 
 /** `CATCH [BEFORE UNWIND] cx INTO DATA(lx)`: a reference to `cx` when one class is caught. */
@@ -857,7 +862,44 @@ function assignedTo(declaration: SyntaxNode, doc: Text): Typing | undefined {
   return afterOperand(end)?.from === to!.from ? { like: chainText(src, doc, end) } : undefined;
 }
 
-/** The typing of an inline declaration, from its constructor expression, table, CATCH, WHEN TYPE or ASSIGN. */
+/** Whether `SELECT ... INTO [TABLE] @DATA(x)` receives a row or table of a single `FROM` table. */
+function selectIntoMarker(declaration: SyntaxNode, doc: Text): SyntaxNode | null {
+  const host = declaration.parent?.name === 'HostExpression' ? declaration.parent : declaration;
+  const prev = prevOf(host);
+  if (isWord(prev, 'into', doc)) return prev;
+  if (!isWord(prev, 'table', doc)) return null;
+  const before = prev && prevOf(prev);
+  return isWord(before, 'into', doc) || isWord(before, 'appending', doc) ? before : null;
+}
+
+/** The single database table of `SELECT * FROM tab`, or null if joined/dynamic/non-star. */
+function singleSelectStarTable(first: SyntaxNode, doc: Text): string | null {
+  let star = false;
+  let table: string | null = null;
+  for (let n = nextOf(first); n; n = nextOf(n)) {
+    if (n.name === 'Operator' && doc.sliceString(n.from, n.to) === '*') {
+      star = true;
+    } else if (isWord(n, 'join', doc)) {
+      return null;
+    } else if (isWord(n, 'from', doc)) {
+      const candidate = nextOf(n);
+      if (table !== null || !candidate || !NAMES.has(candidate.name)) return null;
+      table = lowerText(candidate, doc);
+    }
+  }
+  return star ? table : null;
+}
+
+/** `SELECT * FROM tab INTO [TABLE] @DATA(x)`: row type of `tab` when there is a single source. */
+function selectedTable(declaration: SyntaxNode, doc: Text): Typing | undefined {
+  const first = statementAround(declaration)?.firstChild ?? null;
+  if (!first || (first.name !== 'SELECT' && !isWord(first, 'select', doc))) return undefined;
+  if (!selectIntoMarker(declaration, doc)) return undefined;
+  const table = singleSelectStarTable(first, doc);
+  return table ? { type: table } : undefined;
+}
+
+/** The typing of an inline declaration, from its constructor expression, table, CATCH, WHEN TYPE, ASSIGN or SELECT. */
 function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const operator = nextOf(declaration);
   if (operator?.name === 'Operator' && doc.sliceString(operator.from, operator.to) === '=')
@@ -866,7 +908,8 @@ function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
     tableLine(declaration, doc) ??
     caught(declaration, doc) ??
     whenTyped(declaration, doc) ??
-    assignedTo(declaration, doc)
+    assignedTo(declaration, doc) ??
+    selectedTable(declaration, doc)
   );
 }
 

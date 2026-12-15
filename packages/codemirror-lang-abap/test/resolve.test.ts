@@ -2107,4 +2107,79 @@ describe('inline typing and expressions', () => {
     );
     assert.equal(declared(doc.replace('IN o->run( )', 'IN o->run§( )')), '6: run.');
   });
+
+  it('handles LET constructor chains/REF #, FOR GROUPS, FOR x IN x, deref table rows, and binder call keys', () => {
+    const doc = [
+      'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
+      'TYPES tt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES: BEGIN OF ts, foo TYPE i, END OF ts.',
+      '    METHODS get RETURNING VALUE(rs) TYPE ty.',
+      'ENDCLASS.',
+      'DATA ls TYPE ty.',
+      'DATA refs TYPE STANDARD TABLE OF REF TO ty WITH EMPTY KEY.',
+      'DATA(a) = VALUE tt( )[ 1 ].',
+      'WRITE a-id.',
+      'WRITE refs[ 1 ]->*-id.',
+      'DATA(b) = CONV i( LET x = NEW lcl( )->get( ) IN x-id ).',
+      'DATA(c) = CONV i( LET y = VALUE lcl=>ts( ) IN y-foo ).',
+      'DATA(d) = CONV i( LET r = REF #( ls ) IN r->id ).',
+    ].join('\n');
+    assert.deepEqual(labels(doc.replace('WRITE a-id.', 'WRITE a-§.')), ['id']);
+    assert.deepEqual(labels(doc.replace('WRITE refs[ 1 ]->*-id.', 'WRITE refs[ 1 ]->*-§.')), [
+      'id',
+    ]);
+    assert.deepEqual(labels(doc.replace('IN x-id', 'IN x-§')), ['id']);
+    assert.deepEqual(labels(doc.replace('IN y-foo', 'IN y-§')), ['foo']);
+    assert.deepEqual(labels(doc.replace('IN r->id', 'IN r->§')), ['id']);
+    assert.equal(declared(doc.replace('IN x-id', 'IN x-id§')), '1: id TYPE i, END OF ty.');
+    assert.equal(declared(doc.replace('IN y-foo', 'IN y-foo§')), '5: foo TYPE i, END OF ts.');
+    assert.equal(declared(doc.replace('IN r->id', 'IN r->id§')), '1: id TYPE i, END OF ty.');
+
+    // FOR GROUPS g OF wa IN lt and FOR x IN x self-shadowing.
+    const forDoc = [
+      'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
+      'DATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'DATA wa TYPE ty.',
+      'DATA(g1) = VALUE string_table( FOR GROUPS g OF wa IN lt GROUP BY wa-id ( g ) ).',
+      'DATA(g2) = VALUE string_table( FOR lt IN lt ( lt-id ) ).',
+    ].join('\n');
+    assert.equal(
+      declared(forDoc.replace('GROUP BY wa-id', 'GROUP BY wa§-id')),
+      '4: wa IN lt GROUP BY wa-id ( g ) ).',
+    );
+    assert.equal(
+      declared(forDoc.replace('GROUP BY wa-id', 'GROUP BY wa-id§')),
+      '1: id TYPE i, END OF ty.',
+    );
+    assert.equal(
+      declared(forDoc.replace('FOR lt IN lt', 'FOR lt IN lt§')),
+      '2: lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+    );
+    assert.equal(declared(forDoc.replace('( lt-id )', '( lt-id§ )')), '1: id TYPE i, END OF ty.');
+
+    // Separate typed FOR binders with the same name do not collide on callIdentity memo keys.
+    const callDoc = [
+      'CLASS lcl_a DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run IMPORTING p TYPE i RETURNING VALUE(r) TYPE i.',
+      'ENDCLASS.',
+      'CLASS lcl_b DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS run IMPORTING p TYPE i RETURNING VALUE(r) TYPE i.',
+      'ENDCLASS.',
+      'FORM f.',
+      '  DATA lt_a TYPE STANDARD TABLE OF REF TO lcl_a WITH EMPTY KEY.',
+      '  DATA lt_b TYPE STANDARD TABLE OF REF TO lcl_b WITH EMPTY KEY.',
+      '  DATA(x) = VALUE i( FOR wa IN lt_a ( wa->run( p = 1 ) ) ).',
+      '  DATA(y) = VALUE i( FOR wa IN lt_b ( wa->run( p = 1 ) ) ).',
+      'ENDFORM.',
+    ].join('\n');
+    const callState = parsed(callDoc);
+    const pa = nameAt(callState, callDoc.indexOf('IMPORTING p') + 10)!;
+    const pb = nameAt(callState, callDoc.lastIndexOf('IMPORTING p') + 10)!;
+    assert.equal(occurrences(callState, pa).length, 2);
+    assert.equal(occurrences(callState, pb).length, 2);
+  });
 });

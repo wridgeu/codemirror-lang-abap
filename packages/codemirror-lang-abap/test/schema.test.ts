@@ -182,4 +182,90 @@ describe('abapSchemaCompletionSource', () => {
     const sources = mixed.languageDataAt<CompletionSource>('autocomplete', sqlPos);
     assert.ok(sources.length > 0);
   });
+
+  it('handles uppercase paths, SELECT * INTO TABLE, AS aliases, self-joins, non-SQL FROM, and scalar types', () => {
+    // Uppercase identifiers and table expressions.
+    assert.deepEqual(
+      schemaOnly('DATA LT TYPE TABLE OF MARA.\nWRITE LT[ 1 ]-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Inline SELECT * INTO TABLE @DATA(lt) and LIKE / REF TO dereference.
+    assert.deepEqual(
+      schemaOnly('SELECT * FROM mara INTO TABLE @DATA(lt).\nWRITE lt[ 1 ]-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('DATA ls LIKE mara.\nWRITE ls-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('DATA lr TYPE REF TO mara.\nWRITE lr->*-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // LIKE ls- and TYPE ty_alias- fall through to external type; local scalar TYPES mara blocks MARA fields.
+    assert.deepEqual(
+      schemaOnly('DATA ls TYPE mara.\nDATA lv LIKE ls-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('TYPES ty_mat TYPE mara.\nDATA lv TYPE ty_mat-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(schemaOnly('TYPES mara TYPE i.\nDATA lv TYPE mara-§.'), null);
+    assert.deepEqual(
+      schemaOnly('DATA: BEGIN OF mara, x TYPE i, END OF mara.\nDATA lv TYPE mara-§.')?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+
+    // Projection after AS alias resumes; self-join suppresses unqualified fields.
+    assert.deepEqual(
+      schemaOnly('SELECT FROM mara FIELDS matnr AS x, §')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(schemaOnly('SELECT FROM mara FIELDS matnr AS §'), null);
+    assert.equal(
+      schemaOnly('SELECT FROM mara AS a JOIN mara AS b ON a~matnr = b~matnr FIELDS §'),
+      null,
+    );
+  });
+
+  it('guards non-SQL FROM, validFor ~, case-variant keys, and malformed schemas', () => {
+    // Non-SQL FROM does not offer DDIC tables; SQL DELETE FROM does.
+    assert.equal(schemaOnly('READ TABLE lt FROM §'), null);
+    assert.equal(schemaOnly('LOOP AT lt FROM §'), null);
+    assert.equal(schemaOnly('SUBTRACT 1 FROM §'), null);
+    assert.equal(schemaOnly('DELETE lt FROM §'), null);
+    assert.deepEqual(
+      schemaOnly('DELETE FROM §')?.map((o) => o.label),
+      ['MARA', 'MAKT'],
+    );
+
+    // Plain-word validFor excludes `~` so typing `m~` re-queries.
+    const state = EditorState.create({
+      doc: 'SELECT FROM mara AS m FIELDS m',
+      extensions: [abapLanguage],
+    });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    const res = abapSchemaCompletionSource(SCHEMA)(
+      new CompletionContext(state, state.doc.length, true),
+    );
+    assert.ok(res && !('then' in res) && res.validFor instanceof RegExp);
+    assert.equal(res.validFor.test('m~'), false);
+
+    // Case-variant duplicate keys and malformed JS/JSON inputs do not duplicate or throw.
+    const dup = {
+      tables: { mara: ['A'], MARA: ['B'], BAD: null as never },
+      types: [{} as never, 'WERKS_D'],
+    };
+    assert.deepEqual(
+      schemaOnly('SELECT * FROM §', dup)?.map((o) => o.label),
+      ['mara', 'BAD'],
+    );
+    assert.deepEqual(
+      schemaOnly('DATA x TYPE mara-§', dup)?.map((o) => o.label),
+      ['A'],
+    );
+  });
 });
