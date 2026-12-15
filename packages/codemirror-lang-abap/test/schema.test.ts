@@ -1009,6 +1009,9 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['MATNR', 'SPRAS', 'MAKTX'],
     );
+  });
+
+  it('carries pending FROM/AS prefixes without leaking projection or host AS: aliases', () => {
     assert.deepEqual(
       schemaOnly(
         'SELECT FROM mara AS: m FIELDS m~§matnr INTO TABLE @DATA(it1), n FIELDS n~matnr INTO TABLE @DATA(it2).',
@@ -1018,6 +1021,30 @@ describe('abapSchemaCompletionSource', () => {
     assert.deepEqual(
       schemaOnly(
         'SELECT FROM mara AS: m FIELDS m~matnr INTO TABLE @DATA(it1), n FIELDS n~§matnr INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM mara AS m FIELDS m~matnr AS: m WHERE m~§mtart = @x INTO TABLE @DATA(it1), n INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT FROM @ls-mara AS: m FIELDS m~§foo INTO TABLE @DATA(it1), n FIELDS n~foo INTO TABLE @DATA(it2).',
+      ),
+      null,
+    );
+    assert.deepEqual(
+      schemaOnly(
+        "SELECT matnr AS: mara FROM mara WHERE mara~§matnr = '1', x FROM mara WHERE mara~matnr = '2'.",
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        "SELECT makt AS: mara FROM mara WHERE mara~§matnr = '1', x FROM mara WHERE mara~matnr = '2'.",
       )?.map((o) => o.label),
       ['MATNR', 'MTART', 'MEINS'],
     );

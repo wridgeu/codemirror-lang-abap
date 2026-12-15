@@ -330,6 +330,8 @@ interface SqlSources {
   aliases: Map<string, string | null>;
   tables: Set<string>;
   hasDynamic: boolean;
+  pendingColon?: number;
+  pending?: ChainPending;
 }
 
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
@@ -346,14 +348,19 @@ const ALIAS_TOKENS = new Set([
   'Self',
 ]);
 
-function readAliasAfter(node: SyntaxNode, doc: Text): string | undefined {
+function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
   const asKw = nextOf(node);
   const alias = isWord(asKw, 'as', doc) ? nextOf(asKw!) : null;
-  return alias && ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
+  if (!alias) return undefined;
+  if (alias.name === ':') return alias;
+  return ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
 }
 
 /** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
-function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: string } | null {
+function readTableEntry(
+  table: SyntaxNode,
+  doc: Text,
+): { table: string; alias?: string | SyntaxNode } | null {
   if (!NAME_TOKENS.has(table.name)) return null;
   const after = nextOf(table);
   const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
@@ -364,7 +371,12 @@ function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: 
 function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text): void {
   sources.hasDynamic = true;
   const alias = readAliasAfter(anchor, doc);
-  if (alias) sources.aliases.set(alias, null);
+  if (typeof alias === 'string') {
+    sources.aliases.set(alias, null);
+  } else if (alias) {
+    sources.pendingColon = alias.from;
+    sources.pending = { kind: 'alias', table: null };
+  }
 }
 
 function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
@@ -418,8 +430,14 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
     const entry = readTableEntry(cur, doc);
     if (!entry) continue;
     sources.summary = addSource(sources.summary, entry.table);
-    if (entry.alias) sources.aliases.set(entry.alias, entry.table);
-    else sources.tables.add(entry.table);
+    if (typeof entry.alias === 'string') {
+      sources.aliases.set(entry.alias, entry.table);
+    } else if (entry.alias) {
+      sources.pendingColon = entry.alias.from;
+      sources.pending = { kind: 'alias', table: entry.table };
+    } else {
+      sources.tables.add(entry.table);
+    }
   }
 }
 
@@ -475,28 +493,19 @@ function stepSqlSourceToken(
     resetSources(sources);
     return false;
   }
-  if (word === 'from' || word === 'join') collectSqlSource(nextOf(child), sources, doc);
+  if (word === 'from' || word === 'join') {
+    const target = nextOf(child);
+    if (target?.name === ':') {
+      sources.pendingColon = target.from;
+      sources.pending = { kind: 'source' };
+    } else {
+      collectSqlSource(target, sources, doc);
+    }
+  }
   return false;
 }
 
 type ChainPending = { kind: 'none' } | { kind: 'source' } | { kind: 'alias'; table: string | null };
-
-function pendingBeforeColon(colon: SyntaxNode, sources: SqlSources, doc: Text): ChainPending {
-  const prev = prevOf(colon);
-  if (isWord(prev, 'from', doc) || isWord(prev, 'join', doc)) return { kind: 'source' };
-  if (!isWord(prev, 'as', doc)) return { kind: 'none' };
-  const beforeAs = prevOf(prev!);
-  const tableNode =
-    beforeAs?.name === 'ParenGroup' && beforeAs.prevSibling?.to === beforeAs.from
-      ? beforeAs.prevSibling
-      : beforeAs;
-  if (tableNode && NAME_TOKENS.has(tableNode.name)) {
-    const table = lowerText(tableNode, doc);
-    sources.tables.delete(table);
-    return { kind: 'alias', table };
-  }
-  return { kind: 'alias', table: null };
-}
 
 function applyChainPending(
   sep: SyntaxNode,
@@ -526,7 +535,7 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   let pending: ChainPending = { kind: 'none' };
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name === ':') {
-      pending = pendingBeforeColon(child, sources, doc);
+      pending = sources.pendingColon === child.from ? sources.pending! : { kind: 'none' };
       chainPrefix = cloneSources(sources);
       applyChainPending(child, pending, sources, doc);
     } else if (child.name === ',' && chainPrefix !== null) {
