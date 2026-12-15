@@ -36,12 +36,15 @@ jobs:
       - run: npm ci
       - id: setup
         env:
-          # abapGit/build at 2026-12-11; a pinned corpus keeps differences down to abaplint and us.
+          # Pinned corpora keep differences down to abaplint and us.
           ABAPGIT_SHA: 961459fa13caaed3bce04faa51b017dabd3e92c4
+          CHEAT_SHEETS_SHA: b788ac7aba759c262465b6d41ada4cf3c1e8994d
         run: |
           npm install --no-save --ignore-scripts @abaplint/core@latest
           curl -sSfL -o zabapgit.abap "https://raw.githubusercontent.com/abapGit/build/$ABAPGIT_SHA/zabapgit_standalone.prog.abap"
-          git clone --depth 1 --quiet https://github.com/SAP-samples/abap-cheat-sheets.git abap-cheat-sheets
+          git init -q abap-cheat-sheets
+          git -C abap-cheat-sheets fetch --depth 1 -q https://github.com/SAP-samples/abap-cheat-sheets.git "$CHEAT_SHEETS_SHA"
+          git -C abap-cheat-sheets checkout -q FETCH_HEAD
 
       - name: Word lists
         run: npm run test:words 2>&1 | tee words.log

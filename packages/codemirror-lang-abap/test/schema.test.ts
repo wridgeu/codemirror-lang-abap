@@ -1085,6 +1085,7 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['SPECIAL'],
     );
+    assert.equal(schemaOnly('SELECT § FROM \n UNION SELECT b FROM mara.'), null);
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {

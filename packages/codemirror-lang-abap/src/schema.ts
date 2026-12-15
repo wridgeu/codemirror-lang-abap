@@ -436,23 +436,27 @@ function pushJoinGroup(
   stack.push(first, ...joins);
 }
 
-/** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`. */
-function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): void {
-  if (!node) return;
+/** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`; returns true if consumed. */
+function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): boolean {
+  if (!node) return false;
+  let consumed = false;
   const stack: SyntaxNode[] = [node];
   while (stack.length > 0) {
     const cur = stack.pop()!;
     if (cur.name === 'ParenGroup') {
       pushJoinGroup(cur, stack, sources, doc);
+      consumed = true;
       continue;
     }
     const opaque = opaqueSourceAnchor(cur, doc);
     if (opaque) {
       recordOpaqueSource(opaque, sources, doc);
+      consumed = true;
       continue;
     }
     const entry = readTableEntry(cur, doc);
     if (!entry) continue;
+    consumed = true;
     sources.summary = addSource(sources.summary, entry.table);
     if (typeof entry.alias === 'string') {
       sources.aliases.set(entry.alias, entry.table);
@@ -463,6 +467,7 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
       sources.tables.add(entry.table);
     }
   }
+  return consumed;
 }
 
 /** `FROM` tokenized as `Identifier` after a space-separated incomplete `~` selector. */
@@ -510,8 +515,7 @@ function collectOrPendingSource(
     sources.pending = { kind: 'source' };
     return null;
   }
-  collectSqlSource(target, sources, doc);
-  return target;
+  return collectSqlSource(target, sources, doc) ? target : null;
 }
 
 function stepSqlSourceToken(
@@ -546,8 +550,7 @@ function applyChainPending(
 ): SyntaxNode {
   const next = nextOf(sep);
   if (pending.kind === 'source' && next) {
-    collectSqlSource(next, sources, doc);
-    return next;
+    return collectSqlSource(next, sources, doc) ? next : sep;
   }
   if (pending.kind === 'alias' && next && ALIAS_TOKENS.has(next.name)) {
     sources.aliases.set(lowerText(next, doc), pending.table);

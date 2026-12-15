@@ -96,7 +96,7 @@ npm run verify
 - **Workspace resolution:** Inside the repo, `node --conditions=abap-source` and `tsconfig.json` resolve packages directly to `src/*.ts`. Published packages ship `dist/` plus `src/` for source maps.
 - **`@lezer/lr` patches:** [`patches/`](patches) fixes three upstream `@lezer/lr` bugs for local dev. Published packages do not depend on them, and CI runs the test suite against unpatched `@lezer/lr`.
 - **TypeScript 6 & 7:** TypeScript 7 (`@typescript/native`) handles `typecheck` and `build`. `typescript` aliases `@typescript/typescript6` for tools that need the programmatic TS API (such as Stryker).
-- **Monthly sync:** A scheduled GitHub Actions workflow checks word lists against `@abaplint/core@latest` and runs `compare:parse` on abapGit (~165k lines).
+- **Monthly sync:** A scheduled GitHub Actions workflow checks word lists against `@abaplint/core@latest` and runs `compare:parse` on pinned abapGit (~165k lines) and `SAP-samples/abap-cheat-sheets` (ABAP Cloud / RAP / SQL) corpora.
 
 ## Using a local checkout
 
