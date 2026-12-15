@@ -1043,20 +1043,31 @@ export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   return null;
 }
 
-const SQL_DB_CLAUSES = new Set(['select', 'fields', 'from', 'join', 'group', 'order', 'update']);
-const SQL_ABAP_CLAUSES = new Set([
-  'into',
-  'appending',
-  'for',
-  'up',
-  'package',
-  'connection',
-  'client',
-  'using',
+const SQL_CLAUSE_MAP = new Map<string, SqlClause>([
+  ['select', 'db'],
+  ['fields', 'db'],
+  ['from', 'db'],
+  ['join', 'db'],
+  ['group', 'db'],
+  ['order', 'db'],
+  ['update', 'db'],
+  ['into', 'abap'],
+  ['appending', 'abap'],
+  ['for', 'abap'],
+  ['up', 'abap'],
+  ['package', 'abap'],
+  ['connection', 'abap'],
+  ['client', 'abap'],
+  ['using', 'abap'],
+  ['where', 'cond'],
+  ['on', 'cond'],
+  ['having', 'cond'],
+  ['set', 'cond'],
 ]);
-const SQL_COND_CLAUSES = new Set(['where', 'on', 'having', 'set']);
 const DYNAMIC_SQL_PREVS = new Set([
   'select',
+  'single',
+  'distinct',
   'fields',
   'from',
   'join',
@@ -1064,6 +1075,7 @@ const DYNAMIC_SQL_PREVS = new Set([
   'by',
   'having',
   'set',
+  'update',
 ]);
 const SQL_COMPARE_OPS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=']);
 const SQL_COMPARE_WORDS = new Set([
@@ -1138,15 +1150,19 @@ function hasHostEscape(tree: Tree, outer: SyntaxNode): boolean {
   return found;
 }
 
-function stepSelectClause(c: SyntaxNode, current: SqlClause, doc: Text): SqlClause {
+function stepSelectClause(
+  c: SyntaxNode,
+  current: SqlClause,
+  isUpdate: boolean,
+  doc: Text,
+): SqlClause {
   if (c.name === 'SELECT') return 'db';
   if (c.name !== 'Keyword') return current;
   const w = lowerText(c, doc);
   if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
+  if (w === 'from' && isUpdate) return 'abap';
   if (w === 'for' && isWord(nextOf(c), 'select', doc)) return 'db';
-  if (SQL_DB_CLAUSES.has(w)) return 'db';
-  if (SQL_ABAP_CLAUSES.has(w)) return 'abap';
-  return SQL_COND_CLAUSES.has(w) ? 'cond' : current;
+  return SQL_CLAUSE_MAP.get(w) ?? current;
 }
 
 /** Cached clause transition table for an Open SQL scope. */
@@ -1155,11 +1171,12 @@ function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlCl
   const cached = map.get(scope.from);
   if (cached) return cached;
   const first = scope.name === 'ParenGroup' ? scope.firstChild?.nextSibling : scope.firstChild;
+  const isUpdate = isWord(first ?? null, 'update', doc);
   const initial: SqlClause = isWord(first ?? null, 'open', doc) ? 'abap' : 'db';
   const spans: SqlClauseSpan[] = [{ from: scope.from, clause: initial }];
   let clause: SqlClause = initial;
   for (let c = first ?? null; c; c = c.nextSibling) {
-    const next = stepSelectClause(c, clause, doc);
+    const next = stepSelectClause(c, clause, isUpdate, doc);
     if (next !== clause) {
       clause = next;
       spans.push({ from: c.from, clause });

@@ -142,11 +142,17 @@ function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
 }
 
 /** Whether `scope` is a `SELECT` statement, `SELECT ... ENDSELECT` header, or subquery `ParenGroup`. */
+const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
+  isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
+
 function isSelectScope(scope: SyntaxNode | null, doc: Text): boolean {
   const first = scope && selectFirstToken(scope);
   if (!first) return false;
   if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
-  return scope.name !== 'ParenGroup' && (first.name === 'WITH' || isWord(first, 'with', doc));
+  return (
+    scope.name !== 'ParenGroup' &&
+    (first.name === 'WITH' || isWord(first, 'with', doc) || isOpenCursor(first, doc))
+  );
 }
 
 /** The enclosing `Statement` or `BlockHeader` around `pos` (falling back to `prev`'s parent at EOF). */
@@ -193,9 +199,6 @@ function enclosingSelectScopes(
   if (direct.length) return direct;
   return prev?.name === '.' ? [] : collectSelectScopes(prev, pos, doc);
 }
-
-const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
-  isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
 
 /** Whether `stmt` is an Open SQL statement where `FROM` introduces a database table. */
 function isSqlFromStatement(

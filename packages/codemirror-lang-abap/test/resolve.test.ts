@@ -2387,5 +2387,25 @@ describe('inline typing and expressions', () => {
       occurrences(dmlState, nameAt(dmlState, 5)!).map((n) => n.from),
       [5],
     );
+
+    // Classic UPDATE FROM wa / FROM TABLE itab and dynamic SELECT DISTINCT/SINGLE / UPDATE (var).
+    const updWaDoc = 'DATA wa TYPE mara. UPDATE mara FROM wa.';
+    const updWaState = parsed(updWaDoc);
+    assert.deepEqual(
+      occurrences(updWaState, nameAt(updWaState, 5)!).map((n) => n.from),
+      [5, updWaDoc.lastIndexOf('wa')],
+    );
+
+    const dynModDoc =
+      'DATA cols TYPE string. DATA dbtab TYPE string. SELECT DISTINCT (cols) FROM mara INTO TABLE @itab. UPDATE (dbtab) SET matnr = @lv.';
+    const dynModState = parsed(dynModDoc);
+    assert.deepEqual(
+      occurrences(dynModState, nameAt(dynModState, 5)!).map((n) => n.from),
+      [5, dynModDoc.indexOf('(cols)') + 1],
+    );
+    assert.deepEqual(
+      occurrences(dynModState, nameAt(dynModState, dynModDoc.indexOf('dbtab'))!).map((n) => n.from),
+      [dynModDoc.indexOf('dbtab'), dynModDoc.indexOf('(dbtab)') + 1],
+    );
   });
 });

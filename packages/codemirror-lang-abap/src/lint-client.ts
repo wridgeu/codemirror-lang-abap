@@ -130,6 +130,7 @@ export class LintClient {
   // Two clients may share an endpoint (two copies of this module): ids tell their answers apart.
   readonly #id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   #next = 0;
+  #generation = 0;
   #conn: ConnectionState = { kind: 'idle' };
   readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
   readonly #onMessageError = (): void =>
@@ -147,7 +148,10 @@ export class LintClient {
    * the worker served (in time or late) never takes the endpoint again for that document. Errors
    * are not cached, so transient worker/transport failures can be retried.
    */
-  readonly #results = new WeakMap<object, { document: Document; issues: Issue[] }>();
+  readonly #results = new WeakMap<
+    object,
+    { generation: number; document: Document; issues: Issue[] }
+  >();
   /** What each slot runs once the worker serves again. */
   readonly #serving = new Map<object, () => void>();
 
@@ -165,7 +169,7 @@ export class LintClient {
   request(slot: object, document: Document, caller: Caller, ms: number): void {
     this.#serving.delete(slot);
     const known = this.#results.get(slot);
-    if (known && same(known.document, document)) {
+    if (known && known.generation === this.#generation && same(known.document, document)) {
       const sentPending = this.#detachSent(slot);
       const queuedPending = this.#detachQueued(slot);
       const failures: unknown[] = [];
@@ -321,9 +325,12 @@ export class LintClient {
       this.#conn.kind === 'ready' &&
       (session === undefined || this.#conn.session === undefined || session !== this.#conn.session);
     this.#conn = { kind: 'ready', session };
-    if (restarted && this.#inFlight.kind !== 'idle') {
-      const pending = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
-      this.#retireSent(pending);
+    if (restarted) {
+      this.#generation++;
+      if (this.#inFlight.kind !== 'idle') {
+        const pending = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
+        this.#retireSent(pending);
+      }
     }
     this.#pump();
   }
@@ -346,7 +353,11 @@ export class LintClient {
     try {
       if (pending) {
         if (ok) {
-          this.#results.set(pending.slot, { document: pending.document, issues: result });
+          this.#results.set(pending.slot, {
+            generation: this.#generation,
+            document: pending.document,
+            issues: result,
+          });
         }
         settle(pending, deliver(result));
       }
@@ -378,7 +389,8 @@ export class LintClient {
       if (!next) return undefined;
       this.#queue.delete(next.slot);
       const known = this.#results.get(next.slot);
-      if (!known || !same(known.document, next.document)) return next;
+      if (!known || known.generation !== this.#generation || !same(known.document, next.document))
+        return next;
       try {
         settle(next, (caller) => caller.resolve(known.issues));
       } catch (error) {

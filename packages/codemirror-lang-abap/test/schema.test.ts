@@ -493,6 +493,10 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(schemaOnly('SELECT * FROM @m§'), null);
     assert.equal(schemaOnly('SELECT * FROM mara INNER JOIN @m§'), null);
     assert.equal(schemaOnly('OPEN CURSOR @cur FOR SELECT * FROM mara WHERE matnr LIKE §'), null);
+    assert.deepEqual(
+      schemaOnly('OPEN CURSOR @cur FOR SELECT a~ma§tnr FROM mara AS a.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
     assert.equal(schemaOnly('SELECT matnr FROM mara WHERE matnr = 1 USING CLIENT §'), null);
 
     const mutableTables: Record<string, string[]> = { MARA: ['MATNR'] };

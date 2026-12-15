@@ -350,7 +350,8 @@ describe('the lint client', () => {
 
   it('requeues an in-flight check when a restarted worker sends READY before timeout', async () => {
     const { endpoint, client } = ready();
-    const first = ask(client, {}, 'a', 500);
+    const slot = {};
+    const first = ask(client, slot, 'a', 500);
     // Worker session 1 announces READY once, receives check 0, then restarts as session 2.
     endpoint.send({ type: 'abap-lint:ready', session: 's1' });
     assert.equal(endpoint.checks.length, 1);
@@ -362,6 +363,13 @@ describe('the lint client', () => {
     assert.equal(endpoint.checks.length, 2);
     endpoint.answer(endpoint.checks[1], { issues: [issue] });
     assert.deepEqual(await first, [issue]);
+
+    // A later worker restart invalidates cached results from the previous session.
+    endpoint.send({ type: 'abap-lint:ready', session: 's3' });
+    const rechecked = ask(client, slot, 'a', 500);
+    assert.equal(endpoint.checks.length, 3);
+    endpoint.answer(endpoint.checks[2], { issues: [] });
+    assert.deepEqual(await rechecked, []);
   });
 
   it('keeps an unanswered check reserved on duplicate same-session READY even after supersession', async () => {
