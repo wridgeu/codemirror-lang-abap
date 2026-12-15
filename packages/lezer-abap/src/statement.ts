@@ -383,6 +383,14 @@ function setOperation(items: Items, k: number) {
   return next === 'select' || next === '()';
 }
 
+function hasSetOperation(items: Items): boolean {
+  for (let k = 0; k < items.length; k++) {
+    if (items[k] === 'as') k++;
+    else if (setOperation(items, k)) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the SELECT whose items follow the `select` word opens a loop (needs ENDSELECT). It does
  * not when SINGLE is given, when the target is an internal table (INTO / APPENDING [CORRESPONDING
@@ -395,7 +403,7 @@ export function isSelectLoop(items: Items) {
   if (items.truncated || !items.includes('from') || items[0] === 'single') return false;
   const { tableTarget, packageSize, groupBy } = selectClauses(items);
   if (tableTarget) return false;
-  if (packageSize || groupBy || items.some((_, k) => setOperation(items, k))) return true;
+  if (packageSize || groupBy || hasSetOperation(items)) return true;
   const list = selectList(items, items[0] === 'distinct' ? 1 : 0);
   return !list || !hasAggregate(items, list[0], list[1]);
 }

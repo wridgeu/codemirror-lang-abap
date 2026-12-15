@@ -395,3 +395,18 @@ WRITE row-n.
 ==>
 
 Program(SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Keyword,Identifier,Keyword,Identifier,",",HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."),Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,HostVariable,BracketGroup("[",Identifier,Operator,Number,"]"),StructureSelector,Identifier,Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."))
+
+# Projection aliases named union/except/intersect do not trigger set-operation loops
+
+SELECT FROM sflight FIELDS MAX( price ) AS union, ( MIN( price ) + 1 ) AS total INTO @DATA(row).
+WRITE row-total.
+SELECT FROM sflight FIELDS MAX( price ) AS except, ( MIN( price ) + 1 ) AS total INTO @DATA(row).
+WRITE row-total.
+SELECT FROM sflight FIELDS MAX( price ) AS intersect, ( MIN( price ) + 1 ) AS total INTO @DATA(row).
+WRITE row-total.
+SELECT MAX( price ) FROM sflight AS as UNION ( SELECT MIN( price ) FROM sflight ) INTO @DATA(p).
+ENDSELECT.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,",",ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,",",ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,",",ParenGroup("(",BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Number,")"),Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),SelectBlock(BlockHeader(SELECT,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),ENDSELECT,"."))
