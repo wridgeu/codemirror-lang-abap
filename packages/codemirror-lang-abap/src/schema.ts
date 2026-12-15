@@ -221,6 +221,8 @@ type SourceSummary = { kind: 'none' } | { kind: 'single'; table: string } | { ki
 interface SqlSources {
   summary: SourceSummary;
   aliases: Map<string, string>;
+  tables: Set<string>;
+  hasDynamic: boolean;
 }
 
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
@@ -237,7 +239,12 @@ function readTableEntry(table: SyntaxNode, doc: Text): { table: string; alias?: 
     : { table: tableKey };
 }
 
-function pushJoinGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void {
+function pushJoinGroup(
+  group: SyntaxNode,
+  stack: SyntaxNode[],
+  sources: SqlSources,
+  doc: Text,
+): void {
   const first = group.firstChild ? nextOf(group.firstChild) : null;
   if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
   const joins: SyntaxNode[] = [];
@@ -246,7 +253,10 @@ function pushJoinGroup(group: SyntaxNode, stack: SyntaxNode[], doc: Text): void 
     const next = nextOf(child);
     if (next) joins.push(next);
   }
-  if (joins.length === 0 && first.name !== 'ParenGroup') return;
+  if (joins.length === 0 && first.name !== 'ParenGroup') {
+    sources.hasDynamic = true;
+    return;
+  }
   stack.push(first, ...joins);
 }
 
@@ -257,28 +267,56 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
   while (stack.length > 0) {
     const cur = stack.pop()!;
     if (cur.name === 'ParenGroup') {
-      pushJoinGroup(cur, stack, doc);
+      pushJoinGroup(cur, stack, sources, doc);
       continue;
     }
     const entry = readTableEntry(cur, doc);
     if (!entry) continue;
     sources.summary = addSource(sources.summary, entry.table);
+    sources.tables.add(entry.table);
     if (entry.alias) sources.aliases.set(entry.alias, entry.table);
   }
 }
 
 const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
+/** `FROM` tokenized as `Identifier` after a space-separated incomplete `~` selector. */
+function isRecoveredFrom(child: SyntaxNode, from: number, doc: Text): boolean {
+  if (child.name !== 'Identifier' || child.from < from || lowerText(child, doc) !== 'from')
+    return false;
+  const prev = prevOf(child);
+  if (!prev || prev.to >= child.from) return false;
+  return (
+    prev.name === 'InterfaceSelector' ||
+    (prev.name === 'Operator' && doc.sliceString(prev.from, prev.to) === '~')
+  );
+}
+
+function resetSources(sources: SqlSources): void {
+  sources.summary = { kind: 'none' };
+  sources.aliases.clear();
+  sources.tables.clear();
+  sources.hasDynamic = false;
+}
+
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
 function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
-  const sources: SqlSources = { summary: { kind: 'none' }, aliases: new Map() };
+  const sources: SqlSources = {
+    summary: { kind: 'none' },
+    aliases: new Map(),
+    tables: new Set(),
+    hasDynamic: false,
+  };
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
+    if (isRecoveredFrom(child, from, doc)) {
+      collectSqlSource(nextOf(child), sources, doc);
+      continue;
+    }
     if (child.name !== 'Keyword') continue;
     const word = lowerText(child, doc);
     if (SQL_SET_OPS.has(word)) {
       if (child.from >= from) break;
-      sources.summary = { kind: 'none' };
-      sources.aliases.clear();
+      resetSources(sources);
       continue;
     }
     if (word === 'from' || word === 'join') collectSqlSource(nextOf(child), sources, doc);
@@ -422,12 +460,16 @@ function resolveSqlAlias(
   head: string,
   from: number,
   doc: Text,
-): string {
+): string | null {
+  let sawDynamic = false;
   for (const scope of scopes) {
-    const found = sqlSources(scope, from, doc).aliases.get(head);
+    const sources = sqlSources(scope, from, doc);
+    const found = sources.aliases.get(head);
     if (found) return found;
+    if (sources.tables.has(head)) return head;
+    if (sources.hasDynamic) sawDynamic = true;
   }
-  return head;
+  return sawDynamic ? null : head;
 }
 
 /** Start offset of the selector chain ending right before `from`, using the syntax tree. */
@@ -462,6 +504,7 @@ function completeTilde(
 ): CompletionResult | null {
   const scopes = enclosingSelectScopes(place.tree, from, tokenBefore(place.tree, from), place.doc);
   const target = resolveSqlAlias(scopes, head, from, place.doc);
+  if (!target) return null;
   // Do not shadow a document-declared interface outside a resolved SQL alias.
   if (target === head && place.global.declared.class.has(head)) return null;
   const fields = schema.tables.get(target);

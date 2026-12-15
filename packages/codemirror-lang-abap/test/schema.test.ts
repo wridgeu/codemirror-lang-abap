@@ -567,5 +567,34 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly("DATA mara TYPE string VALUE 'MAKT'.\nSELECT § FROM (mara) INTO TABLE @lt."),
       null,
     );
+    assert.equal(
+      schemaOnly(
+        "DATA mara TYPE string VALUE 'MAKT'.\nSELECT FROM (mara) FIELDS mara~m§ INTO TABLE @lt.",
+      ),
+      null,
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'DATA lv_tab TYPE string.\nSELECT FROM (lv_tab) INNER JOIN makt AS m FIELDS m~§ INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+  });
+
+  it('resolves aliases immediately after an incomplete tilde selector before FROM', () => {
+    assert.deepEqual(
+      schemaOnly('SELECT m~§ FROM makt AS m INTO TABLE @lt.')?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly('SELECT mara~§ FROM makt AS mara INTO TABLE @lt.')?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT t~§ FROM ( makt AS t INNER JOIN mara AS m ON t~matnr = m~matnr ) INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
   });
 });
