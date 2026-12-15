@@ -479,6 +479,41 @@ function stepSqlSourceToken(
   return false;
 }
 
+type ChainPending = { kind: 'none' } | { kind: 'source' } | { kind: 'alias'; table: string | null };
+
+function pendingBeforeColon(colon: SyntaxNode, sources: SqlSources, doc: Text): ChainPending {
+  const prev = prevOf(colon);
+  if (isWord(prev, 'from', doc) || isWord(prev, 'join', doc)) return { kind: 'source' };
+  if (!isWord(prev, 'as', doc)) return { kind: 'none' };
+  const beforeAs = prevOf(prev!);
+  const tableNode =
+    beforeAs?.name === 'ParenGroup' && beforeAs.prevSibling?.to === beforeAs.from
+      ? beforeAs.prevSibling
+      : beforeAs;
+  if (tableNode && NAME_TOKENS.has(tableNode.name)) {
+    const table = lowerText(tableNode, doc);
+    sources.tables.delete(table);
+    return { kind: 'alias', table };
+  }
+  return { kind: 'alias', table: null };
+}
+
+function applyChainPending(
+  sep: SyntaxNode,
+  pending: ChainPending,
+  sources: SqlSources,
+  doc: Text,
+): void {
+  if (pending.kind === 'source') {
+    collectSqlSource(nextOf(sep), sources, doc);
+  } else if (pending.kind === 'alias') {
+    const alias = nextOf(sep);
+    if (alias && ALIAS_TOKENS.has(alias.name)) {
+      sources.aliases.set(lowerText(alias, doc), pending.table);
+    }
+  }
+}
+
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
 function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   const sources: SqlSources = {
@@ -488,12 +523,16 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
     hasDynamic: false,
   };
   let chainPrefix: SqlSources | null = null;
+  let pending: ChainPending = { kind: 'none' };
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name === ':') {
+      pending = pendingBeforeColon(child, sources, doc);
       chainPrefix = cloneSources(sources);
+      applyChainPending(child, pending, sources, doc);
     } else if (child.name === ',' && chainPrefix !== null) {
       if (child.from >= from) break;
       restoreSources(sources, chainPrefix);
+      applyChainPending(child, pending, sources, doc);
     } else if (stepSqlSourceToken(child, from, sources, doc)) {
       break;
     }

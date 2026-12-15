@@ -453,16 +453,64 @@ function isPredicateOperand(items: Items, i: number): boolean {
 
 function isFieldsStop(items: Items, i: number): boolean {
   const word = items[i];
-  if (!FIELDS_STOP.has(word) || isPredicateOperand(items, i)) return false;
+  if (!FIELDS_STOP.has(word)) return false;
   const second = CLAUSE_SECOND.get(word);
   return second === undefined || items[i + 1] === second;
 }
 
+interface FieldsScan {
+  mode: 'source' | 'on';
+  caseDepth: number;
+  inBetween: boolean;
+}
+
+function stepOnClause(items: Items, i: number, state: FieldsScan): number | 'fields' | 'stop' {
+  if (isPredicateOperand(items, i)) return i;
+  const word = items[i];
+  if (word === 'join') {
+    state.mode = 'source';
+    return i + 1;
+  }
+  if (word === 'fields') return 'fields';
+  return isFieldsStop(items, i) ? 'stop' : i;
+}
+
+function stepOnItem(items: Items, i: number, state: FieldsScan): number | 'fields' | 'stop' {
+  const word = items[i];
+  if (word === 'case') {
+    state.caseDepth++;
+    return i;
+  }
+  if (state.caseDepth > 0) {
+    if (word === 'end') state.caseDepth--;
+    return i;
+  }
+  if (word === 'between') {
+    state.inBetween = true;
+    return i;
+  }
+  if (state.inBetween && word === 'and') {
+    state.inBetween = false;
+    return items[i + 1] === 'case' ? i : i + 1;
+  }
+  return stepOnClause(items, i, state);
+}
+
 function findFieldsStart(items: Items, start: number): number {
+  const state: FieldsScan = { mode: 'source', caseDepth: 0, inBetween: false };
   for (let i = start; i < items.length; i++) {
-    if (SOURCE_INTRO.has(items[i]) && !isPredicateOperand(items, i)) i++;
-    else if (items[i] === 'fields') return i + 1;
-    else if (isFieldsStop(items, i)) return 0;
+    if (state.mode === 'source') {
+      const word = items[i];
+      if (SOURCE_INTRO.has(word)) i++;
+      else if (word === 'on') state.mode = 'on';
+      else if (word === 'fields') return i + 1;
+      else if (isFieldsStop(items, i)) return 0;
+    } else {
+      const res = stepOnItem(items, i, state);
+      if (res === 'fields') return i + 1;
+      if (res === 'stop') return 0;
+      i = res;
+    }
   }
   return 0;
 }

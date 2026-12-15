@@ -997,6 +997,30 @@ describe('abapSchemaCompletionSource', () => {
       ),
       ['MATNR', 'MTART', 'MEINS'],
     );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM: mara AS m FIELDS m~§matnr INTO TABLE @DATA(it1), makt AS m FIELDS m~maktx INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM: mara AS m FIELDS m~matnr INTO TABLE @DATA(it1), makt AS m FIELDS m~§maktx INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM mara AS: m FIELDS m~§matnr INTO TABLE @DATA(it1), n FIELDS n~matnr INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM mara AS: m FIELDS m~matnr INTO TABLE @DATA(it1), n FIELDS n~§matnr INTO TABLE @DATA(it2).',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
   });
 
   it('completes inside deeply nested parentheses in linear time', () => {
