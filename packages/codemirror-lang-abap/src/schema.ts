@@ -272,16 +272,30 @@ function isTableContext(
   return word === 'from' && isSqlFromStatement(stmt, selectScopes, prev, doc);
 }
 
+const SQL_PREDICATE_HEADS = new Set(['select', 'with', 'update', 'delete']);
+
+/** Whether `stmt` or `selectScopes` is an SQL statement where `LIKE` is a comparison predicate. */
+function isSqlPredicateContext(
+  stmt: SyntaxNode | null,
+  selectScopes: readonly SyntaxNode[],
+  doc: Text,
+): boolean {
+  if (selectScopes.length > 0) return true;
+  const first = stmt?.firstChild ?? null;
+  return first?.name === 'Keyword' && SQL_PREDICATE_HEADS.has(lowerText(first, doc));
+}
+
 /** Whether `prev` sits in a `TYPE` or `LIKE` declaration-type position (not an SQL `LIKE` predicate). */
 function isTypeContext(
   prev: SyntaxNode | null,
+  stmt: SyntaxNode | null,
   selectScopes: readonly SyntaxNode[],
   doc: Text,
 ): 'type' | 'like' | null {
   for (let cur = prev; cur?.name === 'Keyword'; cur = prevOf(cur)) {
     const word = lowerText(cur, doc);
     if (word === 'type') return 'type';
-    if (word === 'like') return selectScopes.length > 0 ? null : 'like';
+    if (word === 'like') return isSqlPredicateContext(stmt, selectScopes, doc) ? null : 'like';
     if (!TYPE_MODIFIERS.has(word)) return null;
   }
   return null;
@@ -302,17 +316,36 @@ const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
   last?.name === 'HostMarker' ||
   last?.name === 'HostExpression';
 
+/** Whether `from` lies inside a `HostExpression` (`@( ... )`) within `scope`. */
+function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean {
+  for (
+    let cur: SyntaxNode | null = tree.resolveInner(from, -1);
+    cur && cur.from >= scope.from;
+    cur = cur.parent
+  ) {
+    if (cur.name === 'HostExpression') return true;
+    if (cur.from === scope.from && cur.to === scope.to) break;
+  }
+  return false;
+}
+
 /** Whether `from` inside a `SELECT` scope lies in a clause where unqualified columns are valid. */
-function isSqlFieldClause(scope: SyntaxNode, from: number, doc: Text): boolean {
-  if (doc.sliceString(Math.max(0, from - 1), from) === '@') return false;
+function isSqlFieldClause(
+  scope: SyntaxNode,
+  from: number,
+  prev: SyntaxNode | null,
+  place: Place,
+): boolean {
+  if (place.doc.sliceString(Math.max(0, from - 1), from) === '@') return false;
+  if (blocksSqlField(prev, place.doc) || inHostExpression(place.tree, scope, from)) return false;
   let inFieldClause = false;
   let last: SyntaxNode | null = null;
   for (let child = selectFirstToken(scope); child && child.from < from; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
-    inFieldClause = stepSqlClause(child, inFieldClause, doc);
+    inFieldClause = stepSqlClause(child, inFieldClause, place.doc);
   }
-  return inFieldClause && !blocksSqlField(last, doc);
+  return inFieldClause && !blocksSqlField(last, place.doc);
 }
 
 /** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
@@ -387,8 +420,9 @@ function selectorFields(
   if (path.at(-1) === '-') {
     const startPos = chainOrigin(place.tree, from);
     const prev = tokenBefore(place.tree, startPos);
+    const stmt = enclosingStatement(place.tree, startPos, prev);
     const scopes = enclosingSelectScopes(place.tree, startPos, prev, place.doc);
-    const typeKind = isTypeContext(prev, scopes, place.doc);
+    const typeKind = isTypeContext(prev, stmt, scopes, place.doc);
     if (typeKind) return typeDashFields(schema, place, path, typeKind);
   }
   // Document-declared structures and classes always win over schema tables.
@@ -413,16 +447,16 @@ function completePlain(
   const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
   if (isTableContext(stmt, selectScopes, prev, place.doc))
     return plainResult(from, schema.tableOptions);
-  if (isTypeContext(prev, selectScopes, place.doc)) {
+  const typeKind = isTypeContext(prev, stmt, selectScopes, place.doc);
+  if (typeKind) {
+    const ns = typeKind === 'type' ? 'type' : 'data';
     return plainResult(
       from,
-      schema.typeOptions.filter(
-        (option) => !hasVisibleName(place, option.label.toLowerCase(), 'type'),
-      ),
+      schema.typeOptions.filter((option) => !hasVisibleName(place, option.label.toLowerCase(), ns)),
     );
   }
   const inner = selectScopes[0];
-  if (!inner || !isSqlFieldClause(inner, from, place.doc)) return null;
+  if (!inner || !isSqlFieldClause(inner, from, prev, place)) return null;
   const { sourceCount, singleTable } = sqlSources(inner, place.doc);
   return sourceCount === 1 && singleTable
     ? plainResult(from, schema.tables.get(singleTable))

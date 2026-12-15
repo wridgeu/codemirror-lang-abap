@@ -2193,6 +2193,15 @@ describe('inline typing and expressions', () => {
     assert.deepEqual(labels(refTab.replace('( m-id )', '( m-§ )')), ['id']);
     assert.equal(declared(refTab.replace('( m-id )', '( m-id§ )')), '1: id TYPE i, END OF ty.');
 
+    // Nested FOR m IN GROUP g inside an inner REDUCE/VALUE ParenGroup.
+    const nestedGrp = [
+      'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
+      'DATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',
+      'DATA(x) = VALUE string_table( FOR GROUPS g OF wa IN lt GROUP BY wa-id ( VALUE #( FOR m IN GROUP g ( m-id ) ) ) ).',
+    ].join('\n');
+    assert.deepEqual(labels(nestedGrp.replace('( m-id )', '( m-§ )')), ['id']);
+    assert.equal(declared(nestedGrp.replace('( m-id )', '( m-id§ )')), '1: id TYPE i, END OF ty.');
+
     const grpSelf = [
       'TYPES: BEGIN OF ty, id TYPE i, END OF ty.',
       'DATA g TYPE STANDARD TABLE OF ty WITH EMPTY KEY.',

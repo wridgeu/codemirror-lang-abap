@@ -337,7 +337,37 @@ describe('abapSchemaCompletionSource', () => {
       ['MATNR', 'MTART', 'MEINS'],
     );
     assert.equal(schemaOnly('DATA mara.\nDATA lv LIKE mara-§.'), null);
-    // SQL WHERE LIKE predicate does not suggest DDIC types.
+  });
+
+  it('excludes SQL LIKE predicates and isolates DDIC types from same-named DATA variables', () => {
+    // SQL WHERE LIKE predicate does not suggest DDIC types (SELECT, UPDATE, DELETE, parenthesized, @( )).
     assert.equal(schemaOnly('SELECT FROM mara FIELDS matnr WHERE matnr LIKE §.'), null);
+    assert.equal(schemaOnly('DELETE FROM mara WHERE matnr LIKE §.'), null);
+    assert.equal(schemaOnly('UPDATE mara SET matnr = @x WHERE matnr LIKE §.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara WHERE ( matnr LIKE § ).'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara WHERE ( matnr = @( lv + § ) ).'), null);
+
+    // Same-named DATA variables do not shadow DDIC types or SELECT * sources.
+    assert.deepEqual(
+      schemaOnly('DATA mara TYPE makt.\nDATA ls TYPE mara.\nWRITE ls-§.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly('DATA mara TYPE makt.\nDATA lr TYPE REF TO mara.\nWRITE lr->§.')?.map(
+        (o) => o.label,
+      ),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      complete(
+        'DATA: BEGIN OF mara, x TYPE i, END OF mara.\nSELECT SINGLE * FROM mara INTO @DATA(ls).\nWRITE ls-§.',
+      ).map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Plain LIKE checks data namespace (does not duplicate local DATA mara).
+    assert.deepEqual(
+      schemaOnly('DATA mara TYPE i.\nDATA lv LIKE §.')?.map((o) => o.label),
+      ['MAKT', 'MATNR', 'WERKS_D'],
+    );
   });
 });
