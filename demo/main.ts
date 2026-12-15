@@ -7,6 +7,7 @@ import {
   foldKeymap,
   indentOnInput,
   syntaxHighlighting,
+  syntaxTree,
 } from '@codemirror/language';
 import { lintGutter, lintKeymap } from '@codemirror/lint';
 import { Compartment, EditorState } from '@codemirror/state';
@@ -153,7 +154,9 @@ const view = new EditorView({
         { key: 'F12', run: goToAbapDeclaration },
       ]),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) refreshOutline(update.view);
+        if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+          refreshOutline(update.view);
+        }
       }),
     ],
   }),

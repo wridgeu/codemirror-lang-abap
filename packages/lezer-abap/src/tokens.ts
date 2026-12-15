@@ -1302,31 +1302,33 @@ function endsSqlScript(input: InputStream, i: number, inStatement: boolean) {
   return SQL_SCRIPT_ENDS.get(word)?.(input, end, inStatement) === true;
 }
 
+type SqlLexMode = 'code' | 'blockComment' | 'singleQuote' | 'doubleQuote';
+
 interface SqlScanState {
-  inBlockComment: boolean;
-  quote: number;
+  mode: SqlLexMode;
   inStatement: boolean;
 }
 
 /** Advances one step inside an SQLScript block comment or quoted string. */
 function stepSqlEnclosed(input: InputStream, i: number, c: number, state: SqlScanState): number {
-  if (state.inBlockComment) {
+  if (state.mode === 'blockComment') {
     if (c === STAR && input.peek(i + 1) === SLASH) {
-      state.inBlockComment = false;
+      state.mode = 'code';
       return i + 2;
     }
     return i + 1;
   }
-  if (c !== state.quote) return i + 1;
-  if (input.peek(i + 1) === state.quote) return i + 2;
-  state.quote = 0;
+  const delim = state.mode === 'singleQuote' ? QUOTE : DQUOTE;
+  if (c !== delim) return i + 1;
+  if (input.peek(i + 1) === delim) return i + 2;
+  state.mode = 'code';
   return i + 1;
 }
 
 /** Updates `state` for a non-comment SQLScript character `c`. */
 function stepSqlChar(c: number, state: SqlScanState): void {
   if (c === QUOTE || c === DQUOTE) {
-    state.quote = c;
+    state.mode = c === QUOTE ? 'singleQuote' : 'doubleQuote';
     state.inStatement = true;
   } else if (c === SEMICOLON) {
     state.inStatement = false;
@@ -1337,12 +1339,12 @@ function stepSqlChar(c: number, state: SqlScanState): void {
 
 /** Advances one step in an SQLScript line, updating `state` and returning the next offset. */
 function stepSqlScript(input: InputStream, i: number, c: number, state: SqlScanState): number {
-  if (state.inBlockComment || state.quote) return stepSqlEnclosed(input, i, c, state);
+  if (state.mode !== 'code') return stepSqlEnclosed(input, i, c, state);
   if (c === MINUS && input.peek(i + 1) === MINUS) {
     return lineEnd(input, i + 2, Number.MAX_SAFE_INTEGER);
   }
   if (c === SLASH && input.peek(i + 1) === STAR) {
-    state.inBlockComment = true;
+    state.mode = 'blockComment';
     return i + 2;
   }
   stepSqlChar(c, state);
@@ -1378,12 +1380,12 @@ const isHeaderComment = (input: InputStream) => input.peek(0) === DQUOTE && !atL
 function readSqlScript(input: InputStream) {
   if (isHeaderComment(input)) return false;
   let line = 0;
-  const state: SqlScanState = { inBlockComment: false, quote: 0, inStatement: false };
+  const state: SqlScanState = { mode: 'code', inStatement: false };
   for (;;) {
     let i = line;
     while (isLineSpace(input.peek(i))) i++;
     if (input.peek(i) === -1) break;
-    if (!state.inBlockComment && !state.quote && endsSqlScript(input, i, state.inStatement)) break;
+    if (state.mode === 'code' && endsSqlScript(input, i, state.inStatement)) break;
     i = scanSqlLine(input, i, state);
     if (input.peek(i) === -1) {
       line = i;

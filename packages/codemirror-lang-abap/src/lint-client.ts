@@ -113,16 +113,24 @@ function settleSuperseded(...staleList: readonly (Pending | undefined)[]): void 
 
 const MAX_TIMEOUT = 0x7fffffff;
 
+type ConnectionState =
+  | { kind: 'idle' }
+  | { kind: 'listening' }
+  | { kind: 'handshaking' }
+  | { kind: 'ready'; session: string | undefined };
+
+type InFlightState =
+  | { kind: 'idle' }
+  | { kind: 'active'; id: number; pending: Pending }
+  | { kind: 'orphaned'; id: number };
+
 /** The client of one endpoint. Every source on the endpoint sends its checks through it. */
 export class LintClient {
   readonly #endpoint: AbapLintEndpoint;
   // Two clients may share an endpoint (two copies of this module): ids tell their answers apart.
   readonly #id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   #next = 0;
-  #listening = false;
-  #greeted = false;
-  #ready = false;
-  #session: string | undefined;
+  #conn: ConnectionState = { kind: 'idle' };
   readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
   readonly #onMessageError = (): void =>
     this.#answered(new Error('the abaplint worker sent a message that could not be read'));
@@ -130,10 +138,10 @@ export class LintClient {
   /** The checks to send, each slot's latest, in the order the slots first asked. */
   readonly #queue = new Map<object, Pending>();
   /**
-   * The check the worker has and has not answered, held until it answers. Its slot and document go
-   * when the slot is cancelled: a worker that never answers keeps no editor alive.
+   * The check the worker has and has not answered, held until it answers. Detaching a slot moves
+   * it to `orphaned` so a worker that never answers keeps no editor alive.
    */
-  #sent: { id: number; pending: Pending | undefined } | undefined;
+  #inFlight: InFlightState = { kind: 'idle' };
   /**
    * Each slot's last answered issues. The same document again gets its issues unsent, so a slot
    * the worker served (in time or late) never takes the endpoint again for that document. Errors
@@ -193,15 +201,14 @@ export class LintClient {
     caller: Caller,
     ms: number,
   ): 'joined' | Pending | undefined {
-    const sent = this.#sent;
-    if (sent?.pending?.slot !== slot) return undefined;
-    if (same(sent.pending.document, document)) {
-      sent.pending.callers.set(caller, this.#schedule(sent.pending, caller, ms));
+    const flight = this.#inFlight;
+    if (flight.kind !== 'active' || flight.pending.slot !== slot) return undefined;
+    if (same(flight.pending.document, document)) {
+      flight.pending.callers.set(caller, this.#schedule(flight.pending, caller, ms));
       return 'joined';
     }
-    const superseded = sent.pending;
-    sent.pending = undefined;
-    return superseded;
+    this.#inFlight = { kind: 'orphaned', id: flight.id };
+    return flight.pending;
   }
 
   #enqueue(slot: object, document: Document, caller: Caller, ms: number): Pending | undefined {
@@ -253,11 +260,10 @@ export class LintClient {
 
   /** Detaches the check `slot` has in flight without settling it yet. */
   #detachSent(slot: object): Pending | undefined {
-    const sent = this.#sent;
-    if (sent?.pending?.slot !== slot) return undefined;
-    const pending = sent.pending;
-    sent.pending = undefined;
-    return pending;
+    const flight = this.#inFlight;
+    if (flight.kind !== 'active' || flight.pending.slot !== slot) return undefined;
+    this.#inFlight = { kind: 'orphaned', id: flight.id };
+    return flight.pending;
   }
 
   /** Detaches the check `slot` has queued without settling it yet. */
@@ -276,8 +282,8 @@ export class LintClient {
 
   /** Starts the handshake on the first check, so a client that never checks never posts. */
   #greet(): boolean {
-    if (this.#greeted) return true;
-    if (!this.#listening) {
+    if (this.#conn.kind === 'handshaking' || this.#conn.kind === 'ready') return true;
+    if (this.#conn.kind === 'idle') {
       const added: Array<['message' | 'messageerror' | 'error', (event: object) => void]> = [];
       try {
         this.#endpoint.addEventListener('message', this.#onMessage);
@@ -287,14 +293,14 @@ export class LintClient {
         this.#endpoint.addEventListener('error', this.#onError);
         added.push(['error', this.#onError]);
         this.#endpoint.start?.();
-        this.#listening = true;
+        this.#conn = { kind: 'listening' };
       } catch (error) {
         for (const [type, listener] of added) this.#endpoint.removeEventListener(type, listener);
         this.#fail(error instanceof Error ? error : new Error(String(error)));
         return false;
       }
     }
-    this.#greeted = true;
+    this.#conn = { kind: 'handshaking' };
     return this.#post(HELLO);
   }
 
@@ -305,22 +311,25 @@ export class LintClient {
       return;
     }
     const answer = readAnswer(data, this.#id);
-    if (answer && answer.id === this.#sent?.id) this.#answered(answer.result);
+    if (answer && this.#inFlight.kind !== 'idle' && answer.id === this.#inFlight.id) {
+      this.#answered(answer.result);
+    }
   }
 
   #onReady(session: string | undefined): void {
     const restarted =
-      this.#ready &&
-      (session === undefined || this.#session === undefined || session !== this.#session);
-    this.#ready = true;
-    this.#session = session;
-    const sent = this.#sent;
-    if (sent && restarted) this.#retireSent(sent.pending);
+      this.#conn.kind === 'ready' &&
+      (session === undefined || this.#conn.session === undefined || session !== this.#conn.session);
+    this.#conn = { kind: 'ready', session };
+    if (restarted && this.#inFlight.kind !== 'idle') {
+      const pending = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
+      this.#retireSent(pending);
+    }
     this.#pump();
   }
 
   #retireSent(pending: Pending | undefined): void {
-    this.#sent = undefined;
+    this.#inFlight = { kind: 'idle' };
     if (pending?.callers.size && !this.#queue.has(pending.slot)) {
       this.#queue.set(pending.slot, pending);
     }
@@ -328,17 +337,18 @@ export class LintClient {
 
   /** Hands the check that is out its result, keeps issues for its slot, and sends the next. */
   #answered(result: Result): void {
-    const sent = this.#sent;
-    if (!sent) return;
-    this.#sent = undefined;
+    const flight = this.#inFlight;
+    if (flight.kind === 'idle') return;
+    this.#inFlight = { kind: 'idle' };
     const ok = !(result instanceof Error);
-    const failedSlot = ok ? undefined : sent.pending?.slot;
+    const pending = flight.kind === 'active' ? flight.pending : undefined;
+    const failedSlot = ok ? undefined : pending?.slot;
     try {
-      if (sent.pending) {
+      if (pending) {
         if (ok) {
-          this.#results.set(sent.pending.slot, { document: sent.pending.document, issues: result });
+          this.#results.set(pending.slot, { document: pending.document, issues: result });
         }
-        settle(sent.pending, deliver(result));
+        settle(pending, deliver(result));
       }
     } finally {
       this.#pump(failedSlot);
@@ -346,13 +356,14 @@ export class LintClient {
   }
 
   #pump(skipSlot?: object): void {
-    if (!this.#ready || this.#sent) return;
+    if (this.#conn.kind !== 'ready' || this.#inFlight.kind !== 'idle') return;
     const failures: unknown[] = [];
     const next = this.#takeNextQueued(failures);
     if (next) {
-      this.#sent = { id: this.#next++, pending: next };
+      const id = this.#next++;
+      this.#inFlight = { kind: 'active', id, pending: next };
       const { text, filename, config } = next.document;
-      if (!this.#post(check({ client: this.#id, id: this.#sent.id }, text, filename, config))) {
+      if (!this.#post(check({ client: this.#id, id }, text, filename, config))) {
         rethrow(failures, 'lint callers failed');
         return;
       }
@@ -404,11 +415,12 @@ export class LintClient {
 
   /** Fails every in-flight and queued check with `failure`. */
   #fail(failure: Error): void {
-    const failed = [this.#sent?.pending, ...this.#queue.values()];
-    this.#sent = undefined;
+    const active = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
+    const failed = [active, ...this.#queue.values()];
+    this.#inFlight = { kind: 'idle' };
     this.#queue.clear();
     // The next check tries the handshake again.
-    if (!this.#ready) this.#greeted = false;
+    if (this.#conn.kind === 'handshaking') this.#conn = { kind: 'listening' };
     const failures: unknown[] = [];
     for (const pending of failed) {
       if (!pending) continue;

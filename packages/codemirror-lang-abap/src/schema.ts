@@ -47,7 +47,7 @@ const TYPE_MODIFIERS = new Set([
   'of',
   'to',
 ]);
-const SQL_FIELD_CLAUSES = new Set(['select', 'fields', 'where', 'order', 'group', 'having']);
+const SQL_FIELD_CLAUSES = new Set(['select', 'fields', 'where', 'on', 'order', 'group', 'having']);
 const SQL_NON_FIELD_CLAUSES = new Set([
   'from',
   'join',
@@ -57,9 +57,9 @@ const SQL_NON_FIELD_CLAUSES = new Set([
   'package',
   'connection',
   'for',
+  'using',
+  'client',
 ]);
-
-const normalizedCache = new WeakMap<AbapSchema, NormalizedSchema>();
 
 function toCompletion(item: unknown, defaultType: string): Completion | null {
   if (typeof item === 'string') return item ? { label: item, type: defaultType } : null;
@@ -103,8 +103,6 @@ function normalizeTables(raw: AbapSchema['tables'], out: SchemaBuilder): void {
 }
 
 function normalizeSchema(schema: AbapSchema): NormalizedSchema {
-  const cached = normalizedCache.get(schema);
-  if (cached) return cached;
   const out: SchemaBuilder = {
     tables: new Map(),
     tableOptions: [],
@@ -119,13 +117,11 @@ function normalizeSchema(schema: AbapSchema): NormalizedSchema {
       out.typeOptions.push(option);
     }
   }
-  const normalized: NormalizedSchema = {
+  return {
     tables: out.tables,
     tableOptions: out.tableOptions,
     typeOptions: out.typeOptions,
   };
-  normalizedCache.set(schema, normalized);
-  return normalized;
 }
 
 /** Whether `node` sits inside an embedded native SQL or AMDP SQLScript body. */
@@ -217,11 +213,15 @@ function isSqlFromStatement(
   );
 }
 
+type SourceSummary = { kind: 'none' } | { kind: 'single'; table: string } | { kind: 'multiple' };
+
 interface SqlSources {
-  sourceCount: number;
-  singleTable: string | undefined;
+  summary: SourceSummary;
   aliases: Map<string, string>;
 }
+
+const addSource = (summary: SourceSummary, table: string): SourceSummary =>
+  summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
 
 /** Reads the table and optional `AS alias` following a `FROM` or `JOIN` keyword. */
 function readSqlSource(keyword: SyntaxNode, doc: Text): { table: string; alias?: string } | null {
@@ -239,27 +239,24 @@ const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
 /** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
 function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
-  let sourceCount = 0;
-  let singleTable: string | undefined;
+  let summary: SourceSummary = { kind: 'none' };
   const aliases = new Map<string, string>();
   for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
     if (child.name !== 'Keyword') continue;
     const word = lowerText(child, doc);
     if (SQL_SET_OPS.has(word)) {
       if (child.from >= from) break;
-      sourceCount = 0;
-      singleTable = undefined;
+      summary = { kind: 'none' };
       aliases.clear();
       continue;
     }
     if (word !== 'from' && word !== 'join') continue;
     const entry = readSqlSource(child, doc);
     if (!entry) continue;
-    sourceCount++;
-    singleTable = sourceCount === 1 ? entry.table : undefined;
+    summary = addSource(summary, entry.table);
     if (entry.alias) aliases.set(entry.alias, entry.table);
   }
-  return { sourceCount, singleTable, aliases };
+  return { summary, aliases };
 }
 
 /** Descends to the rightmost child starting before `pos`. */
@@ -307,7 +304,7 @@ function isSqlPredicateContext(
   if (selectScopes.length > 0) return true;
   const first = stmt?.firstChild ?? null;
   if (!first) return false;
-  if (first.name === 'SELECT' || first.name === 'WITH') return true;
+  if (first.name === 'SELECT' || first.name === 'WITH' || isOpenCursor(first, doc)) return true;
   return first.name === 'Keyword' && SQL_PREDICATE_HEADS.has(lowerText(first, doc));
 }
 
@@ -327,14 +324,16 @@ function isTypeContext(
   return null;
 }
 
+type SqlFieldClause = 'field' | 'nonField';
+
 /** Updates whether `child` enters or leaves a SELECT clause that takes unqualified column names. */
-function stepSqlClause(child: SyntaxNode, current: boolean, doc: Text): boolean {
-  if (child.name === 'SELECT') return true;
+function stepSqlClause(child: SyntaxNode, current: SqlFieldClause, doc: Text): SqlFieldClause {
+  if (child.name === 'SELECT') return 'field';
   if (child.name !== 'Keyword') return current;
   const word = lowerText(child, doc);
   if (word === 'fields' && isWord(prevOf(child), 'corresponding', doc)) return current;
-  if (SQL_FIELD_CLAUSES.has(word)) return true;
-  return SQL_NON_FIELD_CLAUSES.has(word) ? false : current;
+  if (SQL_FIELD_CLAUSES.has(word)) return 'field';
+  return SQL_NON_FIELD_CLAUSES.has(word) ? 'nonField' : current;
 }
 
 const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
@@ -343,14 +342,23 @@ const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
   last?.name === 'HostMarker' ||
   last?.name === 'HostExpression';
 
-/** Whether `from` lies inside a `HostExpression` (`@( ... )`) within `scope`. */
+/** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
+function isHostBracket(group: SyntaxNode): boolean {
+  const prev = group.prevSibling;
+  if (!prev || prev.to !== group.from) return false;
+  const root = chainStart(prev);
+  return root.name === 'HostVariable' || root.name === 'HostExpression';
+}
+
+/** Whether `from` lies inside a `HostExpression` (`@( ... )`) or host table index (`@t[ ... ]`). */
 function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean {
   for (
     let cur: SyntaxNode | null = tree.resolveInner(from, -1);
     cur && cur.from >= scope.from;
     cur = cur.parent
   ) {
-    if (cur.name === 'HostExpression') return true;
+    if (cur.name === 'HostExpression' || (cur.name === 'BracketGroup' && isHostBracket(cur)))
+      return true;
     if (cur.from === scope.from && cur.to === scope.to) break;
   }
   return false;
@@ -363,16 +371,15 @@ function isSqlFieldClause(
   prev: SyntaxNode | null,
   place: Place,
 ): boolean {
-  if (place.doc.sliceString(Math.max(0, from - 1), from) === '@') return false;
   if (blocksSqlField(prev, place.doc) || inHostExpression(place.tree, scope, from)) return false;
-  let inFieldClause = false;
+  let clause: SqlFieldClause = 'nonField';
   let last: SyntaxNode | null = null;
   for (let child = selectFirstToken(scope); child && child.from < from; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
-    inFieldClause = stepSqlClause(child, inFieldClause, place.doc);
+    clause = stepSqlClause(child, clause, place.doc);
   }
-  return inFieldClause && !blocksSqlField(last, place.doc);
+  return clause === 'field' && !blocksSqlField(last, place.doc);
 }
 
 /** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
@@ -474,6 +481,7 @@ function completePlain(
   place: Place,
   from: number,
 ): CompletionResult | null {
+  if (place.doc.sliceString(Math.max(0, from - 1), from) === '@') return null;
   const prev = tokenBefore(place.tree, from);
   const stmt = enclosingStatement(place.tree, from, prev);
   const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
@@ -489,10 +497,8 @@ function completePlain(
   }
   const inner = selectScopes[0];
   if (!inner || !isSqlFieldClause(inner, from, prev, place)) return null;
-  const { sourceCount, singleTable } = sqlSources(inner, from, place.doc);
-  return sourceCount === 1 && singleTable
-    ? plainResult(from, schema.tables.get(singleTable))
-    : null;
+  const { summary } = sqlSources(inner, from, place.doc);
+  return summary.kind === 'single' ? plainResult(from, schema.tables.get(summary.table)) : null;
 }
 
 /**

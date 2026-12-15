@@ -1043,7 +1043,7 @@ export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
   return null;
 }
 
-const SQL_DB_CLAUSES = new Set(['select', 'fields', 'from', 'join', 'group', 'order']);
+const SQL_DB_CLAUSES = new Set(['select', 'fields', 'from', 'join', 'group', 'order', 'update']);
 const SQL_ABAP_CLAUSES = new Set([
   'into',
   'appending',
@@ -1052,8 +1052,19 @@ const SQL_ABAP_CLAUSES = new Set([
   'package',
   'connection',
   'client',
+  'using',
 ]);
-const SQL_COND_CLAUSES = new Set(['where', 'on', 'having']);
+const SQL_COND_CLAUSES = new Set(['where', 'on', 'having', 'set']);
+const DYNAMIC_SQL_PREVS = new Set([
+  'select',
+  'fields',
+  'from',
+  'join',
+  'where',
+  'by',
+  'having',
+  'set',
+]);
 const SQL_COMPARE_OPS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=']);
 const SQL_COMPARE_WORDS = new Set([
   'eq',
@@ -1076,22 +1087,39 @@ interface SqlClauseSpan {
 interface SqlTreeCache {
   hostEscape: Map<number, boolean>;
   clauses: Map<number, readonly SqlClauseSpan[]>;
+  chainBounds: Map<number, { start: SyntaxNode; end: SyntaxNode }>;
 }
 const sqlTreeCache = new WeakMap<Tree, SqlTreeCache>();
 
 function sqlCacheFor(tree: Tree): SqlTreeCache {
   let cache = sqlTreeCache.get(tree);
   if (!cache) {
-    cache = { hostEscape: new Map(), clauses: new Map() };
+    cache = { hostEscape: new Map(), clauses: new Map(), chainBounds: new Map() };
     sqlTreeCache.set(tree, cache);
   }
   return cache;
 }
 
+/** Cached `(start, end)` chain boundaries for `node` inside `tree`, avoiding repeated chain walks. */
+function cachedChainBounds(tree: Tree, node: SyntaxNode): { start: SyntaxNode; end: SyntaxNode } {
+  const map = sqlCacheFor(tree).chainBounds;
+  const cached = map.get(node.from);
+  if (cached) return cached;
+  const bounds = { start: chainStart(node), end: chainEnd(node) };
+  for (
+    let cur: SyntaxNode | null = bounds.start;
+    cur && cur.from <= bounds.end.from;
+    cur = cur.nextSibling
+  ) {
+    map.set(cur.from, bounds);
+  }
+  return bounds;
+}
+
 const isHostNode = (name: string): boolean =>
   name === 'HostVariable' || name === 'HostExpression' || name === 'HostMarker';
 
-/** Whether `outer` (outermost `SELECT` / `WITH` statement) uses `@` host escaping anywhere inside it. */
+/** Whether `outer` (outermost Open SQL statement) uses `@` host escaping anywhere inside it. */
 function hasHostEscape(tree: Tree, outer: SyntaxNode): boolean {
   const map = sqlCacheFor(tree).hostEscape;
   const cached = map.get(outer.from);
@@ -1115,19 +1143,21 @@ function stepSelectClause(c: SyntaxNode, current: SqlClause, doc: Text): SqlClau
   if (c.name !== 'Keyword') return current;
   const w = lowerText(c, doc);
   if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
+  if (w === 'for' && isWord(nextOf(c), 'select', doc)) return 'db';
   if (SQL_DB_CLAUSES.has(w)) return 'db';
   if (SQL_ABAP_CLAUSES.has(w)) return 'abap';
   return SQL_COND_CLAUSES.has(w) ? 'cond' : current;
 }
 
-/** Cached clause transition table for a `SELECT` / `WITH` scope. */
+/** Cached clause transition table for an Open SQL scope. */
 function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlClauseSpan[] {
   const map = sqlCacheFor(tree).clauses;
   const cached = map.get(scope.from);
   if (cached) return cached;
-  const spans: SqlClauseSpan[] = [{ from: scope.from, clause: 'db' }];
-  let clause: SqlClause = 'db';
   const first = scope.name === 'ParenGroup' ? scope.firstChild?.nextSibling : scope.firstChild;
+  const initial: SqlClause = isWord(first ?? null, 'open', doc) ? 'abap' : 'db';
+  const spans: SqlClauseSpan[] = [{ from: scope.from, clause: initial }];
+  let clause: SqlClause = initial;
   for (let c = first ?? null; c; c = c.nextSibling) {
     const next = stepSelectClause(c, clause, doc);
     if (next !== clause) {
@@ -1139,7 +1169,7 @@ function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlCl
   return spans;
 }
 
-/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a `SELECT` / `WITH` node. */
+/** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a query scope. */
 function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): SqlClause {
   const spans = clauseSpansOf(tree, scope, doc);
   let lo = 0;
@@ -1152,12 +1182,20 @@ function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): 
   return spans[lo]!.clause;
 }
 
-/** Whether `node` starts a `SELECT` or `WITH` query scope. */
+/** Whether `first` begins a non-SELECT Open SQL statement (`WITH`, `OPEN CURSOR`, `UPDATE`, `DELETE FROM`). */
+function isOtherSqlHead(first: SyntaxNode, doc: Text): boolean {
+  if (first.name === 'WITH' || isWord(first, 'with', doc)) return true;
+  if (isWord(first, 'update', doc)) return true;
+  if (isWord(first, 'open', doc)) return isWord(nextOf(first), 'cursor', doc);
+  return isWord(first, 'delete', doc) && isWord(nextOf(first), 'from', doc);
+}
+
+/** Whether `node` starts an Open SQL query or DML scope. */
 function isSqlQueryScope(cur: SyntaxNode, doc: Text): boolean {
   const first = cur.name === 'ParenGroup' ? nextOf(cur.firstChild!) : cur.firstChild;
   if (!first) return false;
   if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
-  return cur.name !== 'ParenGroup' && (first.name === 'WITH' || isWord(first, 'with', doc));
+  return cur.name !== 'ParenGroup' && isOtherSqlHead(first, doc);
 }
 
 interface SqlEnclosing {
@@ -1171,11 +1209,23 @@ const isStatementNode = (node: SyntaxNode): boolean =>
 const isSubqueryGroup = (node: SyntaxNode, doc: Text): boolean =>
   node.name === 'ParenGroup' && isSqlQueryScope(node, doc);
 
-/** Innermost `SELECT` / `WITH` scope and outermost enclosing SQL statement (outside `HostExpression`). */
-function enclosingSelect(node: SyntaxNode, doc: Text): SqlEnclosing | null {
+/** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
+function isHostBracketGroup(tree: Tree, group: SyntaxNode): boolean {
+  const prev = group.prevSibling;
+  if (!prev || prev.to !== group.from) return false;
+  const root = cachedChainBounds(tree, prev).start;
+  return root.name === 'HostVariable' || root.name === 'HostExpression';
+}
+
+const isHostBoundary = (tree: Tree, node: SyntaxNode): boolean =>
+  node.name === 'HostExpression' ||
+  (node.name === 'BracketGroup' && isHostBracketGroup(tree, node));
+
+/** Innermost Open SQL scope and outermost enclosing SQL statement (outside host expressions/indexes). */
+function enclosingSelect(tree: Tree, node: SyntaxNode, doc: Text): SqlEnclosing | null {
   let inner: SyntaxNode | null = null;
   for (let cur = node.parent; cur; cur = cur.parent) {
-    if (cur.name === 'HostExpression') return null;
+    if (isHostBoundary(tree, cur)) return null;
     if (isStatementNode(cur)) {
       const scope = inner ?? (isSqlQueryScope(cur, doc) ? cur : null);
       return scope ? { inner: scope, outer: cur } : null;
@@ -1185,14 +1235,19 @@ function enclosingSelect(node: SyntaxNode, doc: Text): SqlEnclosing | null {
   return null;
 }
 
-/** Whether `node` is a single-operand dynamic Open SQL variable like `FROM (lv_tab)` (not `MAX( col )`). */
-function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode): boolean {
+const isDynamicClauseKeyword = (node: SyntaxNode | null, doc: Text): boolean =>
+  node !== null &&
+  (node.name === 'SELECT' ||
+    (node.name === 'Keyword' && DYNAMIC_SQL_PREVS.has(lowerText(node, doc))));
+
+/** Whether `node` is a dynamic Open SQL `(var)` operand after a clause keyword (not `MAX( col )` or `IN ( col )`). */
+function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boolean {
   const group = head.parent;
+  if (group?.name !== 'ParenGroup' || group.prevSibling?.to === group.from) return false;
   return (
-    group?.name === 'ParenGroup' &&
-    !(group.prevSibling && group.prevSibling.to === group.from) &&
     prevOf(head)?.name === '(' &&
-    nextOf(tail)?.name === ')'
+    nextOf(tail)?.name === ')' &&
+    isDynamicClauseKeyword(prevOf(group), doc)
   );
 }
 
@@ -1214,12 +1269,11 @@ function isSqlCompareNext(next: SyntaxNode | null, doc: Text): boolean {
 /** Whether `node` is an unescaped Open SQL column, table, or alias rather than an ABAP name. */
 function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (node.parent?.name === 'InlineDeclaration') return false;
-  const scope = enclosingSelect(node, doc);
+  const scope = enclosingSelect(tree, node, doc);
   if (!scope) return false;
-  const head = chainStart(node);
+  const { start: head, end: tail } = cachedChainBounds(tree, node);
   if (head.name === 'HostVariable' || head.name === 'HostExpression') return false;
-  const tail = chainEnd(node);
-  if (isDynamicSqlOperand(head, tail)) return false;
+  if (isDynamicSqlOperand(head, tail, doc)) return false;
   const clause = selectClauseAt(tree, scope.inner, node.from, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
@@ -1668,14 +1722,17 @@ interface GroupBinders {
   declarations: Set<number>;
 }
 
+type LetState =
+  | { kind: 'outside' }
+  | { kind: 'awaitingBinding' }
+  | { kind: 'inBinding'; node: SyntaxNode; source: BinderSource | undefined };
+
 interface BinderIndexScan {
   tree: Tree;
   group: SyntaxNode;
   doc: Text;
   binders: GroupBinders;
-  inLet: boolean;
-  pending: SyntaxNode | null;
-  pendingSource: BinderSource | undefined;
+  letState: LetState;
 }
 
 const isBinderChainStart = (node: SyntaxNode | null): node is SyntaxNode =>
@@ -1797,26 +1854,30 @@ function recordForBinders(forKw: SyntaxNode, scan: BinderIndexScan): void {
   recordBinder(first, fromPos, scan, { source });
 }
 
+function flushIncompleteLet(scan: BinderIndexScan): void {
+  if (scan.letState.kind === 'inBinding') {
+    scan.binders.declarations.add(scan.letState.node.from);
+  }
+}
+
 function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void {
   const word = lowerText(child, scan.doc);
   if (word === 'for') {
-    scan.inLet = false;
-    scan.pending = null;
-    scan.pendingSource = undefined;
+    flushIncompleteLet(scan);
+    scan.letState = { kind: 'outside' };
     recordForBinders(child, scan);
   } else if (word === 'index') {
     const into = nextOf(child);
     const target = into && isWord(into, 'into', scan.doc) ? nextOf(into) : null;
     if (target) recordBinder(target, target.to, scan);
   } else if (word === 'let') {
-    scan.inLet = true;
-    scan.pending = null;
-    scan.pendingSource = undefined;
-  } else if (word === 'in' && scan.inLet) {
-    recordBinder(scan.pending, child.from, scan, { source: scan.pendingSource });
-    scan.pending = null;
-    scan.pendingSource = undefined;
-    scan.inLet = false;
+    flushIncompleteLet(scan);
+    scan.letState = { kind: 'awaitingBinding' };
+  } else if (word === 'in' && scan.letState.kind !== 'outside') {
+    if (scan.letState.kind === 'inBinding') {
+      recordBinder(scan.letState.node, child.from, scan, { source: scan.letState.source });
+    }
+    scan.letState = { kind: 'outside' };
   }
 }
 
@@ -1828,22 +1889,21 @@ function indexGroupBinders(tree: Tree, group: SyntaxNode, doc: Text): GroupBinde
     group,
     doc,
     binders,
-    inLet: false,
-    pending: null,
-    pendingSource: undefined,
+    letState: { kind: 'outside' },
   };
   for (let child = group.firstChild; child; child = child.nextSibling) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     if (child.name === 'Keyword') {
       stepBinderIndexKeyword(child, scan);
-    } else if (scan.inLet && isLetBinding(child, doc)) {
-      recordBinder(scan.pending, child.from, scan, { source: scan.pendingSource });
-      scan.pending = child;
-      scan.pendingSource = letSource(child, doc);
+    } else if (scan.letState.kind !== 'outside' && isLetBinding(child, doc)) {
+      if (scan.letState.kind === 'inBinding') {
+        recordBinder(scan.letState.node, child.from, scan, { source: scan.letState.source });
+      }
+      scan.letState = { kind: 'inBinding', node: child, source: letSource(child, doc) };
     }
   }
   // Incomplete `LET x = 1` without `IN` still declares `x` as a binder.
-  if (scan.inLet && scan.pending) binders.declarations.add(scan.pending.from);
+  flushIncompleteLet(scan);
   return binders;
 }
 

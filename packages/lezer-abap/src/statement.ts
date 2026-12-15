@@ -771,21 +771,38 @@ export function inSqlCase(input: StatementInput): boolean {
 
 const OPERAND_JOIN = new Set([MINUS, GT, TILDE, AT_SIGN, LT, STAR, SLASH, PLUS, BACKSLASH, BANG]);
 
+type FrameKind = 'root' | 'paren' | 'bracket' | 'template';
+type FramePhase =
+  | 'other'
+  | 'otherOperand'
+  | 'expectOperand'
+  | 'afterParen'
+  | 'condOperand'
+  | 'maybeCond';
+
 interface InScanFrame {
-  cond: boolean;
-  operand: boolean;
-  afterParen?: boolean;
-  maybeCond?: boolean;
-  template?: boolean;
+  kind: FrameKind;
+  phase: FramePhase;
 }
 
 interface InScanState {
   start: number;
   at: number;
-  frames: InScanFrame[];
+  mode: 'code' | 'template';
   spaced: boolean;
-  inTemplate: boolean;
+  frames: InScanFrame[];
 }
+
+const isCondPhase = (p: FramePhase): boolean =>
+  p === 'expectOperand' || p === 'afterParen' || p === 'condOperand' || p === 'maybeCond';
+
+const isOperandPhase = (p: FramePhase): boolean =>
+  p === 'otherOperand' || p === 'condOperand' || p === 'maybeCond';
+
+const isCondOperand = (p: FramePhase): boolean => p === 'condOperand' || p === 'maybeCond';
+
+const toOperandPhase = (p: FramePhase): FramePhase =>
+  isCondPhase(p) ? 'condOperand' : 'otherOperand';
 
 /** Reads a lower-cased ASCII word starting at `i`, up to `0`. */
 function readLowerWord(input: Chars, i: number) {
@@ -857,18 +874,16 @@ function stepInCondOperand(
   top: InScanFrame,
   isCond: boolean,
 ): void {
-  if (
-    !CONSTRUCTOR_OPERATOR_SET.has(token.word) ||
-    !constructorFollowsBeforeZero(input, token.end)
-  ) {
-    top.operand = true;
-    top.maybeCond = Boolean(top.afterParen && isCond);
+  const isCtor =
+    CONSTRUCTOR_OPERATOR_SET.has(token.word) && constructorFollowsBeforeZero(input, token.end);
+  if (isCtor) {
+    top.phase = 'expectOperand';
+  } else {
+    top.phase = top.phase === 'afterParen' && isCond ? 'maybeCond' : 'condOperand';
   }
-  top.afterParen = false;
 }
 
-const isArithWord = (top: InScanFrame, word: string) =>
-  top.cond && top.operand && ARITH_WORDS.has(word);
+const isAwaitingOperand = (p: FramePhase): boolean => p === 'expectOperand' || p === 'afterParen';
 
 /** Updates the top `comparisonInContext` frame for a word token. */
 function stepInWord(
@@ -878,25 +893,19 @@ function stepInWord(
   conditionWords: ReadonlySet<string>,
 ): void {
   const top = scan.frames.at(-1)!;
-  if (top.operand && !scan.spaced) return;
+  if (isOperandPhase(top.phase) && !scan.spaced) return;
   const isCond = conditionWords.has(token.word);
-  if (top.cond && !top.operand) {
-    if (token.word === 'not' || token.word === 'bit-not') {
-      top.afterParen = false;
-      return;
-    }
-    stepInCondOperand(input, token, top, isCond);
+  if (isAwaitingOperand(top.phase)) {
+    if (token.word === 'not' || token.word === 'bit-not') top.phase = 'expectOperand';
+    else stepInCondOperand(input, token, top, isCond);
     return;
   }
-  top.afterParen = false;
-  if (isArithWord(top, token.word)) {
-    top.operand = false;
-    top.maybeCond = false;
+  if (isCondOperand(top.phase) && ARITH_WORDS.has(token.word)) {
+    top.phase = 'expectOperand';
     return;
   }
-  top.cond = isCond || (top.cond && Boolean(top.maybeCond));
-  top.operand = !isCond;
-  top.maybeCond = false;
+  if (isCond) top.phase = 'expectOperand';
+  else top.phase = top.phase === 'maybeCond' ? 'condOperand' : 'otherOperand';
 }
 
 const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, HASH]);
@@ -904,17 +913,18 @@ const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, HASH]);
 /** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
 function stepInBracket(frames: InScanFrame[], c: number): boolean {
   if (c === LPAREN || c === LBRACKET) {
-    frames.push({ cond: c === LPAREN, operand: false, afterParen: c === LPAREN });
+    frames.push(
+      c === LPAREN ? { kind: 'paren', phase: 'afterParen' } : { kind: 'bracket', phase: 'other' },
+    );
     return true;
   }
   if (c !== RPAREN && c !== RBRACKET) return false;
-  if (frames.length > 1 && !frames.at(-1)!.template) {
+  if (frames.length > 1 && frames.at(-1)!.kind !== 'template') {
     frames.pop();
-    frames.at(-1)!.operand = true;
-  } else {
     const top = frames.at(-1)!;
-    top.cond = false;
-    top.operand = false;
+    top.phase = toOperandPhase(top.phase);
+  } else {
+    frames.at(-1)!.phase = 'other';
   }
   return true;
 }
@@ -922,18 +932,19 @@ function stepInBracket(frames: InScanFrame[], c: number): boolean {
 const isStaticSelectorAt = (input: Chars, i: number, c: number) =>
   c === EQUALS && input.peek(i + 1) === GT;
 
-const continuesInOperand = (top: InScanFrame, spaced: boolean, c: number) =>
-  (!spaced && top.operand && OPERAND_JOIN.has(c)) || (!top.operand && OPERAND_STARTS.has(c));
+const continuesInOperand = (phase: FramePhase, spaced: boolean, c: number) =>
+  (!spaced && isOperandPhase(phase) && OPERAND_JOIN.has(c)) ||
+  (!isOperandPhase(phase) && OPERAND_STARTS.has(c));
 
 /** Handles binary arithmetic/string operators (`+`, `-`, `*`, `/`, `**`, `&&`) in `stepInSymbol`. */
 function stepInArith(input: Chars, i: number, top: InScanFrame, c: number): number | null {
-  if (!top.cond || !top.operand) return null;
+  if (!isCondOperand(top.phase)) return null;
   if ((c === AMPERSAND || c === STAR) && input.peek(i + 1) === c) {
-    top.operand = false;
+    top.phase = 'expectOperand';
     return i + 2;
   }
   if (EXPR_ARITH_OPS.has(c)) {
-    top.operand = false;
+    top.phase = 'expectOperand';
     return i + 1;
   }
   return null;
@@ -941,10 +952,10 @@ function stepInArith(input: Chars, i: number, top: InScanFrame, c: number): numb
 
 function stepInOperandSymbol(input: Chars, i: number, scan: InScanState, c: number): number | null {
   const top = scan.frames.at(-1)!;
-  if (!scan.spaced && top.operand && isStaticSelectorAt(input, i, c)) return i + 2;
-  if (!top.operand && UNARY_SIGNS.has(c)) return i + 1;
-  if (continuesInOperand(top, scan.spaced, c)) {
-    top.operand = true;
+  if (!scan.spaced && isOperandPhase(top.phase) && isStaticSelectorAt(input, i, c)) return i + 2;
+  if (!isOperandPhase(top.phase) && UNARY_SIGNS.has(c)) return i + 1;
+  if (continuesInOperand(top.phase, scan.spaced, c)) {
+    top.phase = toOperandPhase(top.phase);
     return i + 1;
   }
   return stepInArith(input, i, top, c);
@@ -954,16 +965,15 @@ function stepInOperandSymbol(input: Chars, i: number, scan: InScanState, c: numb
 function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
   const c = input.peek(i);
   const top = scan.frames.at(-1)!;
-  if (c === RBRACE && top.template) {
+  if (c === RBRACE && top.kind === 'template') {
     scan.frames.pop();
-    scan.inTemplate = true;
+    scan.mode = 'template';
     return i + 1;
   }
   if (stepInBracket(scan.frames, c)) return i + 1;
   const next = stepInOperandSymbol(input, i, scan, c);
   if (next !== null) return next;
-  top.cond = false;
-  top.operand = false;
+  top.phase = 'other';
   return i + 1;
 }
 
@@ -977,14 +987,17 @@ function stepInTemplateText(input: Chars, i: number, scan: InScanState): number 
       continue;
     }
     if (c === LBRACE) {
-      scan.inTemplate = false;
-      scan.frames.push({ cond: false, operand: false, template: true });
+      scan.mode = 'code';
+      scan.frames.push({ kind: 'template', phase: 'other' });
       scan.spaced = true;
       return pos + 1;
     }
     if (c === PIPE || c === NEWLINE) {
-      scan.inTemplate = false;
-      if (c === PIPE) scan.frames.at(-1)!.operand = true;
+      scan.mode = 'code';
+      if (c === PIPE) {
+        const top = scan.frames.at(-1)!;
+        top.phase = toOperandPhase(top.phase);
+      }
       scan.spaced = false;
       return pos + 1;
     }
@@ -1012,12 +1025,13 @@ function stepInCode(
     return afterPragma;
   }
   if (c === QUOTE || c === BACKQUOTE) {
-    scan.frames.at(-1)!.operand = true;
+    const top = scan.frames.at(-1)!;
+    top.phase = toOperandPhase(top.phase);
     scan.spaced = false;
     return skipCode(input, c, i, 0);
   }
   if (c === PIPE) {
-    scan.inTemplate = true;
+    scan.mode = 'template';
     scan.spaced = false;
     return i + 1;
   }
@@ -1049,19 +1063,19 @@ export function comparisonInContext(
     scan = {
       start,
       at: start,
-      frames: [{ cond: false, operand: false }],
+      mode: 'code',
       spaced: true,
-      inTemplate: false,
+      frames: [{ kind: 'root', phase: 'other' }],
     };
     memo.inScan = scan;
   }
   let i = scan.at - base;
   while (i < 0) {
-    i = scan.inTemplate
-      ? stepInTemplateText(input, i, scan)
-      : stepInCode(input, i, scan, conditionWords);
+    i =
+      scan.mode === 'template'
+        ? stepInTemplateText(input, i, scan)
+        : stepInCode(input, i, scan, conditionWords);
   }
   scan.at = base + i;
-  const top = scan.frames.at(-1)!;
-  return !scan.inTemplate && top.cond && top.operand;
+  return scan.mode === 'code' && isCondOperand(scan.frames.at(-1)!.phase);
 }

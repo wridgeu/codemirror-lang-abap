@@ -2365,5 +2365,27 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     assert.equal(declared(fsTabDoc), '1: matnr TYPE i, END OF ty.');
     assert.deepEqual(labels(fsTabDoc.replace('matnr§', '§')), ['matnr']);
+
+    // Host table index `[ idx ]`, OPEN CURSOR / UPDATE / DELETE FROM, and IN ( matnr ) list.
+    const idxDoc =
+      'DATA idx TYPE i. SELECT * FROM mara WHERE matnr = @<tab>[ idx ]-matnr INTO TABLE @out.';
+    const idxState = parsed(idxDoc);
+    assert.deepEqual(
+      occurrences(idxState, nameAt(idxState, 5)!).map((n) => n.from),
+      [5, idxDoc.indexOf('[ idx ]') + 2],
+    );
+
+    const dmlDoc = [
+      'DATA matnr TYPE i.',
+      'OPEN CURSOR @cur FOR SELECT matnr FROM mara.',
+      'UPDATE mara SET matnr = @lv WHERE matnr = @old.',
+      'DELETE FROM mara WHERE matnr = @lv.',
+      'SELECT SINGLE * FROM mara INTO @ls WHERE matnr IN ( matnr ).',
+    ].join('\n');
+    const dmlState = parsed(dmlDoc);
+    assert.deepEqual(
+      occurrences(dmlState, nameAt(dmlState, 5)!).map((n) => n.from),
+      [5],
+    );
   });
 });

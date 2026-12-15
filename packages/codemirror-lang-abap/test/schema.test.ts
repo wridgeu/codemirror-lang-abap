@@ -485,6 +485,28 @@ describe('abapSchemaCompletionSource', () => {
       ['MATNR', 'MTART', 'MEINS'],
     );
 
+    // Host table indexes, @itab FROM/JOIN, OPEN CURSOR LIKE, USING CLIENT, and mutated schema re-registration.
+    assert.equal(
+      schemaOnly('SELECT * FROM mara WHERE matnr = @<tab>[ § ]-matnr INTO TABLE @out.'),
+      null,
+    );
+    assert.equal(schemaOnly('SELECT * FROM @m§'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara INNER JOIN @m§'), null);
+    assert.equal(schemaOnly('OPEN CURSOR @cur FOR SELECT * FROM mara WHERE matnr LIKE §'), null);
+    assert.equal(schemaOnly('SELECT matnr FROM mara WHERE matnr = 1 USING CLIENT §'), null);
+
+    const mutableTables: Record<string, string[]> = { MARA: ['MATNR'] };
+    const mutable: AbapSchema = { tables: mutableTables };
+    assert.deepEqual(
+      schemaOnly('DATA ls TYPE mara.\nWRITE ls-§.', mutable)?.map((o) => o.label),
+      ['MATNR'],
+    );
+    mutableTables.MARA = ['MATNR', 'MEINS'];
+    assert.deepEqual(
+      schemaOnly('DATA ls TYPE mara.\nWRITE ls-§.', mutable)?.map((o) => o.label),
+      ['MATNR', 'MEINS'],
+    );
+
     // Direct abapSchemaCompletionSource call inside mounted abapWithSql AMDP body returns null.
     const amdpDoc = [
       'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
