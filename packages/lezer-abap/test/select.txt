@@ -351,7 +351,7 @@ WITH +select( a ) AS ( SELECT a FROM t ) SELECT SINGLE a FROM +select INTO @DATA
 
 ==>
 
-Program(Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Identifier,Keyword,Operator,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+Program(Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Identifier,Keyword,Operator,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
 # PACKAGE SIZE in the select list before INTO TABLE does not open a loop
 

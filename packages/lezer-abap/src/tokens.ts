@@ -678,7 +678,9 @@ function nextNameKeyword(input: InputStream, i: number, first: number) {
 
 /** Whether `next` (from `nextNameKeyword`) at `i` makes the keyword `word` before it a name (see nameBefore). */
 function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
-  const after = skipBlank(input, i + next.length, i + HEADER_LIMIT);
+  const end = i + next.length;
+  const after = skipBlank(input, end, i + HEADER_LIMIT);
+  if (after === end) return false;
   if (next === 'type' || next === 'like') {
     return typeFollows(input, after, next) && !keptBeforeType(input, word);
   }
@@ -1684,7 +1686,9 @@ KIND_TERMS[SYSVAR] = terms.SystemVariable;
 
 /** The token of a known word: a format option's value is a keyword, whatever it spells. */
 function knownWordTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  return formatValue(input, stack) ? terms.Keyword : wordTerm(input, stack, entry, end);
+  if (formatValue(input, stack)) return terms.Keyword;
+  if (input.peek(-1) === PLUS && SQL_STATEMENTS.has(statementWord(input))) return terms.Identifier;
+  return wordTerm(input, stack, entry, end);
 }
 
 /** The token of a known word (table entry) at the input position that ends at `end`. */

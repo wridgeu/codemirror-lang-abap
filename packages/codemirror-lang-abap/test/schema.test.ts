@@ -753,6 +753,9 @@ describe('abapSchemaCompletionSource', () => {
       ),
       null,
     );
+  });
+
+  it('isolates CTE definitions, host expressions, and selector-attached comparison aliases', () => {
     assert.deepEqual(
       schemaOnly(
         [
@@ -760,6 +763,43 @@ describe('abapSchemaCompletionSource', () => {
           '  SELECT FROM +t FIELDS * INTO TABLE @lt.',
         ].join('\n'),
       )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    // Keyword-named CTEs and parenthesized UNION CTEs still isolate main-query aliases.
+    assert.equal(
+      schemaOnly(
+        [
+          'WITH +data AS ( SELECT m~ma§ FROM mara AS a )',
+          '  SELECT FROM makt AS m JOIN +data AS t ON m~matnr = t~matnr FIELDS m~matnr INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        [
+          'WITH +t AS ( ( SELECT m~ma§ FROM mara AS a ) UNION ALL SELECT matnr FROM makt )',
+          '  SELECT FROM makt AS m JOIN +t AS t ON m~matnr = t~matnr FIELDS m~matnr INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    // SQL aliases do not leak into ABAP host expressions or host table-index brackets.
+    assert.equal(
+      schemaOnly('SELECT matnr FROM mara AS m WHERE matnr = @( m~ma§ ) INTO TABLE @lt.'),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT matnr FROM mara AS m WHERE matnr = @rows[ key = m~ma§ ]-matnr INTO TABLE @lt.',
+      ),
+      null,
+    );
+    // Selector-attached comparison-word alias (`in~matnr`) keeps `FIELDS` as Keyword.
+    assert.deepEqual(
+      schemaOnly('SELECT FROM mara AS in FIELDS in~matnr, ma§tnr INTO TABLE @lt.')?.map(
+        (o) => o.label,
+      ),
       ['MATNR', 'MTART', 'MEINS'],
     );
     // Explicit table-body selectors `@rows[] AS m` and `@ls-rows[] AS m` shadow outer aliases.

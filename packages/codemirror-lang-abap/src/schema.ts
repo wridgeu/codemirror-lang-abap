@@ -176,14 +176,32 @@ const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
   scope.lastChild?.name === '.' &&
   scope.lastChild.to <= pos;
 
+const isStatementNode = (node: SyntaxNode): boolean =>
+  node.name === 'Statement' || node.name === 'BlockHeader';
+
+const isCteBody = (group: SyntaxNode, doc: Text): boolean => {
+  const prev = prevOf(group);
+  return prev !== null && lowerText(prev, doc) === 'as';
+};
+
+function isHostScopeBoundary(node: SyntaxNode): boolean {
+  if (node.name === 'HostExpression') return true;
+  if (node.name !== 'BracketGroup') return false;
+  const prev = node.prevSibling;
+  if (!prev || prev.to !== node.from) return false;
+  const root = chainStart(prev);
+  return root.name === 'HostVariable' || root.name === 'HostExpression';
+}
+
 function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
   const scopes: SyntaxNode[] = [];
   for (let cur = start; cur; cur = cur.parent) {
-    if (cur.name === 'ParenGroup' && isSelectScope(cur, doc)) {
-      scopes.push(cur);
-      if (isWord(prevOf(cur), 'as', doc)) break;
+    if (isHostScopeBoundary(cur)) break;
+    if (cur.name === 'ParenGroup') {
+      if (isSelectScope(cur, doc)) scopes.push(cur);
+      if (isCteBody(cur, doc)) break;
     }
-    if (cur.name === 'Statement' || cur.name === 'BlockHeader') {
+    if (isStatementNode(cur)) {
       if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc)) scopes.push(cur);
       break;
     }

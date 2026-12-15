@@ -649,3 +649,13 @@ SELECT CASE WHEN matnr = 'A' THEN 1 ELSE 0 END AS like FROM mara INTO TABLE @lt.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Operator,String,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# Keyword-named CTEs and selector-attached comparison words keep surrounding keywords
+
+WITH +data AS ( SELECT matnr FROM mara ) SELECT FROM +data AS t FIELDS t~matnr INTO TABLE @lt.
+CHECK is-flag = abap_true.
+SELECT FROM mara AS in FIELDS in~matnr INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))
