@@ -625,3 +625,12 @@ ENDIF.
 ==>
 
 Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),")"),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Open SQL AS text is an Identifier alias so following SQL clauses stay Keyword
+
+SELECT FROM makt AS text FIELDS text~maktx INTO TABLE @lt.
+SELECT FROM makt AS text JOIN mara AS m ON m~matnr = text~matnr FIELDS m~matnr INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))

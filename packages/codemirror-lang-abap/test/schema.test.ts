@@ -698,5 +698,43 @@ describe('abapSchemaCompletionSource', () => {
       )?.map((o) => o.label),
       ['TEXT_ID', 'DESCRIPTION'],
     );
+    // `AS text` preserves subsequent SQL clause keywords (`FIELDS`, bare `JOIN`).
+    assert.deepEqual(
+      schemaOnly('SELECT FROM makt AS text FIELDS ma§ INTO TABLE @lt.')?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM makt AS text JOIN mara AS m ON m~matnr = text~matnr FIELDS m~ma§ INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.equal(
+      schemaOnly(
+        'SELECT FROM makt AS text JOIN mara AS m ON m~matnr = text~matnr FIELDS ma§ INTO TABLE @lt.',
+      ),
+      null,
+    );
+    // Explicit table-body selectors `@rows[] AS m` and `@ls-rows[] AS m` shadow outer aliases.
+    assert.equal(
+      schemaOnly(
+        [
+          'SELECT * FROM makt AS m',
+          '  WHERE EXISTS ( SELECT * FROM @rows[] AS m WHERE m~ma§ = @x )',
+          '  INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
+    assert.equal(
+      schemaOnly(
+        [
+          'SELECT * FROM makt AS m',
+          '  WHERE EXISTS ( SELECT * FROM @ls-rows[] AS m WHERE m~ma§ = @x )',
+          '  INTO TABLE @lt.',
+        ].join('\n'),
+      ),
+      null,
+    );
   });
 });

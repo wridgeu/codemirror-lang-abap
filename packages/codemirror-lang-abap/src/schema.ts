@@ -233,6 +233,8 @@ const ALIAS_TOKENS = new Set([
   'Keyword',
   'TypeName',
   'BuiltinFunction',
+  'BuiltinConstant',
+  'SystemVariable',
   'OperatorWord',
   'Self',
 ]);
@@ -259,7 +261,11 @@ function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text):
 }
 
 function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
-  if (node.name === 'HostVariable' || node.name === 'HostExpression') return chainEnd(node);
+  if (node.name === 'HostVariable' || node.name === 'HostExpression') {
+    const end = chainEnd(node);
+    const next = end.nextSibling;
+    return next?.name === 'BracketGroup' && end.to === next.from ? next : end;
+  }
   if (node.name === 'Operator' && doc.sliceString(node.from, node.to) === '+') {
     return nextOf(node);
   }

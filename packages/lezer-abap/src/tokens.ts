@@ -508,6 +508,12 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
 }
 
+// Open SQL statements where `AS text` is always an alias, never the `AS TEXT` keyword phrase.
+const SQL_ALIAS_STATEMENTS = wordSet('select with open update modify insert delete merge');
+
+const isSqlTextAlias = (input: InputStream, prev: Entry, entry: Entry) =>
+  prev.word === 'as' && entry.word === 'text' && SQL_ALIAS_STATEMENTS.has(statementWord(input));
+
 /**
  * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
  * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`, or none that starts like
@@ -516,8 +522,11 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
  */
 function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (lastOf(stack) !== LAST_KEYWORD) return false;
-  const followers = previousEntry(input)?.followers;
-  if (!followers || followsHere(input, followers.get(entry.word))) return false;
+  const prev = previousEntry(input);
+  const followers = prev?.followers;
+  if (!followers) return false;
+  if (!isSqlTextAlias(input, prev, entry) && followsHere(input, followers.get(entry.word)))
+    return false;
   return input.peek(end) !== LPAREN && !startsOperand(input, entry, end);
 }
 
