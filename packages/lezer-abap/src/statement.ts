@@ -375,16 +375,23 @@ export function isSelectLoop(items: Items) {
 
 function findFieldsStart(items: Items, start: number): number {
   for (let i = start; i < items.length; i++) {
-    if (items[i] === 'fields' && items[i - 1] !== 'as') return i + 1;
+    if (items[i] === 'as') i++;
+    else if (items[i] === 'fields') return i + 1;
   }
   return 0;
 }
 
 function scanListEnd(items: Items, start: number, stops: ReadonlySet<string | undefined>): number {
   let end = start;
-  while (end < items.length && (!stops.has(items[end]) || (end > start && items[end - 1] === 'as')))
+  while (end < items.length) {
+    if (items[end] === 'as') {
+      end += 2;
+      continue;
+    }
+    if (stops.has(items[end])) break;
     end++;
-  return end;
+  }
+  return Math.min(end, items.length);
 }
 
 /** The select list's item range, old form before FROM / INTO, new form after FIELDS, or null. */

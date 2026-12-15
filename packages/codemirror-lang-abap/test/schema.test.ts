@@ -727,6 +727,16 @@ describe('abapSchemaCompletionSource', () => {
       ),
       null,
     );
+    assert.deepEqual(
+      schemaOnly('SELECT FROM mara AS like FIELDS ma§ INTO TABLE @lt.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    assert.deepEqual(
+      schemaOnly(
+        'SELECT FROM mara AS in JOIN makt AS m ON m~matnr = in~matnr FIELDS m~ma§ INTO TABLE @lt.',
+      )?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+    );
     // Explicit table-body selectors `@rows[] AS m` and `@ls-rows[] AS m` shadow outer aliases.
     assert.equal(
       schemaOnly(

@@ -636,3 +636,15 @@ SELECT CASE WHEN a = 1 THEN 1 END AS case FROM t INTO TABLE @lt.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# Open SQL AS preserves alias introducer before comparison words and line-start block words
+
+SELECT FROM mara AS like FIELDS matnr INTO TABLE @lt.
+SELECT FROM mara AS
+  if FIELDS matnr INTO TABLE @lt.
+SELECT FROM mara AS
+  loop FIELDS matnr INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))

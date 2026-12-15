@@ -497,7 +497,7 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   const c = input.peek(i);
   if (endsOperand(c)) {
     if (awaitsOperand(input, stack) || listItem(input)) return true;
-  } else if (i > end && nameBefore(input, i, entry.word)) return true;
+  } else if (i > end && nameBefore(input, stack, i, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
 }
 /**
@@ -509,8 +509,11 @@ function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   return usedAsName(input, stack, entry, end) || nameAfterKeyword(input, stack, entry, end);
 }
 
-const isSqlAlias = (input: InputStream, prev: Entry) =>
-  prev.word === 'as' && SQL_STATEMENTS.has(statementWord(input));
+const isSqlAsKeyword = (input: InputStream, stack: Stack, word: string) =>
+  word === 'as' && lastOf(stack) === LAST_OPERAND && SQL_STATEMENTS.has(statementWord(input));
+
+const isSqlAlias = (input: InputStream, prev: Entry | null | undefined) =>
+  prev?.word === 'as' && SQL_STATEMENTS.has(statementWord(input));
 
 /**
  * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
@@ -637,7 +640,8 @@ const METHOD_ADDITIONS = wordSet(
  * IS / IN / BETWEEN (`id IN lt`, not `NOT IN`, `ENTRIES IN`), a binary operator, or a method
  * addition in a chained declaration (`METHODS: create IMPORTING ...`).
  */
-function nameBefore(input: InputStream, i: number, word: string) {
+function nameBefore(input: InputStream, stack: Stack, i: number, word: string) {
+  if (isSqlAsKeyword(input, stack, word)) return false;
   const first = input.peek(i);
   if (!isStart(first)) return operatorAt(input, i, word);
   const next = nextNameKeyword(input, i, first);
@@ -1532,6 +1536,7 @@ export function endsStatementBefore(word: string): boolean {
  */
 function isAddition(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (aloneOnLine(input, entry, end) || awaitsOperand(input, stack, true)) return true;
+  if (lastOf(stack) === LAST_KEYWORD && isSqlAlias(input, previousEntry(input))) return true;
   const before = TAKEN_BEFORE.get(entry.word);
   if (before !== undefined && nextWord(input, end).word === before) return true;
   if (TAKEN_AFTER.get(entry.word)?.has(statementWordBefore(input, stack))) return true;
