@@ -370,4 +370,95 @@ describe('abapSchemaCompletionSource', () => {
       ['MAKT', 'MATNR', 'WERKS_D'],
     );
   });
+
+  it('suppresses DDIC completion in embedded SQL and non-field SQL clauses', () => {
+    // EXEC SQL body and AMDP SQLScript body suppress Open SQL DDIC completion.
+    assert.equal(schemaOnly('EXEC SQL.\n  SELECT * FROM §\nENDEXEC.'), null);
+    assert.equal(
+      schemaOnly(
+        [
+          'CLASS c IMPLEMENTATION.',
+          '  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+          '    SELECT * FROM §;',
+          '  ENDMETHOD.',
+          'ENDCLASS.',
+        ].join('\n'),
+      ),
+      null,
+    );
+
+    // Non-field clauses and host markers suppress unqualified DDIC fields.
+    assert.equal(schemaOnly('SELECT * FROM mara INTO §.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara UP TO § ROWS.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara PACKAGE SIZE §.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara CONNECTION §.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara FOR ALL ENTRIES IN §.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara WHERE matnr = @§.'), null);
+    assert.equal(schemaOnly('SELECT * FROM mara WHERE matnr = @( § ).'), null);
+
+    // Multi-source JOIN suppresses unqualified fields; single-source with comment allows them.
+    assert.equal(
+      schemaOnly('SELECT FROM mara INNER JOIN makt ON makt~matnr = mara~matnr WHERE §.'),
+      null,
+    );
+    assert.deepEqual(
+      schemaOnly('SELECT * FROM mara\n  " filter\n  WHERE §.')?.map((o) => o.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+  });
+
+  it('normalizes schema entries defensively and respects local class shadowing and explicit flag', () => {
+    const customSchema: AbapSchema = {
+      tables: {
+        MARA: [
+          'MATNR',
+          { label: 'MTART', type: 'constant', detail: 'Type' },
+          { label: '' },
+          null as unknown as string,
+        ],
+      },
+      types: [
+        'mara', // duplicate of table name (case-insensitive)
+        { label: 'ZCUSTOM', type: 'interface' },
+        { label: 'ZPLAIN' },
+      ],
+    };
+
+    const maraFields = schemaOnly('DATA ls TYPE mara.\nWRITE ls-§.', customSchema);
+    assert.deepEqual(
+      maraFields?.map((o) => [o.label, o.type]),
+      [
+        ['MATNR', 'property'],
+        ['MTART', 'constant'],
+      ],
+    );
+
+    const typeOpts = schemaOnly('DATA lv TYPE §.', customSchema);
+    assert.deepEqual(
+      typeOpts?.map((o) => [o.label, o.type]),
+      [
+        ['MARA', 'type'],
+        ['ZCUSTOM', 'interface'],
+        ['ZPLAIN', 'type'],
+      ],
+    );
+
+    // Non-object schema returns a safe no-op completion source.
+    const noop = abapSchemaCompletionSource(null as unknown as AbapSchema);
+    const s = EditorState.create({ doc: 'DATA lv TYPE .', extensions: [abap()] });
+    ensureSyntaxTree(s, s.doc.length, 5000);
+    assert.equal(noop(new CompletionContext(s, 'DATA lv TYPE '.length, true)), null);
+
+    // Non-explicit trigger on empty identifier returns null.
+    const src = abapSchemaCompletionSource(SCHEMA);
+    const s2 = EditorState.create({ doc: 'SELECT FROM .', extensions: [abap()] });
+    ensureSyntaxTree(s2, s2.doc.length, 5000);
+    assert.equal(src(new CompletionContext(s2, 'SELECT FROM '.length, false)), null);
+
+    // Local CLASS with same name as DDIC table shadows DDIC table fields on ->.
+    assert.equal(
+      schemaOnly('CLASS mara DEFINITION.\nENDCLASS.\nDATA lr TYPE REF TO mara.\nWRITE lr->§.'),
+      null,
+    );
+  });
 });

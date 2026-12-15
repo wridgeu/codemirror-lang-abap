@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>codemirror-lang-abap — Interactive Playground</title>
+    <style>
+      :root {
+        --bg: #f6f8fa;
+        --panel: #ffffff;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #656d76;
+        --accent: #0969da;
+        --hover: #eef2f6;
+      }
+      body.dark {
+        --bg: #0d1117;
+        --panel: #161b22;
+        --border: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #58a6ff;
+        --hover: #21262d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family:
+          system-ui,
+          -apple-system,
+          Segoe UI,
+          Roboto,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0 8px 0 0;
+      }
+      label {
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      select,
+      button {
+        font: inherit;
+        font-size: 12px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      .stats {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 1fr 270px;
+      }
+      #editor {
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+      }
+      #editor .cm-editor {
+        flex: 1;
+        height: 100%;
+        font-size: 13.5px;
+      }
+      #editor .cm-scroller {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      aside {
+        background: var(--panel);
+        border-left: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 12px;
+        gap: 16px;
+      }
+      aside h2 {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        margin: 0 0 8px 0;
+      }
+      .outline-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        font-size: 12.5px;
+      }
+      .outline-item {
+        padding: 4px 6px;
+        border-radius: 4px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .outline-item:hover {
+        background: var(--hover);
+      }
+      .outline-child {
+        padding-left: 20px;
+      }
+      .badge {
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--hover);
+        color: var(--accent);
+        text-transform: uppercase;
+      }
+      .schema-table {
+        font-size: 12px;
+        margin-bottom: 8px;
+      }
+      .schema-table strong {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .schema-fields {
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11.5px;
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>codemirror-lang-abap</h1>
+      <label>
+        Sample
+        <select id="preset"></select>
+      </label>
+      <label>
+        Keyword case
+        <select id="kw-case">
+          <option value="auto" selected>auto</option>
+          <option value="upper">upper</option>
+          <option value="lower">lower</option>
+        </select>
+      </label>
+      <button id="btn-pretty" title="Shift-F1">Pretty Print</button>
+      <button id="btn-goto" title="F12">Go to Declaration</button>
+      <button id="btn-theme">Dark Mode</button>
+      <span class="stats" id="stats">Ready</span>
+    </header>
+    <main>
+      <div id="editor"></div>
+      <aside>
+        <section>
+          <h2>Outline</h2>
+          <ul class="outline-list" id="outline"></ul>
+        </section>
+        <section>
+          <h2>Active DDIC Schema</h2>
+          <div id="schema-info"></div>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="./dist/main.js"></script>
+  </body>
+</html>

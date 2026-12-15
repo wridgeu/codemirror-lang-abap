@@ -34,6 +34,7 @@
     "pack:check": "publint --strict packages/lezer-abap && publint --strict packages/codemirror-lang-abap && attw --pack packages/lezer-abap --profile esm-only && attw --pack packages/codemirror-lang-abap --profile esm-only",
     "precheck:consumers": "npm run build",
     "check:consumers": "node scripts/check-consumers.ts",
+    "demo": "npm run build && node demo/serve.ts",
     "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
   },
   "devDependencies": {
@@ -46,6 +47,7 @@
     "@stryker-mutator/tap-runner": "^10.1.1",
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "esbuild": "^0.28.2",
     "fast-check": "^4.11.0",
     "happy-dom": "^21.0.4",
     "oxfmt": "^0.82.0",
