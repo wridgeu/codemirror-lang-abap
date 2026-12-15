@@ -74,7 +74,7 @@ class-data @class begin end
 class-events
 class-methods
 clear
-client as specified @class,methods current
+client as specified @class,methods current dependent
 code @generate directory include line message message-id offset shortdump-id trace-file with without
   word @export,import,open page
 collect
@@ -137,6 +137,7 @@ divide
 do @do varying
 dynpro @submit and archive copies cover dataset department destination exporting immediately keep
   language layout line-count line-size list new receiver sap spool to user using via with
+early
 else case throw unassign
 elseif @elseif not
 enabling
@@ -168,7 +169,7 @@ exponent
 export @export dynpro
 exporting @submit list @class,events,methods value
 extract
-failed late
+failed early late
 field @modify format @modify,read value
 field-groups
 field-symbols
@@ -277,7 +278,7 @@ local @assign copy @class friends @modify,read mode
 lock @class,methods importing
 lpi
 many case exists not to where
-mapped late
+mapped early late
 mapping from
 margin
 mask @write as centered color currency ddmmyy decimals environment exponent frames hotspot index
@@ -389,7 +390,7 @@ reject
 replace @replace all first in of pcre regex section substring
 replacing
 report @report line-count line-size message-id no using
-reported late
+reported early late
 request for @field module select
 requested and bit equiv for let next or then @loop,modify assigning reference using @provide between
   @loop from group into step to transporting @delete not where @wait up @while vary

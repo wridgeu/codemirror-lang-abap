@@ -25,15 +25,15 @@ connection constants context contexts continue control controls conv conversion 
 corresponding country cover cpi create creating critical currency currency_conversion current cursor
 cursor-selection customer customer-function dangerous data database datainfo dataset date daylight
  ddmmyy deallocate decimals declarations deep default deferred defining
-definition delete deleting demand department descending describe destination detail dialog directory
+definition delete deleting demand department dependent descending describe destination detail dialog directory
 disconnect display display-mode distinct divide divide-corresponding division dummy duplicate
-duplicates duration during dynamic dynpro edit editor-call empty enabled enabling encoding endian
+duplicates duration during dynamic dynpro early edit editor-call empty enabled enabling encoding endian
 ending end-lines end-of-editing end-of-file engineering enhancement-point enhancements entries entry
 enum environment equiv errormessage errors escaping event events exact except exception exceptions
 exception-table exclude excluding execute exists exit exit-command expand expanding expiration
 explicit exponent export exporting extend extended extension extract fail fetch field field-groups
 fields field-symbol field-symbols file filter filters filter-table final first first-line
-fixed-point fkeq fkge flush font for format forward found frame frames free friends from
+fixed-point fkeq fkge flush font for format forward found fractional frame frames free friends from
 functionality function-pool further gaps generate get giving gkeq gkge global grant green group
 groups handle handler harmless hashed having hdb header headers heading head-lines help-id
 help-request hextobin hide high hint hold hotspot icon id identification identifier ids ignore
@@ -94,7 +94,7 @@ validation precheck numbering substring sign
  */
 export const CONTEXT_KEYWORDS = words(`
 augmenting auto bitfield bool break cache changes cid clone constant containing cycle declare
-dependent depth did early expose fill flag force forwarding fractional informix merge objmgr orphan
+depth did expose fill flag force forwarding informix merge objmgr orphan
 product queueonly relating required retain scalar simulation val workspace
 `);
 

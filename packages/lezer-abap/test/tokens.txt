@@ -665,3 +665,15 @@ case+<off>(2) = 1.
 ==>
 
 Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,FieldSymbol,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Identifier,OffsetSelector,FieldSymbol,ParenGroup("(",Number,")"),Operator,Number,"."))
+
+# Real-world corpus highlighting: multiplication operand, FILTER EXCEPT IN, SQL cast types, and RAP/AMDP keywords
+
+result = ( value * factor ) / 100.
+DATA(f9) = FILTER #( fi_tab1 EXCEPT IN filter_tab1 WHERE a = table_line ).
+SELECT AVG( fltime AS DEC( 14, 4 ) ) AS fltime2, CAST( '-' AS CHAR( 4 ) ) AS connid FROM ztab INTO @DATA(x).
+TYPES ty TYPE RESPONSE FOR MAPPED EARLY zdemo.
+CONVERT UTCLONG lv_u INTO DATE lv_d TIME lv_t FRACTIONAL SECONDS lv_s TIME ZONE lv_tz.
+
+==>
+
+Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,TypeName,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))

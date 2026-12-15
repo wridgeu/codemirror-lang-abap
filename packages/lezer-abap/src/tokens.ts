@@ -444,17 +444,22 @@ function assignmentAt(input: InputStream, i: number) {
 
 // Keywords an operand follows, so a `+` / `-` after them is a sign.
 const SIGN_BEFORE = new Set('then else when to by from in into of return with'.split(' '));
+// Keywords a standalone `*` can follow (`SELECT *`, `SELECT DISTINCT *`, `FIELDS *`).
+const STAR_BEFORE = new Set('select distinct single fields like type from'.split(' '));
+
+const arithOperatorAt = (c: number, next: number, word: string) =>
+  isSpace(next) &&
+  ((c === STAR && !STAR_BEFORE.has(word)) ||
+    ((c === PLUS || c === MINUS) && !SIGN_BEFORE.has(word)));
 
 /**
- * Whether the binary operator at `i` (after spaces) follows `word`: `+` / `-` before a space,
- * `>`, `<` (not a field symbol), `&&` and `?=` (`total + 1`, `count > 0`).
+ * Whether the binary operator at `i` (after spaces) follows `word`: `+` / `-` / `*` before a
+ * space, `>`, `<` (not a field symbol), `&&` and `?=` (`total + 1`, `value * 2`, `count > 0`).
  */
 function operatorAt(input: InputStream, i: number, word: string) {
   const c = input.peek(i);
   const next = input.peek(i + 1);
-  // After THEN, TO, ... a `+` / `-` is a sign (`THEN - 1`).
-  if (c === PLUS || c === MINUS) return isSpace(next) && !SIGN_BEFORE.has(word);
-  if (c === GT) return true;
+  if (arithOperatorAt(c, next, word) || c === GT) return true;
   if (c === LT) return !isWord(next) && next !== SLASH;
   return (c === AMPERSAND && next === AMPERSAND) || (c === QUESTION && next === EQUALS);
 }
@@ -647,7 +652,7 @@ const KEYWORDS_BEFORE_TYPE = wordSet(
 const COMPARISONS = wordSet('is in between');
 // Keywords that come before IN / IS / BETWEEN: `NOT IN`, `FOR ALL ENTRIES IN`, `DESTINATION IN
 // GROUP`, `VALUE IS INITIAL`, `ROWS BETWEEN`.
-const KEYWORDS_BEFORE_IN = wordSet('not entries destination places value rows range');
+const KEYWORDS_BEFORE_IN = wordSet('not entries destination places value rows range except');
 // Words after IN that make it no comparison: `IN CHARACTER MODE`, `IN UPDATE TASK`, ...
 const IN_ADDITIONS = wordSet(
   'character byte text binary legacy group update background program local',
@@ -908,7 +913,10 @@ function typePosition(input: InputStream, stack: Stack, end: number) {
   if (!prev) return false;
   if (prev === 'type' || prev === 'like') return true;
   if (input.peek(end) === LPAREN && CONSTRUCTOR_OPERATOR_SET.has(prev)) return true;
-  if (prev === 'as') return input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === RPAREN;
+  if (prev === 'as')
+    return (
+      input.peek(end) === LPAREN || input.peek(skipBlank(input, end, end + HEADER_LIMIT)) === RPAREN
+    );
   return compoundTypePosition(input, prev);
 }
 
