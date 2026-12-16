@@ -16,6 +16,10 @@ Highlighting, folding, indentation, keyword-pair matching and completion for ABA
 `@codemirror/lang-javascript`. Part of the
 [ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
+> **Note:** This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
+
+**Contents:** [Install](#install) · [Usage](#usage) · [API](#api) · [Features](#features) · [Limitations](#limitations) · [Development](#development)
+
 ## Install
 
 ES modules with TypeScript declarations (`moduleResolution` `bundler`, `node16` or `nodenext`).
@@ -248,27 +252,10 @@ Checks sent while the worker still loads wait until `serveAbapLinter` runs. The 
 of `abapLinter` (the configuration goes to the worker as JSON) and `timeout`. Lint options such as
 the delay go in a `linter(null, { delay })` of their own.
 
-- Endpoint: a `Worker`, a `MessagePort` or a `SharedWorker`'s `port`. In a shared worker, serve each
-  connection: `onconnect = (event) => serveAbapLinter(abaplint, event.ports[0])`. Several sources
-  and editors may share one endpoint; it stays yours: the package never closes or terminates it.
-- Schedule: the sources on an endpoint send one check at a time. Of the documents an editor sends
-  while a check runs, only its last is checked next; the others resolve with no diagnostics, which
-  `@codemirror/lint` drops, as their document changed. Editors take turns in the order they asked.
-- Timeout: every check settles within `timeout` milliseconds (default 60 000), counted from the
-  lint run that asked, the wait for its turn included; then it is rejected, and `@codemirror/lint`
-  reports the error (to `EditorView.exceptionSink`, or the console). No new check goes to a worker
-  that has not answered its last one; once it answers, editors whose checks timed out lint again.
-  The latest successful answer for a source (in time or late) is cached and reused if that same
-  document is requested again without an intervening answer. So each source gets its turn, and a
-  worker slower than `timeout` checks each document once.
-- Cancellation: when the extension leaves an editor (a `Compartment` reconfigured) or the editor is
-  destroyed, its waiting checks resolve with no diagnostics at once, and an answer the worker still
-  sends is dropped, so it never shows over the diagnostics of what replaced the extension. An
-  answer that came before belongs to the lint run that asked for it, and `@codemirror/lint`
-  shows a run's results once all its sources settled, or 200 ms after the last one that did,
-  checking only that the document is unchanged. So while another source of that run is still
-  pending, or after one failed (a timeout, say), the old run's results can still replace newer
-  ones, until the next lint run. Once all sources of the run settled, they cannot.
+- **Endpoint:** a `Worker`, `MessagePort`, or `SharedWorker`'s `port` (`onconnect = (event) => serveAbapLinter(abaplint, event.ports[0])`). Multiple editors can share one endpoint; the package never closes or terminates it.
+- **Scheduling:** sources on an endpoint run one check at a time in FIFO order. If an editor edits while a check is running, only its latest document is queued next and superseded checks resolve empty.
+- **Timeouts & caching:** each check settles within `timeout` ms (default `60_000`) or rejects. No new check is sent until the worker responds; once it does, timed-out editors automatically re-lint. The latest successful answer per source is cached so a slow worker checks each document once.
+- **Cancellation:** removing the extension (e.g., via `Compartment`) or destroying the editor settles pending checks immediately and drops any late worker response.
 
 A worker that terminated never answers. To check again, terminate it, start a new worker and give
 the editor a new `abapWorkerLinter` for it, through a `Compartment`:

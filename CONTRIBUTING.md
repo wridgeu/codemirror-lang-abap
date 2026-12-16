@@ -69,9 +69,9 @@ DATA(a) = 1.
 Program(Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Number,"."))
 ```
 
-`npm test` regenerates the parser from `src/abap.grammar` and runs these together with the
-TypeScript tests in `packages/*/test`. Add a case for every grammar or tokenizer change, including
-a broken-input case in `recovery.txt` where it matters.
+Run `npm run generate` after editing `src/abap.grammar`, then `npm test` to run these parse tests
+together with the TypeScript tests in `packages/*/test`. Add a case for every grammar or tokenizer
+change, including a broken-input case in `recovery.txt` where it matters.
 
 ## Mutation testing
 

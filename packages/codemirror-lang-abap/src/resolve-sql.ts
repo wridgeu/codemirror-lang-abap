@@ -9,6 +9,7 @@ import {
   isHostNode,
   isOffsetAdjacent,
   isStatementNode,
+  joinGroupChildren,
   opaqueSourceAnchor,
   scopeFirstToken,
 } from './sql-context.ts';
@@ -20,10 +21,18 @@ interface SqlClauseSpan {
   clause: SqlClause;
 }
 
+interface ChainInfo {
+  colonTo: number;
+  branches: readonly { from: number; to: number }[];
+}
+
 interface SqlTreeCache {
   hostEscape: Map<number, boolean>;
+  wholeHostEscape: Map<number, boolean>;
+  chains: Map<number, ChainInfo | null>;
   clauses: Map<number, readonly SqlClauseSpan[]>;
   sources: Map<number, ReadonlySet<string>>;
+  branchSources: Map<number, ReadonlySet<string>>;
   chainBounds: Map<number, { start: SyntaxNode; end: SyntaxNode }>;
 }
 
@@ -103,8 +112,11 @@ function sqlCacheFor(tree: Tree): SqlTreeCache {
   if (!cache) {
     cache = {
       hostEscape: new Map(),
+      wholeHostEscape: new Map(),
+      chains: new Map(),
       clauses: new Map(),
       sources: new Map(),
+      branchSources: new Map(),
       chainBounds: new Map(),
     };
     sqlTreeCache.set(tree, cache);
@@ -128,22 +140,73 @@ function cachedChainBounds(tree: Tree, node: SyntaxNode): { start: SyntaxNode; e
   return bounds;
 }
 
-/** Whether `outer` (outermost Open SQL statement) uses `@` host escaping anywhere inside it. */
-function hasHostEscape(tree: Tree, outer: SyntaxNode): boolean {
-  const map = sqlCacheFor(tree).hostEscape;
+/** Cached chain branch table for `scope`, or `null` when `scope` has no top-level `:`. */
+function chainInfoOf(tree: Tree, scope: SyntaxNode): ChainInfo | null {
+  const map = sqlCacheFor(tree).chains;
+  const cached = map.get(scope.from);
+  if (cached !== undefined) return cached;
+  let colonTo = 0;
+  let branchFrom = 0;
+  const branches: { from: number; to: number }[] = [];
+  for (let c = scope.firstChild; c; c = c.nextSibling) {
+    if (c.name === ':' && colonTo === 0) {
+      colonTo = c.to;
+      branchFrom = c.to;
+    } else if (c.name === ',' && colonTo > 0) {
+      branches.push({ from: branchFrom, to: c.from });
+      branchFrom = c.to;
+    }
+  }
+  const info: ChainInfo | null =
+    colonTo > 0 ? { colonTo, branches: [...branches, { from: branchFrom, to: scope.to }] } : null;
+  map.set(scope.from, info);
+  return info;
+}
+
+/** Branch containing `pos` inside a cached `ChainInfo` (binary search). */
+function branchAt(info: ChainInfo, pos: number): { from: number; to: number } {
+  const { branches } = info;
+  let lo = 0;
+  let hi = branches.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (branches[mid]!.from <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return branches[lo]!;
+}
+
+/** Whether any `@` host-escape token occurs inside `outer` within `[from, to)` (or before `prefixEnd`). */
+function scanHostEscapeRange(outer: SyntaxNode, from: number, to: number, prefixEnd = 0): boolean {
+  const cur = outer.cursor();
+  if (!cur.firstChild()) return false;
+  do {
+    if (cur.from >= to) break;
+    if (isHostNode(cur.name) && (cur.from < prefixEnd || cur.from >= from)) return true;
+  } while (cur.next());
+  return false;
+}
+
+/** Whether `outer` uses `@` host escaping anywhere in the whole statement (used for DML classification). */
+function hasAnyHostEscape(tree: Tree, outer: SyntaxNode): boolean {
+  const map = sqlCacheFor(tree).wholeHostEscape;
   const cached = map.get(outer.from);
   if (cached !== undefined) return cached;
-  let found = false;
-  const cur = outer.cursor();
-  if (cur.firstChild()) {
-    do {
-      if (isHostNode(cur.name)) {
-        found = true;
-        break;
-      }
-    } while (cur.next() && cur.from < outer.to);
-  }
+  const found = scanHostEscapeRange(outer, outer.from, outer.to);
   map.set(outer.from, found);
+  return found;
+}
+
+/** Whether `outer` (or the active chained branch containing `pos`) uses `@` host escaping. */
+function hasHostEscape(tree: Tree, outer: SyntaxNode, pos: number): boolean {
+  const info = chainInfoOf(tree, outer);
+  if (!info) return hasAnyHostEscape(tree, outer);
+  const branch = branchAt(info, pos);
+  const map = sqlCacheFor(tree).hostEscape;
+  const cached = map.get(branch.from);
+  if (cached !== undefined) return cached;
+  const found = scanHostEscapeRange(outer, branch.from, branch.to, info.colonTo);
+  map.set(branch.from, found);
   return found;
 }
 
@@ -175,9 +238,17 @@ function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlCl
   const headWord = first?.name === 'Keyword' ? lowerText(first, doc) : '';
   const fromIsAbap = DML_FROM_ABAP.has(headWord) && !isWord(nextOf(first!), 'from', doc);
   let clause: SqlClause = headWord === 'open' ? 'abap' : 'db';
+  let colonClause: SqlClause | null = null;
   const spans: SqlClauseSpan[] = [{ from: scope.from, clause }];
   for (let c = first; c; c = c.nextSibling) {
-    const next = stepSelectClause(c, clause, fromIsAbap, doc);
+    if (c.name === ':' && colonClause === null) {
+      colonClause = clause;
+      continue;
+    }
+    const next: SqlClause =
+      c.name === ',' && colonClause !== null
+        ? colonClause
+        : stepSelectClause(c, clause, fromIsAbap, doc);
     if (next !== clause) spans.push({ from: c.from, clause: (clause = next) });
   }
   map.set(scope.from, spans);
@@ -210,7 +281,9 @@ function isDbTableDml(tree: Tree, stmt: SyntaxNode, first: SyntaxNode, doc: Text
   }
   if (word !== 'from') return false;
   return (
-    isWord(first, 'insert', doc) || isWord(nextOf(after), 'table', doc) || hasHostEscape(tree, stmt)
+    isWord(first, 'insert', doc) ||
+    isWord(nextOf(after), 'table', doc) ||
+    hasAnyHostEscape(tree, stmt)
   );
 }
 
@@ -346,19 +419,13 @@ function pushJoinSourceGroup(
   names: Set<string>,
   doc: Text,
 ): void {
-  const first = group.firstChild ? nextOf(group.firstChild) : null;
-  if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
-  const joins: SyntaxNode[] = [];
-  for (let c = first.nextSibling; c; c = c.nextSibling) {
-    if (!isWord(c, 'join', doc)) continue;
-    const next = nextOf(c);
-    if (next) joins.push(next);
-  }
-  if (joins.length === 0 && first.name !== 'ParenGroup') {
+  const children = joinGroupChildren(group, doc);
+  if (!children) return;
+  if (children.length === 0) {
     recordAliasAfter(group, names, doc);
     return;
   }
-  stack.push(first, ...joins);
+  stack.push(...children);
 }
 
 function sourceAnchor(cur: SyntaxNode, doc: Text): SyntaxNode | null {
@@ -383,18 +450,29 @@ function collectSqlSourceNames(node: SyntaxNode | null, names: Set<string>, doc:
   }
 }
 
-/** Cached table/alias qualifier names declared in `FROM`/`JOIN` of `scope`. */
-function sqlSourceNames(tree: Tree, scope: SyntaxNode, doc: Text): ReadonlySet<string> {
-  const map = sqlCacheFor(tree).sources;
-  const cached = map.get(scope.from);
+/** Cached table/alias qualifier names declared in `FROM`/`JOIN` of `scope` (scoped to active chain branch). */
+function sqlSourceNames(
+  tree: Tree,
+  scope: SyntaxNode,
+  pos: number,
+  doc: Text,
+): ReadonlySet<string> {
+  const info = chainInfoOf(tree, scope);
+  const branch = info ? branchAt(info, pos) : null;
+  const cache = sqlCacheFor(tree);
+  const map = branch ? cache.branchSources : cache.sources;
+  const key = branch ? branch.from : scope.from;
+  const cached = map.get(key);
   if (cached) return cached;
   const names = new Set<string>();
   for (let c = scopeFirstToken(scope); c; c = c.nextSibling) {
+    if (branch && c.from >= branch.to) break;
+    if (branch && c.from >= info!.colonTo && c.from < branch.from) continue;
     if (c.name === 'Keyword' && (isWord(c, 'from', doc) || isWord(c, 'join', doc))) {
       collectSqlSourceNames(nextOf(c), names, doc);
     }
   }
-  map.set(scope.from, names);
+  map.set(key, names);
   return names;
 }
 
@@ -407,7 +485,7 @@ function isVisibleSqlQualifier(
   const name = lowerText(head, doc);
   for (let cur: SyntaxNode | null = scope.inner; cur; cur = cur.parent) {
     if (cur === scope.inner || isSubqueryGroup(tree, cur, doc) || cur === scope.outer) {
-      if (sqlSourceNames(tree, cur, doc).has(name)) return true;
+      if (sqlSourceNames(tree, cur, head.from, doc).has(name)) return true;
     }
     if (cur === scope.outer) break;
   }
@@ -450,5 +528,5 @@ export function isOpenSqlName(tree: Tree, node: SyntaxNode, doc: Text): boolean 
   const clause = activeSqlClause(tree, scope.inner, node, doc);
   if (clause === 'db') return true;
   if (clause !== 'cond') return false;
-  return hasHostEscape(tree, scope.outer) || isSqlCondColumn(tree, scope, bounds, doc);
+  return hasHostEscape(tree, scope.outer, node.from) || isSqlCondColumn(tree, scope, bounds, doc);
 }

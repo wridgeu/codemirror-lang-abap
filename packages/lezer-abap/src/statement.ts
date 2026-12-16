@@ -995,12 +995,12 @@ type FrameKind = 'root' | 'paren' | 'bracket' | 'template';
  * Per-frame phase of the `comparisonInContext` scanner, tracking whether `IN` at offset 0 is a
  * range-table comparison operator (`IF x IN lt`, `WHERE a + b IN r`) rather than a clause keyword
  * (`FOR x IN itab`, `LOOP AT ... IN ...`):
- * - `'other'`: outside a condition clause (or after an operator that resets the clause).
+ * - `'other'`: outside a condition clause (or after a symbol that resets the clause).
  * - `'otherOperand'`: just finished an operand outside a condition clause.
  * - `'expectOperand'`: inside a condition clause (`IF`/`WHERE`/`AND`/`OR`/`NOT`/...) awaiting an operand.
- * - `'afterParen'`: just closed `)` after a condition keyword (may still be a parenthesized predicate).
+ * - `'afterParen'`: just entered an opening `(` frame (may begin a parenthesized predicate).
  * - `'condOperand'`: just finished an operand in a condition clause (`IN` next is a comparison).
- * - `'maybeCond'`: operand after a closed `)` inside a condition clause (`IN` next is a comparison).
+ * - `'maybeCond'`: just finished a first operand after `(`; transitions to `'condOperand'` if continued.
  */
 type FramePhase =
   | 'other'

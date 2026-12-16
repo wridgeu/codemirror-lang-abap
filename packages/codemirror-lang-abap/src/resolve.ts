@@ -150,7 +150,6 @@ function nested<T>(f: () => T | undefined): T | undefined {
   if (depth > MAX_DEPTH || state.steps >= MAX_RESOLVE_STEPS) {
     if (state.steps >= MAX_RESOLVE_STEPS) budgetLimitHits++;
     else depthLimitHits++;
-    if (top) activeTraversal = undefined;
     return undefined;
   }
   state.steps++;

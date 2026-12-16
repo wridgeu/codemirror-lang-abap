@@ -15,7 +15,7 @@ import {
 } from './scope.ts';
 import { nextOf } from './siblings.ts';
 
-export interface BinderSource {
+interface BinderSource {
   typing: Typing;
   resolveAt: number;
 }

@@ -16,6 +16,7 @@ import {
   ALIAS_TOKENS,
   isOffsetAdjacent,
   isStatementNode,
+  joinGroupChildren,
   opaqueSourceAnchor,
   readAliasAfter,
   readTableEntry,
@@ -72,7 +73,7 @@ const SQL_NON_FIELD_CLAUSES = new Set([
 
 function toCompletion(item: string | Completion, defaultType: string): Completion | null {
   if (typeof item === 'string') return item ? { label: item, type: defaultType } : null;
-  if (!item?.label) return null;
+  if (!item || typeof item.label !== 'string' || !item.label) return null;
   return item.type === undefined ? { ...item, type: defaultType } : item;
 }
 
@@ -80,7 +81,7 @@ function normalizeEntries(
   items: readonly (string | Completion)[] | undefined,
   defaultType: string,
 ): Completion[] {
-  if (!items) return [];
+  if (!Array.isArray(items)) return [];
   const result: Completion[] = [];
   for (const item of items) {
     const option = toCompletion(item, defaultType);
@@ -346,19 +347,13 @@ function pushJoinGroup(
   sources: SqlSources,
   doc: Text,
 ): void {
-  const first = group.firstChild ? nextOf(group.firstChild) : null;
-  if (!first || first.name === 'SELECT' || isWord(first, 'select', doc)) return;
-  const joins: SyntaxNode[] = [];
-  for (let child = first.nextSibling; child; child = child.nextSibling) {
-    if (!isWord(child, 'join', doc)) continue;
-    const next = nextOf(child);
-    if (next) joins.push(next);
-  }
-  if (joins.length === 0 && first.name !== 'ParenGroup') {
+  const children = joinGroupChildren(group, doc);
+  if (!children) return;
+  if (children.length === 0) {
     recordOpaqueSource(group, sources, doc);
     return;
   }
-  stack.push(first, ...joins);
+  stack.push(...children);
 }
 
 /** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`; returns true if consumed. */

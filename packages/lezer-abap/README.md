@@ -16,6 +16,8 @@ CodeMirror. For an editor, use
 [`codemirror-lang-abap`](https://www.npmjs.com/package/codemirror-lang-abap). Part of the
 [ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
+> **Note:** This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
+
 ## Install
 
 ```sh
@@ -71,8 +73,8 @@ The root is `Program`.
 - `StringTemplate` with `Interpolation` and `TemplateEscape`. Literal text ends at the line end, as
   in ABAP, so an unclosed template stops there; embedded expressions may span lines.
 - `InlineDeclaration` (`DATA(x)`, `FINAL(x)`, `FIELD-SYMBOL(<fs>)`): `DeclarationKeyword` plus
-  `VariableDefinition` or `FieldSymbol`. `HostExpression` (`@DATA(x)`, `@( expr )`),
-  `HostVariable` (`@lv`, `@<fs>`).
+  `VariableDefinition` or `FieldSymbol`. `HostExpression` (`@DATA(x)`, `@( expr )`, `@<fs>`),
+  `HostVariable` (`@lv`).
 - Selectors: `StructureSelector` (`-` directly after an operand, also before a dynamic component
   `-('COL1')`; `a - b` is a minus), `OffsetSelector` (`+` directly between an operand and its
   offset: `text+2(3)`; `a + 1` is a plus), `InstanceSelector` (`->`), `StaticSelector` (`=>`),

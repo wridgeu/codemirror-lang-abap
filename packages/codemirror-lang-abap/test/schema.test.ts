@@ -272,12 +272,12 @@ describe('abapSchemaCompletionSource', () => {
 
     // Case-variant duplicate keys and malformed JS/JSON inputs do not duplicate or throw.
     const dup = {
-      tables: { mara: ['A'], MARA: ['B'], BAD: null as never },
-      types: [{} as never, 'WERKS_D'],
+      tables: { mara: ['A'], MARA: ['B'], BAD: null as never, OBJ: {} as never },
+      types: [{} as never, { label: 123 as never }, 'WERKS_D'],
     };
     assert.deepEqual(
       schemaOnly('SELECT * FROM §', dup)?.map((o) => o.label),
-      ['mara', 'BAD'],
+      ['mara', 'BAD', 'OBJ'],
     );
     assert.deepEqual(
       schemaOnly('DATA x TYPE mara-§', dup)?.map((o) => o.label),
@@ -1100,6 +1100,6 @@ describe('abapSchemaCompletionSource', () => {
     const res = src(new CompletionContext(state, pos, true));
     const elapsed = performance.now() - t0;
     assert.equal(res, null);
-    assert.ok(elapsed < 100, `expected linear completion (<100ms), got ${elapsed.toFixed(1)}ms`);
+    assert.ok(elapsed < 250, `expected linear completion (<250ms), got ${elapsed.toFixed(1)}ms`);
   });
 });

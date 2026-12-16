@@ -2694,5 +2694,69 @@ describe('inline typing and expressions', () => {
       occurrences(escHostState, nameAt(escHostState, lenDecl2)!).map((n) => n.from),
       [lenDecl2, escHostDoc.indexOf('(len)') + 1],
     );
+
+    // Chained SELECT resets clause context and host-escape detection per branch.
+    const chainedDoc = [
+      'DATA matnr TYPE i.',
+      'DATA lv TYPE i.',
+      'SELECT SINGLE: matnr FROM mara INTO lv, matnr FROM mara INTO lv.',
+    ].join('\n');
+    const chainedState = parsed(chainedDoc);
+    const chainedMatnrDecl = chainedDoc.indexOf('matnr TYPE');
+    assert.equal(nameAt(chainedState, chainedDoc.lastIndexOf('matnr')), null);
+    assert.deepEqual(
+      occurrences(chainedState, nameAt(chainedState, chainedMatnrDecl)!).map((n) => n.from),
+      [chainedMatnrDecl],
+    );
+
+    const mixedEscapeChain = [
+      'DATA lv TYPE i.',
+      'SELECT SINGLE: matnr FROM mara WHERE matnr = @lv INTO @lv,',
+      '               matnr FROM mara WHERE matnr = lv INTO lv.',
+    ].join('\n');
+    const mixedState = parsed(mixedEscapeChain);
+    const mixedLvDecl = mixedEscapeChain.indexOf('lv TYPE');
+    assert.deepEqual(
+      occurrences(mixedState, nameAt(mixedState, mixedLvDecl)!).map((n) => n.from),
+      [
+        mixedLvDecl,
+        mixedEscapeChain.indexOf('@lv'),
+        mixedEscapeChain.indexOf('INTO @lv') + 5,
+        mixedEscapeChain.indexOf('= lv') + 2,
+        mixedEscapeChain.lastIndexOf('lv'),
+      ],
+    );
+
+    // Chained DML with host escape in a later branch still classifies table as DB table.
+    const chainedDml = ['DATA mara TYPE i.', 'DATA ls TYPE i.', 'MODIFY mara FROM: ls, @ls.'].join(
+      '\n',
+    );
+    const chainedDmlState = parsed(chainedDml);
+    assert.equal(nameAt(chainedDmlState, chainedDml.indexOf('MODIFY mara') + 7), null);
+
+    // Chained SELECT isolates table qualifiers per branch so branch 1 `mara` does not shadow branch 2 `mara~attr`.
+    const chainedQual = [
+      'INTERFACE mara.',
+      '  DATA attr TYPE i.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES mara.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS lcl IMPLEMENTATION.',
+      '  METHOD m.',
+      '    DATA lv TYPE i.',
+      '    SELECT SINGLE: matnr FROM mara INTO lv,',
+      '                   matnr FROM makt INTO lv WHERE matnr = mara~attr.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    const chainedQualState = parsed(chainedQual);
+    const chainedAttrUse = chainedQual.indexOf('mara~attr') + 5;
+    assert.equal(
+      declarationOf(chainedQualState, nameAt(chainedQualState, chainedAttrUse)!)?.from,
+      chainedQual.indexOf('attr TYPE'),
+    );
   });
 });

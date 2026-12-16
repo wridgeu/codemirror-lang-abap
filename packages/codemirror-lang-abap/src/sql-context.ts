@@ -21,7 +21,7 @@ export const ALIAS_TOKENS = new Set([
 ]);
 
 /** SQL clause keywords that do not name a database table unless explicitly followed by `AS`. */
-export const NON_TABLE_KEYWORDS = new Set([
+const NON_TABLE_KEYWORDS = new Set([
   'where',
   'into',
   'appending',
@@ -70,7 +70,7 @@ export function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode
 }
 
 /** Whether `table` can name a static database table/view in an Open SQL `FROM`/`JOIN` clause. */
-export function isTableToken(table: SyntaxNode, doc: Text): boolean {
+function isTableToken(table: SyntaxNode, doc: Text): boolean {
   if (NAME_TOKENS.has(table.name)) return true;
   if (!ALIAS_TOKENS.has(table.name)) return false;
   return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isAsToken(nextOf(table), doc);
@@ -86,6 +86,25 @@ export function readTableEntry(
   const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
   const alias = readAliasAfter(anchor, doc);
   return alias ? { table: lowerText(table, doc), alias } : { table: lowerText(table, doc) };
+}
+
+/**
+ * Child source nodes inside a parenthesized Open SQL `FROM`/`JOIN` group:
+ * - `null` for a subquery `( SELECT ... )` (caller should skip it),
+ * - `[]` for a dynamic source `(lv_tab)` (caller should treat `group` itself as opaque),
+ * - `[first, ...joins]` for a parenthesized join tree `( a JOIN b ... )`.
+ */
+export function joinGroupChildren(group: SyntaxNode, doc: Text): SyntaxNode[] | null {
+  const first = group.firstChild ? nextOf(group.firstChild) : null;
+  if (!first || first.name === 'SELECT' || lowerText(first, doc) === 'select') return null;
+  const joins: SyntaxNode[] = [];
+  for (let child = first.nextSibling; child; child = child.nextSibling) {
+    if (child.name !== 'Keyword' || lowerText(child, doc) !== 'join') continue;
+    const next = nextOf(child);
+    if (next) joins.push(next);
+  }
+  if (joins.length === 0 && first.name !== 'ParenGroup') return [];
+  return [first, ...joins];
 }
 
 /** End anchor of an opaque Open SQL data source (`@itab[...]`, `@(...)`, or CTE `+cte`), or null. */

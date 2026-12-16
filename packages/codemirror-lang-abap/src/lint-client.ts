@@ -242,16 +242,7 @@ export class LintClient {
     this.#serving.delete(slot);
     this.#results.delete(slot);
     const sentPending = this.#detachSent(slot);
-    const failures: unknown[] = [];
-    for (const pending of [queuedPending, sentPending]) {
-      if (!pending) continue;
-      try {
-        settle(pending, (caller) => caller.resolve(undefined));
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    rethrow(failures, 'lint callers failed');
+    settleSuperseded(queuedPending, sentPending);
   }
 
   /**
