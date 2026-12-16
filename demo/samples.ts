@@ -35,7 +35,7 @@ export const DEMO_SCHEMA: AbapSchema = {
   ],
 };
 
-export interface DemoSample {
+interface DemoSample {
   id: string;
   label: string;
   filename: string;

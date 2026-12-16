@@ -11,7 +11,7 @@ export interface Issue {
 }
 
 /** The severities abaplint gives an issue. */
-export const SEVERITIES = ['Error', 'Warning', 'Info'] as const;
+const SEVERITIES = ['Error', 'Warning', 'Info'] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
 /** Whether `value` is a recognized abaplint issue severity. */

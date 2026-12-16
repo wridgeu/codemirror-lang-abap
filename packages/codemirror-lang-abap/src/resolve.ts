@@ -2171,11 +2171,6 @@ function findExpressionBinder(tree: Tree, pos: number, key: string, doc: Text): 
   return null;
 }
 
-/** Whether `key` (lower case) is bound by an enclosing `FOR` or `LET` expression at `pos`. */
-export function isExpressionBound(tree: Tree, pos: number, key: string, doc: Text): boolean {
-  return findExpressionBinder(tree, pos, key, doc) !== null;
-}
-
 /** Completion options for `FOR`/`LET` expression binders visible at `pos`, nearest first. */
 export function expressionBindersAt(tree: Tree, pos: number, doc: Text): Completion[] {
   const seen = new Set<string>();

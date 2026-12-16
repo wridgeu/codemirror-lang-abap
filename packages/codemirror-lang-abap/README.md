@@ -214,9 +214,10 @@ worker), or terser's `keep_classnames` and `keep_fnames` (webpack's default mini
 `abapLinter` runs on the editor's thread: on a large document (abapGit's 165k lines take about
 15 s) typing stalls while it checks. `abapWorkerLinter(worker, config?)` checks in a Web Worker
 instead, and the worker runs `serveAbapLinter(abaplint)` from `codemirror-lang-abap/lint-worker`
-(which has no `@codemirror/*` imports and works without `@codemirror/lint` installed).
-`abapWorkerLinter` returns the whole extension, the `linter` included, so the main thread needs
-`@codemirror/lint` 6.5 or later installed (an optional peer dependency).
+(which has no `@codemirror/*` imports, works without `@codemirror/lint` installed, and returns a
+`() => void` disposer to detach its message listener). `abapWorkerLinter` returns the whole
+extension, the `linter` included, so the main thread needs `@codemirror/lint` 6.5 or later
+installed (an optional peer dependency).
 
 ```js
 // abaplint.worker.js
@@ -331,12 +332,12 @@ break or join lines.
 ### Outline
 
 `abapOutline(state)` lists the document's classes (definition and implementation, each with its
-methods as `children`), interfaces, forms, function modules, dialog modules and report events, in
-document order, for an outline panel or breadcrumbs. Each entry has `kind` (`class`,
-`interface`, `method`, `form`, `function`, `module` or `event`), `name` as written (`lcl_app`,
-`zif_a~run`, `START-OF-SELECTION`) and the block's range `from` / `to`. A method of a class
-definition spans its declaration, from its name in `METHODS` or `CLASS-METHODS` to the `,` or
-`.` after it.
+methods as `children`), interfaces (with their declared methods as `children`), forms, function
+modules, dialog modules and report events, in document order, for an outline panel or breadcrumbs.
+Each entry has `kind` (`class`, `interface`, `method`, `form`, `function`, `module` or `event`),
+`name` as written (`lcl_app`, `zif_a~run`, `START-OF-SELECTION`) and the block's range `from` /
+`to`. A method of a class or interface definition spans its declaration, from its name in `METHODS`
+or `CLASS-METHODS` to the `,` or `.` after it.
 
 The outline parses for at most 20 ms. In a large document whose parse is not done yet, it lists
 what that parse reached, and later calls list more as the editor's background parse continues.
