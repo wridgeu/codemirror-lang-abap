@@ -9,10 +9,19 @@ import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
-import { NAME_TOKENS } from './nodes.ts';
 import { hasVisibleName, membersAfter, SELECTOR_PATTERN, terminalTypeName } from './resolve.ts';
-import { chainEnd, chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
+import { chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
+import {
+  ALIAS_TOKENS,
+  isOffsetAdjacent,
+  isStatementNode,
+  opaqueSourceAnchor,
+  readAliasAfter,
+  readTableEntry,
+  scopeFirstToken,
+  SQL_SET_OPS,
+} from './sql-context.ts';
 
 /**
  * Static ABAP Dictionary metadata for completion: database tables, views or structures with their
@@ -61,18 +70,17 @@ const SQL_NON_FIELD_CLAUSES = new Set([
   'client',
 ]);
 
-function toCompletion(item: unknown, defaultType: string): Completion | null {
+function toCompletion(item: string | Completion, defaultType: string): Completion | null {
   if (typeof item === 'string') return item ? { label: item, type: defaultType } : null;
-  if (typeof item !== 'object' || item === null) return null;
-  const candidate = item as Partial<Completion>;
-  if (typeof candidate.label !== 'string' || !candidate.label) return null;
-  return candidate.type === undefined
-    ? { ...(candidate as Completion), type: defaultType }
-    : (candidate as Completion);
+  if (!item?.label) return null;
+  return item.type === undefined ? { ...item, type: defaultType } : item;
 }
 
-function normalizeEntries(items: unknown, defaultType: string): Completion[] {
-  if (!Array.isArray(items)) return [];
+function normalizeEntries(
+  items: readonly (string | Completion)[] | undefined,
+  defaultType: string,
+): Completion[] {
+  if (!items) return [];
   const result: Completion[] = [];
   for (const item of items) {
     const option = toCompletion(item, defaultType);
@@ -134,18 +142,9 @@ function inEmbeddedSql(node: SyntaxNode): boolean {
   return false;
 }
 
-/** The first meaningful token inside a `SELECT` statement, header, or subquery `ParenGroup`. */
-function selectFirstToken(scope: SyntaxNode): SyntaxNode | null {
-  const first = scope.firstChild;
-  if (!first) return null;
-  return scope.name === 'ParenGroup' ? nextOf(first) : first;
-}
-
 /** Whether `scope` is a `SELECT` statement, `SELECT ... ENDSELECT` header, or subquery `ParenGroup`. */
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
   isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
-
-const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
 const canUnwrapQueryGroup = (first: SyntaxNode, doc: Text): boolean => {
   const after = nextOf(first);
@@ -174,7 +173,7 @@ function unwrapSelectFirst(
   memo?: Map<number, SyntaxNode | null>,
 ): SyntaxNode | null {
   let cur = scope;
-  let first = cur && selectFirstToken(cur);
+  let first = cur && scopeFirstToken(cur);
   const visited: number[] = [];
   while (isUnwrappable(cur, first, doc)) {
     const cached = memo?.get(cur!.from);
@@ -184,7 +183,7 @@ function unwrapSelectFirst(
     }
     visited.push(cur!.from);
     cur = first;
-    first = selectFirstToken(cur!);
+    first = scopeFirstToken(cur!);
   }
   recordUnwrapped(memo, visited, cur, first);
   return first;
@@ -225,9 +224,6 @@ const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
   scope.lastChild?.name === '.' &&
   scope.lastChild.to <= pos;
 
-const isStatementNode = (node: SyntaxNode): boolean =>
-  node.name === 'Statement' || node.name === 'BlockHeader';
-
 const isCteBody = (group: SyntaxNode, doc: Text): boolean => {
   const prev = prevOf(group);
   return prev !== null && lowerText(prev, doc) === 'as';
@@ -249,10 +245,6 @@ function isTrailingOffsetPlus(node: SyntaxNode, pos?: number, doc?: Text): boole
   if (text.length > 1 && node.from + 1 === pos) return true;
   return text === '+<>' && node.from + 2 === pos;
 }
-
-const isOffsetAdjacent = (sel: SyntaxNode, pos: number, doc?: Text): boolean =>
-  sel.to === pos ||
-  (doc !== undefined && sel.to + 1 === pos && doc.sliceString(sel.to, pos) === '!');
 
 function isHostOffsetSelector(node: SyntaxNode | null, pos?: number, doc?: Text): boolean {
   if (!node) return false;
@@ -337,61 +329,6 @@ interface SqlSources {
 const addSource = (summary: SourceSummary, table: string): SourceSummary =>
   summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
 
-const ALIAS_TOKENS = new Set([
-  ...NAME_TOKENS,
-  'Keyword',
-  'TypeName',
-  'BuiltinFunction',
-  'BuiltinConstant',
-  'SystemVariable',
-  'OperatorWord',
-  'Self',
-]);
-
-const isAsToken = (node: SyntaxNode | null, doc: Text): boolean =>
-  !!node &&
-  (node.name === 'Keyword' || node.name === 'Identifier') &&
-  lowerText(node, doc) === 'as';
-
-function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
-  const asKw = nextOf(node);
-  const alias = isAsToken(asKw, doc) ? nextOf(asKw!) : null;
-  if (!alias) return undefined;
-  if (alias.name === ':') return alias;
-  return ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
-}
-
-const NON_TABLE_KEYWORDS = new Set([
-  'where',
-  'into',
-  'appending',
-  'fields',
-  'group',
-  'having',
-  'on',
-  'union',
-  'intersect',
-  'except',
-]);
-
-function isTableToken(table: SyntaxNode, doc: Text): boolean {
-  if (NAME_TOKENS.has(table.name)) return true;
-  if (!ALIAS_TOKENS.has(table.name)) return false;
-  return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isAsToken(nextOf(table), doc);
-}
-
-/** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
-function readTableEntry(
-  table: SyntaxNode,
-  doc: Text,
-): { table: string; alias?: string | SyntaxNode } | null {
-  if (!isTableToken(table, doc)) return null;
-  const after = nextOf(table);
-  const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
-  const alias = readAliasAfter(anchor, doc);
-  return alias ? { table: lowerText(table, doc), alias } : { table: lowerText(table, doc) };
-}
-
 function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text): void {
   sources.hasDynamic = true;
   const alias = readAliasAfter(anchor, doc);
@@ -401,18 +338,6 @@ function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text):
     sources.pendingColon = alias.from;
     sources.pending = { kind: 'alias', table: null };
   }
-}
-
-function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
-  if (node.name === 'HostVariable' || node.name === 'HostExpression') {
-    const end = chainEnd(node);
-    const next = end.nextSibling;
-    return next?.name === 'BracketGroup' && end.to === next.from ? next : end;
-  }
-  if (node.name === 'Operator' && doc.sliceString(node.from, node.to) === '+') {
-    return nextOf(node);
-  }
-  return null;
 }
 
 function pushJoinGroup(
@@ -569,7 +494,7 @@ function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
   };
   let chainPrefix: SqlSources | null = null;
   let pending: ChainPending = { kind: 'none' };
-  for (let child = selectFirstToken(scope); child; child = child.nextSibling) {
+  for (let child = scopeFirstToken(scope); child; child = child.nextSibling) {
     if (child.name === ':') {
       pending = sources.pendingColon === child.from ? sources.pending! : { kind: 'none' };
       chainPrefix = cloneSources(sources);
@@ -709,7 +634,7 @@ function scanClauseIn(
   let chainClause: SqlFieldClause | null = null;
   let last: SyntaxNode | null = null;
   for (
-    let child = selectFirstToken(container);
+    let child = scopeFirstToken(container);
     child && child.from < from;
     child = child.nextSibling
   ) {

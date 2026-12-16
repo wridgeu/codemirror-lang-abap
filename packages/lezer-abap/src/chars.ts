@@ -59,6 +59,13 @@ export const isLineSpace = (c: number) => c === SPACE || c === TAB || c === CR;
 /** Whether `c` opens a literal or template (`'`, backquote, `|`). */
 export const isQuote = (c: number) => c === QUOTE || c === BACKQUOTE || c === PIPE;
 
+/** Whether an operand ends at `offset` (word char, `)`, `]`, `>`, or dereference `->*`). */
+export function operandEndsAt(input: Chars, offset: number): boolean {
+  const c = input.peek(offset);
+  if (c === STAR) return input.peek(offset - 1) === GT && input.peek(offset - 2) === MINUS;
+  return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
+}
+
 // Look-ahead bounds: words of a statement header, and a whole SELECT / WITH statement (a word
 // crossing it is read as far as its item, 32 characters: readItemWord).
 export const HEADER_LIMIT = 256;
@@ -108,9 +115,6 @@ export function skipBlank(input: Chars, offset: number, limit: number) {
 /** Whether `c` may stand in a pragma name: `[a-zA-Z0-9_]`, not the word characters `%` / `$`. */
 export const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
 
-/** Whether `c` ends a pragma argument: its `]`, or a line end that leaves it no argument. */
-const endsArgument = (c: number) => c === RBRACKET || c === NEWLINE || c === -1;
-
 // Per-input cache of a line segment known to contain no `]`, avoiding quadratic rescanning on
 // repeated unterminated pragma arguments (`##a[. ##a[. ...`) without retaining finished inputs.
 const noBracketLine = new WeakMap<object, { from: number; to: number }>();
@@ -132,22 +136,25 @@ export function pragmaEnd(input: Chars, offset: number, limit: number): number {
   return i;
 }
 
-const posOf = (input: Chars) => ('pos' in input && typeof input.pos === 'number' ? input.pos : 0);
-
 /** Finds `]` on the current line from `start` up to `limit`, or caches no-`]` and returns null. */
 function findBracketClose(input: Chars, start: number, limit: number, pos: number): number | null {
   let i = start;
-  while (i < limit && !endsArgument(input.peek(i))) i++;
-  if (i >= limit) return limit;
-  if (input.peek(i) === RBRACKET) return i + 1;
-  noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
-  return null;
+  while (i < limit) {
+    const c = input.peek(i);
+    if (c === RBRACKET) return i + 1;
+    if (c === NEWLINE || c === -1) {
+      noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
+      return null;
+    }
+    i++;
+  }
+  return limit;
 }
 
 /** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
 export function argumentEnd(input: Chars, offset: number, limit: number): number {
   if (offset >= limit || input.peek(offset) !== LBRACKET) return Math.min(offset, limit);
-  const pos = posOf(input);
+  const pos = 'pos' in input && typeof input.pos === 'number' ? input.pos : 0;
   const abs = pos + offset;
   const cached = noBracketLine.get(input);
   if (cached && abs >= cached.from && abs < cached.to) {

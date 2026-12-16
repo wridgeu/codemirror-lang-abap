@@ -72,7 +72,7 @@ The root is `Program`.
   in ABAP, so an unclosed template stops there; embedded expressions may span lines.
 - `InlineDeclaration` (`DATA(x)`, `FINAL(x)`, `FIELD-SYMBOL(<fs>)`): `DeclarationKeyword` plus
   `VariableDefinition` or `FieldSymbol`. `HostExpression` (`@DATA(x)`, `@( expr )`),
-  `HostVariable`.
+  `HostVariable` (`@lv`, `@<fs>`).
 - Selectors: `StructureSelector` (`-` directly after an operand, also before a dynamic component
   `-('COL1')`; `a - b` is a minus), `OffsetSelector` (`+` directly between an operand and its
   offset: `text+2(3)`; `a + 1` is a plus), `InstanceSelector` (`->`), `StaticSelector` (`=>`),
@@ -178,8 +178,9 @@ From the repository root, see the
 `npm run generate` writes `src/parser.ts` from `src/abap.grammar`, and `npm run build` also compiles
 `src/` to `dist/`. `npm install` in the repository root generates the parser.
 
-The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`), classifies
-it from the surrounding text, and asks the parser (`canShift`) where a block keyword fits.
+The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`, with block
+term mappings in `src/keywords.ts`), classifies it from the surrounding text, and asks the parser
+(`canShift`) where a block keyword fits.
 `src/statement.ts` scans a whole SELECT / WITH statement for the loop rule and the open statement
 before a line-start CASE / WHEN / ELSE. `src/chars.ts` holds the character helpers both share.
 `src/followers.ts` lists, for each keyword, the words abaplint's statements have as keywords right

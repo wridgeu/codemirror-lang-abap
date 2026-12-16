@@ -49,6 +49,7 @@ import {
   isWord,
   lineBreakBefore,
   lineEnd,
+  operandEndsAt,
   pragmaEnd,
   skipBlank,
 } from './chars.ts';
@@ -57,7 +58,6 @@ import { BLOCK_TERMS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
-  CONSTRUCTOR_OPERATORS,
   CONSTRUCTOR_OPERATOR_SET,
   chainWord,
   codeEnd,
@@ -125,8 +125,8 @@ const OPERATOR_WORD = 7;
 const BLOCK = 8;
 const PREFIX_OPERATOR = 9;
 
-/** The words of a space-separated `list`, as a set. */
-const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(' '));
+/** The words of a whitespace-separated `list`, as a set. */
+const wordSet = (list: string): ReadonlySet<string> => new Set(list.trim().split(/\s+/u));
 
 /** The word hash `h` extended by the char code `c`. */
 const step = (h: number, c: number) => (Math.imul(h, 31) + c) | 0;
@@ -328,18 +328,6 @@ function spells(word: string, codes: Int32Array, length: number, from: number) {
   return true;
 }
 
-/** Whether the character `c` closes an operand, so `-` / `=>` / `~` after it select a component. */
-function closesOperand(c: number) {
-  return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
-}
-
-/** Whether an operand ends at `offset`: closesOperand, or a dereference `->*` (`ref->*-comp`). */
-function operandEndsAt(input: InputStream, offset: number) {
-  const c = input.peek(offset);
-  if (c === STAR) return input.peek(offset - 1) === GT && input.peek(offset - 2) === MINUS;
-  return closesOperand(c);
-}
-
 /**
  * Whether the word starting at `start` can only be a name, whatever it spells: an escaped `!name`
  * or a component after a selector (`lo->data`, `zif~final`). The forward reader and every look
@@ -443,9 +431,9 @@ function assignmentAt(input: InputStream, i: number) {
 }
 
 // Keywords an operand follows, so a `+` / `-` after them is a sign.
-const SIGN_BEFORE = new Set('then else when to by from in into of return with'.split(' '));
+const SIGN_BEFORE = wordSet('then else when to by from in into of return with');
 // Keywords a standalone `*` can follow (`SELECT *`, `SELECT DISTINCT *`, `FIELDS *`).
-const STAR_BEFORE = new Set('select distinct single fields like type from'.split(' '));
+const STAR_BEFORE = wordSet('select distinct single fields like type from');
 
 const arithOperatorAt = (c: number, next: number, word: string) =>
   isSpace(next) &&
@@ -570,7 +558,7 @@ function followsHere(input: InputStream, statements: readonly string[] | null | 
 // (constructorFollows), ALL / ANY / SOME a subquery, GROUP SIZE / INDEX in FOR GROUPS; an ABAP SQL
 // CASE expression anything.
 const OPERAND_STARTS: ReadonlyMap<string, string> = new Map([
-  ...CONSTRUCTOR_OPERATORS.map((word): [string, string] => [word, 'type']),
+  ...[...CONSTRUCTOR_OPERATOR_SET].map((word): [string, string] => [word, 'type']),
   ['all', '('],
   ['any', '('],
   ['some', '('],
@@ -648,8 +636,6 @@ function listItem(input: InputStream) {
 // `CASTING TYPE`, `DISPLAY LIKE`, `EXTENSION TYPE`. Keywords in KEYWORD_FOLLOWERS (`CASE TYPE`,
 // `NOT LIKE`, `BASE TYPE`, ...) are derived automatically from followers.ts.
 const KEYWORDS_BEFORE_TYPE = wordSet('casting display extension');
-// Comparisons a name comes before: `name IS INITIAL`, `id IN lt_range`, `x BETWEEN a AND b`.
-const COMPARISONS = wordSet('is in between');
 // Keywords not in KEYWORD_FOLLOWERS that precede IN / IS / BETWEEN: `FOR ALL ENTRIES IN`, `PLACES
 // IN`, `ROWS BETWEEN`, `RANGE IN`. Keywords in KEYWORD_FOLLOWERS (`NOT IN`, `EXCEPT IN`,
 // `DESTINATION IN`, `VALUE IS`, ...) are derived automatically from followers.ts.
@@ -705,7 +691,12 @@ const followsAsKeyword = (input: InputStream, word: string, next: string) =>
   followsHere(input, findEntry(word)?.followers?.get(next));
 
 /** Whether `next` (from `nextNameKeyword`) at `i` makes the keyword `word` before it a name (see nameBefore). */
-function nameBeforeWord(input: InputStream, i: number, word: string, next: string) {
+function nameBeforeWord(
+  input: InputStream,
+  i: number,
+  word: string,
+  next: 'type' | 'like' | 'is' | 'in' | 'between',
+) {
   const end = i + next.length;
   const after = skipBlank(input, end, i + HEADER_LIMIT);
   if (after === end) return false;
@@ -713,16 +704,10 @@ function nameBeforeWord(input: InputStream, i: number, word: string, next: strin
     return typeFollows(input, after, next) && !keptBeforeType(input, word, next);
   }
   return (
-    COMPARISONS.has(next) &&
     !KEYWORDS_BEFORE_IN.has(word) &&
     !followsAsKeyword(input, word, next) &&
-    comparisonAt(input, next, after)
+    (next !== 'in' || !IN_ADDITIONS.has(entryAt(input, after)?.word ?? ''))
   );
-}
-
-/** Whether IS / IN / BETWEEN (`next`), followed by what is at `after`, compares. */
-function comparisonAt(input: InputStream, next: string, after: number) {
-  return next !== 'in' || !IN_ADDITIONS.has(entryAt(input, after)?.word ?? '');
 }
 
 /**
@@ -801,12 +786,12 @@ const NAME_AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 const LIST_HEADS = wordSet('by key components comparing fields select single distinct');
 const COMMA_HEADS = wordSet('by fields select single distinct');
 // Keywords that follow a list of names: `BY name DESCENDING`, `KEY id WITH ...`, `name FROM`.
-const AFTER_NAMES = wordSet(
-  `ascending descending as nulls into up offset appending bypassing connection union intersect
+const AFTER_NAMES = wordSet(`
+  ascending descending as nulls into up offset appending bypassing connection union intersect
   except having order group rows places in respecting assigning reference without where from with
   initial alias components using transporting index binary casting step to for and or not is
-  default empty unique non-unique sorted hashed client`.replaceAll(/\s+/gu, ' '),
-);
+  default empty unique non-unique sorted hashed client
+`);
 
 /**
  * Whether the keyword `word` at the input position follows a word that names it (NAME_AFTER),
@@ -1929,9 +1914,7 @@ function readSelector(input: InputStream, ch: number) {
   if (ch === PLUS) readOffset(input, afterOperand);
   else if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
-    if (input.peek(1) === GT && afterOperand && selectorAt(input, 0)) {
-      input.acceptToken(terms.StaticSelector, 2);
-    }
+    if (afterOperand && selectorAt(input, 0)) input.acceptToken(terms.StaticSelector, 2);
   } else if (afterOperand && selectorAt(input, 0)) {
     input.acceptToken(terms.InterfaceSelector, 1);
   }

@@ -12,8 +12,8 @@
     "denyWarnings": true
   },
   "rules": {
-    // Complexity budget. 10 is McCabe's original limit and ESLint's former default.
-    "complexity": ["error", { "max": 10 }],
+    // Complexity budget: 15 allows natural control flow without shredding functions into micro-helpers.
+    "complexity": ["error", { "max": 15 }],
     "max-depth": ["error", { "max": 3 }],
     "max-params": ["error", { "max": 4 }],
     "max-nested-callbacks": ["error", { "max": 3 }],

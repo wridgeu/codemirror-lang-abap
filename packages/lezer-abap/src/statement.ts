@@ -37,6 +37,7 @@ import {
   isWord,
   lineBreakBefore,
   lineEnd,
+  operandEndsAt,
   pragmaEnd,
   skipBlank,
 } from './chars.ts';
@@ -171,21 +172,10 @@ interface Scan {
 const ITEM_SYMBOLS = new Set([MINUS, SLASH, TILDE, AT_SIGN, LT, GT, PLUS]);
 const isItemChar = (c: number) => isWord(c) || ITEM_SYMBOLS.has(c);
 
-function isOperandEnd(input: Chars, at: number): boolean {
-  const c = input.peek(at);
-  return (
-    isWord(c) ||
-    c === RPAREN ||
-    c === RBRACKET ||
-    c === GT ||
-    (c === STAR && input.peek(at - 1) === GT && input.peek(at - 2) === MINUS)
-  );
-}
-
 function isQualifiedWord(input: Chars, start: number): boolean {
   const prev = input.peek(start - 1);
   if (prev === BANG || prev === GT || prev === TILDE) return true;
-  return (prev === MINUS || prev === PLUS) && isOperandEnd(input, start - 2);
+  return (prev === MINUS || prev === PLUS) && operandEndsAt(input, start - 2);
 }
 
 /**
@@ -507,9 +497,16 @@ function isFieldsStop(items: Items, i: number): boolean {
   return second === undefined || items[i + 1] === second;
 }
 
+/**
+ * State machine for `findFieldsStart`: skips `FROM`/`JOIN` sources, `ON` predicates, and nested
+ * SQL `CASE ... END` expressions so a column or alias named `fields` is not mistaken for `FIELDS`.
+ */
 interface FieldsScan {
+  /** Whether we are scanning a table/join source list or an `ON` join predicate. */
   mode: 'source' | 'on';
+  /** Nesting depth of SQL `CASE ... END` expressions inside the current `ON` predicate. */
   caseDepth: number;
+  /** True right after an operator or `ON`/`CASE`/`WHEN`/`THEN`/`ELSE` that expects an operand next. */
   expectOperand: boolean;
 }
 
@@ -993,6 +990,18 @@ export function inSqlCase(input: StatementInput): boolean {
 const OPERAND_JOIN = new Set([MINUS, GT, TILDE, AT_SIGN, LT, STAR, SLASH, PLUS, BACKSLASH, BANG]);
 
 type FrameKind = 'root' | 'paren' | 'bracket' | 'template';
+
+/**
+ * Per-frame phase of the `comparisonInContext` scanner, tracking whether `IN` at offset 0 is a
+ * range-table comparison operator (`IF x IN lt`, `WHERE a + b IN r`) rather than a clause keyword
+ * (`FOR x IN itab`, `LOOP AT ... IN ...`):
+ * - `'other'`: outside a condition clause (or after an operator that resets the clause).
+ * - `'otherOperand'`: just finished an operand outside a condition clause.
+ * - `'expectOperand'`: inside a condition clause (`IF`/`WHERE`/`AND`/`OR`/`NOT`/...) awaiting an operand.
+ * - `'afterParen'`: just closed `)` after a condition keyword (may still be a parenthesized predicate).
+ * - `'condOperand'`: just finished an operand in a condition clause (`IN` next is a comparison).
+ * - `'maybeCond'`: operand after a closed `)` inside a condition clause (`IN` next is a comparison).
+ */
 type FramePhase =
   | 'other'
   | 'otherOperand'
@@ -1036,7 +1045,7 @@ function readLowerWord(input: Chars, i: number) {
 }
 
 /** Constructor operators: a type (or `#`) and `(` directly follow them. */
-export const CONSTRUCTOR_OPERATORS: readonly string[] = [
+export const CONSTRUCTOR_OPERATOR_SET: ReadonlySet<string> = new Set([
   'new',
   'value',
   'conv',
@@ -1048,18 +1057,14 @@ export const CONSTRUCTOR_OPERATORS: readonly string[] = [
   'filter',
   'cond',
   'switch',
-];
-export const CONSTRUCTOR_OPERATOR_SET: ReadonlySet<string> = new Set(CONSTRUCTOR_OPERATORS);
+]);
 
 const ARITH_WORDS = new Set(['div', 'mod', 'bit-and', 'bit-or', 'bit-xor']);
 const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH]);
-const UNARY_SIGNS = new Set([PLUS, MINUS]);
 
 /** Characters of a type name besides word characters: `/ns/t`, `zcl=>t`, `zif~t`, `s-t`. */
 export const isTypeChar = (c: number) =>
   c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
-
-const isTypeWordChar = (c: number) => isWord(c) || isTypeChar(c);
 
 /** Whether `#` or a type directly before `(` follows a constructor operator ending at `end` (<= 0). */
 function constructorFollowsBeforeZero(input: Chars, end: number): boolean {
@@ -1070,8 +1075,8 @@ function constructorFollowsBeforeZero(input: Chars, end: number): boolean {
   if (!isWord(first) && first !== SLASH) return false;
   let i = start;
   const max = Math.min(start + HEADER_LIMIT, 0);
-  while (i < max && isTypeWordChar(input.peek(i))) i++;
-  return i > start && i < 0 && input.peek(i) === LPAREN;
+  while (i < max && (isWord(input.peek(i)) || isTypeChar(input.peek(i)))) i++;
+  return i < 0 && input.peek(i) === LPAREN;
 }
 
 /** Reads a lower-cased word in `comparisonInContext`, including hyphenated `BIT-*` operators. */
@@ -1174,7 +1179,7 @@ function stepInArith(input: Chars, i: number, top: InScanFrame, c: number): numb
 function stepInOperandSymbol(input: Chars, i: number, scan: InScanState, c: number): number | null {
   const top = scan.frames.at(-1)!;
   if (!scan.spaced && isOperandPhase(top.phase) && isStaticSelectorAt(input, i, c)) return i + 2;
-  if (!isOperandPhase(top.phase) && UNARY_SIGNS.has(c)) return i + 1;
+  if (!isOperandPhase(top.phase) && (c === PLUS || c === MINUS)) return i + 1;
   if (continuesInOperand(top.phase, scan.spaced, c)) {
     top.phase = toOperandPhase(top.phase);
     return i + 1;
@@ -1249,7 +1254,7 @@ function stepInCode(
     const top = scan.frames.at(-1)!;
     top.phase = toOperandPhase(top.phase);
     scan.spaced = false;
-    return skipCode(input, c, i, 0);
+    return skipLiteral(input, i, 0);
   }
   if (c === PIPE) {
     scan.mode = 'template';

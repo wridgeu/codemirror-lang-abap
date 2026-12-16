@@ -209,7 +209,10 @@ function reusable(
   return result;
 }
 
-/** The ABAP parser. */
+/**
+ * The Lezer ABAP parser, with `@lezer/highlight` style tags attached and ABAP-aware incremental
+ * reuse boundaries. Copies created via `parser.configure(...)` preserve this behavior.
+ */
 export const parser: LRParser = generated;
 // An own property, so copies made by `parser.configure` keep it.
 parser.createParse = function (this: LRParser, input, fragments, ranges) {

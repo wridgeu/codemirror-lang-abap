@@ -6,8 +6,9 @@
 const words = (list: string): readonly string[] => Object.freeze(list.trim().split(/\s+/u));
 
 /**
- * ABAP keywords (statement and addition words). Hyphenated ones are matched before `-` splits a
- * name into a component selector.
+ * Lower-case ABAP keywords (statement and addition words), frozen. Hyphenated ones are matched
+ * before `-` splits a name into a component selector. Logical operator words (`and`, `or`, `not`,
+ * `is`, `between`, `equiv`, `in`) are included here.
  */
 export const KEYWORDS = words(`
 abap-source abbreviated abstract accept accepting according activation actual add add-corresponding
@@ -24,7 +25,7 @@ comparing component components compression compute concatenate cond condense con
 connection constants context contexts continue control controls conv conversion convert copies copy
 corresponding country cover cpi create creating critical currency currency_conversion current cursor
 cursor-selection customer customer-function dangerous data database datainfo dataset date daylight
- ddmmyy deallocate decimals declarations deep default deferred defining
+ddmmyy deallocate decimals declarations deep default deferred defining
 definition delete deleting demand department dependent descending describe destination detail dialog directory
 disconnect display display-mode distinct divide divide-corresponding division dummy duplicate
 duplicates duration during dynamic dynpro early edit editor-call empty enabled enabling encoding endian
@@ -149,14 +150,19 @@ export const SELF = words('me super');
 export const SYSTEM_VARIABLES = words('sy syst screen table_line');
 
 /**
- * Comparison and arithmetic words: operators only after an operand (`IF a LT b`, not `LOOP AT lt`).
+ * Lower-case comparison and arithmetic operator words, frozen. Binary operators apply only after
+ * an operand (`IF a LT b`, not `LOOP AT lt`); `bit-not` is a prefix operator (`y = BIT-NOT x`).
+ * Logical operator words (`and`, `or`, `not`, `is`, `between`, `equiv`, `in`) live in `KEYWORDS`.
  */
 export const OPERATOR_WORDS = words(`
 div mod bit-and bit-not bit-or bit-xor bt byte-ca byte-cn byte-co byte-cs byte-na byte-ns ca cn co
 cp cs eq ge gt le lt na nb ne np ns m o z
 `);
 
-/** Report event keywords; AT SELECTION-SCREEN / LINE-SELECTION / USER-COMMAND / PFnn via `at`. */
+/**
+ * Lower-case standalone report event keywords, frozen. Multi-word events (`AT SELECTION-SCREEN`,
+ * `GET ...`, `PROCESS BEFORE OUTPUT`, ...) are recognized from their leading keyword.
+ */
 export const EVENTS = words(
   'initialization start-of-selection end-of-selection top-of-page end-of-page load-of-program',
 );
