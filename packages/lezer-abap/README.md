@@ -5,8 +5,8 @@
 <p>An ABAP grammar for the Lezer parser system.</p>
 
 [![npm](https://img.shields.io/npm/v/lezer-abap)](https://www.npmjs.com/package/lezer-abap)
+[![npmx.dev](https://img.shields.io/npm/v/lezer-abap?label=npmx.dev&color=0a0a0a)](https://npmx.dev/package/lezer-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#install)
 
 </div>
 

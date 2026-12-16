@@ -5,8 +5,8 @@
 <p>ABAP language support for CodeMirror 6.</p>
 
 [![npm](https://img.shields.io/npm/v/codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
+[![npmx.dev](https://img.shields.io/npm/v/codemirror-lang-abap?label=npmx.dev&color=0a0a0a)](https://npmx.dev/package/codemirror-lang-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#install)
 
 </div>
 
