@@ -6,13 +6,10 @@
 
 [![CI](https://github.com/wridgeu/codemirror-lang-abap/actions/workflows/ci.yml/badge.svg)](https://github.com/wridgeu/codemirror-lang-abap/actions/workflows/ci.yml)
 [![lezer-abap on npm](https://img.shields.io/npm/v/lezer-abap?label=lezer-abap)](https://www.npmjs.com/package/lezer-abap)
-[![lezer-abap on npmx](https://npmx.dev/api/registry/badge/version/lezer-abap?label=lezer-abap%20%28npmx%29)](https://npmx.dev/package/lezer-abap)
+[![lezer-abap on npmx](https://img.shields.io/npm/v/lezer-abap?label=lezer-abap%20%28npmx.dev%29&color=0a0a0a)](https://npmx.dev/package/lezer-abap)
 [![codemirror-lang-abap on npm](https://img.shields.io/npm/v/codemirror-lang-abap?label=codemirror-lang-abap)](https://www.npmjs.com/package/codemirror-lang-abap)
-[![codemirror-lang-abap on npmx](https://npmx.dev/api/registry/badge/version/codemirror-lang-abap?label=codemirror-lang-abap%20%28npmx%29)](https://npmx.dev/package/codemirror-lang-abap)
+[![codemirror-lang-abap on npmx](https://img.shields.io/npm/v/codemirror-lang-abap?label=codemirror-lang-abap%20%28npmx.dev%29&color=0a0a0a)](https://npmx.dev/package/codemirror-lang-abap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Node.js >= 24.11.0](https://img.shields.io/badge/node-%3E%3D24.11.0-339933?logo=node.js&logoColor=white)](package.json)
-[![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![ESM](https://img.shields.io/badge/module-ESM-F7DF1E)](#packages)
 
 </div>
 
