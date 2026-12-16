@@ -16,7 +16,8 @@ CodeMirror. For an editor, use
 [`codemirror-lang-abap`](https://www.npmjs.com/package/codemirror-lang-abap). Part of the
 [ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
-> **Note:** This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
+> [!NOTE]
+> This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
 
 ## Install
 

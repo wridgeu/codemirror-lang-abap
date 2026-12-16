@@ -16,9 +16,8 @@ Highlighting, folding, indentation, keyword-pair matching and completion for ABA
 `@codemirror/lang-javascript`. Part of the
 [ABAP for CodeMirror 6](https://github.com/wridgeu/codemirror-lang-abap#readme) monorepo.
 
-> **Note:** This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
-
-**Contents:** [Install](#install) · [Usage](#usage) · [API](#api) · [Features](#features) · [Limitations](#limitations) · [Development](#development)
+> [!NOTE]
+> This package was primarily written with LLMs ("vibe coded") using speech-to-text during post-surgery recovery.
 
 ## Install
 
