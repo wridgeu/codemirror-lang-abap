@@ -52,8 +52,7 @@ jobs:
         env:
           HEAD_BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
         run: |
-          npm_ver=$(node -p "require('./package.json').packageManager.split('@')[1]")
-          npx --yes "npm@${npm_ver}" install --package-lock-only --ignore-scripts
+          npm install --package-lock-only --ignore-scripts
           if ! git diff --quiet package-lock.json; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

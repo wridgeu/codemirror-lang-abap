@@ -34,8 +34,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      # The same steps as `npm run verify`, one per step. Build generates the parser once, so the
-      # later steps skip their `pre*` generate hooks with --ignore-scripts.
+      # The same steps as `npm run verify`, one per step.
       - run: npm ci
       - name: Format
         run: npm run format:check
@@ -44,16 +43,16 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Type-check
-        run: npm run typecheck --ignore-scripts
+        run: npm run typecheck
       - name: Test
-        run: npm test --ignore-scripts
+        run: npm test
       - name: Word lists
-        run: npm run test:words --ignore-scripts
+        run: npm run test:words
       - name: Package contents
         run: npm run pack:check
       # Users install the unpatched @lezer/lr (patches/README.md): the parser must be right on it too.
       - name: Test with the unpatched @lezer/lr
-        run: npx patch-package --reverse && npm test --ignore-scripts
+        run: npx patch-package --reverse && npm test
         env:
           LEZER_LR_UNPATCHED: '1'
 

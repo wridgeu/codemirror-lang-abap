@@ -80,7 +80,7 @@ npm run verify
 | `npm test`                          | Runs corpus, property (`fast-check`), incremental-stress, reuse, and editor tests.                                                                                             |
 | `npm run test:words`                | Checks word lists, block rules, and keyword followers against `@abaplint/core`.                                                                                                |
 | `npm run format` / `format:check`   | Formats or checks formatting with `oxfmt`.                                                                                                                                     |
-| `npm run lint` / `lint:fix`         | Lints with `oxlint`.                                                                                                                                                           |
+| `npm run lint`                      | Lints with `oxlint` (pass `-- --fix` to auto-fix).                                                                                                                             |
 | `npm run typecheck`                 | Type-checks with TypeScript 7 (`@typescript/native`).                                                                                                                          |
 | `npm run pack:check`                | Checks packed tarballs and ESM exports with `publint --strict` and `attw`.                                                                                                     |
 | `npm run check:consumers`           | Packs both packages and tests them in isolated consumer apps (lowest peers + mixed `@codemirror/state` detection) under TS 6 and TS 7 (`node16` and `bundler`). Needs network. |

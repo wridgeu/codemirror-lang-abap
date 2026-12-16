@@ -14,29 +14,20 @@
     "generate": "npm run generate --workspace lezer-abap",
     "build": "npm run build --workspaces",
     "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "pretypecheck": "npm run generate",
     "typecheck": "tsc",
-    "pretest": "npm run generate",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
-    "pretest:words": "npm run generate",
     "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts",
-    "pregenerate:followers": "npm run generate",
-    "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",
-    "pretest:mutation": "npm run generate",
     "test:mutation": "stryker run",
-    "precompare:parse": "npm run generate",
+    "test:e2e": "npm run build && playwright test",
+    "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",
     "compare:parse": "node --conditions=abap-source scripts/compare-parse.ts",
-    "precompare:tokens": "npm run generate",
     "compare:tokens": "node --conditions=abap-source scripts/compare-tokens.ts",
     "pack:check": "publint --strict packages/lezer-abap && publint --strict packages/codemirror-lang-abap && attw --pack packages/lezer-abap --profile esm-only && attw --pack packages/codemirror-lang-abap --profile esm-only",
-    "precheck:consumers": "npm run build",
-    "check:consumers": "node scripts/check-consumers.ts",
+    "check:consumers": "npm run build && node scripts/check-consumers.ts",
     "demo": "npm run build && node demo/serve.ts",
-    "test:e2e": "npm run build && playwright test",
-    "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck --ignore-scripts && npm test --ignore-scripts && npm run test:words --ignore-scripts && npm run pack:check"
+    "verify": "npm run format:check && npm run build && npm run lint && npm run typecheck && npm test && npm run test:words && npm run pack:check"
   },
   "devDependencies": {
     "@abaplint/core": "^2.120.146",
@@ -70,6 +61,5 @@
   },
   "engines": {
     "node": ">=24.11.0"
-  },
-  "packageManager": "npm@11.18.0"
+  }
 }
