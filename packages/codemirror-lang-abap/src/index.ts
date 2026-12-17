@@ -406,7 +406,10 @@ const language = LRLanguage.define({
 // `parser` is read-only in the types; the copy is the same parser, so it is replaced in place.
 (language as { parser: LRParser }).parser = fastCopyParser(language.parser);
 
-/** The ABAP language: syntax tree, highlighting, folding, indentation and keyword-pair matching. */
+/**
+ * The ABAP CodeMirror `LRLanguage` (syntax tree, highlighting, folding, indentation, and
+ * keyword-pair matching). Pass `abap()` to an editor for full language support including completion.
+ */
 export const abapLanguage: LRLanguage = language;
 
 // A `*` in column 1 starts a comment, and only there: such a line keeps no indentation. Any other
