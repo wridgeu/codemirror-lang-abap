@@ -1,6 +1,6 @@
 {
   "name": "lezer-abap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ABAP grammar for the Lezer parser system (incremental parser and highlighting tags)",
   "keywords": [
     "abap",
