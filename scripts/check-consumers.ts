@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const typescript = { typescript: '7.0.2', '@typescript/typescript6': '6.0.2' };
+const typescript = { typescript: '7.1.2', '@typescript/typescript6': '6.0.2' };
 // Known not to share one @codemirror/state: this view needs state ^6.7.0.
 const mixed = { '@codemirror/state': '6.3.0', '@codemirror/view': '6.44.3' };
 

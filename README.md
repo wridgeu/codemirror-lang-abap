@@ -81,9 +81,9 @@ npm run verify
 | `npm run test:words`                | Checks word lists, block rules, and keyword followers against `@abaplint/core`.                                                                                                |
 | `npm run format` / `format:check`   | Formats or checks formatting with `oxfmt`.                                                                                                                                     |
 | `npm run lint`                      | Lints with `oxlint` (pass `-- --fix` to auto-fix).                                                                                                                             |
-| `npm run typecheck`                 | Type-checks with TypeScript 7 (`@typescript/native`).                                                                                                                          |
+| `npm run typecheck`                 | Type-checks with TypeScript 7.1.                                                                                                                                               |
 | `npm run pack:check`                | Checks packed tarballs and ESM exports with `publint --strict` and `attw`.                                                                                                     |
-| `npm run check:consumers`           | Packs both packages and tests them in isolated consumer apps (lowest peers + mixed `@codemirror/state` detection) under TS 6 and TS 7 (`node16` and `bundler`). Needs network. |
+| `npm run check:consumers`           | Packs both packages and tests them in isolated consumer apps (lowest peers + mixed `@codemirror/state` detection) via TS 6 and TS 7.1 (`node16` and `bundler`). Needs network. |
 | `npm run compare:parse -- <paths>`  | Compares block structure of `.abap` files against `abaplint`.                                                                                                                  |
 | `npm run compare:tokens -- <paths>` | Compares keyword/name classification word-by-word against `abaplint` (supports `--max <n>`).                                                                                   |
 | `npm run test:mutation`             | Runs Stryker mutation tests (HTML report in `reports/mutation/index.html`).                                                                                                    |
@@ -94,7 +94,7 @@ npm run verify
 
 - **Workspace resolution:** Inside the repo, `node --conditions=abap-source` and `tsconfig.json` resolve packages directly to `src/*.ts`. Published packages ship `dist/` plus `src/` for source maps.
 - **`@lezer/lr` patches:** [`patches/`](patches) fixes three upstream `@lezer/lr` bugs for local dev. Published packages do not depend on them, and CI runs the test suite against unpatched `@lezer/lr`.
-- **TypeScript 6 & 7:** TypeScript 7 (`@typescript/native`) handles `typecheck` and `build`. `typescript` aliases `@typescript/typescript6` for tools that need the programmatic TS API (such as Stryker).
+- **TypeScript:** Build and type-check with `typescript` 7.1. Only the isolated consumer app installs TypeScript 6 to check declaration compatibility.
 - **Monthly sync:** A scheduled GitHub Actions workflow checks word lists against `@abaplint/core@latest` and runs `compare:parse` on pinned abapGit (~165k lines) and `SAP-samples/abap-cheat-sheets` (ABAP Cloud / RAP / SQL) corpora.
 
 ## Using a local checkout

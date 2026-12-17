@@ -6,6 +6,7 @@
     "!packages/lezer-abap/src/followers.ts",
     "!packages/lezer-abap/src/words.ts"
   ],
+  "ignorePatterns": ["tsconfig.json"],
   "testRunner": "tap",
   "reporters": ["clear-text", "progress", "html"],
   "htmlReporter": {
