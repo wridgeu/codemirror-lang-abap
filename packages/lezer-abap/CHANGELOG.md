@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/wridgeu/codemirror-lang-abap/compare/lezer-abap-v0.1.0...lezer-abap-v0.1.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* clarify published jsdoc for word lists and language export ([b843f65](https://github.com/wridgeu/codemirror-lang-abap/commit/b843f65d7ddeb5eb75e7c3454a672e6770766fea))
+
 ## 0.1.0 (2026-12-17)
 
 
