@@ -2758,5 +2758,61 @@ describe('inline typing and expressions', () => {
       declarationOf(chainedQualState, nameAt(chainedQualState, chainedAttrUse)!)?.from,
       chainedQual.indexOf('attr TYPE'),
     );
+
+    // 3+ chained SQL branches binary-search branchAt cleanly for earlier, middle, and later branches.
+    const threeBranchDoc = [
+      'DATA lv TYPE i.',
+      'SELECT SINGLE: matnr FROM mara WHERE matnr = lv INTO lv,',
+      '               matnr FROM makt WHERE matnr = @lv INTO @lv,',
+      '               matnr FROM marc WHERE matnr = lv INTO lv.',
+    ].join('\n');
+    const threeBranchState = parsed(threeBranchDoc);
+    const threeLvDecl = threeBranchDoc.indexOf('lv TYPE');
+    assert.deepEqual(
+      occurrences(threeBranchState, nameAt(threeBranchState, threeLvDecl)!).map((n) => n.from),
+      [
+        threeLvDecl,
+        threeBranchDoc.indexOf('= lv') + 2,
+        threeBranchDoc.indexOf('INTO lv') + 5,
+        threeBranchDoc.indexOf('@lv'),
+        threeBranchDoc.indexOf('INTO @lv') + 5,
+        threeBranchDoc.lastIndexOf('= lv') + 2,
+        threeBranchDoc.lastIndexOf('INTO lv') + 5,
+      ],
+    );
+  });
+
+  it('resolves repeated same-named FOR/LET binders in one group and incomplete FOR GROUPS / LET', () => {
+    // Two same-named LET/FOR binders in one ParenGroup exercise lookupGroupBinder binary search.
+    const repeatedDoc = [
+      'DATA(r) = VALUE string_table(',
+      '  LET x = 1 x = x + 1 IN',
+      '  ( |{ x }| )',
+      ').',
+    ].join('\n');
+    const repeatedState = parsed(repeatedDoc);
+    const firstX = repeatedDoc.indexOf('x = 1');
+    const secondX = repeatedDoc.indexOf('x = x + 1');
+    const rhsX = repeatedDoc.indexOf('x + 1');
+    const bodyX = repeatedDoc.indexOf('{ x }') + 2;
+    assert.equal(declarationOf(repeatedState, nameAt(repeatedState, rhsX)!)?.from, firstX);
+    assert.equal(declarationOf(repeatedState, nameAt(repeatedState, bodyX)!)?.from, secondX);
+
+    // Incomplete `FOR GROUPS g` (no `OF`) and incomplete `LET y = 1` (no `IN`) still declare their binders.
+    const incompleteFor = 'DATA(a) = VALUE string_table( FOR GROUPS g ).';
+    const incompleteForState = parsed(incompleteFor);
+    const grpPos = incompleteFor.indexOf(' g ') + 1;
+    assert.equal(
+      declarationOf(incompleteForState, nameAt(incompleteForState, grpPos)!)?.from,
+      grpPos,
+    );
+
+    const incompleteLet = 'DATA(b) = VALUE i( LET y = 1 ).';
+    const incompleteLetState = parsed(incompleteLet);
+    const letYPos = incompleteLet.indexOf(' y ') + 1;
+    assert.equal(
+      declarationOf(incompleteLetState, nameAt(incompleteLetState, letYPos)!)?.from,
+      letYPos,
+    );
   });
 });

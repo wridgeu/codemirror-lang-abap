@@ -669,4 +669,41 @@ describe('the lint client', () => {
       ['b', 'a2', 'c'],
     );
   });
+
+  it('throws AggregateError when multiple callers throw in the same settle batch', () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const slot = {};
+    const doc = { text: 'a', filename: 'zcode.prog.abap', config: '{}' };
+    client.request(
+      slot,
+      doc,
+      {
+        resolve: () => {
+          throw new Error('first boom');
+        },
+        reject: () => {},
+      },
+      100,
+    );
+    client.request(
+      slot,
+      doc,
+      {
+        resolve: () => {
+          throw new Error('second boom');
+        },
+        reject: () => {},
+      },
+      100,
+    );
+    assert.throws(
+      () => endpoint.answer(endpoint.checks[0], { issues: [issue] }),
+      (error: unknown) =>
+        error instanceof AggregateError &&
+        error.errors.length === 2 &&
+        String(error.errors[0]) === 'Error: first boom' &&
+        String(error.errors[1]) === 'Error: second boom',
+    );
+  });
 });
