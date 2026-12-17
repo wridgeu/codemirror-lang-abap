@@ -83,8 +83,8 @@ Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. I
 is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
 code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
 
-The TAP runner uses Node’s built-in TypeScript support. The sandbox excludes `tsconfig.json`
-so Stryker skips its config rewriter, which calls the legacy `ts.parseConfigFileTextToJson` API.
+Node runs the TAP tests directly, so we exclude `tsconfig.json` from the sandbox to skip
+Stryker's config rewriter, which uses a compiler API missing from TypeScript 7.
 
 ## Releases
 
