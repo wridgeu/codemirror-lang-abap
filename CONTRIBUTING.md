@@ -21,10 +21,16 @@ Installing also enables the git hooks (see [Commits](#commits)).
 npm run verify
 ```
 
-This is the gate CI runs on every pull request. It lints, checks formatting, runs the tests and
+This runs the main CI checks locally. It lints, checks formatting, runs the tests and
 the word list check, type-checks, builds both packages and checks their exports with `publint` and
 `attw`. Each step also has its own script in the root `package.json` if you want to run only one.
 `npm run format` fixes formatting.
+
+CI runs `npm run check:consumers` and `npm run test:e2e` separately. After changing the compiler,
+declarations or package exports, run `npm run check:consumers` with network access. It installs
+both tarballs in a temporary app and prints each compiler's version before checking the declarations
+under `node16` and `bundler`. Expect one TypeScript 7.1 run and one TypeScript 6 run. Only the
+temporary app needs TypeScript 6.
 
 ## Commits
 

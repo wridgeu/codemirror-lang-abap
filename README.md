@@ -62,14 +62,14 @@ Block structure is checked against `abaplint` across 1,619 real-world ABAP files
 
 ## Development
 
-Requires Node.js `>=24.11.0`. Sources use erasable TypeScript syntax so Node runs them directly without a build step.
+Requires Node.js `>=24.11.0`. Both packages build and type-check with the workspace's `typescript` 7.1 compiler. Node runs the tests directly using erasable TypeScript syntax.
 
 ```sh
-npm install
+npm ci
 npm run verify
 ```
 
-`npm install` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/` (outside CI, unless a custom `core.hooksPath` is already set).
+`npm ci` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/` (outside CI, unless a custom `core.hooksPath` is already set).
 
 ### Scripts
 
