@@ -146,6 +146,9 @@ describe('prettyPrint', () => {
       pretty('IF A = 1.\nWRITE ABAP_TRUE.\nENDIF.', { keywordCase: 'lower' }),
       'if A = 1.\n  write ABAP_TRUE.\nendif.',
     );
+  });
+
+  it('indents SELECT loop bodies but not standalone aggregate SELECTs', () => {
     // Column named `max` followed by comma and `( a + b )` stays a SelectLoop; PRODUCT( qty ) is an aggregate.
     assert.equal(
       pretty(

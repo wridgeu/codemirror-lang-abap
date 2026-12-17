@@ -548,7 +548,8 @@ describe('codemirror-lang-abap', () => {
     assert.ok(labels.has('gv_count'));
     assert.ok(!labels.has('lv_in_a'));
     const shadowing = doc.replace('DATA(lv_in_b)', 'DATA(gv_count)');
-    const shadowed = completeAt(stateOf(shadowing), pos, false);
+    const shadowPos = shadowing.indexOf('x = lv') + 'x = lv'.length;
+    const shadowed = completeAt(stateOf(shadowing), shadowPos, false);
     assert.equal(shadowed?.options.filter((o) => o.label === 'gv_count').length, 1);
     assert.equal(completeAt(stateOf(String.raw`x = |a\n`), 8, true), null);
   });
@@ -1007,8 +1008,8 @@ describe('codemirror-lang-abap', () => {
     assert.ok(labelsAt('METHOD m.\n  DATA lv_open TYPE i.\n  x = lv').has('lv_open'));
   });
 
-  it('does not offer the name being declared', () => {
-    assert.ok(!labelsAt('DATA(lv_new').has('lv_new'));
+  it('does not offer a name while it is being declared or already typed in full', () => {
+    assert.ok(!labelsAt('DATA lv_new').has('lv_new'));
     assert.ok(!labelsAt('DATA lv_new TYPE i.\nx = lv_new').has('lv_new'));
   });
 

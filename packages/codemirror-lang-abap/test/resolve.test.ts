@@ -1395,8 +1395,9 @@ describe('FORM parameters and METHOD headers', () => {
     assert.ok(offered.includes('iv_b'));
     assert.ok(!offered.includes('ty_a'));
     assert.ok(!offered.includes('comp'));
-    assert.equal(declared(source.replace('ty_a ', 'ty_a§ ')), '3: ty_a TYPE i.');
-    assert.equal(declared(source.replace('-comp.', '-comp§.')), '6: comp TYPE i,');
+    const clean = source.replace('§', '');
+    assert.equal(declared(clean.replace('lcl=>ty_a ', 'lcl=>ty_a§ ')), '3: ty_a TYPE i.');
+    assert.equal(declared(clean.replace('-comp.', '-comp§.')), '6: comp TYPE i,');
   });
 
   it('skips multi-column table key fields in FORM parameters', () => {
@@ -1438,11 +1439,8 @@ describe('FORM parameters and METHOD headers', () => {
     ].join('\n');
     assert.deepEqual(options(source), ['own:method', 'lif_a~run:method']);
     assert.ok(!names(source.replace('lo->§', '§')).includes('lif_a~run'));
-    const globalNames = placeAt(
-      syntaxTree(at(source).state),
-      source.length,
-      at(source).state.doc,
-    ).global;
+    const { state } = at(source);
+    const globalNames = placeAt(syntaxTree(state), state.doc.length, state.doc).global;
     assert.ok(!globalNames.methods.has('lif_a'));
   });
 
