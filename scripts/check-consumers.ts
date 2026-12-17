@@ -185,10 +185,13 @@ try {
     'bundler',
     'consumer.mts',
   ];
-  runNpm(['exec', '--', 'tsc', ...node16Flags], app);
-  runNpm(['exec', '--', 'tsc', ...bundlerFlags], app);
-  runNpm(['exec', '--', 'tsc6', ...node16Flags], app);
-  runNpm(['exec', '--', 'tsc6', ...bundlerFlags], app);
+  // @typescript/typescript6 also pulls in a TS 6 binary named tsc, so .bin/tsc is ambiguous.
+  for (const compiler of ['typescript/bin/tsc', '@typescript/typescript6/bin/tsc6']) {
+    const path = join(app, 'node_modules', compiler);
+    runNode([path, '--version'], app);
+    runNode([path, ...node16Flags], app);
+    runNode([path, ...bundlerFlags], app);
+  }
   process.stdout.write(`consumers check out with ${JSON.stringify(pinned)}\n`);
 
   const mixedInstall = install(mixedApp, { ...mixed, ...passedIn(), ...tarballs });
