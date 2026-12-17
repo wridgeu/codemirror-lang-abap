@@ -34,24 +34,31 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      # The same steps as `npm run verify`, one per step.
+      # The same steps as `npm run verify`, one per step. Static/packaging checks run once on the
+      # primary Linux leg; build + tests run across every OS and Node version in the matrix.
       - run: npm ci
       - name: Format
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run format:check
       - name: Build
         run: npm run build
       - name: Lint
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run lint
       - name: Type-check
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run typecheck
       - name: Test
         run: npm test
       - name: Word lists
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run test:words
       - name: Package contents
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run pack:check
       # Users install the unpatched @lezer/lr (patches/README.md): the parser must be right on it too.
       - name: Test with the unpatched @lezer/lr
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npx patch-package --reverse && npm test
         env:
           LEZER_LR_UNPATCHED: '1'

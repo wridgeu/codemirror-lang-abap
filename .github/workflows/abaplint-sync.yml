@@ -63,7 +63,7 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('./node_modules/@abaplint/core/package.json','utf8')).version)")
+          version=$(jq -r .version node_modules/@abaplint/core/package.json)
           {
             echo "Checked against @abaplint/core $version: $RUN_URL"
             for log in words.log parse.log cheatsheets.log; do
