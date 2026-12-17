@@ -21,10 +21,16 @@ Installing also enables the git hooks (see [Commits](#commits)).
 npm run verify
 ```
 
-This is the gate CI runs on every pull request. It lints, checks formatting, runs the tests and
+This runs the main CI checks locally. It lints, checks formatting, runs the tests and
 the word list check, type-checks, builds both packages and checks their exports with `publint` and
 `attw`. Each step also has its own script in the root `package.json` if you want to run only one.
 `npm run format` fixes formatting.
+
+CI runs `npm run check:consumers` and `npm run test:e2e` separately. After changing the compiler,
+declarations or package exports, run `npm run check:consumers` with network access. It installs
+both tarballs in a temporary app and prints each compiler's version before checking the declarations
+under `node16` and `bundler`. Expect one TypeScript 7.1 run and one TypeScript 6 run. Only the
+temporary app needs TypeScript 6.
 
 ## Commits
 
@@ -82,6 +88,9 @@ npm run test:mutation
 Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. It is slow, so it
 is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
 code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
+
+Node runs the TAP tests directly, so we exclude `tsconfig.json` from the sandbox to skip
+Stryker's config rewriter, which uses a compiler API missing from TypeScript 7.
 
 ## Releases
 

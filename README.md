@@ -62,14 +62,14 @@ Block structure is checked against `abaplint` across 1,619 real-world ABAP files
 
 ## Development
 
-Requires Node.js `>=24.11.0`. Sources use erasable TypeScript syntax so Node runs them directly without a build step.
+Requires Node.js `>=24.11.0`. Both packages build and type-check with the workspace's `typescript` 7.1 compiler. Node runs the tests directly using erasable TypeScript syntax.
 
 ```sh
-npm install
+npm ci
 npm run verify
 ```
 
-`npm install` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/` (outside CI, unless a custom `core.hooksPath` is already set).
+`npm ci` applies the local `@lezer/lr` dev patches, generates the parser, and configures git hooks in `.githooks/` (outside CI, unless a custom `core.hooksPath` is already set).
 
 ### Scripts
 
@@ -81,7 +81,7 @@ npm run verify
 | `npm run test:words`                | Checks word lists, block rules, and keyword followers against `@abaplint/core`.                                                                                                |
 | `npm run format` / `format:check`   | Formats or checks formatting with `oxfmt`.                                                                                                                                     |
 | `npm run lint`                      | Lints with `oxlint` (pass `-- --fix` to auto-fix).                                                                                                                             |
-| `npm run typecheck`                 | Type-checks with TypeScript 7 (`@typescript/native`).                                                                                                                          |
+| `npm run typecheck`                 | Type-checks with TypeScript 7.1.                                                                                                                                               |
 | `npm run pack:check`                | Checks packed tarballs and ESM exports with `publint --strict` and `attw`.                                                                                                     |
 | `npm run check:consumers`           | Packs both packages and tests them in isolated consumer apps (lowest peers + mixed `@codemirror/state` detection) under TS 6 and TS 7 (`node16` and `bundler`). Needs network. |
 | `npm run compare:parse -- <paths>`  | Compares block structure of `.abap` files against `abaplint`.                                                                                                                  |
@@ -94,7 +94,6 @@ npm run verify
 
 - **Workspace resolution:** Inside the repo, `node --conditions=abap-source` and `tsconfig.json` resolve packages directly to `src/*.ts`. Published packages ship `dist/` plus `src/` for source maps.
 - **`@lezer/lr` patches:** [`patches/`](patches) fixes three upstream `@lezer/lr` bugs for local dev. Published packages do not depend on them, and CI runs the test suite against unpatched `@lezer/lr`.
-- **TypeScript 6 & 7:** TypeScript 7 (`@typescript/native`) handles `typecheck` and `build`. `typescript` aliases `@typescript/typescript6` for tools that need the programmatic TS API (such as Stryker).
 - **Monthly sync:** A scheduled GitHub Actions workflow checks word lists against `@abaplint/core@latest` and runs `compare:parse` on pinned abapGit (~165k lines) and `SAP-samples/abap-cheat-sheets` (ABAP Cloud / RAP / SQL) corpora.
 
 ## Using a local checkout
