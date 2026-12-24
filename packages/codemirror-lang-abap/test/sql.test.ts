@@ -76,7 +76,7 @@ describe('abapWithSql', () => {
     ] as const) {
       const doc = [header, '  SELECT 1 FROM dummy;', closer].join('\n');
       const selection = EditorSelection.single(doc.indexOf('SELECT'));
-      const commented = doc.replace('  SELECT', '*  SELECT');
+      const commented = doc.replace('  SELECT', '--   SELECT');
       assert.equal(toggle(stateOf(doc, abap()), selection, true), commented);
       assert.equal(toggle(stateOf(commented, abap()), selection, true), doc);
     }
@@ -182,7 +182,7 @@ describe('abapWithSql', () => {
     assert.equal(toggle(state, EditorSelection.single(doc.indexOf('x FROM') + 1)), null);
   });
 
-  it('stars every line of a selection with ABAP and SQL lines, and takes the stars off again', () => {
+  it('uses the language of each line after a delimiter changes and reverses the edit', () => {
     const multiple = EditorState.allowMultipleSelections.of(true);
     const state = stateOf(amdp, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
     const body = amdp.indexOf('lt =');
@@ -197,7 +197,7 @@ describe('abapWithSql', () => {
     const range = EditorSelection.single(0, mixed.indexOf('*  lt') + 4);
     assert.equal(toggle(done, range), amdp);
     // The same with the body line and ENDMETHOD, which keeps the body SQL until a later closer.
-    const closer = amdp.replace('  lt', '*  lt').replace('ENDM', '*ENDM');
+    const closer = amdp.replace('  lt', '--   lt').replace('ENDM', '*ENDM');
     assert.equal(toggle(state, EditorSelection.single(body, end + 2)), closer);
     const closed = stateOf(closer, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
     assert.equal(toggle(closed, EditorSelection.single(body, closer.length)), amdp);
@@ -284,7 +284,7 @@ describe('abapWithSql', () => {
     const starred3 = toggle(s2, sel3);
     assert.equal(
       starred3,
-      twoMethods.replace('  select 1', '*  select 1').replace('ENDMETHOD.', '*ENDMETHOD.'),
+      twoMethods.replace('  select 1', '--   select 1').replace('ENDMETHOD.', '*ENDMETHOD.'),
     );
     const restored3 = toggle(
       stateOf(starred3!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),

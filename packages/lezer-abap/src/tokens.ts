@@ -1858,8 +1858,8 @@ function isLengthSpec(input: InputStream, end: number) {
 
 /** The term of a word directly before `(`, else -1. */
 function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: number) {
-  // CAST data( r ): the generic types are types in type position, even before (.
-  if (entry.word === 'any') {
+  // A method can have the same name as a type: string( ) vs CONV string( x ).
+  if (entry.kind === TYPE) {
     return typePosition(input, stack, end) ? terms.TypeName : terms.Identifier;
   }
   if (GENERIC_TYPES.has(entry.word) && typePosition(input, stack, end)) return terms.TypeName;

@@ -197,26 +197,22 @@ function selectedLines(state: EditorState): Line[] {
   return lines;
 }
 
-/** Whether ABAP is the language at the start of a line: a `*` there is an ABAP comment. */
-function abapLine(state: EditorState, line: Line): boolean {
+function classifyLine(state: EditorState, line: Line) {
   const start = line.to - line.text.trimStart().length;
-  if (!abapLanguage.isActiveAt(state, start, 1)) {
-    return false;
-  }
-
-  // Without an overlay both SQL dialects still report ABAP as their active language.
   const node = syntaxTree(state).resolve(start, 1);
-  if (node.name === 'SqlScript') {
-    return false;
-  }
-
-  if (node.name === 'LineComment' && !isStarred(line)) {
-    return true;
-  }
-
-  const exec = node.matchContext(['ExecSqlBlock']);
-  return !exec || node.name === 'ENDEXEC' || node.name === 'BlockHeader';
+  const closing = node.name === 'ENDMETHOD' || node.name === 'ENDEXEC';
+  const mounted = !abapLanguage.isActiveAt(state, start, 1);
+  // EXEC SQL can contain ABAP quote comments. A column-one star, however,
+  // can be an SQL operator even when the host parser calls it a LineComment.
+  const quote = node.name === 'LineComment' && !isStarred(line);
+  const native =
+    node.matchContext(['ExecSqlBlock']) && !closing && node.name !== 'BlockHeader' && !quote;
+  const sql = mounted || node.name === 'SqlScript' || native;
+  const host = sql || closing ? sqlHost(state, node) : null;
+  return { line, sql, mounted, host, closing };
 }
+
+type CommentLine = ReturnType<typeof classifyLine>;
 
 /**
  * Toggle column-one stars. Defer to the language binding for ABAP quote comments and
@@ -240,12 +236,12 @@ export const toggleStarComment: Command = (view) => {
     return !lines.every(isQuoteComment);
   }
 
-  const edit = starCommentEdit(parsed, lines);
-  if (!edit) {
-    // Consume ambiguous edits so the fallback cannot insert an ABAP quote in SQL.
-    return lines.some(
-      (line) => !abapLine(parsed, line) && abapLanguage.isActiveAt(parsed, line.from, 1),
-    );
+  const edit = starCommentEdit(
+    parsed,
+    lines.map((line) => classifyLine(parsed, line)),
+  );
+  if (edit === 'defer' || edit === 'preserve') {
+    return edit === 'preserve';
   }
 
   view.dispatch(state.update(edit, { scrollIntoView: true }));
@@ -260,159 +256,102 @@ function isStarred(line: Line): boolean {
   return line.text.startsWith('*');
 }
 
-function addPrefix(lines: Line[], prefix = '*') {
-  if (lines.every((line) => line.text.startsWith(prefix))) {
-    return null;
-  }
+const SQL_COMMENT = '-- ';
 
-  const changes = lines.map((line) => ({ from: line.from, insert: prefix }));
-  return { changes, userEvent: 'input.comment' };
-}
-
-/** Choose the direction from the ABAP lines and include SQL only when a delimiter changes. */
-function starCommentEdit(state: EditorState, lines: Line[]) {
-  if (lines.every(isQuoteComment)) {
-    return null;
-  }
-
-  const abap = lines.filter((line) => abapLine(state, line));
-  if (abap.some((line) => !isStarred(line))) {
-    const targets = abap.length === lines.length ? abap : affectedByStarring(state, abap, lines);
-    return addPrefix(targets);
-  }
-
-  const candidates = lines.filter(
-    (line, index) => abapLine(state, line) || !sqlStar(line, lines[index - 1]),
-  );
-  const starred = candidates.filter(isStarred);
-  const opaque =
-    !abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
-  const comments =
-    starred.length === abap.length ? abap : affectedByUnstarring(state, starred, lines);
-  if (!opaque || comments.length) {
-    return removePrefix(comments);
-  }
-
-  const first = candidates[0];
-  if (first && continuesSql(state, first)) {
-    return toggleSqlContinuation(candidates);
-  }
-  return addPrefix(candidates) ?? removePrefix(starred);
-}
-
-/** A leading star after unfinished SQL may be a wildcard or multiplication operator. */
-function continuesSql(state: EditorState, line: Line): boolean {
-  for (let n = line.number; n > 1; n--) {
-    const previous = state.doc.line(n - 1);
-    const text = previous.text.trim();
-    if (text && !text.startsWith('--')) {
-      return !abapLine(state, previous) && !text.endsWith(';');
+/** Identify an embedded block by its opening line, stable across column-one edits. */
+function sqlHost(state: EditorState, node: SyntaxNode) {
+  for (let parent: SyntaxNode | null = node; parent; parent = parent.parent) {
+    if (parent.name === 'ExecSqlBlock' || parent.name === 'MethodBlock') {
+      return state.doc.lineAt(parent.from).number;
     }
   }
-  return false;
-}
-
-/** Use a reversible SQL prefix on continuations where a star would be ambiguous. */
-function toggleSqlContinuation(lines: Line[]) {
-  if (lines.every(isStarred)) {
-    return null;
-  }
-
-  const prefix = '-- ';
-  return addPrefix(lines, prefix) ?? removePrefix(lines, prefix);
-}
-
-/** A wildcard or the end of a block comment is SQL syntax even beside a starred closer. */
-function sqlStar(line: Line, previous: Line | undefined): boolean {
-  if (!isStarred(line)) {
-    return false;
-  }
-  const rest = line.text.slice(1).trimStart();
-  // A selected, starred predecessor distinguishes a prefixed comma in a
-  // commented field list from a wildcard in a live SELECT.
-  if (rest.startsWith(',')) {
-    return !previous || previous.number !== line.number - 1 || !isStarred(previous);
-  }
-  // Prefixing a block comment opener produces `*/*`, not a closing delimiter.
-  return !rest || (line.text.startsWith('*/') && !line.text.startsWith('*/*'));
-}
-
-function removePrefix(comments: Line[], prefix = '*') {
-  if (!comments.length) {
-    return null;
-  }
-
-  const changes = comments.map((line) => ({ from: line.from, to: line.from + prefix.length }));
-  return { changes, userEvent: 'delete.uncomment' };
-}
-
-/** Start offset of the enclosing MethodBlock / ExecSqlBlock around `pos`, or -1. */
-function sqlHostBlock(state: EditorState, pos: number): number {
-  for (
-    let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1);
-    node;
-    node = node.parent
-  ) {
-    if (node.name === 'MethodBlock' || node.name === 'ExecSqlBlock') {
-      return node.from;
-    }
-  }
-  return -1;
+  return null;
 }
 
 /**
- * Lines in `lines` to star: all `abapLines`, plus any non-ABAP line whose language changes (or
- * belongs to a block whose closing delimiter changed language) when `abapLines` are starred.
+ * Plan from the uncommented document. Starring an opener turns the selected body
+ * into ABAP. With only the closer selected it stays SQL and needs SQL comments.
+ * Leave unrelated SQL blocks alone in disjoint selections.
  */
-function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]): Line[] {
-  const changes = state.changes(abapLines.map((line) => ({ from: line.from, insert: '*' })));
-  const changed = state.update({ changes }).state;
-  const after = parsedState(changed, changed.doc.length);
-  if (!after) {
-    return abapLines;
+function commentTargets(lines: CommentLine[]) {
+  const selected = new Set(lines.map(({ line }) => line.number));
+  const closing = new Set(lines.filter((item) => item.closing).map((item) => item.host));
+  const targets = new Map<number, string>();
+  for (const { line, sql, host } of lines) {
+    if (!sql || (host !== null && selected.has(host))) {
+      targets.set(line.number, '*');
+    } else if (host !== null && closing.has(host)) {
+      targets.set(line.number, SQL_COMMENT);
+    }
   }
-  const flipped = (line: Line) =>
-    abapLine(state, line) !== abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
-  const flippedBlocks = new Set(
-    abapLines.filter((line) => flipped(line)).map((line) => sqlHostBlock(state, line.from)),
-  );
-  flippedBlocks.delete(-1);
-  return lines.filter(
-    (line) =>
-      abapLine(state, line) || flipped(line) || flippedBlocks.has(sqlHostBlock(state, line.from)),
-  );
+  return targets;
 }
 
-/** Lines in `lines` to unstar: ABAP lines plus non-ABAP lines that become ABAP or share a reopened block. */
-function affectedByUnstarring(state: EditorState, lines: Line[], selection: Line[]): Line[] {
-  const changes = state.changes(lines.map((line) => ({ from: line.from, to: line.from + 1 })));
-  const changed = state.update({ changes }).state;
-  const after = parsedState(changed, changed.doc.length);
-  if (!after) {
-    return lines.filter((line) => abapLine(state, line));
-  }
-  const becameAbap = (line: Line) =>
-    !abapLine(state, line) && abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
-  const reopenedBlocks = new Set(
-    lines
-      .filter((line) => becameAbap(line))
-      .map((line) => sqlHostBlock(after, changes.mapPos(line.from))),
+/** Only an ABAP line in the restored tree may lose a star. Never infer this from SQL text. */
+function restoredTargets(state: EditorState, lines: CommentLine[]) {
+  // Never simulate deleting a bare SQL wildcard: the empty line loses its token.
+  const starred = lines.filter(
+    ({ line, sql }) => isStarred(line) && (!sql || line.text.trimEnd() !== '*'),
   );
-  reopenedBlocks.delete(-1);
-  // A selection starting midway through an SQL expression can contain only starred
-  // lines. Its leading operator still belongs to the preceding, unselected expression.
-  let previous = 0;
-  for (const line of selection) {
-    const startsRange = line.number !== previous + 1;
-    if (!isStarred(line) || (startsRange && continuesSql(state, line))) {
-      reopenedBlocks.delete(sqlHostBlock(after, changes.mapPos(line.from)));
+  if (!starred.length) {
+    return new Map<number, string>();
+  }
+  const changes = starred.map(({ line: { from } }) => ({ from, to: from + 1 }));
+  const transaction = state.update({ changes, filter: false });
+  const through = transaction.changes.mapPos(lines.at(-1)!.line.to);
+  const restored = parsedState(transaction.state, through);
+  if (!restored) {
+    return null;
+  }
+  const after = lines.map(({ line }) => classifyLine(restored, restored.doc.line(line.number)));
+  const targets = commentTargets(after);
+  for (const { line } of lines) {
+    const prefix = targets.get(line.number);
+    if (prefix && !line.text.startsWith(prefix)) {
+      targets.delete(line.number);
     }
-    previous = line.number;
   }
-  return lines.filter(
-    (line) =>
-      abapLine(state, line) ||
-      becameAbap(line) ||
-      reopenedBlocks.has(sqlHostBlock(after, changes.mapPos(line.from))),
-  );
+  return targets;
+}
+
+function starCommentEdit(state: EditorState, selection: CommentLine[]) {
+  const lines = selection.map((item) => item.line);
+  const abap = selection.filter((item) => !item.sql);
+  if (lines.every(isQuoteComment)) {
+    return selection.some((item) => item.sql && !item.mounted) ? 'preserve' : 'defer';
+  }
+  if (abap.length === lines.length) {
+    return togglePrefix(lines, '*');
+  }
+
+  const add = abap.some(({ line }) => !isStarred(line));
+  const targets = add ? commentTargets(selection) : restoredTargets(state, selection);
+  if (!targets) {
+    return 'preserve';
+  }
+  if (!targets.size) {
+    if (selection.every((item) => item.mounted)) {
+      return 'defer';
+    }
+    return lines.every(isStarred) ? 'preserve' : togglePrefix(lines, SQL_COMMENT);
+  }
+
+  const changes = lines.flatMap(({ number, from }) => {
+    const prefix = targets.get(number);
+    if (!prefix) {
+      return [];
+    }
+    return [{ from, to: add ? from : from + prefix.length, insert: add ? prefix : '' }];
+  });
+  return { changes, userEvent: add ? 'input.comment' : 'delete.uncomment' };
+}
+
+function togglePrefix(lines: Line[], prefix: string) {
+  const remove = lines.every((line) => line.text.startsWith(prefix));
+  const changes = lines.map(({ from }) => ({
+    from,
+    to: remove ? from + prefix.length : from,
+    insert: remove ? '' : prefix,
+  }));
+  return { changes, userEvent: remove ? 'delete.uncomment' : 'input.comment' };
 }

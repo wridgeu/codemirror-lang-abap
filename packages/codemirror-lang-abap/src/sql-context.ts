@@ -39,7 +39,7 @@ const CLAUSES = new Map<string, { operand: SqlClause; columns: boolean }>([
 ]);
 
 /** The SQL clause introduced by this token, excluding CORRESPONDING FIELDS. */
-export function sqlClause(node: SyntaxNode, doc: Text) {
+function sqlClause(node: SyntaxNode, doc: Text) {
   if (node.name === 'SELECT') {
     return CLAUSES.get('select');
   }
@@ -58,6 +58,74 @@ export function sqlClause(node: SyntaxNode, doc: Text) {
     return undefined;
   }
   return CLAUSES.get(word);
+}
+
+const DML_FROM_ABAP = new Set(['update', 'insert', 'modify', 'delete']);
+
+interface ClauseContext {
+  operand: SqlClause;
+  columns: boolean;
+}
+
+function nextClause(
+  node: SyntaxNode,
+  doc: Text,
+  current: ClauseContext,
+  fromIsAbap: boolean,
+): ClauseContext {
+  const clause = sqlClause(node, doc);
+  if (!clause) {
+    return current;
+  }
+  const word = lowerText(node, doc);
+  if (word === 'from' && fromIsAbap) {
+    return { operand: 'abap', columns: false };
+  }
+  if (word === 'into' && isWord(prevOf(node), 'insert', doc)) {
+    return { operand: 'db', columns: false };
+  }
+  if (word === 'for') {
+    const next = nextOf(node);
+    if (isWord(next, 'update', doc)) {
+      return { operand: 'db', columns: current.columns };
+    }
+    if (isWord(next, 'select', doc)) {
+      return { operand: 'db', columns: false };
+    }
+  }
+  return clause;
+}
+
+/** Completion and resolution share the same chain prefix and clause boundaries.
+ * A comma in a chain resumes the clause at the colon, even after a set operator.
+ */
+export function scanSqlClauses(
+  scope: SyntaxNode,
+  doc: Text,
+  until: number,
+  onOperand?: (from: number, operand: SqlClause) => void,
+) {
+  const first = scopeFirstToken(scope);
+  const head = first?.name === 'Keyword' ? lowerText(first, doc) : '';
+  const fromIsAbap =
+    first !== null && DML_FROM_ABAP.has(head) && !isWord(nextOf(first), 'from', doc);
+  let current: ClauseContext = { operand: head === 'open' ? 'abap' : 'db', columns: false };
+  let prefix: typeof current | undefined;
+  let last: SyntaxNode | null = null;
+  onOperand?.(scope.from, current.operand);
+  for (let node = first; node && node.from < until; node = nextOf(node)) {
+    last = node;
+    if (node.name === ':') {
+      prefix ??= current;
+      continue;
+    }
+    const previous = current.operand;
+    current = node.name === ',' && prefix ? prefix : nextClause(node, doc, current, fromIsAbap);
+    if (previous !== current.operand) {
+      onOperand?.(node.from, current.operand);
+    }
+  }
+  return { columns: current.columns, last };
 }
 
 /** Open SQL set operators that combine query branches (`UNION`, `INTERSECT`, `EXCEPT`). */

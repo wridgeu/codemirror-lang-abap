@@ -1123,7 +1123,7 @@ describe('codemirror-lang-abap', () => {
     for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });
 
-  it('nests the blocks of a macro body by the first word of each line', () => {
+  it('nests the blocks of a macro body using the ABAP grammar', () => {
     const doc = [
       'METHOD m.',
       '  DEFINE m.',
@@ -1143,6 +1143,8 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
     assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1. " note|\nEND-OF-DEFINITION.'), 4);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1. ENDIF.|\nEND-OF-DEFINITION.'), 2);
   });
 
   it('reindents a long macro body in time comparable to a method body', () => {
@@ -1518,6 +1520,18 @@ it('keeps multiline SELECT loops inside their enclosing macro block', () => {
 it('does not open a macro control break for assignments or a completed AT block', () => {
   for (const line of ['at = 2.', 'AT LAST. WRITE 1. ENDAT.']) {
     const doc = `DEFINE m.\n  ${line}\n  WRITE 2.\nEND-OF-DEFINITION.`;
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});
+
+it('indents macro statements by complete headers and matching closers', () => {
+  for (const body of [
+    ['  if = 2.', '  WRITE 2.'],
+    ['  IF &1 = 1. WRITE &1. ENDIF.', '  WRITE 2.'],
+    ['  WRITE 1. IF &1 = 1.', '    WRITE 2.', '  ENDIF.'],
+    ['  IF &1 = 1. IF &2 = 2.', '      WRITE 2.', '    ENDIF. ENDIF.', '  WRITE 3.'],
+  ]) {
+    const doc = ['DEFINE m.', ...body, 'END-OF-DEFINITION.'].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
   }
 });

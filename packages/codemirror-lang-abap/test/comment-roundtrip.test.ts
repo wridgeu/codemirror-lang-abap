@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+
+import { toggleComment } from '@codemirror/commands';
+import { sql } from '@codemirror/lang-sql';
+import { EditorSelection, type EditorState, type Transaction } from '@codemirror/state';
+import { type EditorView, keymap } from '@codemirror/view';
+import { abap } from 'codemirror-lang-abap';
+import { abapWithSql } from 'codemirror-lang-abap/sql';
+import * as fc from 'fast-check';
+
+import { parsed } from './parsed.ts';
+
+const blocks = [
+  ['METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.', 'ENDMETHOD.'],
+  ['EXEC SQL.', 'ENDEXEC.'],
+] as const;
+
+const bodies = [
+  'SELECT\n* FROM t;',
+  'SELECT price\n* 2 AS total\nFROM t;',
+  'SELECT a\n, b\nFROM t;',
+  '/* note\nx\n*/\nSELECT 1 FROM t;',
+  'SELECT\n*\nFROM t;',
+  'SELECT a\n  FROM t;\nSELECT b\n  FROM u;',
+];
+
+function press(state: EditorState) {
+  const run = state
+    .facet(keymap)
+    .flat()
+    .find((b) => b.key === 'Mod-/')?.run;
+  assert.ok(run);
+  let result = state;
+  const view = {
+    state,
+    dispatch: (tr: Transaction) => {
+      result = tr.state;
+    },
+  } as unknown as EditorView;
+  if (!run(view)) toggleComment(view);
+  return result;
+}
+
+function* selections(state: EditorState) {
+  for (let i = 1; i <= state.doc.lines; i++) {
+    for (let j = i; j <= state.doc.lines; j++) {
+      yield EditorSelection.single(state.doc.line(i).from, state.doc.line(j).to);
+    }
+  }
+}
+
+function* documents() {
+  for (const [header, closer] of blocks) {
+    for (const mounted of [false, true]) {
+      const language = mounted ? abapWithSql(sql()) : abap();
+      for (const body of bodies) {
+        yield parsed([header, body, closer].join('\n'), language);
+      }
+    }
+  }
+}
+
+// The fixture supplies the boundaries independently of the parser. An edit must
+// preserve the full original text and use the syntax of the destination language.
+function checkFirstEdit(before: EditorState, after: EditorState, openComment = false) {
+  const range = before.selection.main;
+  const first = before.doc.lineAt(range.from).number;
+  const last = before.doc.lineAt(range.to).number;
+  assert.equal(after.doc.lines, before.doc.lines);
+  const unchanged = before.doc.eq(after.doc);
+  if (unchanged) {
+    assert.ok(
+      before
+        .sliceDoc(before.doc.line(first).from, before.doc.line(last).to)
+        .split('\n')
+        .every((line) => line.startsWith('*')),
+      before.sliceDoc(range.from, range.to),
+    );
+  }
+  for (let n = 1; n <= before.doc.lines; n++) {
+    const original = before.doc.line(n).text;
+    const actual = after.doc.line(n).text;
+    if (n < first || n > last || unchanged || !original.trim()) {
+      assert.equal(actual, original);
+    } else if (first !== 1 && n === before.doc.lines && openComment) {
+      assert.ok([`*${original}`, `-- ${original}`].includes(actual));
+    } else if (first === 1 || n === before.doc.lines) {
+      assert.equal(actual, `*${original}`);
+    } else {
+      // A mounted language can insert its marker after shared indentation.
+      const marker = actual.indexOf('-- ');
+      assert.ok(
+        marker >= 0 && !actual.slice(0, marker).trim(),
+        JSON.stringify([before.doc.toString(), first, last, n, actual]),
+      );
+      assert.equal(actual.slice(0, marker) + actual.slice(marker + 3), original);
+    }
+  }
+}
+
+it('restores every SQL line range after two Mod-/ presses with the mapped selection', (t) => {
+  let changed = 0,
+    checked = 0;
+  for (const state of documents()) {
+    for (const selection of selections(state)) {
+      const initial = state.update({ selection }).state;
+      const once = press(initial);
+      checkFirstEdit(initial, once);
+      checked++;
+      if (!once.doc.eq(state.doc)) changed++;
+      const twice = press(once);
+      assert.equal(twice.doc.toString(), state.doc.toString(), once.doc.toString());
+    }
+  }
+  t.diagnostic(`${checked} selections, ${changed} edits`);
+});
+
+it('preserves generated SQL across line ranges, cursor positions and fresh parses', () => {
+  const expression = fc.constantFrom(
+    '* FROM t;',
+    '* 2 AS subtotal',
+    '*/',
+    '/* note',
+    ', b',
+    'FROM t;',
+    '  WHERE id = 1;',
+    'price / 2',
+    'SELECT id',
+    '   SELECT 1',
+    "SELECT 'ä'",
+  );
+  const cases = fc.record({
+    block: fc.constantFrom(...blocks),
+    mounted: fc.boolean(),
+    body: fc.array(expression, { minLength: 1, maxLength: 6 }),
+    a: fc.nat(),
+    b: fc.nat(),
+    reverse: fc.boolean(),
+  });
+  fc.assert(
+    fc.property(cases, ({ block: [header, closer], mounted, body, a, b, reverse }) => {
+      const support = mounted ? abapWithSql(sql()) : abap();
+      const doc = [header, ...body, closer].join('\n');
+      const state = parsed(doc, support);
+      const from = state.doc.line(1 + Math.min(a % state.doc.lines, b % state.doc.lines));
+      const to = state.doc.line(1 + Math.max(a % state.doc.lines, b % state.doc.lines));
+      const start = from.from + (a % from.length);
+      const end = to.to - (b % to.length);
+      const selection = reverse
+        ? EditorSelection.single(end, start)
+        : EditorSelection.single(start, end);
+      const initial = state.update({ selection }).state;
+      const once = press(initial);
+      // Unmatched block comments can legitimately hide the closer. Still require lossless edits.
+      checkFirstEdit(initial, once, body.includes('/* note'));
+      const fresh = parsed(once.doc.toString(), support).update({
+        selection: once.selection,
+      }).state;
+      assert.equal(press(fresh).doc.toString(), doc);
+      assert.equal(press(once).doc.toString(), doc);
+    }),
+    { numRuns: 2500, seed: 137 },
+  );
+});
+
+it('preserves multiplication of a quoted SQL identifier', () => {
+  for (const [header, closer] of blocks) {
+    const doc = [header, 'SELECT price', '* "factor" AS total FROM t;', closer].join('\n');
+    const state = parsed(doc, abap()).update({
+      selection: EditorSelection.single(doc.indexOf('*')),
+    }).state;
+    assert.equal(press(state).doc.toString(), doc);
+  }
+});
+
+it('restores every SQL closer without stripping unprefixed body text', () => {
+  for (const [header, closer] of blocks) {
+    for (const support of [abap(), abapWithSql(sql())]) {
+      const body = 'SELECT price\n* 2 AS total FROM t;';
+      const doc = [header, body, `*${closer}`].join('\n');
+      const initial = parsed(doc, support).update({
+        selection: EditorSelection.single(header.length + 1, doc.length),
+      }).state;
+      assert.equal(press(initial).doc.toString(), [header, body, closer].join('\n'));
+    }
+  }
+});

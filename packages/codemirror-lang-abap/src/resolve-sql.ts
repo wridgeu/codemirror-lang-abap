@@ -1,13 +1,13 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { isStatementNode } from './nodes.ts';
+import { isStatementNode, spanAt } from './nodes.ts';
 import { chainEnd, chainStart, isWord, lowerText } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 import {
   sqlSourceBranches,
   type SqlClause,
-  sqlClause,
+  scanSqlClauses,
   type SqlSourceBranch,
   isCteBody,
   isHostNode,
@@ -73,7 +73,6 @@ const SQL_COMPARE_WORDS = new Set([
   'between',
   'is',
 ]);
-const DML_FROM_ABAP = new Set(['update', 'insert', 'modify', 'delete']);
 const DB_DML_ADDITIONS = new Set(['client', 'connection']);
 const DB_DML_USING_NEXT = new Set(['client', 'clients', 'all']);
 
@@ -134,18 +133,6 @@ function chainInfoOf(tree: Tree, scope: SyntaxNode): ChainInfo | null {
   return info;
 }
 
-/** Last span starting at or before pos. Each sorted list includes the scope start. */
-function spanAt<T extends { from: number }>(branches: readonly T[], pos: number): T {
-  let lo = 0;
-  let hi = branches.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (branches[mid]!.from <= pos) lo = mid;
-    else hi = mid - 1;
-  }
-  return branches[lo]!;
-}
-
 /** Whether any `@` host-escape token occurs inside `outer` within `[from, to)` (or before `prefixEnd`). */
 function scanHostEscapeRange(outer: SyntaxNode, from: number, to: number, prefixEnd = 0): boolean {
   const cur = outer.cursor();
@@ -180,46 +167,13 @@ function hasHostEscape(tree: Tree, outer: SyntaxNode, pos: number): boolean {
   return found;
 }
 
-function stepSelectClause(
-  c: SyntaxNode,
-  current: SqlClause,
-  fromIsAbap: boolean,
-  doc: Text,
-): SqlClause {
-  const clause = sqlClause(c, doc);
-  if (!clause) return current;
-  const w = lowerText(c, doc);
-  if (w === 'from' && fromIsAbap) return 'abap';
-  if (w === 'into' && isWord(prevOf(c), 'insert', doc)) return 'db';
-  if (w === 'for') {
-    const next = nextOf(c);
-    if (isWord(next, 'select', doc) || isWord(next, 'update', doc)) return 'db';
-  }
-  return clause.operand;
-}
-
 /** Cached clause transition table for an Open SQL scope. */
 function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlClauseSpan[] {
   const map = sqlCacheFor(tree).clauses;
   const cached = map.get(scope.from);
   if (cached) return cached;
-  const first = scopeFirstToken(scope);
-  const headWord = first?.name === 'Keyword' ? lowerText(first, doc) : '';
-  const fromIsAbap = DML_FROM_ABAP.has(headWord) && !isWord(nextOf(first!), 'from', doc);
-  let clause: SqlClause = headWord === 'open' ? 'abap' : 'db';
-  let colonClause: SqlClause | null = null;
-  const spans: SqlClauseSpan[] = [{ from: scope.from, clause }];
-  for (let c = first; c; c = c.nextSibling) {
-    if (c.name === ':' && colonClause === null) {
-      colonClause = clause;
-      continue;
-    }
-    const next: SqlClause =
-      c.name === ',' && colonClause !== null
-        ? colonClause
-        : stepSelectClause(c, clause, fromIsAbap, doc);
-    if (next !== clause) spans.push({ from: c.from, clause: (clause = next) });
-  }
+  const spans: SqlClauseSpan[] = [];
+  scanSqlClauses(scope, doc, scope.to, (from, clause) => spans.push({ from, clause }));
   map.set(scope.from, spans);
   return spans;
 }

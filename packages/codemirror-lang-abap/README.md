@@ -422,7 +422,7 @@ const extensions = [abap(), abapHover()];
   under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
   RAISING and the other parameter keywords, and otherwise under the line above it.
 - Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
-  nested by the first word of each line.
+  nested by their parsed headers and closers, including multiline and single-line blocks.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
 - Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
@@ -433,9 +433,10 @@ const extensions = [abap(), abapHover()];
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
 - Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
   again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
-  `toggleComment`, as `"` is the line comment token. In plain ABAP mode, SQL continuation
-  lines use `-- ` so toggling a comment cannot be confused with removing a leading wildcard or
-  multiplication operator. A line beginning with such an operator is left unchanged.
+  `toggleComment`, as `"` is the line comment token. Selecting an SQL block opener comments
+  the selected body as ABAP too. With the opener active, body lines use SQL comments
+  (`-- ` in plain ABAP mode) even when the selection includes the closer. A selection of
+  ambiguous leading SQL stars is left alone in plain mode to preserve wildcards and operators.
   If parsing times out, the command leaves the selection unchanged until it can distinguish
   ABAP from SQL. Quote-only comments still use the default binding.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.

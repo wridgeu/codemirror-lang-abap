@@ -79,6 +79,25 @@ Run `npm run generate` after editing `src/abap.grammar`, then `npm test` to run 
 together with the TypeScript tests in `packages/*/test`. Add a case for every grammar or tokenizer
 change, including a broken-input case in `recovery.txt` where it matters.
 
+## Editor boundary checks
+
+Run the focused checks from the repository root with this command.
+
+```sh
+node --conditions=abap-source --test packages/codemirror-lang-abap/test/comment-roundtrip.test.ts scripts/sql-oracle.test.ts
+```
+
+For comment changes, check the first edit as well as the round trip. Each affected
+line must keep its original text under the marker for its destination language.
+A second press with the mapped selection must restore the exact document, including
+after reopening it. The fixed matrix covers every contiguous line range in both
+SQL modes. The generated cases also vary cursor positions and selection direction.
+Keep any minimized counterexample as a fixed case.
+
+For SQL chains, compare completion and declaration lookup with the separate
+statements produced by abaplint. Check the inherited clause before a later keyword
+can reset it. A reference parser rejecting the fixture is a test failure.
+
 ## Mutation testing
 
 ```sh

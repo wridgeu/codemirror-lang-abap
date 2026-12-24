@@ -18,7 +18,7 @@ import {
   isOffsetAdjacent,
   scopeFirstToken,
   isSqlSetOperator,
-  sqlClause,
+  scanSqlClauses,
   sqlSources,
 } from './sql-context.ts';
 
@@ -355,16 +355,6 @@ function isTypeContext(
   return null;
 }
 
-type SqlFieldClause = 'field' | 'nonField';
-
-/** Updates whether `child` enters or leaves a SELECT clause that takes unqualified column names. */
-function stepSqlClause(child: SyntaxNode, current: SqlFieldClause, doc: Text): SqlFieldClause {
-  const clause = sqlClause(child, doc);
-  if (!clause) return current;
-  if (isWord(child, 'for', doc) && isWord(nextOf(child), 'update', doc)) return current;
-  return clause.columns ? 'field' : 'nonField';
-}
-
 const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
   isWord(last, 'as', doc) ||
   isWord(last, 'like', doc) ||
@@ -398,29 +388,6 @@ function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean 
   return false;
 }
 
-function scanClauseIn(
-  container: SyntaxNode,
-  from: number,
-  initial: SqlFieldClause,
-  doc: Text,
-): { clause: SqlFieldClause; last: SyntaxNode | null } {
-  let clause = initial;
-  let chainClause: SqlFieldClause | null = null;
-  let last: SyntaxNode | null = null;
-  for (
-    let child = scopeFirstToken(container);
-    child && child.from < from;
-    child = child.nextSibling
-  ) {
-    if (child.name === 'LineComment' || child.name === 'Pragma') continue;
-    last = child;
-    if (child.name === ':') chainClause = clause;
-    else if (child.name === ',' && chainClause !== null) clause = chainClause;
-    else clause = stepSqlClause(child, clause, doc);
-  }
-  return { clause, last };
-}
-
 /** Whether `from` inside a `SELECT` scope lies in a clause where unqualified columns are valid. */
 function isSqlFieldClause(
   scope: SyntaxNode,
@@ -429,11 +396,11 @@ function isSqlFieldClause(
   place: Place,
 ): boolean {
   if (blocksSqlField(prev, place.doc) || inHostExpression(place.tree, scope, from)) return false;
-  let { clause, last } = scanClauseIn(scope, from, 'nonField', place.doc);
-  while (clause === 'nonField' && last?.name === 'ParenGroup' && last.to >= from) {
-    ({ clause, last } = scanClauseIn(last, from, 'nonField', place.doc));
+  let { columns, last } = scanSqlClauses(scope, place.doc, from);
+  while (!columns && last?.name === 'ParenGroup' && last.to >= from) {
+    ({ columns, last } = scanSqlClauses(last, place.doc, from));
   }
-  return clause === 'field' && !blocksSqlField(last, place.doc);
+  return columns && !blocksSqlField(last, place.doc);
 }
 
 type SqlAliasMatch =

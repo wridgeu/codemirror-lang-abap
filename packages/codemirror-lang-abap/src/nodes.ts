@@ -72,3 +72,15 @@ function FastCopy(this: object, source: object): void {
 export function fastCopyParser(parser: LRParser): LRParser {
   return Reflect.construct(FastCopy, [parser], parser.constructor);
 }
+
+/** Last span starting at or before pos. Each sorted list includes the scope start. */
+export function spanAt<T extends { from: number }>(branches: readonly T[], pos: number): T {
+  let lo = 0;
+  let hi = branches.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (branches[mid]!.from <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return branches[lo]!;
+}

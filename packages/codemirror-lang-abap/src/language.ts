@@ -13,7 +13,7 @@ import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
 import { EVENTS } from 'lezer-abap/words';
 
-import { fastCopyParser, isStatementNode } from './nodes.ts';
+import { fastCopyParser, isStatementNode, spanAt } from './nodes.ts';
 import { meaningful, nextOf, prevOf } from './siblings.ts';
 
 // Closing keywords are the grammar's END... terms (ENDIF, END_OF_DEFINITION, END of END OF): the
@@ -263,128 +263,95 @@ function foldFor(type: NodeType): typeof foldBlock | undefined {
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
 
-// A macro body is a run of tokens, not statements: its blocks nest by the first word of each line,
-// as the pretty printer lays them out (CASE and TRY bodies two levels in).
-// shortcut: one block keyword per line counts; `IF a. b = 1. ENDIF.` on one line nests wrongly.
-const macroDepth = new Map<string, number>([
-  ['if', 1],
-  ['loop', 1],
-  ['do', 1],
-  ['while', 1],
-  ['case', 2],
-  ['try', 2],
-  ['endif', -1],
-  ['endloop', -1],
-  ['endat', -1],
-  ['endselect', -1],
-  ['enddo', -1],
-  ['endwhile', -1],
-  ['endcase', -2],
-  ['endtry', -2],
-  ['else', 0],
-  ['elseif', 0],
-  ['when', 0],
-  ['catch', 0],
-  ['cleanup', 0],
-]);
-
-function macroKeyword(text: string) {
-  return /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1]?.toLowerCase();
+function macroStep(node: SyntaxNode, parent: SyntaxNode) {
+  if (parent.name.endsWith('Branch')) {
+    return 0;
+  }
+  const levels = parent.name === 'TryBlock' || parent.name === 'CaseBlock' ? 2 : 1;
+  if (node.name === 'BlockHeader') {
+    const keyword = node.firstChild?.name;
+    return keyword && closerOf.has(keyword) && node.lastChild?.name === '.' ? levels : 0;
+  }
+  return parent.name.endsWith('Block') && closer(parent)?.from === node.from ? -levels : 0;
 }
 
-/** The nesting a macro body line's first word opens (> 0), closes (< 0) or branches (0). */
-function macroWord(text: string): number | undefined {
-  const key = macroKeyword(text);
-  if (!key) {
-    return undefined;
-  }
-
-  if (key === 'at') {
-    // At top level the parser reads control breaks as statements, assignments
-    // start with an identifier, and report events have their own block.
-    const statement = parser.parse(text).topNode.firstChild;
-    const controlBreak =
-      statement?.name === 'Statement' && statement.firstChild?.name === 'Keyword';
-    return controlBreak && !nextOf(statement) ? 1 : undefined;
-  }
-
-  if (key === 'select') {
-    const block = parser.parse(text).topNode.firstChild;
-    const complete = block?.firstChild?.lastChild?.name === '.';
-    return block?.name === 'SelectBlock' && complete ? 1 : undefined;
-  }
-
-  return macroDepth.get(key);
+// DEFINE preserves raw tokens because a macro may contain fragments. Parse the body
+// once in a loop context so even a standalone AT LAST gets its control-break grammar.
+interface MacroLayout {
+  outdents: Map<number, number>;
+  changes: { from: number; depth: number }[];
 }
 
-/** The macro tree distinguishes the terminating period from dots in comments and literals. */
-function selectHeaderEnd(macro: SyntaxNode, from: number): number {
-  for (let token = macro.childAfter(from); token; token = token.nextSibling) {
-    if (token.name === '.') {
-      return token.to;
-    }
-    if (token.name === 'END_OF_DEFINITION') {
-      return token.from;
-    }
-  }
-  return macro.to;
-}
+const macroDepths = new WeakMap<Text, Map<number, MacroLayout>>();
 
-// The nesting depth before each line of a macro body, by document and the body's first line
-// number: only the text decides it, so a document keeps its depths (reindenting a body asks for
-// every line, which counting from the body's start each time made quadratic).
-const macroDepths = new WeakMap<Text, Map<number, number[]>>();
+function macroLayout(doc: Text, macro: SyntaxNode) {
+  let layouts = macroDepths.get(doc);
+  if (!layouts) {
+    layouts = new Map();
+    macroDepths.set(doc, layouts);
+  }
+  const cached = layouts.get(macro.from);
+  if (cached) {
+    return cached;
+  }
 
-/** The nesting depth before line `lineNo` of the macro body that starts at line `first`. */
-function depthBefore(doc: Text, first: number, lineNo: number, macro: SyntaxNode): number {
-  let bodies = macroDepths.get(doc);
-  if (!bodies) {
-    macroDepths.set(doc, (bodies = new Map()));
-  }
-  let depths = bodies.get(first);
-  if (!depths) {
-    bodies.set(first, (depths = [0]));
-  }
-  for (let depth = depths.at(-1) ?? 0; depths.length <= lineNo - first;) {
-    const line = doc.line(first + depths.length - 1);
-    let text = line.text;
-    if (macroKeyword(text) === 'select') {
-      const end = selectHeaderEnd(macro, line.from);
-      const last = doc.lineAt(end).number;
-      // Apply the loop depth once, after all the header's continuation lines.
-      for (let n = line.number; n < last; n++) {
-        depths.push(depth);
-      }
-      text = doc.sliceString(line.from, end);
-    }
-    depth = Math.max(0, depth + (macroWord(text) ?? 0));
-    depths.push(depth);
-  }
-  return depths[lineNo - first] ?? 0;
-}
-
-// DEFINE: the body one level in, nested by the blocks its lines open; END-OF-DEFINITION under DEFINE.
-function macroIndent(cx: TreeIndentContext): number {
-  const base = cx.baseIndent;
-  if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) {
-    return base;
-  }
-  const { doc } = cx.state;
-  const first = doc.lineAt(cx.node.from).number + 1;
-  const line = doc.lineAt(cx.pos);
+  const from = macro.firstChild?.to ?? macro.from;
+  const end = closer(macro)?.from ?? macro.to;
+  const prefix = 'LOOP AT t INTO wa.';
+  const tree = parser.parse(`${prefix}${doc.sliceString(from, end)}\nENDLOOP.`);
+  const offset = from - prefix.length;
+  const outdents = new Map<number, number>();
+  const changes = [{ from, depth: 0 }];
   let depth = 0;
-  if (line.number >= first) {
-    depth = depthBefore(doc, first, line.number, cx.node);
-    // Enter inside a line: the text before the break is a line of its own.
-    const before = macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0;
-    if (cx.pos > line.from) {
-      depth = Math.max(0, depth + before);
-    }
+  tree.iterate({
+    enter(ref) {
+      if (ref.name !== 'BlockHeader' && !CLOSERS.has(ref.name)) {
+        return;
+      }
+      const node = ref.node;
+      const parent = node.parent;
+      const pos = offset + node.from;
+      if (!parent || pos < from || pos >= end) {
+        return;
+      }
+
+      const branch = parent.name.endsWith('Branch');
+      const step = macroStep(node, parent);
+      if (!step && !branch) {
+        return;
+      }
+      const at = step > 0 ? offset + node.to : pos;
+      depth = Math.max(0, depth + step);
+      if (!branch) {
+        changes.push({ from: at, depth });
+      }
+      const row = doc.lineAt(pos);
+      if ((branch || step < 0) && !doc.sliceString(row.from, pos).trim()) {
+        outdents.set(row.from, branch ? Math.max(0, depth - 1) : depth);
+      }
+    },
+  });
+  const layout = { outdents, changes };
+  layouts.set(macro.from, layout);
+  return layout;
+}
+
+function macroIndent(cx: TreeIndentContext): number {
+  const { doc } = cx.state;
+  const line = doc.lineAt(cx.pos);
+  const close = closer(cx.node);
+  if (
+    close &&
+    close.from >= cx.pos &&
+    close.from <= line.to &&
+    !doc.sliceString(cx.pos, close.from).trim()
+  ) {
+    return cx.baseIndent;
   }
-  const own = macroWord(cx.textAfter);
-  // A closer sits at its opener's level, a branch one level out.
-  const back = own === 0 ? 1 : Math.max(0, -(own ?? 0));
-  return base + cx.unit * (1 + Math.max(0, depth - back));
+  const layout = macroLayout(doc, cx.node);
+  // A simulated Enter can follow several statements or a trailing comment.
+  const depth = layout.outdents.get(cx.pos) ?? spanAt(layout.changes, cx.pos).depth;
+  return cx.baseIndent + cx.unit * (1 + depth);
 }
 
 // Nodes whose lines continue a statement.
