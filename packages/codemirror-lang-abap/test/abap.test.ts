@@ -1490,9 +1490,33 @@ it('indents a nested opener beyond the initial parse on Enter', () => {
 it('indents a macro SELECT with a comment and recognizes report events', () => {
   for (const [header, body] of [
     ['AT SELECTION-SCREEN.', '  WRITE 1.'],
+    ['AT LAST.', '    WRITE 1.\n  ENDAT.'],
+    ['SELECT SINGLE id " a comment.\n  FROM t INTO result.', '  WRITE result.'],
     ['SELECT * FROM mara INTO wa. " loop', '    WRITE wa.\n  ENDSELECT.'],
   ] as const) {
     const doc = `DEFINE m.\n  ${header}\n${body}\nEND-OF-DEFINITION.`;
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});
+
+it('keeps multiline SELECT loops inside their enclosing macro block', () => {
+  const doc = [
+    'DEFINE m.',
+    '  IF a = 1.',
+    '    SELECT * FROM a',
+    '    INTO b.',
+    '      WRITE 1.',
+    '    ENDSELECT.',
+    '    WRITE 2.',
+    '  ENDIF.',
+    'END-OF-DEFINITION.',
+  ].join('\n');
+  assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+});
+
+it('does not open a macro control break for assignments or a completed AT block', () => {
+  for (const line of ['at = 2.', 'AT LAST. WRITE 1. ENDAT.']) {
+    const doc = `DEFINE m.\n  ${line}\n  WRITE 2.\nEND-OF-DEFINITION.`;
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
   }
 });

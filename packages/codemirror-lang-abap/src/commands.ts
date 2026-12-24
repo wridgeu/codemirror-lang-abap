@@ -236,6 +236,9 @@ export const toggleStarComment: Command = (view) => {
 
   const parsed = parsedState(state, last.to);
   // On timeout adding a prefix is reversible. Removing one requires knowing its language.
+  if (!parsed && lines.every(isQuoteComment)) {
+    return false;
+  }
   const edit = parsed ? starCommentEdit(parsed, lines) : addPrefix(lines);
   if (!edit) {
     // Consume ambiguous edits so the fallback cannot insert an ABAP quote in SQL.
@@ -248,6 +251,10 @@ export const toggleStarComment: Command = (view) => {
   view.dispatch(state.update(edit, { scrollIntoView: true }));
   return true;
 };
+
+function isQuoteComment(line: Line): boolean {
+  return line.text.trimStart().startsWith('"');
+}
 
 function isStarred(line: Line): boolean {
   return line.text.startsWith('*');
@@ -264,7 +271,7 @@ function addPrefix(lines: Line[], prefix = '*') {
 
 /** Choose the direction from the ABAP lines and include SQL only when a delimiter changes. */
 function starCommentEdit(state: EditorState, lines: Line[]) {
-  if (lines.every((line) => line.text.trimStart().startsWith('"'))) {
+  if (lines.every(isQuoteComment)) {
     return null;
   }
 
@@ -274,7 +281,9 @@ function starCommentEdit(state: EditorState, lines: Line[]) {
     return addPrefix(targets);
   }
 
-  const candidates = lines.filter((line) => abapLine(state, line) || !sqlStar(line));
+  const candidates = lines.filter(
+    (line, index) => abapLine(state, line) || !sqlStar(line, lines[index - 1]),
+  );
   const starred = candidates.filter(isStarred);
   const opaque =
     !abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
@@ -314,12 +323,18 @@ function toggleSqlContinuation(lines: Line[]) {
 }
 
 /** A wildcard or the end of a block comment is SQL syntax even beside a starred closer. */
-function sqlStar(line: Line): boolean {
+function sqlStar(line: Line, previous: Line | undefined): boolean {
   if (!isStarred(line)) {
     return false;
   }
   const rest = line.text.slice(1).trimStart();
-  return !rest || rest.startsWith(',') || line.text.startsWith('*/');
+  // A selected, starred predecessor distinguishes a prefixed comma in a
+  // commented field list from a wildcard in a live SELECT.
+  if (rest.startsWith(',')) {
+    return !previous || previous.number !== line.number - 1 || !isStarred(previous);
+  }
+  // Prefixing a block comment opener produces `*/*`, not a closing delimiter.
+  return !rest || (line.text.startsWith('*/') && !line.text.startsWith('*/*'));
 }
 
 function removePrefix(comments: Line[], prefix = '*') {

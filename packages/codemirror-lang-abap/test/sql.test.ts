@@ -483,3 +483,37 @@ it('keeps indented native SQL delimiters and ABAP comments in ABAP', () => {
     );
   }
 });
+
+it('round-trips SQL leading commas and block comments across a starred closer', () => {
+  for (const [header, closer] of [
+    [amdpHeader, 'ENDMETHOD.'],
+    ['EXEC SQL.', 'ENDEXEC.'],
+  ] as const) {
+    for (const body of ['SELECT a\n, b\nFROM t;', 'SELECT a\n  , b\nFROM t;', '/* c\nx\n*/']) {
+      for (const [support, includeCloser] of [
+        [abap(), true],
+        [abap(), false],
+        [abapWithSql(sql()), true],
+      ] as const) {
+        const doc = [header, body, closer].join('\n');
+        const start = header.length + 1;
+        const selection = (text: string) =>
+          EditorSelection.single(start, includeCloser ? text.length : text.lastIndexOf('\n'));
+        const once = toggle(stateOf(doc, support), selection(doc));
+        assert.ok(once && once !== doc, doc);
+        assert.equal(toggle(stateOf(once, support), selection(once)), doc);
+      }
+    }
+  }
+});
+
+it('leaves quote comments to the default binding on a parse timeout', (t) => {
+  const prefix = 'WRITE x.\n'.repeat(2000);
+  let time = 0;
+  t.mock.method(Date, 'now', () => (time += 100));
+  const doc = `${prefix}" a\n" b`;
+  const state = EditorState.create({ doc, extensions: abap() });
+  const result = toggle(state, EditorSelection.single(prefix.length, doc.length), true);
+  assert.equal(syntaxTreeAvailable(state, doc.length), false);
+  assert.equal(result?.slice(prefix.length), 'a\nb');
+});

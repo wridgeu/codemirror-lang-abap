@@ -288,15 +288,24 @@ const macroDepth = new Map<string, number>([
   ['cleanup', 0],
 ]);
 
+function macroKeyword(text: string) {
+  return /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1]?.toLowerCase();
+}
+
 /** The nesting a macro body line's first word opens (> 0), closes (< 0) or branches (0). */
 function macroWord(text: string): number | undefined {
-  const word = /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1];
-  const key = word?.toLowerCase();
+  const key = macroKeyword(text);
   if (!key) {
     return undefined;
   }
+
   if (key === 'at') {
-    return parser.parse(text).topNode.firstChild?.name === 'EventBlock' ? undefined : 1;
+    // At top level the parser reads control breaks as statements, assignments
+    // start with an identifier, and report events have their own block.
+    const statement = parser.parse(text).topNode.firstChild;
+    const controlBreak =
+      statement?.name === 'Statement' && statement.firstChild?.name === 'Keyword';
+    return controlBreak && !nextOf(statement) ? 1 : undefined;
   }
 
   if (key === 'select') {
@@ -308,13 +317,26 @@ function macroWord(text: string): number | undefined {
   return macroDepth.get(key);
 }
 
+/** The macro tree distinguishes the terminating period from dots in comments and literals. */
+function selectHeaderEnd(macro: SyntaxNode, from: number): number {
+  for (let token = macro.childAfter(from); token; token = token.nextSibling) {
+    if (token.name === '.') {
+      return token.to;
+    }
+    if (token.name === 'END_OF_DEFINITION') {
+      return token.from;
+    }
+  }
+  return macro.to;
+}
+
 // The nesting depth before each line of a macro body, by document and the body's first line
 // number: only the text decides it, so a document keeps its depths (reindenting a body asks for
 // every line, which counting from the body's start each time made quadratic).
 const macroDepths = new WeakMap<Text, Map<number, number[]>>();
 
 /** The nesting depth before line `lineNo` of the macro body that starts at line `first`. */
-function depthBefore(doc: Text, first: number, lineNo: number): number {
+function depthBefore(doc: Text, first: number, lineNo: number, macro: SyntaxNode): number {
   let bodies = macroDepths.get(doc);
   if (!bodies) {
     macroDepths.set(doc, (bodies = new Map()));
@@ -324,7 +346,18 @@ function depthBefore(doc: Text, first: number, lineNo: number): number {
     bodies.set(first, (depths = [0]));
   }
   for (let depth = depths.at(-1) ?? 0; depths.length <= lineNo - first;) {
-    depth = Math.max(0, depth + (macroWord(doc.line(first + depths.length - 1).text) ?? 0));
+    const line = doc.line(first + depths.length - 1);
+    let text = line.text;
+    if (macroKeyword(text) === 'select') {
+      const end = selectHeaderEnd(macro, line.from);
+      const last = doc.lineAt(end).number;
+      // Apply the loop depth once, after all the header's continuation lines.
+      for (let n = line.number; n < last; n++) {
+        depths.push(depth);
+      }
+      text = doc.sliceString(line.from, end);
+    }
+    depth = Math.max(0, depth + (macroWord(text) ?? 0));
     depths.push(depth);
   }
   return depths[lineNo - first] ?? 0;
@@ -341,7 +374,7 @@ function macroIndent(cx: TreeIndentContext): number {
   const line = doc.lineAt(cx.pos);
   let depth = 0;
   if (line.number >= first) {
-    depth = depthBefore(doc, first, line.number);
+    depth = depthBefore(doc, first, line.number, cx.node);
     // Enter inside a line: the text before the break is a line of its own.
     const before = macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0;
     if (cx.pos > line.from) {
