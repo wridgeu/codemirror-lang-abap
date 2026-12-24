@@ -1277,6 +1277,9 @@ describe('codemirror-lang-abap', () => {
       'METHOD m.\n  IF a.|\n  x = 1.\nENDMETHOD.\nENDIF.',
       'IF a.\n  WHILE b.|\nENDIF.\nENDWHILE.',
       'IF x|',
+      // The period belongs to the literal, even if a later line completes the header.
+      "IF value = 'a.'|",
+      "IF value = 'a.'|\nAND ready = 1.",
       'IF x.| y = 1.',
       '|IF x.',
       'IF |x.|',
@@ -1534,4 +1537,60 @@ it('indents macro statements by complete headers and matching closers', () => {
     const doc = ['DEFINE m.', ...body, 'END-OF-DEFINITION.'].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
   }
+});
+
+it('comments a shared cursor line once and ignores whitespace-only lines', () => {
+  const doc = 'WRITE x.\n   \nWRITE y.';
+  const state = parsed(doc, [abap(), EditorState.allowMultipleSelections.of(true)]).update({
+    selection: EditorSelection.create([
+      EditorSelection.cursor(1),
+      EditorSelection.range(4, doc.length),
+    ]),
+  }).state;
+  assert.equal(state.selection.ranges.length, 2);
+  assert.equal(runKey(state, 'Mod-/')?.newDoc.toString(), '*WRITE x.\n   \n*WRITE y.');
+});
+
+it('reports only committed edits when toggling across a SQL closer', () => {
+  const doc = 'EXEC SQL.\nSELECT 1 FROM t\nENDEXEC.';
+  const edits: string[] = [];
+  const observer = EditorState.transactionFilter.of((tr) => {
+    if (tr.docChanged) edits.push(tr.newDoc.toString());
+    return tr;
+  });
+  const state = parsed(doc, [abap(), observer]).update({
+    selection: EditorSelection.single(doc.indexOf('SELECT'), doc.length),
+  }).state;
+  const comment = runKey(state, 'Mod-/');
+  assert.ok(comment);
+  assert.equal(comment.annotation(Transaction.userEvent), 'input.comment');
+  const uncomment = runKey(comment.state, 'Mod-/');
+  assert.equal(uncomment?.annotation(Transaction.userEvent), 'delete.uncomment');
+  assert.deepEqual(edits, ['EXEC SQL.\n-- SELECT 1 FROM t\n*ENDEXEC.', doc]);
+});
+
+it('suppresses explicit completion only inside the inline name', () => {
+  const doc = 'DATA(amount) = 1.';
+  const state = stateOf(doc);
+  const open = doc.indexOf('(');
+  const close = doc.indexOf(')');
+  for (const pos of [open + 1, open + 3, close]) assert.equal(completeAt(state, pos, true), null);
+  for (const pos of [open, close + 1])
+    assert.ok(completeAt(state, pos, true)?.options.some((o) => o.label === 'WRITE'));
+});
+
+it('replaces only the typed component', () => {
+  const doc = 'DATA: BEGIN OF row, amount TYPE i, END OF row.\nWRITE row-amo';
+  const result = complete(doc, true);
+  assert.ok(result && result.options.some((o) => o.label === 'amount'));
+  assert.equal(result.from, doc.indexOf('row-') + 4);
+});
+
+it('keeps keywords in static methods', () => {
+  const method = complete(
+    'CLASS lcl DEFINITION. PUBLIC SECTION. CLASS-METHODS run. ENDCLASS. CLASS lcl IMPLEMENTATION. METHOD run. WRITE ',
+    true,
+  );
+  assert.ok(method && method.options.some((o) => o.label === 'WRITE'));
+  assert.ok(!method.options.some((o) => ['ME', 'SUPER'].includes(o.label.toUpperCase())));
 });

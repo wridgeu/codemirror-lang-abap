@@ -374,9 +374,17 @@ function intoTable(items: Items, i: number) {
   const j =
     items[i] === 'corresponding' && items[i + 1] === 'fields' && items[i + 2] === 'of' ? i + 3 : i;
   if (items[j] !== 'table') return false;
-  // APPENDING has only the TABLE form; `INTO table.` / `INTO table WHERE ...` names a scalar
-  // target `table`, `INTO TABLE order.` a table named like a clause.
-  return items[i - 1] === 'appending' || (j + 1 < items.length && !startsClause(items, j + 1));
+  if (items[i - 1] === 'appending') return true;
+  const target = j + 1;
+  if (target >= items.length) return false;
+  if (!startsClause(items, target) || pairAt(items, target + 1, 'package', 'size')) return true;
+  // In INTO TABLE where WHERE id = 1, the second WHERE starts the clause.
+  // In INTO table WHERE where = 1, the second "where" is a column.
+  if (!startsClause(items, target + 1)) return false;
+  const operand = items[target + 2];
+  if (EXPR_OPS.has(operand)) return false;
+  // An operator word itself can be a column, as in WHERE eq = 1.
+  return !PRED_WORDS.has(operand) || CONDITION_OPERATORS.has(items[target + 3]);
 }
 
 // Clause words that need a second word to start their clause.
@@ -444,7 +452,7 @@ const UNARY_NOT_PREV: ReadonlySet<string | undefined> = new Set([
   'not',
   'when',
 ]);
-const ON_CONT_OPS: ReadonlySet<string | undefined> = new Set([
+const CONDITION_OPERATORS: ReadonlySet<string | undefined> = new Set([
   ...EXPR_OPS,
   ...PRED_WORDS,
   'and',
@@ -454,7 +462,7 @@ const ON_CONT_OPS: ReadonlySet<string | undefined> = new Set([
 const ARITH_OPS: ReadonlySet<string | undefined> = new Set(['+', '-', '*', '/', '&']);
 const CASE_ATOM_DENY: ReadonlySet<string | undefined> = new Set(['=', '<', '>', '*', '/', '&']);
 const CASE_CONT_OPS: ReadonlySet<string | undefined> = new Set([
-  ...ON_CONT_OPS,
+  ...CONDITION_OPERATORS,
   'when',
   'then',
   'else',
@@ -548,7 +556,7 @@ function stepOnItem(items: Items, i: number, state: FieldsScan): number | 'field
     stepOnOperand(items, i, state);
     return i;
   }
-  if (ON_CONT_OPS.has(word)) {
+  if (CONDITION_OPERATORS.has(word)) {
     state.expectOperand = true;
     return i;
   }

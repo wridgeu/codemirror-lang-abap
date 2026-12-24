@@ -124,3 +124,28 @@ it('distinguishes method calls from constructor types for every built-in type na
     );
   }
 });
+
+it('agrees with abaplint on SELECT loops when the table target resembles a clause', () => {
+  for (const name of ['where', 'from', 'order', 'group', 'offset', 'having', 'rows']) {
+    for (const sql of [
+      `SELECT id FROM t INTO TABLE ${name} WHERE id = 1.`,
+      `SELECT id FROM t INTO TABLE ${name} WHERE eq = 1.`,
+      `SELECT id FROM t INTO TABLE ${name} ORDER BY id.`,
+      `SELECT id INTO TABLE ${name} FROM t.`,
+      `SELECT id FROM t APPENDING TABLE ${name} WHERE id = 1.`,
+      `SELECT id FROM t INTO CORRESPONDING FIELDS OF TABLE ${name} WHERE id = 1.`,
+      `SELECT id FROM t INTO TABLE ${name} PACKAGE SIZE 10.`,
+      `SELECT COUNT( * ) FROM t INTO TABLE ${name} PACKAGE SIZE 10.`,
+    ]) {
+      const reference = statements(sql);
+      assert.equal(reference.length, 1, sql);
+      const kind = reference[0]?.get().constructor.name;
+      assert.ok(kind === 'Select' || kind === 'SelectLoop', sql);
+      assert.equal(
+        parser.parse(sql).topNode.firstChild?.name,
+        kind === 'Select' ? 'Statement' : 'SelectBlock',
+        sql,
+      );
+    }
+  }
+});

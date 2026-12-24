@@ -6,7 +6,7 @@
     "!packages/lezer-abap/src/followers.ts",
     "!packages/lezer-abap/src/words.ts"
   ],
-  "ignorePatterns": ["tsconfig.json"],
+  "ignorePatterns": ["tsconfig.json", "reports/mutation/**"],
   "testRunner": "tap",
   "concurrency": 4,
   "reporters": ["clear-text", "progress", "html"],
@@ -23,7 +23,8 @@
       "packages/lezer-abap/test/exports.test.ts",
       "packages/lezer-abap/test/properties.test.ts",
       "packages/lezer-abap/test/reuse.test.ts",
-      "packages/lezer-abap/test/statement.test.ts"
+      "packages/lezer-abap/test/statement.test.ts",
+      "scripts/sql-oracle.test.ts"
     ],
     "nodeArgs": [
       "--max-old-space-size=768",

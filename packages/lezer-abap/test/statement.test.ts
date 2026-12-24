@@ -43,6 +43,12 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'CAST( SUM( qty ) AS INT4 ) FROM tab INTO total.',
         'SUM( qty ) + 1 FROM tab INTO n.',
         'a FROM tab APPENDING TABLE rows.',
+        'id FROM t INTO TABLE fields.',
+        'id FROM t INTO TABLE where.',
+        'id FROM t INTO TABLE where WHERE id = 1.',
+        'id FROM t INTO TABLE where WHERE eq = 1.',
+        'id FROM t INTO TABLE where ORDER BY id.',
+        'id INTO TABLE from FROM t.',
       ],
     ],
     [
@@ -52,6 +58,14 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'FROM tab FIELDS COUNT( * ) GROUP BY id INTO n.',
         'SUM( qty ) OVER( PARTITION BY id ) FROM tab INTO n.',
         'a FROM tab INTO TABLE rows PACKAGE SIZE 10.',
+        'id FROM t INTO table WHERE where = 1.',
+        'id FROM t INTO table.',
+        'id FROM t INTO CORRESPONDING FIELDS OF table.',
+        'id FROM t INTO CORRESPONDING FIELDS OF wa.',
+        'id FROM t INTO table WHERE where = -1.',
+        'id FROM t INTO table WHERE where BETWEEN 1 AND 2.',
+        'id FROM t INTO TABLE where PACKAGE SIZE 10.',
+        'COUNT( * ) FROM t INTO TABLE where PACKAGE SIZE 10.',
         'COUNT( * ) FROM tab UNION ALL SELECT COUNT( * ) FROM t2 INTO n.',
         'COUNT( * ) FROM tab UNION DISTINCT SELECT COUNT( * ) FROM t2 INTO n.',
         'COUNT( * ) FROM tab INTERSECT SELECT COUNT( * ) FROM t2 INTO n.',
@@ -67,6 +81,13 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         assert.equal(isWithLoop(statementItems(stream(withQuery), 0)), loop, withQuery);
       }
     }
+  }
+});
+
+it('keeps an unfinished APPENDING TABLE target out of SELECT loops', () => {
+  for (const prefix of ['APPENDING TABLE', 'APPENDING CORRESPONDING FIELDS OF TABLE']) {
+    const source = `SELECT id FROM t ${prefix}`;
+    assert.equal(parser.parse(source).topNode.firstChild?.name, 'Statement', source);
   }
 });
 
@@ -103,6 +124,7 @@ it('distinguishes a dereference from multiplication and SQL wildcards', () => {
     ['ref->*', true],
     ['a *', false],
     ['a>*', false],
+    ['a- *', false],
     ['*', false],
   ] as const) {
     assert.equal(operandEndsAt(stream(source), source.length - 1), expected, source);
@@ -138,6 +160,22 @@ it('keeps pragma argument boundaries relative to the moving input position', () 
   assert.equal(argumentEnd(input, 6, 9), 6);
   input.pos = 9;
   assert.equal(argumentEnd(input, 0, 3), 3);
+});
+
+it('keeps a failed pragma scan local to its line and respects the lookahead bound', () => {
+  const input = stream('[ok] ##a[bad\n[next]');
+  assert.equal(argumentEnd(input, 8, 19), 8);
+  assert.equal(argumentEnd(input, 0, 19), 4);
+  assert.equal(argumentEnd(input, 5, 19), 5);
+  input.pos = 11;
+  assert.equal(argumentEnd(input, 2, 8), 8);
+  const bounded = {
+    peek(offset: number) {
+      assert.ok(offset < 2, 'read past the scan limit');
+      return input.peek(offset);
+    },
+  };
+  assert.equal(argumentEnd(bounded, 2, 2), 2);
 });
 
 it('restarts a scan cut inside opaque text so CASE there opens no expression', () => {
@@ -535,5 +573,38 @@ it('keeps selectors separate from escaped component and method names', () => {
       assert.equal(target.name, 'Identifier', src);
       assert.equal(src.slice(target.from, target.to), name, src);
     }
+  }
+});
+
+it('resumes statement scanning after escaped literals and recovers at syntax boundaries', () => {
+  for (const literal of [
+    "'a'' FROM fake ''b'",
+    '`a`` FROM fake ``b`',
+    '|a{ |nested| }b|',
+    "'unfinished\n",
+    '|unfinished\\\n',
+  ]) {
+    const items = statementItems(stream(`${literal} FROM real.`), 0);
+    assert.deepEqual([...items], ["'", 'from', 'real'], literal);
+    assert.equal(items.truncated, false, literal);
+  }
+  for (const source of ["'unfinished", '|unfinished', '|{ x', '|{ x. }| FROM fake.']) {
+    const items = statementItems(stream(source), 0);
+    assert.deepEqual([...items], ["'"], source);
+    assert.equal(items.truncated, false, source);
+  }
+});
+
+it('distinguishes declaration lengths from built-in calls at punctuation boundaries', () => {
+  for (const [doc, expected] of [
+    ['DATA sign(10).', 'Identifier'],
+    ['DATA: sign(9), abs(10).', 'Identifier'],
+    ['DATA sign(10) " length\n TYPE c.', 'Identifier'],
+    ['DATA sign(1) LIKE foo.', 'Identifier'],
+    ['DATA sign(1) VALUE 1.', 'Identifier'],
+    ['x = sign( n ).', 'BuiltinFunction'],
+    ['x = sign( abs( n ) ).', 'BuiltinFunction'],
+  ] as const) {
+    assert.equal(parser.parse(doc).resolve(doc.indexOf('sign'), 1).name, expected, doc);
   }
 });

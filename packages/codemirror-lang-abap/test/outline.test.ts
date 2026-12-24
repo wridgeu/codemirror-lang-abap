@@ -177,3 +177,28 @@ it('keeps standalone enhancement declarations out of the method outline', () => 
   const source = 'ENHANCEMENT 1 zenh. METHODS foo. ENDENHANCEMENT.';
   assert.deepEqual(abapOutline(parsed(source, abap())), []);
 });
+
+it('normalizes event whitespace and exposes procedures inside enhancement sections', () => {
+  const source =
+    'ENHANCEMENT-SECTION s SPOTS spot. FORM f. ENDFORM. END-ENHANCEMENT-SECTION.\nAT   SELECTION-SCREEN OUTPUT. WRITE x.';
+  const outline = abapOutline(parsed(source));
+  assert.deepEqual(
+    outline.map((entry) => entry.name),
+    ['f', 'AT SELECTION-SCREEN OUTPUT'],
+  );
+  assert.equal(source.slice(outline[0]?.from, outline[0]?.to), 'FORM f. ENDFORM.');
+});
+
+it('keeps keyword method names and the last unfinished declaration in the outline', () => {
+  const source =
+    'CLASS lcl DEFINITION. PUBLIC SECTION. METHODS: run, stop, lif~stop REDEFINITION. METHODS pending';
+  const methods = abapOutline(parsed(source))[0]?.children;
+  assert.deepEqual(
+    methods?.map((entry) => entry.name),
+    ['run', 'stop', 'lif~stop', 'pending'],
+  );
+  assert.deepEqual(
+    methods?.map((entry) => source.slice(entry.from, entry.to)),
+    ['run,', 'stop,', 'lif~stop REDEFINITION.', 'pending'],
+  );
+});

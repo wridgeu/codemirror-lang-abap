@@ -8,6 +8,7 @@ import type { EditorState } from '@codemirror/state';
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+import { chainEnd, chainOf, chainStart, isChainOperand, isTableIndex } from '../src/scope.ts';
 import { parsed } from './parsed.ts';
 
 const doc = [
@@ -330,4 +331,53 @@ it('types a parameter by the method that declares it', () => {
   const node = nameAt(methods, second - 3);
   const declaration = node && declarationOf(methods, node);
   assert.equal(declaration?.from, text.indexOf('iv_n TYPE REF TO lcl_b'));
+});
+
+it('separates table indexes from whole tables, unfinished indexes and calls', () => {
+  for (const [suffix, expected] of [
+    ['[ 1 ].', true],
+    ['[ id = key ].', true],
+    ['[].', false],
+    ['[ ].', false],
+    ['[ 1', false],
+    ['( 1 ).', false],
+  ] as const) {
+    const source = `x = rows${suffix}`;
+    const operand = syntaxTree(parsed(source)).resolve(source.indexOf('rows'), 1);
+    assert.ok(operand.nextSibling);
+    assert.equal(isTableIndex(operand.nextSibling), expected, suffix);
+  }
+});
+
+it('bounds selector paths at whitespace and normalizes calls and table keys', () => {
+  for (const [expr, expected] of [
+    ['rows[ id = key ]-amount', 'rows[ ]-amount'],
+    ['rows[]-amount', 'rows'],
+    ['rows[ 1 ] + amount', 'rows'],
+    ['rows [ 1 ]-amount', 'rows'],
+    ['obj->get( key )->amount', 'obj->get( )->amount'],
+    ['obj->get( key ) + amount', 'obj->get'],
+    ['obj->get( key ) ->amount', 'obj->get'],
+  ] as const) {
+    const source = `x = ${expr}.`;
+    const current = parsed(source);
+    const start = source.indexOf(expr);
+    const first = syntaxTree(current).resolve(start, 1);
+    const end = chainEnd(first);
+    assert.equal(chainOf(first, end, current.doc), expected, expr);
+    assert.equal(chainStart(end).from, start, expr);
+  }
+});
+
+it('accepts a host field symbol as a selector root but excludes expressions and selectors', () => {
+  for (const [expr, expected] of [
+    ['@<row>-id', true],
+    ['@( x )', false],
+  ] as const) {
+    const query = `SELECT SINGLE id FROM t WHERE id = ${expr} INTO @result.`;
+    const header = syntaxTree(parsed(query)).resolve(query.indexOf('@'), 1).parent;
+    assert.equal(header?.name, 'HostExpression');
+    assert.equal(isChainOperand(header), expected);
+    if (expected) assert.equal(isChainOperand(header.nextSibling), false);
+  }
 });

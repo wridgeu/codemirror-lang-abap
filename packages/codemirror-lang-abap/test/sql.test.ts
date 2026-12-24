@@ -534,3 +534,12 @@ it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {
   assert.equal(syntaxTreeAvailable(state, pos), false);
   assert.equal(result?.slice(pos - 2), doc.slice(pos - 2));
 });
+
+it('leaves quoted identifiers intact in opaque SQL even alongside an ABAP quote comment', () => {
+  const doc = [amdpHeader, 'SELECT', '"amount" FROM t;', 'ENDMETHOD.', '" note'].join('\n');
+  const state = parsed(doc, [abap(), EditorState.allowMultipleSelections.of(true)]);
+  const identifier = EditorSelection.cursor(doc.indexOf('amount'));
+  for (const ranges of [[identifier], [identifier, EditorSelection.cursor(doc.length)]]) {
+    assert.equal(toggle(state, EditorSelection.create(ranges), true), doc);
+  }
+});

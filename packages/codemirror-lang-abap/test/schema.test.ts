@@ -1220,3 +1220,32 @@ it('restores a chained FIELDS prefix after a set query', () => {
     ['MATNR', 'MTART', 'MEINS'],
   );
 });
+
+it('refreshes schema completions at selector and statement boundaries', () => {
+  const plain = schemaResult('SELECT matnr FROM ma§');
+  const member = schemaResult('SELECT m~ma§ FROM mara AS m.');
+  assert.ok(plain?.validFor instanceof RegExp);
+  assert.ok(member?.validFor instanceof RegExp);
+  for (const text of ['', 'matnr', 'M_2', '/scwm/item', '%key', '$projection']) {
+    assert.ok(plain.validFor.test(text), text);
+    assert.ok(member.validFor.test(text), text);
+  }
+  for (const text of ['matnr.', ' matnr', 'a-b', 'matnr,']) {
+    assert.equal(plain.validFor.test(text), false, text);
+    assert.equal(member.validFor.test(text), false, text);
+  }
+  assert.equal(plain.validFor.test('m~matnr'), false);
+  assert.equal(member.validFor.test('m~matnr'), true);
+});
+
+it('offers a type-only schema once per name without requiring tables', () => {
+  const types = { types: ['Amount', 'amount', 'Quantity'] };
+  assert.deepEqual(
+    schemaOnly('DATA value TYPE §', types)?.map((o) => o.label),
+    ['Amount', 'Quantity'],
+  );
+});
+
+it('does not offer Open SQL schema names in an opaque native SQL body', () => {
+  assert.equal(schemaOnly('EXEC SQL.\nSELECT matnr FROM ma§\nENDEXEC.'), null);
+});

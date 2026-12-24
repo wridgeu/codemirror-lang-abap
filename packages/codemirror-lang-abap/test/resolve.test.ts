@@ -3099,3 +3099,25 @@ it('restores database column context after the first chained query target', () =
     [5],
   );
 });
+
+it('separates dynamic projection names from SQL expressions and named operands', () => {
+  for (const [query, local] of [
+    ['SELECT (qty) FROM t INTO TABLE rows.', true],
+    ['SELECT ( qty ) AS total FROM t INTO TABLE @rows.', false],
+    ['SELECT ( qty + 1 ) AS total FROM t INTO TABLE @rows.', false],
+    ['SELECT qty FROM t WHERE id = qty INTO TABLE rows.', true],
+    ['SELECT id FROM t WHERE qty NOT BETWEEN 1 AND 2 INTO TABLE rows.', false],
+    ['SELECT id FROM t HAVING COUNT( * ) > qty INTO TABLE rows.', true],
+    ['INSERT INTO t VALUES qty.', true],
+    ['SELECT id FROM t APPENDING TABLE qty.', true],
+    ['SELECT id FROM t UP TO qty ROWS INTO TABLE rows.', true],
+  ] as const) {
+    const doc = `DATA qty TYPE i.\n${query}`;
+    const state = parsed(doc);
+    const node = nameAt(state, doc.lastIndexOf('qty') + 1);
+    if (local) {
+      assert.ok(node, query);
+      assert.equal(declarationOf(state, node)?.from, doc.indexOf('qty'), query);
+    } else assert.equal(node?.name, undefined, query);
+  }
+});

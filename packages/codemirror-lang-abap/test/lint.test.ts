@@ -20,11 +20,51 @@ import {
   serveAbapLinter,
 } from 'codemirror-lang-abap/lint';
 
+import { LintClient } from '../src/lint-client.ts';
 import { serveAbapLinter as serveAbapLinterWorker } from '../src/lint-worker.ts';
 import { parent } from './dom.ts';
 
 const check = (doc: string, config?: AbapLinterConfig) =>
   abapLinter(abaplint, config)({ state: EditorState.create({ doc }) });
+
+it('reuses answered checks only for the same slot, file, text and configuration', async (t) => {
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => {
+    port1.close();
+    port2.close();
+  });
+  const sent: string[] = [];
+  port1.on('message', (message) => {
+    if (message.type === 'abap-lint:check') sent.push(message.filename);
+  });
+  serveAbapLinter(abaplint, port1);
+  const client = new LintClient(port2);
+  const slot = {};
+  const base = { text: 'WRITE 1.', filename: 'ztest.prog.abap', config: '{"rules":{}}' };
+  const request = (owner: object, document: typeof base) =>
+    new Promise((resolve, reject) => client.request(owner, document, { resolve, reject }, 5000));
+  const original = await request(slot, base);
+  assert.ok(Array.isArray(original));
+  const next = request(slot, { ...base, text: 'WRITE 2.' });
+  const cached = request(slot, { ...base });
+  assert.equal(await next, undefined);
+  assert.deepEqual(await cached, original);
+  await request(slot, { ...base, filename: 'zother.prog.abap' });
+  await request(slot, base);
+  await request(slot, { ...base, config: '{"rules":{"check_syntax":true}}' });
+  await request({}, base);
+  client.cancel(slot);
+  await request(slot, { ...base, config: '{"rules":{"check_syntax":true}}' });
+  assert.deepEqual(sent, [
+    base.filename,
+    base.filename,
+    'zother.prog.abap',
+    base.filename,
+    base.filename,
+    base.filename,
+    base.filename,
+  ]);
+});
 
 /** Severities of the diagnostics for an undefined name, with check_syntax at `severity`. */
 const severities = (severity: string) => {
