@@ -1472,6 +1472,10 @@ function blockToken(input: InputStream, stack: Stack, entry: Entry, end: number)
   // (`LOOP AT`, `CALL METHOD`, `IGNORING CASE`, `WITH KEY`); BEGIN / END only before OF.
   if (fits(stack, entry)) {
     const term = blockTerm(input, stack, entry, end);
+    // Only enhancements outside methods can contain method implementations.
+    if (entry.term === terms.METHOD && term >= 0 && endsBlocks(stack, term)) {
+      return terms.blockEnd;
+    }
     if (term < 0 || stack.canShift(term)) return term;
   }
   return entry.cond === 'of' ? -1 : breakBefore(input, stack, entry, end);

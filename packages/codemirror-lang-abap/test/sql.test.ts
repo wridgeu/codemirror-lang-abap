@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { toggleComment } from '@codemirror/commands';
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { syntaxTree } from '@codemirror/language';
+import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
@@ -21,11 +22,11 @@ const keys = (state: EditorState) =>
     .map((b) => b.key);
 
 /** The document after Mod-/ with `selection`, or null when the binding declines. */
-function toggle(state: EditorState, selection: EditorSelection): string | null {
+function toggle(state: EditorState, selection: EditorSelection, fallback = false): string | null {
   const view = {
     state: state.update({ selection }).state,
-    dispatch(tr: Transaction) {
-      this.state = tr.state;
+    dispatch: (tr: Transaction) => {
+      view.state = tr.state;
     },
   };
   const binding = state
@@ -34,6 +35,7 @@ function toggle(state: EditorState, selection: EditorSelection): string | null {
     .find((b) => b.key === 'Mod-/');
   assert.ok(binding?.run, 'Mod-/ must be registered');
   if (binding.run(view as unknown as EditorView)) return view.state.doc.toString();
+  if (fallback && toggleComment(view as unknown as EditorView)) return view.state.doc.toString();
   assert.ok(view.state.doc.eq(state.doc), 'declining the command must leave the document intact');
   return null;
 }
@@ -57,13 +59,39 @@ const amdpHeader = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
 const amdp = [amdpHeader, '  lt = select id from "T" where x = 1;', 'ENDMETHOD.'].join('\n');
 
 describe('abapWithSql', () => {
-  it('preserves a SQL wildcard beyond the parsed prefix', () => {
-    const doc = `${'WRITE x.\n'.repeat(30000)}${amdpHeader}\nSELECT\n*\nFROM t;\nENDMETHOD.`;
+  it('preserves a SQL wildcard beyond the parsed prefix after completing the parse', (t) => {
+    const doc = `${'WRITE x.\n'.repeat(500)}${amdpHeader}\nSELECT\n*\nFROM t;\nENDMETHOD.`;
     const star = doc.indexOf('*');
-    for (const support of [abap(), abapWithSql(sql())]) {
-      const state = EditorState.create({ doc, extensions: support });
-      assert.ok(syntaxTree(state).length < star, 'the wildcard is outside the initial tree');
-      assert.ok(toggle(state, EditorSelection.single(star)) === null);
+    t.mock.method(Date, 'now', () => 0);
+    const state = EditorState.create({ doc, extensions: abap() });
+    assert.ok(syntaxTree(state).length < star);
+    assert.equal(toggle(state, EditorSelection.single(star), true), doc);
+    assert.ok(syntaxTreeAvailable(state, star));
+  });
+
+  it('prevents the default quote fallback on opaque SQL lines', () => {
+    for (const [header, closer] of [
+      [amdpHeader, 'ENDMETHOD.'],
+      ['EXEC SQL.', 'ENDEXEC.'],
+    ] as const) {
+      const doc = [header, '  SELECT 1 FROM dummy;', closer].join('\n');
+      const selection = EditorSelection.single(doc.indexOf('SELECT'));
+      const commented = doc.replace('  SELECT', '*  SELECT');
+      assert.equal(toggle(stateOf(doc, abap()), selection, true), commented);
+      assert.equal(toggle(stateOf(commented, abap()), selection, true), doc);
+    }
+  });
+
+  it('uses column-one stars on timeout and defers ambiguous removals', (t) => {
+    const prefix = 'WRITE x.\n'.repeat(2000);
+    let time = 0;
+    t.mock.method(Date, 'now', () => (time += 100));
+    for (const tail of ['  WRITE y.', '* note']) {
+      const doc = prefix + tail;
+      const state = EditorState.create({ doc, extensions: abap() });
+      const result = toggle(state, EditorSelection.single(prefix.length), true);
+      assert.equal(syntaxTreeAvailable(state, doc.length), false);
+      assert.equal(result?.slice(prefix.length), tail === '* note' ? tail : '*  WRITE y.');
     }
   });
 
@@ -349,15 +377,20 @@ it('restores a SQL closer without deleting the wildcard above it', () => {
     [amdpHeader, 'ENDMETHOD.'],
     ['EXEC SQL.', 'ENDEXEC.'],
   ] as const) {
-    for (const support of [abap(), abapWithSql(sql({ dialect: PLSQL }))]) {
-      const doc = [header, '  SELECT', '*', '  FROM t', `*${closer}`].join('\n');
+    const doc = [header, '  SELECT', '*', '  FROM t', `*${closer}`].join('\n');
+    // An unclosed EXEC SQL has no mounted SQL parser. AMDP still mounts its body.
+    const sqlResult = header === amdpHeader ? doc.replace('\n*\n', '\n-- *\n') : doc;
+    for (const [support, expected] of [
+      [abap(), doc],
+      [abapWithSql(sql({ dialect: PLSQL })), sqlResult],
+    ] as const) {
       const state = stateOf(doc, support);
       const star = doc.indexOf('*');
       assert.equal(
         toggle(state, EditorSelection.single(star, doc.length)),
         doc.replace(`*${closer}`, closer),
       );
-      assert.equal(toggle(state, EditorSelection.single(star)), null);
+      assert.equal(toggle(state, EditorSelection.single(star), true), expected);
     }
   }
 });

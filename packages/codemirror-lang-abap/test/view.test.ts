@@ -123,14 +123,17 @@ it('Mod-/ removes an ABAP star comment and preserves a SQL wildcard in the same 
     'FROM t;',
     'ENDMETHOD.',
   ].join('\n');
-  for (const support of [abap(), abapWithSql(sql())]) {
+  for (const [support, handled] of [
+    [abap(), true],
+    [abapWithSql(sql()), false],
+  ] as const) {
     const view = editor(t, doc, doc.lastIndexOf('*'), support);
     const toggle = view.state
       .facet(keymap)
       .flat()
       .find((binding) => binding.key === 'Mod-/')?.run;
     assert.ok(toggle);
-    assert.equal(toggle(view), false);
+    assert.equal(toggle(view), handled);
     assert.equal(view.state.doc.toString(), doc);
     view.dispatch({ selection: { anchor: 0 } });
     assert.equal(toggle(view), true);

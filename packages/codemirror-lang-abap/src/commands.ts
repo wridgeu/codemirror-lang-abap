@@ -215,8 +215,8 @@ function abapLine(state: EditorState, line: Line): boolean {
 }
 
 /**
- * Toggle column-one stars on selected ABAP lines. Leave quote comments and SQL to their own
- * bindings unless the selection also changes a SQL block delimiter.
+ * Toggle column-one stars. Defer to the language binding for ABAP quote comments and
+ * mounted SQL, except when the selection changes a SQL block delimiter.
  */
 export const toggleStarComment: Command = (view) => {
   const { state } = view;
@@ -226,14 +226,19 @@ export const toggleStarComment: Command = (view) => {
 
   const lines = selectedLines(state);
   const last = lines.at(-1);
-  const parsed = last && parsedState(state, last.to);
-  if (!parsed) {
+  if (!last) {
     return false;
   }
 
-  const edit = starCommentEdit(parsed, lines);
+  const parsed = parsedState(state, last.to);
+  // On timeout adding a prefix is reversible. Removing one requires knowing its language.
+  const edit = parsed ? starCommentEdit(parsed, lines) : addStars(lines);
   if (!edit) {
-    return false;
+    // Consume ambiguous edits so the fallback cannot insert an ABAP quote in SQL.
+    return (
+      !parsed ||
+      lines.some((line) => !abapLine(parsed, line) && abapLanguage.isActiveAt(parsed, line.from, 1))
+    );
   }
 
   view.dispatch(state.update(edit, { scrollIntoView: true }));
@@ -242,6 +247,15 @@ export const toggleStarComment: Command = (view) => {
 
 function isStarred(line: Line): boolean {
   return line.text.startsWith('*');
+}
+
+function addStars(lines: Line[]) {
+  if (lines.every(isStarred)) {
+    return null;
+  }
+
+  const changes = lines.map((line) => ({ from: line.from, insert: '*' }));
+  return { changes, userEvent: 'input.comment' };
 }
 
 /** Choose the direction from the ABAP lines and include SQL only when a delimiter changes. */
@@ -253,8 +267,18 @@ function starCommentEdit(state: EditorState, lines: Line[]) {
   const abap = lines.filter((line) => abapLine(state, line));
   if (abap.some((line) => !isStarred(line))) {
     const targets = abap.length === lines.length ? abap : affectedByStarring(state, abap, lines);
-    const changes = targets.map((line) => ({ from: line.from, insert: '*' }));
-    return { changes, userEvent: 'input.comment' };
+    return addStars(targets);
+  }
+
+  // Plain ABAP has no SQL comment binding. Keep its column-one convention for body lines.
+  if (!abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1))) {
+    const body = lines.filter((line) => line.text.trimEnd() !== '*');
+    if (body.every(isStarred)) {
+      return removeStars(body);
+    }
+    const starred = body.filter(isStarred);
+    const restored = starred.length ? affectedByUnstarring(state, starred) : [];
+    return restored.length ? removeStars(restored) : addStars(body);
   }
 
   // Never simulate removing a SQL wildcard. The resulting blank line can look like ABAP.
@@ -264,6 +288,10 @@ function starCommentEdit(state: EditorState, lines: Line[]) {
   const comments = starred.every((line) => abapLine(state, line))
     ? starred
     : affectedByUnstarring(state, starred);
+  return removeStars(comments);
+}
+
+function removeStars(comments: Line[]) {
   if (!comments.length) {
     return null;
   }

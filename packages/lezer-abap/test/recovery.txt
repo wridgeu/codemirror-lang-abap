@@ -509,3 +509,19 @@ y = 1.
 ==>
 
 Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,BracketGroup("[",Number,MissingClose),InterpolationEnd)),Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,Number,"."))
+
+# An unfinished enhancement in a method ends before the next method
+
+CLASS c IMPLEMENTATION.
+METHOD a.
+ENHANCEMENT 1 z.
+x = 1.
+METHOD b.
+ENDMETHOD.
+METHOD d.
+ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,OperatorWord,"."),Statement(Identifier,Operator,Number,"."))),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
