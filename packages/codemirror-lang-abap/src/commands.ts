@@ -270,25 +270,29 @@ function starCommentEdit(state: EditorState, lines: Line[]) {
     return addStars(targets);
   }
 
-  // Plain ABAP has no SQL comment binding. Keep its column-one convention for body lines.
-  if (!abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1))) {
-    const body = lines.filter((line) => line.text.trimEnd() !== '*');
-    if (body.every(isStarred)) {
-      return removeStars(body);
-    }
-    const starred = body.filter(isStarred);
-    const restored = starred.length ? affectedByUnstarring(state, starred) : [];
-    return restored.length ? removeStars(restored) : addStars(body);
+  const candidates = lines.filter((line) => abapLine(state, line) || !sqlStar(line));
+  const starred = candidates.filter(isStarred);
+  const opaque =
+    !abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
+  if (opaque && candidates.every(isStarred)) {
+    return removeStars(starred);
   }
 
-  // Never simulate removing a SQL wildcard. The resulting blank line can look like ABAP.
-  const starred = lines.filter(
-    (line) => isStarred(line) && (line.text.trimEnd() !== '*' || abapLine(state, line)),
-  );
-  const comments = starred.every((line) => abapLine(state, line))
-    ? starred
-    : affectedByUnstarring(state, starred);
+  const comments =
+    starred.length === abap.length ? abap : affectedByUnstarring(state, starred, lines);
+  if (opaque && !comments.length) {
+    return addStars(candidates);
+  }
   return removeStars(comments);
+}
+
+/** A wildcard or the end of a block comment is SQL syntax even beside a starred closer. */
+function sqlStar(line: Line): boolean {
+  if (!isStarred(line)) {
+    return false;
+  }
+  const rest = line.text.slice(1).trimStart();
+  return !rest || rest.startsWith(',') || line.text.startsWith('*/');
 }
 
 function removeStars(comments: Line[]) {
@@ -338,7 +342,7 @@ function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]
 }
 
 /** Lines in `lines` to unstar: ABAP lines plus non-ABAP lines that become ABAP or share a reopened block. */
-function affectedByUnstarring(state: EditorState, lines: Line[]): Line[] {
+function affectedByUnstarring(state: EditorState, lines: Line[], selection: Line[]): Line[] {
   const changes = state.changes(lines.map((line) => ({ from: line.from, to: line.from + 1 })));
   const changed = state.update({ changes }).state;
   const after = parsedState(changed, changed.doc.length);
@@ -353,6 +357,13 @@ function affectedByUnstarring(state: EditorState, lines: Line[]): Line[] {
       .map((line) => sqlHostBlock(after, changes.mapPos(line.from))),
   );
   reopenedBlocks.delete(-1);
+  // A body starred together with its closer has a prefix on every selected line.
+  // Otherwise only restore the delimiter, leaving SQL operators in the body alone.
+  for (const line of selection) {
+    if (!isStarred(line)) {
+      reopenedBlocks.delete(sqlHostBlock(after, changes.mapPos(line.from)));
+    }
+  }
   return lines.filter(
     (line) =>
       abapLine(state, line) ||

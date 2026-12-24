@@ -93,7 +93,7 @@ function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutline
  * The outline entries among `parent`'s children; classes and interfaces get their methods as
  * children: the method blocks of an implementation, the declarations of a definition.
  */
-function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
+function entries(state: EditorState, parent: SyntaxNode, inDefinition = false): AbapOutlineEntry[] {
   const out: AbapOutlineEntry[] = [];
   for (let node = parent.firstChild; node; node = node.nextSibling) {
     if (
@@ -101,17 +101,17 @@ function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
       node.name === 'EnhancementBlock' ||
       node.name === 'EnhancementSectionBlock'
     ) {
-      out.push(...entries(state, node));
+      out.push(...entries(state, node, inDefinition));
       continue;
     }
-    if (node.name === 'Statement' && parent.name !== 'Program') {
+    if (node.name === 'Statement' && inDefinition) {
       out.push(...declaredMethods(state, node));
       continue;
     }
     const kind = KINDS[node.name];
     if (!kind) continue;
     const { from, to } = node;
-    const children = kind === 'class' || kind === 'interface' ? entries(state, node) : [];
+    const children = kind === 'class' || kind === 'interface' ? entries(state, node, true) : [];
     out.push({ kind, name: nameOf(state, node), from, to, children });
   }
   return out;

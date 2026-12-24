@@ -347,7 +347,7 @@ function nameOnlyAt(input: InputStream, start: number) {
 function offsetTargetAt(input: InputStream, offset: number) {
   const c = input.peek(offset);
   if (isWord(c) || isFieldSymbolAt(input, offset)) return true;
-  if (c === BANG) return isStart(input.peek(offset + 1));
+  if (c === BANG) return nameStartsAt(input, offset + 1);
   return c === SLASH && isWord(input.peek(offset + 1));
 }
 
@@ -374,7 +374,7 @@ const minusSelects = (next: number) =>
 /** The lower-case word (with hyphens) after blanks from `offset`, and the offset after it. */
 function nextWord(input: InputStream, offset: number, allowEscape = false) {
   let start = skipBlank(input, offset, offset + HEADER_LIMIT);
-  if (allowEscape && input.peek(start) === BANG && isStart(input.peek(start + 1))) start++;
+  if (allowEscape && input.peek(start) === BANG && nameStartsAt(input, start + 1)) start++;
   let word = '';
   let i = start;
   for (
@@ -1602,15 +1602,15 @@ function endingToken(stack: Stack, term: number, statementStart: boolean) {
   return endsBlocks(stack, term) ? terms.blockEnd : term;
 }
 
-// Words that start a procedure (or class), by the procedures they cannot nest in.
-const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
-  [terms.METHOD, IN_METHOD],
-  [terms.AmdpMethod, IN_METHOD],
-  [terms.FORM, IN_PROCEDURE],
-  [terms.FUNCTION, IN_PROCEDURE],
-  [terms.MODULE, IN_PROCEDURE],
-  [terms.CLASS, IN_PROCEDURE],
-  [terms.INTERFACE, IN_PROCEDURE],
+// None of these declarations may start inside a procedure.
+const PROCEDURE_WORDS = new Set<number>([
+  terms.METHOD,
+  terms.AmdpMethod,
+  terms.FORM,
+  terms.FUNCTION,
+  terms.MODULE,
+  terms.CLASS,
+  terms.INTERFACE,
 ]);
 
 /**
@@ -1622,9 +1622,15 @@ const PROCEDURE_WORDS: ReadonlyMap<number, number> = new Map([
  */
 function endsBlocks(stack: Stack, term: number) {
   const context = contextOf(stack);
-  const needs = PROCEDURE_WORDS.get(term) ?? 0;
-  if ((context.mask & needs) === 0) return false;
-  if (context.depth < 2 && needs !== IN_METHOD) return false;
+  if (!(context.mask & IN_PROCEDURE) || !PROCEDURE_WORDS.has(term)) {
+    return false;
+  }
+
+  const nextMethod = term === terms.METHOD || term === terms.AmdpMethod;
+  const siblingMethod = nextMethod && (context.mask & IN_METHOD) !== 0;
+  if (context.depth < 2 && !siblingMethod) {
+    return false;
+  }
   return stack.canShift(terms.blockEnd);
 }
 
@@ -1857,13 +1863,14 @@ function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: nu
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const kind = entry.kind;
-  // ANY is a built-in type, but after a comparison it can quantify a subquery.
-  if (entry.word === 'any' && lastOf(stack) === LAST_OPERATOR) {
-    return startsOperand(input, entry, end) ? terms.Keyword : terms.Identifier;
-  }
   if (input.peek(end) === LPAREN) {
     const term = termBeforeParen(input, stack, entry, end);
     if (term >= 0) return term;
+  }
+  // ANY is a built-in type, but after a comparison it can quantify a subquery.
+  if (entry.word === 'any' && lastOf(stack) === LAST_OPERATOR) {
+    const quantifier = input.peek(end) !== LPAREN && startsOperand(input, entry, end);
+    return quantifier ? terms.Keyword : terms.Identifier;
   }
   // No keyword comes before a selector or a table expression `[`.
   if (selectorAt(input, end) || input.peek(end) === LBRACKET) {
@@ -1923,7 +1930,6 @@ function readSelector(input: InputStream, ch: number) {
   else if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (afterOperand && selectorAt(input, 0)) input.acceptToken(terms.StaticSelector, 2);
-    else if (isFieldSymbolAt(input, 1)) input.acceptToken(terms.Operator, 1);
   } else if (afterOperand && selectorAt(input, 0)) {
     input.acceptToken(terms.InterfaceSelector, 1);
   }
@@ -1999,21 +2005,38 @@ function readComment(input: InputStream) {
 /** The `!` of an escaped name (!data): a skipped mark, the word after it is a name. */
 function readNameEscape(input: InputStream) {
   // The word after it is a name: readWord asks nameOnlyAt.
-  if (isStart(input.peek(1))) input.acceptToken(terms.nameEscape, 1);
+  if (nameStartsAt(input, 1)) input.acceptToken(terms.nameEscape, 1);
 }
 
-/** \_assoc: a CDS association in a path expression (zi_a\_b, BY \_child). */
-function associationAt(input: InputStream, offset: number) {
+/** A simple or namespaced name after an escape or association selector. */
+function nameStartsAt(input: InputStream, offset: number) {
   const next = input.peek(offset);
   return isStart(next) || (next === SLASH && namespaceLength(input, offset) > 0);
 }
 
+/** Stop the greedy operator token before the opening angle bracket of a field symbol. */
+function comparisonWidth(input: InputStream, ch: number) {
+  if (ch !== EQUALS && ch !== LT && ch !== GT && ch !== BANG) {
+    return 0;
+  }
+  const next = input.peek(1);
+  if (next === EQUALS || (ch === LT && next === GT)) {
+    return 2;
+  }
+  return ch === BANG ? 0 : 1;
+}
+
 /** Comments, selectors and the other tokens starting with a symbol. */
 function readSymbol(input: InputStream, ch: number) {
+  const width = comparisonWidth(input, ch);
+  if (width && isFieldSymbolAt(input, width)) {
+    input.acceptToken(terms.Operator, width);
+    return;
+  }
   if (ch === DQUOTE || (ch === STAR && commentAt(input, 0))) readComment(input);
   else if (ch === HASH) readPragma(input);
   else if (SELECTOR_STARTS.has(ch)) readSelector(input, ch);
-  else if (ch === BACKSLASH && associationAt(input, 1))
+  else if (ch === BACKSLASH && nameStartsAt(input, 1))
     input.acceptToken(terms.AssociationSelector, 1);
   else if (ch === AT_SIGN) readHost(input);
   else if (ch === BANG) readNameEscape(input);
@@ -2113,7 +2136,7 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
  */
 function startsNoToken(input: InputStream, offset: number) {
   const c = input.peek(offset);
-  if (c === BACKSLASH) return !associationAt(input, offset + 1);
+  if (c === BACKSLASH) return !nameStartsAt(input, offset + 1);
   return c === LBRACE || c === SEMICOLON || c > TILDE || (c >= 0 && c < SPACE && !isSpace(c));
 }
 

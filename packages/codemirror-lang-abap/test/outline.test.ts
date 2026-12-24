@@ -172,3 +172,8 @@ it('lists type-named and enhanced methods in document order', () => {
     ['in_enh'],
   );
 });
+
+it('keeps standalone enhancement declarations out of the method outline', () => {
+  const source = 'ENHANCEMENT 1 zenh. METHODS foo. ENDENHANCEMENT.';
+  assert.deepEqual(abapOutline(parsed(source, abap())), []);
+});

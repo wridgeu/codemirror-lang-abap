@@ -396,6 +396,22 @@ function continuesSqlExpression(group: SyntaxNode, doc: Text): boolean {
   return after?.name === 'Operator' || isSqlCompareNext(after, doc);
 }
 
+/** Look through redundant parentheses only when they enclose the entire operand. */
+function groupedColumn(start: SyntaxNode, end: SyntaxNode, doc: Text): boolean {
+  while (
+    start.parent?.name === 'ParenGroup' &&
+    prevOf(start)?.name === '(' &&
+    nextOf(end)?.name === ')'
+  ) {
+    const group = start.parent;
+    if (continuesSqlExpression(group, doc)) {
+      return true;
+    }
+    start = end = group;
+  }
+  return false;
+}
+
 const isSqlCondColumn = (
   tree: Tree,
   scope: SqlEnclosing,
@@ -403,10 +419,7 @@ const isSqlCondColumn = (
   doc: Text,
 ): boolean =>
   isSqlCompareNext(nextOf(bounds.end), doc) ||
-  (bounds.start.parent?.name === 'ParenGroup' &&
-    prevOf(bounds.start)?.name === '(' &&
-    nextOf(bounds.end)?.name === ')' &&
-    continuesSqlExpression(bounds.start.parent, doc)) ||
+  groupedColumn(bounds.start, bounds.end, doc) ||
   (bounds.start.nextSibling?.name === 'InterfaceSelector' &&
     bounds.start.nextSibling.nextSibling?.from === bounds.end.from &&
     isVisibleSqlQualifier(tree, scope, bounds.start, doc));

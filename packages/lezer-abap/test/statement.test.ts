@@ -475,3 +475,39 @@ it('keeps additions distinct from contextual names in lists', () => {
     }
   }
 });
+
+it('reads adjacent parentheses as functional calls even for SQL quantifiers', () => {
+  for (const word of ['any', 'all', 'some']) {
+    for (const source of [
+      `x = ${word}( ).`,
+      `IF x = ${word}( a ). ENDIF.`,
+      `x = |{ ${word}( ) }|.`,
+    ]) {
+      assert.equal(
+        parser.parse(source).resolve(source.indexOf(word), 1).name,
+        'Identifier',
+        source,
+      );
+    }
+  }
+});
+it('ends comparison operators before an adjacent field symbol', () => {
+  for (const op of ['=', '<', '>', '<=', '>=', '<>', '!=']) {
+    const tree = parser.parse(`a${op}<fs>.`);
+    assert.equal(tree.resolve(1 + op.length, 1).name, 'FieldSymbol', op);
+    assert.equal(tree.resolve(1, 1).to, 1 + op.length, op);
+  }
+});
+it('recognizes escaped namespace prefixes in class and AMDP headers', () => {
+  const cls = 'CLASS !/ns/data DEFINITION. ENDCLASS.';
+  assert.equal(parser.parse(cls).topNode.firstChild?.name, 'ClassBlock');
+  const src =
+    'METHOD !/ns/if~!/ns/run BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\nSELECT 1;\nENDMETHOD.';
+  assert.equal(parser.parse(src).resolve(src.indexOf('SELECT'), 1).name, 'SqlScript');
+});
+it('ends unfinished procedure enhancements before a new method', () => {
+  for (const header of ['FORM f.', 'MODULE m OUTPUT.', 'FUNCTION f.']) {
+    const tree = parser.parse(`${header} ENHANCEMENT 1 zenh. WRITE 1. METHOD m. ENDMETHOD.`);
+    assert.equal(tree.topNode.lastChild?.name, 'MethodBlock', header);
+  }
+});

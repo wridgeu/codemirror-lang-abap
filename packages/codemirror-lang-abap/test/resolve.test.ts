@@ -3069,3 +3069,12 @@ it('resolves a class event and a REFERENCE parameter in its raising method', () 
   assert.equal(declared(mark(body, 'finished', 1)), '3: finished.');
   assert.equal(declared(mark(body, 'payload', 1)), '5: payload) TYPE i.');
 });
+
+it('keeps nested SQL comparison columns separate from local variables', () => {
+  const doc = 'DATA qty TYPE i. SELECT matnr FROM mara WHERE ( ( qty ) ) = 1 INTO TABLE rows.';
+  const state = parsed(doc);
+  assert.deepEqual(
+    occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+    [5],
+  );
+});

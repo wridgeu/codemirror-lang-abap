@@ -394,3 +394,23 @@ it('restores a SQL closer without deleting the wildcard above it', () => {
     }
   }
 });
+
+it('leaves a SQL block comment terminator intact without a mounted language', () => {
+  const doc = [amdpHeader, '/* comment', '*/', 'ENDMETHOD.'].join('\n');
+  assert.equal(toggle(stateOf(doc, abap()), EditorSelection.single(doc.indexOf('*/')), true), doc);
+});
+
+it('restores SQL delimiters without cutting leading operators or comment endings', () => {
+  for (const token of ['* , col', '*/', '* FROM t', '* 2 AS total']) {
+    for (const support of [abap(), abapWithSql(sql())]) {
+      const doc = [amdpHeader, 'SELECT', token, '  FROM t;', '*ENDMETHOD.'].join('\n');
+      const state = stateOf(doc, support);
+      const start = doc.indexOf(token);
+      assert.equal(
+        toggle(state, EditorSelection.single(start, doc.length)),
+        doc.replace('*ENDMETHOD.', 'ENDMETHOD.'),
+        token,
+      );
+    }
+  }
+});
