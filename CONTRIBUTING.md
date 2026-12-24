@@ -89,6 +89,10 @@ Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. I
 is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
 code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
 
+The default run uses four workers and limits each TAP process to 768 MiB of V8 old space.
+Some mutations cause unbounded allocations. Check timeouts and runtime errors separately
+before interpreting the score. Stryker counts timeouts as detections.
+
 Node runs the TAP tests directly, so we exclude `tsconfig.json` from the sandbox to skip
 Stryker's config rewriter, which uses a compiler API missing from TypeScript 7.
 

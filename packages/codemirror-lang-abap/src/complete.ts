@@ -22,7 +22,7 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { SELECTORS } from './nodes.ts';
+import { isStatementNode, SELECTORS } from './nodes.ts';
 import {
   declaredMembers,
   expressionBindersAt,
@@ -206,7 +206,7 @@ function rankedWords(lower: boolean, statementWord: string | null): Completion[]
 function statementWordAt(tree: Tree, from: number, doc: Text): string | null {
   for (let node: SyntaxNode | null = tree.resolveInner(from, -1); node; node = node.parent) {
     if (node.name === '.') return null;
-    if (node.name !== 'Statement' && node.name !== 'BlockHeader') continue;
+    if (!isStatementNode(node)) continue;
     const first = node.firstChild;
     if (!first || first.from >= from) return null;
     return first.name === 'Identifier' ? '' : lowerText(first, doc);
@@ -222,6 +222,7 @@ const lowerCase = (keywordCase: KeywordCase, typed: string): boolean =>
 const NO_COMPLETION = new Set([
   'LineComment',
   'SqlComment',
+  'SqlScript',
   'String',
   'StringTemplate',
   'TemplateEscape',

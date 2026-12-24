@@ -98,12 +98,23 @@ function settle(pending: Pending, done: (caller: Caller) => void): void {
   rethrow(failures, 'lint callers failed');
 }
 
-function settleSuperseded(...staleList: readonly (Pending | undefined)[]): void {
+function settleSuperseded(
+  first: Pending | undefined,
+  second: Pending | undefined,
+  cached?: { caller: Caller; issues: Issue[] },
+): void {
   const failures: unknown[] = [];
-  for (const stale of staleList) {
+  for (const stale of [first, second]) {
     if (!stale) continue;
     try {
       settle(stale, (waiting) => waiting.resolve(undefined));
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (cached) {
+    try {
+      cached.caller.resolve(cached.issues);
     } catch (error) {
       failures.push(error);
     }
@@ -133,8 +144,11 @@ export class LintClient {
   #generation = 0;
   #conn: ConnectionState = { kind: 'idle' };
   readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
-  readonly #onMessageError = (): void =>
-    this.#answered(new Error('the abaplint worker sent a message that could not be read'));
+  readonly #onMessageError = (): void => {
+    const error = new Error('the abaplint worker sent a message that could not be read');
+    if (this.#conn.kind === 'handshaking') this.#fail(error);
+    else this.#answered(error);
+  };
   readonly #onError = (event: object): void => this.#fail(errorOf(event));
   /** The checks to send, each slot's latest, in the order the slots first asked. */
   readonly #queue = new Map<object, Pending>();
@@ -172,21 +186,7 @@ export class LintClient {
     if (known && known.generation === this.#generation && same(known.document, document)) {
       const sentPending = this.#detachSent(slot);
       const queuedPending = this.#detachQueued(slot);
-      const failures: unknown[] = [];
-      for (const pending of [sentPending, queuedPending]) {
-        if (!pending) continue;
-        try {
-          settle(pending, (waiting) => waiting.resolve(undefined));
-        } catch (error) {
-          failures.push(error);
-        }
-      }
-      try {
-        caller.resolve(known.issues);
-      } catch (error) {
-        failures.push(error);
-      }
-      rethrow(failures, 'lint callers failed');
+      settleSuperseded(sentPending, queuedPending, { caller, issues: known.issues });
       return;
     }
     const sentState = this.#joinOrSupersedeSent(slot, document, caller, ms);

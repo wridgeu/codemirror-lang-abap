@@ -109,20 +109,22 @@ describe('abapLinter', () => {
     });
   });
 
-  it('constructs abaplint.Config once across repeated lint passes', () => {
+  it('parses each document but constructs abaplint.Config only once', () => {
+    let parses = 0;
     let configCalls = 0;
-    const fakeAbaplint = stubAbaplint({ onConfig: () => configCalls++ });
+    const fakeAbaplint = stubAbaplint({ onConfig: () => configCalls++, onParse: () => parses++ });
     const source = abapLinter(fakeAbaplint);
     source({ state: EditorState.create({ doc: 'WRITE 1.' }) });
     source({ state: EditorState.create({ doc: 'WRITE 2.' }) });
     assert.equal(configCalls, 1);
+    assert.equal(parses, 2);
   });
 });
 
 function StubMemoryFile() {}
 
 function stubAbaplint(
-  options: { onConfig?: () => void; issues?: readonly unknown[] } = {},
+  options: { onConfig?: () => void; onParse?: () => void; issues?: readonly unknown[] } = {},
 ): Abaplint {
   function Config() {
     options.onConfig?.();
@@ -134,7 +136,9 @@ function stubAbaplint(
     MemoryFile: StubMemoryFile as unknown as Abaplint['MemoryFile'],
     Registry: class {
       addFile() {}
-      parse() {}
+      parse() {
+        options.onParse?.();
+      }
       findIssues() {
         return (options.issues ?? []) as ReturnType<
           InstanceType<Abaplint['Registry']>['findIssues']
@@ -321,16 +325,27 @@ describe('serveAbapLinter', () => {
     }
     await until(() => answers.length === 19);
     assert.equal(configCalls, 17);
-    // Original '{}' was evicted when entry 17 was added, so requesting it parses again.
+    // The second entry must still be cached when the first is evicted.
     channel.port2.postMessage({
       type: 'abap-lint:check',
       client: 'c',
       id: 18,
       text: 'REPORT z.',
       filename: 'zcode.prog.abap',
-      config: '{}',
+      config: '{"n":1}',
     });
     await until(() => answers.length === 20);
+    assert.equal(configCalls, 17);
+    // Original '{}' was evicted when entry 17 was added, so requesting it parses again.
+    channel.port2.postMessage({
+      type: 'abap-lint:check',
+      client: 'c',
+      id: 19,
+      text: 'REPORT z.',
+      filename: 'zcode.prog.abap',
+      config: '{}',
+    });
+    await until(() => answers.length === 21);
     assert.equal(configCalls, 18);
 
     const ch2 = new MessageChannel();
@@ -342,15 +357,30 @@ describe('serveAbapLinter', () => {
     assert.ok(s1 && s2 && s1 !== s2);
   });
 
+  it('serves endpoints without a start method', () => {
+    const posted: unknown[] = [];
+    const dispose = serveAbapLinterWorker(abaplint, {
+      addEventListener() {},
+      removeEventListener() {},
+      postMessage(message) {
+        posted.push(message);
+      },
+    });
+    dispose();
+    assert.equal(posted.length, 1);
+    assert.equal((posted[0] as { type: string }).type, 'abap-lint:ready');
+  });
+
   it('removes its message listener if start() or postMessage(READY) throws', () => {
     for (const failOn of ['start', 'postMessage'] as const) {
-      let listeners = 0;
+      const added: unknown[] = [];
+      const removed: unknown[] = [];
       const endpoint = {
-        addEventListener() {
-          listeners++;
+        addEventListener(type: string, listener: unknown) {
+          added.push([type, listener]);
         },
-        removeEventListener() {
-          listeners--;
+        removeEventListener(type: string, listener: unknown) {
+          removed.push([type, listener]);
         },
         start() {
           if (failOn === 'start') throw new Error('start failed');
@@ -361,9 +391,10 @@ describe('serveAbapLinter', () => {
       };
       assert.throws(
         () => serveAbapLinterWorker(abaplint, endpoint),
-        new RegExp(`${failOn}|failed`, 'u'),
+        failOn === 'start' ? /start failed/u : /post failed/u,
       );
-      assert.equal(listeners, 0);
+      assert.equal(added.length, 1);
+      assert.deepEqual(removed, added);
     }
   });
 });

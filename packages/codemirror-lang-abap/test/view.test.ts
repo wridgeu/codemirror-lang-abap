@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 import { describe, it, type TestContext } from 'node:test';
 
+import { sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
-import { activateHover, EditorView, hasHoverTooltips } from '@codemirror/view';
+import { activateHover, EditorView, hasHoverTooltips, keymap } from '@codemirror/view';
 
 import { declarationTooltip } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
+import { abapWithSql } from '../src/sql.ts';
 import { parent } from './dom.ts';
 
 /** An editor on `doc` with the cursor at `cursor`, its document parsed; destroyed on teardown. */
@@ -20,7 +22,7 @@ function editor(
 ): EditorView {
   const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
   // A new state parses for at most 20 ms, which a busy machine may not give a small document.
-  ensureSyntaxTree(created, doc.length, 5000);
+  assert.ok(ensureSyntaxTree(created, created.doc.length, 5000));
   const state = created.update({}).state;
   const view = new EditorView({ state, parent });
   t.after(() => view.destroy());
@@ -62,8 +64,10 @@ describe('abapOccurrences in an editor', () => {
 
   it('marks again when the document changes', (t) => {
     const view = editor(t, doc, doc.indexOf('lv ='), extensions);
-    view.dispatch({ changes: { from: doc.length, insert: '\nWRITE lv.' } });
-    const changed = view.state.doc.toString();
+    const insert = '\nWRITE lv.';
+    view.dispatch({ changes: { from: doc.length, insert } });
+    const changed = doc + insert;
+    assert.equal(view.state.doc.toString(), changed);
     assert.deepEqual(marked(view), each(changed, 'lv'));
   });
 
@@ -104,5 +108,32 @@ describe('abapHover in an editor', () => {
     assert.ok(hasHoverTooltips(view.state));
     const shown = view.dom.querySelector('.cm-abap-hover');
     assert.equal(shown?.textContent, 'DATA lv TYPE i. " the counter');
+    view.dispatch({ changes: { from: doc.length, insert: '\nWRITE lv.' } });
+    assert.equal(hasHoverTooltips(view.state), false);
+    assert.equal(view.dom.querySelector('.cm-abap-hover'), null);
   });
+});
+
+it('Mod-/ removes an ABAP star comment and preserves a SQL wildcard in the same editor', (t) => {
+  const doc = [
+    '* note',
+    'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+    'SELECT',
+    '*',
+    'FROM t;',
+    'ENDMETHOD.',
+  ].join('\n');
+  for (const support of [abap(), abapWithSql(sql())]) {
+    const view = editor(t, doc, doc.lastIndexOf('*'), support);
+    const toggle = view.state
+      .facet(keymap)
+      .flat()
+      .find((binding) => binding.key === 'Mod-/')?.run;
+    assert.ok(toggle);
+    assert.equal(toggle(view), false);
+    assert.equal(view.state.doc.toString(), doc);
+    view.dispatch({ selection: { anchor: 0 } });
+    assert.equal(toggle(view), true);
+    assert.equal(view.state.doc.toString(), doc.slice(1));
+  }
 });

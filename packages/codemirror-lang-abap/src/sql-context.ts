@@ -2,14 +2,59 @@ import type { Text } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
 import { NAME_TOKENS } from './nodes.ts';
-import { chainEnd, lowerText } from './scope.ts';
-import { nextOf } from './siblings.ts';
+import { chainEnd, isWord, lowerText } from './scope.ts';
+import { nextOf, prevOf } from './siblings.ts';
+
+export type SqlClause = 'db' | 'abap' | 'cond';
+
+// Resolution distinguishes database names from ABAP operands and predicates. Completion
+// also needs to distinguish columns from other database names, such as a FROM target.
+const CLAUSES = new Map<string, { operand: SqlClause; columns: boolean }>([
+  ['select', { operand: 'db', columns: true }],
+  ['fields', { operand: 'db', columns: true }],
+  ['from', { operand: 'db', columns: false }],
+  ['join', { operand: 'db', columns: false }],
+  ['group', { operand: 'db', columns: true }],
+  ['order', { operand: 'db', columns: true }],
+  ['update', { operand: 'db', columns: false }],
+  ['insert', { operand: 'db', columns: false }],
+  ['modify', { operand: 'db', columns: false }],
+  ['delete', { operand: 'db', columns: false }],
+  ['into', { operand: 'abap', columns: false }],
+  ['appending', { operand: 'abap', columns: false }],
+  ['for', { operand: 'abap', columns: false }],
+  ['up', { operand: 'abap', columns: false }],
+  ['offset', { operand: 'abap', columns: false }],
+  ['bypassing', { operand: 'db', columns: false }],
+  ['%_hints', { operand: 'db', columns: false }],
+  ['package', { operand: 'abap', columns: false }],
+  ['connection', { operand: 'db', columns: false }],
+  ['client', { operand: 'abap', columns: false }],
+  ['using', { operand: 'abap', columns: false }],
+  ['values', { operand: 'abap', columns: false }],
+  ['where', { operand: 'cond', columns: true }],
+  ['on', { operand: 'cond', columns: true }],
+  ['having', { operand: 'cond', columns: true }],
+  ['set', { operand: 'cond', columns: false }],
+]);
+
+/** The SQL clause introduced by this token, excluding CORRESPONDING FIELDS. */
+export function sqlClause(node: SyntaxNode, doc: Text) {
+  if (node.name === 'SELECT') return CLAUSES.get('select');
+  if (node.name !== 'Keyword' && node.name !== 'Identifier') return undefined;
+  const word = lowerText(node, doc);
+  // The lexer treats percent-prefixed names, including the database hint, as identifiers.
+  if (node.name === 'Identifier' && word !== '%_hints') return undefined;
+  if (word === 'update' && isWord(prevOf(node), 'for', doc)) return undefined;
+  if (word === 'fields' && isWord(prevOf(node), 'corresponding', doc)) return undefined;
+  return CLAUSES.get(word);
+}
 
 /** Open SQL set operators that combine query branches (`UNION`, `INTERSECT`, `EXCEPT`). */
 export const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
 /** Token names allowed as an Open SQL `AS <alias>` identifier (including contextual keywords). */
-export const ALIAS_TOKENS = new Set([
+const ALIAS_TOKENS = new Set([
   ...NAME_TOKENS,
   'Keyword',
   'TypeName',
@@ -29,14 +74,8 @@ const NON_TABLE_KEYWORDS = new Set([
   'group',
   'having',
   'on',
-  'union',
-  'intersect',
-  'except',
+  ...SQL_SET_OPS,
 ]);
-
-/** Whether `node` is a top-level statement container (`Statement` or `BlockHeader`). */
-export const isStatementNode = (node: SyntaxNode): boolean =>
-  node.name === 'Statement' || node.name === 'BlockHeader';
 
 /** The first meaningful token inside a `Statement`, `BlockHeader`, or subquery `ParenGroup`. */
 export function scopeFirstToken(scope: SyntaxNode): SyntaxNode | null {
@@ -55,13 +94,13 @@ export const isOffsetAdjacent = (sel: SyntaxNode, pos: number, doc?: Text): bool
   (doc !== undefined && sel.to + 1 === pos && doc.sliceString(sel.to, pos) === '!');
 
 /** Whether `node` is the Open SQL `AS` keyword (including recovered `Identifier` mid-edit). */
-export const isAsToken = (node: SyntaxNode | null, doc: Text): boolean =>
+const isAsToken = (node: SyntaxNode | null, doc: Text): boolean =>
   !!node &&
   (node.name === 'Keyword' || node.name === 'Identifier') &&
   lowerText(node, doc) === 'as';
 
 /** Reads an `AS <alias>` (or chained `AS:`) immediately after `node`. */
-export function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
+function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
   const asKw = nextOf(node);
   const alias = isAsToken(asKw, doc) ? nextOf(asKw!) : null;
   if (!alias) return undefined;
@@ -76,26 +115,14 @@ function isTableToken(table: SyntaxNode, doc: Text): boolean {
   return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isAsToken(nextOf(table), doc);
 }
 
-/** Reads a single table (with optional CDS parameter group) and optional `AS alias`. */
-export function readTableEntry(
-  table: SyntaxNode,
-  doc: Text,
-): { table: string; alias?: string | SyntaxNode } | null {
-  if (!isTableToken(table, doc)) return null;
-  const after = nextOf(table);
-  const anchor = after?.name === 'ParenGroup' && table.to === after.from ? after : table;
-  const alias = readAliasAfter(anchor, doc);
-  return alias ? { table: lowerText(table, doc), alias } : { table: lowerText(table, doc) };
-}
-
 /**
  * Child source nodes inside a parenthesized Open SQL `FROM`/`JOIN` group:
  * - `null` for a subquery `( SELECT ... )` (caller should skip it),
  * - `[]` for a dynamic source `(lv_tab)` (caller should treat `group` itself as opaque),
  * - `[first, ...joins]` for a parenthesized join tree `( a JOIN b ... )`.
  */
-export function joinGroupChildren(group: SyntaxNode, doc: Text): SyntaxNode[] | null {
-  const first = group.firstChild ? nextOf(group.firstChild) : null;
+function joinGroupChildren(group: SyntaxNode, doc: Text): SyntaxNode[] | null {
+  const first = scopeFirstToken(group);
   if (!first || first.name === 'SELECT' || lowerText(first, doc) === 'select') return null;
   const joins: SyntaxNode[] = [];
   for (let child = first.nextSibling; child; child = child.nextSibling) {
@@ -108,7 +135,7 @@ export function joinGroupChildren(group: SyntaxNode, doc: Text): SyntaxNode[] | 
 }
 
 /** End anchor of an opaque Open SQL data source (`@itab[...]`, `@(...)`, or CTE `+cte`), or null. */
-export function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
+function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | null {
   if (node.name === 'HostVariable' || node.name === 'HostExpression') {
     const end = chainEnd(node);
     const next = end.nextSibling;
@@ -119,3 +146,182 @@ export function opaqueSourceAnchor(node: SyntaxNode, doc: Text): SyntaxNode | nu
   }
   return null;
 }
+
+type SourceSummary = { kind: 'none' } | { kind: 'single'; table: string } | { kind: 'multiple' };
+
+interface SqlSources {
+  summary: SourceSummary;
+  aliases: Map<string, string | null>;
+  tables: Set<string>;
+  hasDynamic: boolean;
+  pending?: { colon: number; action: ChainPending };
+}
+
+/** An opaque source shadows outer aliases but cannot supply schema columns. */
+function recordSource(
+  anchor: SyntaxNode,
+  table: string | null,
+  sources: SqlSources,
+  doc: Text,
+): void {
+  if (table === null) sources.hasDynamic = true;
+  else
+    sources.summary =
+      sources.summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
+
+  const alias = readAliasAfter(anchor, doc);
+  if (typeof alias === 'string') sources.aliases.set(alias, table);
+  else if (alias) sources.pending = { colon: alias.from, action: { kind: 'alias', table } };
+  else if (table !== null) sources.tables.add(table);
+}
+
+function pushJoinGroup(
+  group: SyntaxNode,
+  stack: SyntaxNode[],
+  sources: SqlSources,
+  doc: Text,
+): void {
+  const children = joinGroupChildren(group, doc);
+  if (!children) return;
+  if (children.length === 0) {
+    recordSource(group, null, sources, doc);
+    return;
+  }
+  stack.push(...children);
+}
+
+/** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`; returns true if consumed. */
+function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): boolean {
+  if (!node) return false;
+  let consumed = false;
+  const stack: SyntaxNode[] = [node];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.name === 'ParenGroup') {
+      pushJoinGroup(cur, stack, sources, doc);
+      consumed = true;
+      continue;
+    }
+    const opaque = opaqueSourceAnchor(cur, doc);
+    if (opaque) {
+      recordSource(opaque, null, sources, doc);
+      consumed = true;
+      continue;
+    }
+    if (!isTableToken(cur, doc)) continue;
+    // A parameterized CDS view carries its alias after the argument group.
+    const after = nextOf(cur);
+    const anchor = after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
+    recordSource(anchor, lowerText(cur, doc), sources, doc);
+    consumed = true;
+  }
+  return consumed;
+}
+
+/** Recover FROM tokenized as an identifier after an unfinished selector at the cursor. */
+function sourceKeyword(child: SyntaxNode, from: number, doc: Text): string {
+  if (child.name === 'Keyword') return lowerText(child, doc);
+  if (child.name !== 'Identifier' || child.from < from || lowerText(child, doc) !== 'from')
+    return '';
+  const prev = prevOf(child);
+  if (!prev || prev.to >= child.from) return '';
+  const selector =
+    prev.name === 'InterfaceSelector' ||
+    (prev.name === 'Operator' && doc.sliceString(prev.from, prev.to) === '~');
+  return selector ? 'from' : '';
+}
+
+function cloneSources(sources: SqlSources): SqlSources {
+  return {
+    summary: sources.summary,
+    aliases: new Map(sources.aliases),
+    tables: new Set(sources.tables),
+    hasDynamic: sources.hasDynamic,
+  };
+}
+
+function collectOrPendingSource(
+  target: SyntaxNode | null,
+  sources: SqlSources,
+  doc: Text,
+): SyntaxNode | null {
+  if (target?.name === ':') {
+    sources.pending = { colon: target.from, action: { kind: 'source' } };
+    return null;
+  }
+  return collectSqlSource(target, sources, doc) ? target : null;
+}
+
+type ChainPending = { kind: 'none' } | { kind: 'source' } | { kind: 'alias'; table: string | null };
+
+function applyChainPending(
+  sep: SyntaxNode,
+  pending: ChainPending,
+  sources: SqlSources,
+  doc: Text,
+): SyntaxNode {
+  const next = nextOf(sep);
+  if (pending.kind === 'source' && next) {
+    return collectSqlSource(next, sources, doc) ? next : sep;
+  }
+  if (pending.kind === 'alias' && next && ALIAS_TOKENS.has(next.name)) {
+    sources.aliases.set(lowerText(next, doc), pending.table);
+    return next;
+  }
+  return sep;
+}
+
+function emptySources(): SqlSources {
+  return { summary: { kind: 'none' }, aliases: new Map(), tables: new Set(), hasDynamic: false };
+}
+
+/** The sources in one set operand or chained query, starting at `from`. */
+export interface SqlSourceBranch {
+  from: number;
+  sources: SqlSources;
+}
+
+/** Collect sources in document order. Completion stops at the cursor's branch and recovers incomplete selectors. */
+export function sqlSourceBranches(
+  scope: SyntaxNode,
+  doc: Text,
+  cursor = Infinity,
+): SqlSourceBranch[] {
+  const branches: SqlSourceBranch[] = [];
+  let sources = emptySources();
+  let from = scope.from;
+  let chainPrefix: SqlSources | null = null;
+  let pending: ChainPending = { kind: 'none' };
+  for (let child = scopeFirstToken(scope); child; child = child.nextSibling) {
+    if (child.name === ':') {
+      pending = sources.pending?.colon === child.from ? sources.pending.action : { kind: 'none' };
+      chainPrefix = cloneSources(sources);
+      child = applyChainPending(child, pending, sources, doc);
+      continue;
+    }
+    const word = sourceKeyword(child, cursor, doc);
+    const prefix = child.name === ',' ? chainPrefix : null;
+    if (prefix || SQL_SET_OPS.has(word)) {
+      if (child.from >= cursor) break;
+      branches.push({ from, sources });
+      from = child.to;
+      sources = prefix ? cloneSources(prefix) : emptySources();
+      if (prefix) child = applyChainPending(child, pending, sources, doc);
+    } else if (word === 'from' || word === 'join') {
+      child = collectOrPendingSource(nextOf(child), sources, doc) ?? child;
+    }
+  }
+  branches.push({ from, sources });
+  return branches;
+}
+
+/** Sources visible at the completion cursor, including any shared chain prefix. */
+export function sqlSources(scope: SyntaxNode, pos: number, doc: Text): SqlSources {
+  return sqlSourceBranches(scope, doc, pos).at(-1)!.sources;
+}
+
+/** A CTE cannot see the aliases of the query following its definition. */
+export const isCteBody = (group: SyntaxNode, doc: Text): boolean => {
+  const prev = prevOf(group);
+  return prev !== null && lowerText(prev, doc) === 'as';
+};

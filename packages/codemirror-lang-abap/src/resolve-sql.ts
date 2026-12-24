@@ -1,20 +1,19 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { NAME_TOKENS } from './nodes.ts';
+import { isStatementNode } from './nodes.ts';
 import { chainEnd, chainStart, isWord, lowerText } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 import {
-  isAsToken,
+  sqlSourceBranches,
+  type SqlClause,
+  sqlClause,
+  type SqlSourceBranch,
+  isCteBody,
   isHostNode,
   isOffsetAdjacent,
-  isStatementNode,
-  joinGroupChildren,
-  opaqueSourceAnchor,
   scopeFirstToken,
 } from './sql-context.ts';
-
-type SqlClause = 'db' | 'abap' | 'cond';
 
 interface SqlClauseSpan {
   from: number;
@@ -31,8 +30,7 @@ interface SqlTreeCache {
   wholeHostEscape: Map<number, boolean>;
   chains: Map<number, ChainInfo | null>;
   clauses: Map<number, readonly SqlClauseSpan[]>;
-  sources: Map<number, ReadonlySet<string>>;
-  branchSources: Map<number, ReadonlySet<string>>;
+  sources: Map<number, readonly SqlSourceBranch[]>;
   chainBounds: Map<number, { start: SyntaxNode; end: SyntaxNode }>;
 }
 
@@ -40,32 +38,6 @@ interface SqlEnclosing {
   inner: SyntaxNode;
   outer: SyntaxNode;
 }
-
-const SQL_CLAUSE_MAP = new Map<string, SqlClause>([
-  ['select', 'db'],
-  ['fields', 'db'],
-  ['from', 'db'],
-  ['join', 'db'],
-  ['group', 'db'],
-  ['order', 'db'],
-  ['update', 'db'],
-  ['insert', 'db'],
-  ['modify', 'db'],
-  ['delete', 'db'],
-  ['into', 'abap'],
-  ['appending', 'abap'],
-  ['for', 'abap'],
-  ['up', 'abap'],
-  ['package', 'abap'],
-  ['connection', 'db'],
-  ['client', 'abap'],
-  ['using', 'abap'],
-  ['values', 'abap'],
-  ['where', 'cond'],
-  ['on', 'cond'],
-  ['having', 'cond'],
-  ['set', 'cond'],
-]);
 
 const DYNAMIC_SQL_PREVS = new Set([
   'select',
@@ -116,7 +88,6 @@ function sqlCacheFor(tree: Tree): SqlTreeCache {
       chains: new Map(),
       clauses: new Map(),
       sources: new Map(),
-      branchSources: new Map(),
       chainBounds: new Map(),
     };
     sqlTreeCache.set(tree, cache);
@@ -163,9 +134,8 @@ function chainInfoOf(tree: Tree, scope: SyntaxNode): ChainInfo | null {
   return info;
 }
 
-/** Branch containing `pos` inside a cached `ChainInfo` (binary search). */
-function branchAt(info: ChainInfo, pos: number): { from: number; to: number } {
-  const { branches } = info;
+/** Last span starting at or before pos. Each sorted list includes the scope start. */
+function spanAt<T extends { from: number }>(branches: readonly T[], pos: number): T {
   let lo = 0;
   let hi = branches.length - 1;
   while (lo < hi) {
@@ -201,7 +171,7 @@ function hasAnyHostEscape(tree: Tree, outer: SyntaxNode): boolean {
 function hasHostEscape(tree: Tree, outer: SyntaxNode, pos: number): boolean {
   const info = chainInfoOf(tree, outer);
   if (!info) return hasAnyHostEscape(tree, outer);
-  const branch = branchAt(info, pos);
+  const branch = spanAt(info.branches, pos);
   const map = sqlCacheFor(tree).hostEscape;
   const cached = map.get(branch.from);
   if (cached !== undefined) return cached;
@@ -216,17 +186,16 @@ function stepSelectClause(
   fromIsAbap: boolean,
   doc: Text,
 ): SqlClause {
-  if (c.name === 'SELECT') return 'db';
-  if (c.name !== 'Keyword') return current;
+  const clause = sqlClause(c, doc);
+  if (!clause) return current;
   const w = lowerText(c, doc);
-  if (w === 'fields' && isWord(prevOf(c), 'corresponding', doc)) return current;
   if (w === 'from' && fromIsAbap) return 'abap';
   if (w === 'into' && isWord(prevOf(c), 'insert', doc)) return 'db';
   if (w === 'for') {
     const next = nextOf(c);
     if (isWord(next, 'select', doc) || isWord(next, 'update', doc)) return 'db';
   }
-  return SQL_CLAUSE_MAP.get(w) ?? current;
+  return clause.operand;
 }
 
 /** Cached clause transition table for an Open SQL scope. */
@@ -257,15 +226,8 @@ function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlCl
 
 /** Active Open SQL clause kind (`db`, `abap`, or `cond`) at `pos` inside a query scope. */
 function selectClauseAt(tree: Tree, scope: SyntaxNode, pos: number, doc: Text): SqlClause {
-  const spans = clauseSpansOf(tree, scope, doc);
-  let lo = 0;
-  let hi = spans.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (spans[mid]!.from < pos) lo = mid;
-    else hi = mid - 1;
-  }
-  return spans[lo]!.clause;
+  // A clause keyword changes the interpretation of the tokens following it.
+  return spanAt(clauseSpansOf(tree, scope, doc), pos - 1).clause;
 }
 
 /** Whether `first` is `INSERT/MODIFY/DELETE <table> [USING CLIENT|CLIENT|CONNECTION] FROM` (database DML). */
@@ -401,79 +363,7 @@ function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boo
   const group = head.parent;
   if (group?.name !== 'ParenGroup' || group.prevSibling?.to === group.from) return false;
   if (!isSoleParenChain(head, tail) || !isDynamicPrev(group, doc)) return false;
-  const after = nextOf(group);
-  return after?.name !== 'Operator' && !isSqlCompareNext(after, doc);
-}
-
-function recordAliasAfter(anchor: SyntaxNode, names: Set<string>, doc: Text): boolean {
-  const asKw = nextOf(anchor);
-  const alias = isAsToken(asKw, doc) ? nextOf(asKw!) : null;
-  if (!alias) return false;
-  names.add(lowerText(alias, doc));
-  return true;
-}
-
-function pushJoinSourceGroup(
-  group: SyntaxNode,
-  stack: SyntaxNode[],
-  names: Set<string>,
-  doc: Text,
-): void {
-  const children = joinGroupChildren(group, doc);
-  if (!children) return;
-  if (children.length === 0) {
-    recordAliasAfter(group, names, doc);
-    return;
-  }
-  stack.push(...children);
-}
-
-function sourceAnchor(cur: SyntaxNode, doc: Text): SyntaxNode | null {
-  const opaque = opaqueSourceAnchor(cur, doc);
-  if (opaque) return opaque;
-  const after = nextOf(cur);
-  return after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
-}
-
-function collectSqlSourceNames(node: SyntaxNode | null, names: Set<string>, doc: Text): void {
-  if (!node) return;
-  const stack: SyntaxNode[] = [node];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    if (cur.name === 'ParenGroup') {
-      pushJoinSourceGroup(cur, stack, names, doc);
-      continue;
-    }
-    const anchor = sourceAnchor(cur, doc);
-    if (!anchor || recordAliasAfter(anchor, names, doc)) continue;
-    if (NAME_TOKENS.has(cur.name)) names.add(lowerText(cur, doc));
-  }
-}
-
-/** Cached table/alias qualifier names declared in `FROM`/`JOIN` of `scope` (scoped to active chain branch). */
-function sqlSourceNames(
-  tree: Tree,
-  scope: SyntaxNode,
-  pos: number,
-  doc: Text,
-): ReadonlySet<string> {
-  const info = chainInfoOf(tree, scope);
-  const branch = info ? branchAt(info, pos) : null;
-  const cache = sqlCacheFor(tree);
-  const map = branch ? cache.branchSources : cache.sources;
-  const key = branch ? branch.from : scope.from;
-  const cached = map.get(key);
-  if (cached) return cached;
-  const names = new Set<string>();
-  for (let c = scopeFirstToken(scope); c; c = c.nextSibling) {
-    if (branch && c.from >= branch.to) break;
-    if (branch && c.from >= info!.colonTo && c.from < branch.from) continue;
-    if (c.name === 'Keyword' && (isWord(c, 'from', doc) || isWord(c, 'join', doc))) {
-      collectSqlSourceNames(nextOf(c), names, doc);
-    }
-  }
-  map.set(key, names);
-  return names;
+  return !continuesSqlExpression(group, doc);
 }
 
 function isVisibleSqlQualifier(
@@ -485,11 +375,25 @@ function isVisibleSqlQualifier(
   const name = lowerText(head, doc);
   for (let cur: SyntaxNode | null = scope.inner; cur; cur = cur.parent) {
     if (cur === scope.inner || isSubqueryGroup(tree, cur, doc) || cur === scope.outer) {
-      if (sqlSourceNames(tree, cur, head.from, doc).has(name)) return true;
+      const cache = sqlCacheFor(tree).sources;
+      let branches = cache.get(cur.from);
+      if (!branches) {
+        branches = sqlSourceBranches(cur, doc);
+        cache.set(cur.from, branches);
+      }
+      const { aliases, tables } = spanAt(branches, head.from).sources;
+      if (aliases.has(name) || tables.has(name)) return true;
     }
-    if (cur === scope.outer) break;
+    if (cur === scope.outer || (cur.name === 'ParenGroup' && isCteBody(cur, doc))) break;
   }
   return false;
+}
+
+// A comparison or arithmetic operator can follow a parenthesized column, e.g.
+// WHERE ( qty ) + 1 = total. A bare WHERE (condition) remains a dynamic operand.
+function continuesSqlExpression(group: SyntaxNode, doc: Text): boolean {
+  const after = nextOf(group);
+  return after?.name === 'Operator' || isSqlCompareNext(after, doc);
 }
 
 const isSqlCondColumn = (
@@ -499,6 +403,10 @@ const isSqlCondColumn = (
   doc: Text,
 ): boolean =>
   isSqlCompareNext(nextOf(bounds.end), doc) ||
+  (bounds.start.parent?.name === 'ParenGroup' &&
+    prevOf(bounds.start)?.name === '(' &&
+    nextOf(bounds.end)?.name === ')' &&
+    continuesSqlExpression(bounds.start.parent, doc)) ||
   (bounds.start.nextSibling?.name === 'InterfaceSelector' &&
     bounds.start.nextSibling.nextSibling?.from === bounds.end.from &&
     isVisibleSqlQualifier(tree, scope, bounds.start, doc));

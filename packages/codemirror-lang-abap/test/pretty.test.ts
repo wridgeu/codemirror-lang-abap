@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { getIndentation } from '@codemirror/language';
+import { EditorState, type Extension, Transaction } from '@codemirror/state';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, prettyPrint, type PrettyPrintOptions } from '../src/index.ts';
@@ -38,6 +39,38 @@ const source = [
 ].join('\n');
 
 describe('prettyPrint', () => {
+  it('treats CATCH SYSTEM-EXCEPTIONS as an opener inside a method', () => {
+    const lines = [
+      'METHOD m.',
+      '  CATCH SYSTEM-EXCEPTIONS cx = 4.',
+      '    x = 1.',
+      '  ENDCATCH.',
+      'ENDMETHOD.',
+    ];
+    assert.equal(pretty(lines.map((line) => line.trim()).join('\n')), lines.join('\n'));
+  });
+
+  it('indents the next method after a missing AMDP closer', () => {
+    const doc = [
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '    SELECT 1 FROM dummy;',
+      'METHOD n.',
+      '    WRITE 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(pretty(doc), doc.replace('METHOD n.', '  METHOD n.'));
+  });
+
+  it('keeps assignments to contextual keyword names inside their block', () => {
+    for (const name of ['endif', 'else', 'endloop', 'cleanup', 'catch']) {
+      const doc = ['IF a.', `  DATA ${name} TYPE i.`, `  ${name} = 1.`, 'ENDIF.'].join('\n');
+      const state = EditorState.create({ doc, extensions: abap() });
+      assert.equal(getIndentation(state, state.doc.line(3).from), 2);
+      assert.equal(pretty(doc.replace(`  ${name} =`, `${name} =`)), doc);
+    }
+  });
   it('never moves a line that starts with * to column 1, where it would be a comment', () => {
     assert.equal(
       pretty(
@@ -148,6 +181,22 @@ describe('prettyPrint', () => {
     );
   });
 
+  it('indents control breaks and SELECT loops inside a macro', () => {
+    const lines = [
+      'DEFINE test.',
+      '  AT NEW foo.',
+      '    WRITE bar.',
+      '  ENDAT.',
+      '  SELECT * FROM mara INTO wa.',
+      '    WRITE wa.',
+      '  ENDSELECT.',
+      '  SELECT SINGLE * FROM mara INTO wa.',
+      '  WRITE wa.',
+      'END-OF-DEFINITION.',
+    ];
+    assert.equal(pretty(lines.map((line) => line.trim()).join('\n')), lines.join('\n'));
+  });
+
   it('indents SELECT loop bodies but not standalone aggregate SELECTs', () => {
     // Column named `max` followed by comma and `( a + b )` stays a SelectLoop; PRODUCT( qty ) is an aggregate.
     assert.equal(
@@ -170,6 +219,17 @@ describe('prettyPrint', () => {
       pretty(`if x.\n${block}\nwrite x.\n${block}\nwrite y.\nendif.`),
       `IF x.\n${expected}\n  WRITE x.\n${expected}\n  WRITE y.\nENDIF.`,
     );
+  });
+
+  it('marks formatting changes as one format transaction', () => {
+    const state = EditorState.create({ doc: 'if x.\nwrite x.\nendif.', extensions: abap() });
+    const edits: Transaction[] = [];
+    assert.ok(prettyPrint()({ state, dispatch: (tr) => edits.push(tr) }));
+    assert.deepEqual(
+      edits.map((tr) => tr.annotation(Transaction.userEvent)),
+      ['format'],
+    );
+    assert.equal(edits[0]?.newDoc.toString(), 'IF x.\n  WRITE x.\nENDIF.');
   });
 
   it('changes nothing in formatted code', () => {

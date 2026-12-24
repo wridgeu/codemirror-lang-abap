@@ -208,7 +208,7 @@ const fixtures: Fixture[] = [
 function editor(doc: string, cursor: number): EditorView {
   const extensions = [abap(), abapOccurrences(), abapHover()];
   const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
-  ensureSyntaxTree(created, doc.length, 5000);
+  assert.ok(ensureSyntaxTree(created, created.doc.length, 5000));
   return new EditorView({
     state: created.update({}).state,
     parent,
@@ -237,18 +237,19 @@ function hover(view: EditorView, pos: number): string | null {
 }
 
 /** The options completion offers at `pos`, as `label:type`, keywords aside. */
-function offered(view: EditorView, pos: number): string[] {
-  const result = abapCompletion(new CompletionContext(view.state, pos, true));
-  if (!result || result instanceof Promise) return [];
+async function offered(view: EditorView, pos: number): Promise<string[]> {
+  const result = await abapCompletion(new CompletionContext(view.state, pos, true));
+  assert.ok(result, 'expected completion options');
   return result.options.filter((o) => o.type !== 'keyword').map((o) => `${o.label}:${o.type}`);
 }
 
 describe('cross-feature fixtures', () => {
   for (const fixture of fixtures) {
-    it(fixture.name, () => {
+    it(fixture.name, async (t) => {
       const pos = fixture.source.indexOf('§');
       const doc = fixture.source.replace('§', '');
       const view = editor(doc, pos);
+      t.after(() => view.destroy());
       assert.equal(goTo(view), fixture.declaration, 'go-to');
       const marks = [...view.dom.querySelectorAll('.cm-abap-occurrence')];
       const at = marks.map((el) => lineColumn(view, view.posAtDOM(el)));
@@ -256,12 +257,11 @@ describe('cross-feature fixtures', () => {
       const line = fixture.declaration?.split(':')[0];
       const expected = line ? view.state.doc.line(Number(line)).text.trim() : null;
       assert.equal(hover(view, pos - 1), expected, 'hover');
-      const options = offered(view, pos);
+      const options = await offered(view, pos);
       assert.ok(fixture.offers.length, 'a completion expectation');
       for (const option of fixture.offers) assert.ok(options.includes(option), option);
       const labels = new Set(options.map((option) => option.split(':')[0]));
       for (const label of fixture.lacks ?? []) assert.ok(!labels.has(label), label);
-      view.destroy();
     });
   }
 });

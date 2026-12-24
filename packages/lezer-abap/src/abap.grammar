@@ -60,12 +60,13 @@ EventBlock {
 }
 
 ClassBlock { BlockHeader<CLASS> classBody ENDCLASS "." }
+definitionBody { (Statement | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* }
 InterfaceBlock {
-  BlockHeader<INTERFACE> (Statement | EnhancementBlock | EnhancementSectionBlock)* ENDINTERFACE "."
+  BlockHeader<INTERFACE> definitionBody ENDINTERFACE "."
 }
 // PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
 SectionBlock {
-  BlockHeader<SectionKeyword> (Statement | EnhancementBlock | EnhancementSectionBlock)*
+  BlockHeader<SectionKeyword> definitionBody
 }
 
 // AMDP: a METHOD header with BY DATABASE PROCEDURE / FUNCTION / ... (AmdpMethod, named METHOD) has
@@ -106,8 +107,9 @@ OnChangeBlock { BlockHeader<ON> body ElseBranch? end<ENDON> }
 ChainBlock { BlockHeader<CHAIN> body end<ENDCHAIN> }
 TestSeamBlock { BlockHeader<TEST_SEAM> body end<END_TEST_SEAM> }
 TestInjectionBlock { BlockHeader<TEST_INJECTION> body end<END_TEST_INJECTION> }
-EnhancementBlock { BlockHeader<ENHANCEMENT> body end<ENDENHANCEMENT> }
-EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> body end<END_ENHANCEMENT_SECTION> }
+enhancementBody { (Statement | controlBlock | MethodBlock)* }
+EnhancementBlock { BlockHeader<ENHANCEMENT> enhancementBody end<ENDENHANCEMENT> }
+EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> enhancementBody end<END_ENHANCEMENT_SECTION> }
 
 // Macro bodies and native SQL are opaque token runs: no blocks, groups or structures inside.
 DefineBlock { BlockHeader<DEFINE> (opaqueToken | ".")* END_OF_DEFINITION "." }
@@ -170,8 +172,8 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
 // Literal text ends at the line end (an unclosed template stops there); embedded expressions may
 // span lines. `\` escapes `|`, `{`, `}`, `\` and writes `\n`, `\r`, `\t`.
 @local tokens {
-  templateEnd { "|" | "\n" }
-  TemplateEscape { "\\" ![\n] }
+  templateEnd { "|" | "\r"? "\n" }
+  TemplateEscape { "\\" ![\r\n] }
   InterpolationStart[closedBy=InterpolationEnd] { "{" }
   @else templateContent
 }
@@ -187,7 +189,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript, SqlComment,
+  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
   SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord]
 }
 
@@ -199,11 +201,11 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   FieldSymbol { "<" $[a-zA-Z0-9_/$%]+ ">" }
   MacroParameter { "&" @digit }
   Number { @digit+ }
-  String { "'" (!['\n] | "''")* "'"? | "`" (![`\n] | "``")* "`"? }
+  String { "'" (!['\r\n] | "''")* "'"? | "`" (![`\r\n] | "``")* "`"? }
   templateStart { "|" }
   InterpolationEnd[openedBy=InterpolationStart] { "}" }
 
-  Operator { $[=<>!~?&+\-*/^#@]+ }
+  Operator { $[=<>!~?&+\-*/^]+ | "#" | "@" }
   @precedence { FieldSymbol, MacroParameter, Operator }
 
   "." "," ":" "(" ")" "[" "]"

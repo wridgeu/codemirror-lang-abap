@@ -13,7 +13,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const typescript = { typescript: '7.1.2', '@typescript/typescript6': '6.0.2' };
 // Known not to share one @codemirror/state: this view needs state ^6.7.0.
 const mixed = { '@codemirror/state': '6.3.0', '@codemirror/view': '6.44.3' };
 
@@ -29,16 +28,22 @@ interface RootManifest {
 const manifest = (name: string): Manifest =>
   JSON.parse(readFileSync(join(root, 'packages', name, 'package.json'), 'utf8'));
 
+const { devDependencies } = JSON.parse(
+  readFileSync(join(root, 'package.json'), 'utf8'),
+) as RootManifest;
+
+function devRange(name: string): string {
+  const range = devDependencies[name];
+  if (!range) throw new Error(`root devDependencies lacks ${name}`);
+  return range;
+}
+
 /** What the app passes in that the packages do not depend on, in the ranges this repo tests. */
 function passedIn(pinLowest = false): Record<string, string> {
-  const { devDependencies } = JSON.parse(
-    readFileSync(join(root, 'package.json'), 'utf8'),
-  ) as RootManifest;
   const names = ['@codemirror/lang-sql', '@abaplint/core'];
   return Object.fromEntries(
     names.map((name) => {
-      const range = devDependencies[name];
-      if (!range) throw new Error(`root devDependencies lacks ${name}`);
+      const range = devRange(name);
       return [name, pinLowest ? lowest(range) : range];
     }),
   );
@@ -164,7 +169,12 @@ try {
   const tarballs = Object.fromEntries(
     packed.map(({ name, filename }) => [name, `file:${join(packs, filename)}`]),
   );
-  const pinned: Record<string, string> = { ...lowestVersions(), ...typescript };
+  const pinned: Record<string, string> = {
+    ...lowestVersions(),
+    typescript: lowest(devRange('typescript')),
+    // Keep a consumer on the previous compiler generation alongside the project compiler.
+    '@typescript/typescript6': '6.0.2',
+  };
   const app = install(lowestApp, { ...pinned, ...passedIn(true), ...tarballs });
   runNode(runtimeArgs, app);
   const node16Flags = [

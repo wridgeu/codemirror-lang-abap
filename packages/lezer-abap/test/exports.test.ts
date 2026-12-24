@@ -109,3 +109,83 @@ it('exports the word lists as lezer-abap/words', async () => {
   assert.ok(words.KEYWORDS.includes('move-corresponding'));
   assert.ok(Object.isFrozen(words.KEYWORDS));
 });
+
+it('restores block depth and token context when reusing parsed headers', () => {
+  const sources = [
+    'METHOD run. IF ready. ELSEIF pending. ENDIF. ENDMETHOD.',
+    'FORM show. LOOP AT rows INTO row. ENDLOOP. ENDFORM.',
+    'SELECT * FROM t INTO wa. ENDSELECT.',
+    'WITH +q AS ( SELECT id FROM t ) SELECT * FROM +q INTO wa. ENDWITH.',
+    'CASE n. WHEN 1. ENDCASE.',
+    'TRY. CATCH cx_root. ENDTRY.',
+  ];
+  for (const source of sources) {
+    checkReuse(source, ['BlockHeader']);
+  }
+});
+
+function hashInside(...outer: number[]) {
+  let context = tracker.start;
+  for (const term of [...outer, terms.IF]) context = tracker.shift(context, term, ...NO_STREAM);
+  return tracker.hash(context);
+}
+
+it('separates incremental contexts when a surrounding loop or procedure changes', () => {
+  const hashes = [
+    hashInside(),
+    hashInside(terms.LOOP),
+    hashInside(terms.SELECT),
+    hashInside(terms.FORM),
+    hashInside(terms.METHOD),
+    hashInside(terms.TRY),
+    hashInside(terms.CASE),
+  ];
+  assert.equal(new Set(hashes).size, hashes.length);
+  assert.equal(hashInside(terms.WITH), hashInside(terms.SELECT));
+  assert.equal(hashInside(terms.SELECT, terms.LOOP), hashInside(terms.LOOP));
+  assert.equal(hashInside(terms.LOOP, terms.WITH), hashInside(terms.WITH));
+});
+
+it('preserves the expression context across reuse of operands, operators and comments', () => {
+  checkReuse('IF a = - b.\n  result = ( a + b ) * |{ b }|. " comment\nENDIF.', [
+    'Operator',
+    'Identifier',
+    'StringTemplate',
+    'LineComment',
+    'ParenGroup',
+    'Statement',
+    'IfBlock',
+    'Program',
+  ]);
+});
+
+// Reuse must leave the same context as shifting and reducing the entire subtree.
+function checkReuse(source: string, names: string[]) {
+  const tree = parser.parse(source);
+  assert.ok(!tree.toString().includes('⚠'), source);
+  const reusable = new Set(names);
+  let context = tracker.start;
+  const seen = new Set<string>();
+  const before: (typeof context)[] = [];
+  tree.iterate({
+    enter(ref) {
+      if (reusable.has(ref.name)) before.push(context);
+      if (!ref.node.firstChild) context = tracker.shift(context, ref.type.id, ...NO_STREAM);
+    },
+    leave(ref) {
+      if (ref.node.firstChild) context = tracker.reduce(context, ref.type.id, ...NO_STREAM);
+      if (!reusable.has(ref.name)) return;
+      const start = before.pop()!;
+      const reused = tracker.reuse(start, ref.node.toTree(), ...NO_STREAM);
+      assert.equal(tracker.hash(reused), tracker.hash(context), ref.name);
+      assert.equal(
+        reused.depth,
+        ref.name === 'BlockHeader' ? start.depth + 1 : start.depth,
+        ref.name,
+      );
+      seen.add(ref.name);
+    },
+  });
+  assert.deepEqual(seen, reusable);
+  assert.equal(context.depth, 0, source);
+}

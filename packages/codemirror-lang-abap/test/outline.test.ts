@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 
 import { abap, abapOutline, type AbapOutlineEntry } from '../src/index.ts';
+import { parsed } from './parsed.ts';
 
 const doc = [
   'REPORT zdemo.',
@@ -31,16 +31,6 @@ const doc = [
   'START-OF-SELECTION.',
   '  PERFORM do_it USING 1.',
 ].join('\n');
-
-/**
- * A state on `text`, its document parsed. The outline parses for at most 20 ms, which a busy
- * machine may not give even a small document.
- */
-function parsed(text: string): EditorState {
-  const state = EditorState.create({ doc: text, extensions: abap() });
-  ensureSyntaxTree(state, text.length, 5000);
-  return state;
-}
 
 /** An entry as `kind name "first words of the block"` with its children indented. */
 function show(entries: AbapOutlineEntry[], depth = 0): string[] {
@@ -166,4 +156,19 @@ it('outlines a large document from what a short parse gives, then all of it', (t
   const done = first.length - 1;
   assert.deepEqual(outline.slice(0, done), first.slice(0, done));
   assert.equal(outline[done]?.from, first[done]?.from);
+});
+
+it('lists type-named and enhanced methods in document order', () => {
+  const definition =
+    'CLASS c DEFINITION. PUBLIC SECTION. METHODS string. ENHANCEMENT 1 zenh. METHODS in_enh. ENDENHANCEMENT. ENDCLASS.';
+  const implementation =
+    'CLASS c IMPLEMENTATION. ENHANCEMENT 1 zenh. METHOD in_enh. ENDMETHOD. ENDENHANCEMENT. ENDCLASS.';
+  assert.deepEqual(
+    abapOutline(parsed(definition))[0]?.children.map((m) => m.name),
+    ['string', 'in_enh'],
+  );
+  assert.deepEqual(
+    abapOutline(parsed(implementation))[0]?.children.map((m) => m.name),
+    ['in_enh'],
+  );
 });

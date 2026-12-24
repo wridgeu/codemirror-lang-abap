@@ -13,6 +13,10 @@ export const KEYWORD =
 /** Nodes that hold a declared name (`PARAMETERS p(10)` reads `p` as a TypeName). */
 export const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);
 
+/** Whether `node` is a top-level statement container (`Statement` or `BlockHeader`). */
+export const isStatementNode = (node: { name: string }): boolean =>
+  node.name === 'Statement' || node.name === 'BlockHeader';
+
 /** Selectors. */
 export const SELECTORS = new Set([
   'StructureSelector',

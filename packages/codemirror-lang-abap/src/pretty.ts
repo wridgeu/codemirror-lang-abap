@@ -70,7 +70,8 @@ function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] 
     let body = sql[index];
     // A change replaces a line's indentation: `to` is where the line's text starts, at the end
     // of an open body (a last line of only spaces) still in it.
-    while (body && (body.open ? to > body.to : to >= body.to)) body = sql[++index];
+    while (body && (body.open && body.to === state.doc.length ? to > body.to : to >= body.to))
+      body = sql[++index];
     if (body && to >= body.from) return;
     changes.push({ from, to, insert });
   });

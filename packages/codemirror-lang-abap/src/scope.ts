@@ -10,6 +10,7 @@ import {
   CHAIN,
   CONSTRUCTORS,
   DEFINITIONS,
+  isStatementNode,
   nameFrom,
   NAMES,
   PROCEDURES,
@@ -876,7 +877,7 @@ function assignedTo(declaration: SyntaxNode, doc: Text): Typing | undefined {
   return afterOperand(end)?.from === to!.from ? { like: chainText(src, doc, end) } : undefined;
 }
 
-/** Whether `SELECT ... INTO [TABLE] @DATA(x)` receives a row or table of a single `FROM` table. */
+/** The INTO or APPENDING keyword introducing an inline SQL target. */
 function selectIntoMarker(declaration: SyntaxNode, doc: Text): SyntaxNode | null {
   const host = declaration.parent?.name === 'HostExpression' ? declaration.parent : declaration;
   const prev = prevOf(host);
@@ -984,7 +985,7 @@ function itemEnd(node: SyntaxNode, doc: Text): number | undefined {
 /** The statement or block header a node is in. */
 function statementAround(node: SyntaxNode): SyntaxNode | null {
   let n = node.parent;
-  while (n && n.name !== 'Statement' && n.name !== 'BlockHeader') n = n.parent;
+  while (n && !isStatementNode(n)) n = n.parent;
   return n;
 }
 

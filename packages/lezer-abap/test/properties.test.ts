@@ -7,6 +7,7 @@ import * as fc from 'fast-check';
 import { argumentEnd } from '../src/chars.ts';
 import { parser } from '../src/index.ts';
 import { abapSource, editOf } from './arbitraries.ts';
+import { shape } from './shape.ts';
 
 const anyText = fc.oneof(abapSource(), fc.string({ maxLength: 200, unit: 'binary' }));
 
@@ -17,7 +18,17 @@ it('parses any input into a tree that covers it exactly', () => {
       assert.equal(tree.type.name, 'Program');
       assert.equal(tree.length, src.length);
       // Every node has a type and lies inside its parent.
-      tree.iterate({ enter: (node) => assert.ok(node.from <= node.to && node.to <= src.length) });
+      tree.iterate({
+        enter(node) {
+          const parent = node.node.parent;
+          assert.ok(node.name.length > 0);
+          assert.ok(
+            (parent?.from ?? 0) <= node.from &&
+              node.from <= node.to &&
+              node.to <= (parent?.to ?? src.length),
+          );
+        },
+      });
     }),
     { numRuns: 500 },
   );
@@ -38,7 +49,7 @@ it('reparses an edit incrementally into the same tree as a fresh parse', () => {
         const change = { fromA: at, toA: end, fromB: at, toB: at + insert.length };
         fragments = TreeFragment.applyChanges(fragments, [change]);
         const tree = parser.parse(doc, fragments);
-        assert.equal(tree.toString(), parser.parse(doc).toString());
+        assert.equal(shape(tree), shape(parser.parse(doc)));
         fragments = TreeFragment.addTree(tree, fragments);
       }
     }),
@@ -125,7 +136,7 @@ it('parses pathological input in time comparable to ordinary code', () => {
   }
 });
 
-it('matches fresh parse after editing /* or */ inside an EXEC SQL block', () => {
+it('matches fresh parse after removing and restoring /* inside an EXEC SQL block', () => {
   const pad = 'abc '.repeat(500);
   const old = `EXEC SQL.\n/*\nx.\n${pad}ENDEXEC.\n${pad}\n*/\nENDEXEC.\n${'WRITE x.\n'.repeat(100)}`;
   const openAt = old.indexOf('/*');
@@ -133,11 +144,11 @@ it('matches fresh parse after editing /* or */ inside an EXEC SQL block', () => 
   const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(old)), [
     { fromA: openAt, toA: openAt + 2, fromB: openAt, toB: openAt + 2 },
   ]);
-  assert.equal(parser.parse(next, fragments).toString(), parser.parse(next).toString());
+  assert.equal(shape(parser.parse(next, fragments)), shape(parser.parse(next)));
   const reinserted = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(next)), [
     { fromA: openAt, toA: openAt + 2, fromB: openAt, toB: openAt + 2 },
   ]);
-  assert.equal(parser.parse(old, reinserted).toString(), parser.parse(old).toString());
+  assert.equal(shape(parser.parse(old, reinserted)), shape(parser.parse(old)));
 });
 
 it('does not scan pragma arguments past their exclusive limit', () => {

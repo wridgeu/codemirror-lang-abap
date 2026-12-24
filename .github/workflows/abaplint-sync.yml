@@ -55,7 +55,7 @@ jobs:
 
       - name: Block structure on SAP ABAP cheat sheets (modern ABAP Cloud / RAP / SQL)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: npm run compare:parse -- abap-cheat-sheets/src 2>&1 | tee cheatsheets.log
+        run: npm run compare:parse -- --require-blocks abap-cheat-sheets/src 2>&1 | tee cheatsheets.log
 
       - id: prepare
         name: Prepare bounded issue report

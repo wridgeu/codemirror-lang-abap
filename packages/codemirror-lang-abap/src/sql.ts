@@ -21,18 +21,19 @@ function execSqlRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
   return ranges;
 }
 
-/**
- * The range of SQLScript in an AMDP method: its body from the start of its first line. The body
- * token starts at its first word; the indentation before it belongs to the SQL as well, or that
- * line would take ABAP's comments and completion at its start.
- */
+/** Include blank body lines, but leave a trailing header comment in ABAP. */
 function sqlScriptRange(node: SyntaxNodeRef, input: Input): { from: number; to: number }[] {
-  const script = node.node.getChild('SqlScript');
   const header = node.node.firstChild;
-  if (!script || !header) return [];
-  // From the start of the line the body starts on, which may be the header's own line.
-  const gap = input.read(header.to, script.from);
-  return [{ from: header.to + gap.lastIndexOf('\n') + 1, to: script.to }];
+  if (!header) return [];
+  const script = node.node.getChild('SqlScript');
+  // Older parser releases only identify AMDP methods with a nonempty body.
+  if (!script && !header.firstChild?.type.is('AmdpMethod')) return [];
+  const to = script?.to ?? node.node.getChild('ENDMETHOD')?.from ?? node.to;
+  const gap = input.read(header.to, script?.from ?? to);
+  const newline = gap.indexOf('\n');
+  if (!script && newline < 0) return [];
+  const from = header.to + newline + 1;
+  return from < to ? [{ from, to }] : [];
 }
 
 /** A parse wrapper that parses EXEC SQL bodies and AMDP SQLScript bodies with `sql`. */

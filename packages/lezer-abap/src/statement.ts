@@ -325,7 +325,12 @@ const LIST_END: ReadonlySet<string | undefined> = new Set(
     ' ',
   ),
 );
-const SET_OPERATORS: ReadonlySet<string | undefined> = new Set(['union', 'intersect', 'except']);
+/** Set operators that combine SELECT results. */
+export const SET_OPERATORS: ReadonlySet<string | undefined> = new Set([
+  'union',
+  'intersect',
+  'except',
+]);
 const OLD_LIST_END: ReadonlySet<string | undefined> = new Set(['from', 'into', 'appending']);
 
 /**
@@ -1021,6 +1026,7 @@ interface InScanState {
   mode: 'code' | 'template';
   spaced: boolean;
   frames: InScanFrame[];
+  constructorAt: number;
 }
 
 const isCondPhase = (p: FramePhase): boolean =>
@@ -1066,17 +1072,17 @@ const EXPR_ARITH_OPS = new Set([PLUS, MINUS, STAR, SLASH]);
 export const isTypeChar = (c: number) =>
   c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
 
-/** Whether `#` or a type directly before `(` follows a constructor operator ending at `end` (<= 0). */
-function constructorFollowsBeforeZero(input: Chars, end: number): boolean {
+/** Offset of the constructor argument list before IN, or 0 if absent. */
+function constructorParen(input: Chars, end: number): number {
   const start = skipBlank(input, end, 0);
-  if (start <= end || start >= 0) return false;
+  if (start <= end || start >= 0) return 0;
   const first = input.peek(start);
-  if (first === HASH) return true;
-  if (!isWord(first) && first !== SLASH) return false;
+  if (first === HASH) return input.peek(start + 1) === LPAREN ? start + 1 : 0;
+  if (!isWord(first) && first !== SLASH) return 0;
   let i = start;
   const max = Math.min(start + HEADER_LIMIT, 0);
   while (i < max && (isWord(input.peek(i)) || isTypeChar(input.peek(i)))) i++;
-  return i < 0 && input.peek(i) === LPAREN;
+  return i < 0 && input.peek(i) === LPAREN ? i : 0;
 }
 
 /** Reads a lower-cased word in `comparisonInContext`, including hyphenated `BIT-*` operators. */
@@ -1094,21 +1100,6 @@ interface InWordToken {
   end: number;
 }
 
-function stepInCondOperand(
-  input: Chars,
-  token: InWordToken,
-  top: InScanFrame,
-  isCond: boolean,
-): void {
-  const isCtor =
-    CONSTRUCTOR_OPERATOR_SET.has(token.word) && constructorFollowsBeforeZero(input, token.end);
-  if (isCtor) {
-    top.phase = 'expectOperand';
-  } else {
-    top.phase = top.phase === 'afterParen' && isCond ? 'maybeCond' : 'condOperand';
-  }
-}
-
 const isAwaitingOperand = (p: FramePhase): boolean => p === 'expectOperand' || p === 'afterParen';
 
 /** Updates the top `comparisonInContext` frame for a word token. */
@@ -1121,9 +1112,11 @@ function stepInWord(
   const top = scan.frames.at(-1)!;
   if (isOperandPhase(top.phase) && !scan.spaced) return;
   const isCond = conditionWords.has(token.word);
+  const paren = CONSTRUCTOR_OPERATOR_SET.has(token.word) ? constructorParen(input, token.end) : 0;
+  if (paren) scan.constructorAt = paren;
   if (isAwaitingOperand(top.phase)) {
-    if (token.word === 'not' || token.word === 'bit-not') top.phase = 'expectOperand';
-    else stepInCondOperand(input, token, top, isCond);
+    if (paren || token.word === 'not' || token.word === 'bit-not') top.phase = 'expectOperand';
+    else top.phase = top.phase === 'afterParen' && isCond ? 'maybeCond' : 'condOperand';
     return;
   }
   if (isCondOperand(top.phase) && ARITH_WORDS.has(token.word)) {
@@ -1137,10 +1130,12 @@ function stepInWord(
 const OPERAND_STARTS = new Set([AT_SIGN, LT, BANG, SLASH, HASH]);
 
 /** Handles `(`, `[`, `)`, `]` in `comparisonInContext`, returning whether `c` was a bracket. */
-function stepInBracket(frames: InScanFrame[], c: number): boolean {
+function stepInBracket(frames: InScanFrame[], c: number, constructor: boolean): boolean {
   if (c === LPAREN || c === LBRACKET) {
     frames.push(
-      c === LPAREN ? { kind: 'paren', phase: 'afterParen' } : { kind: 'bracket', phase: 'other' },
+      c === LPAREN
+        ? { kind: 'paren', phase: constructor ? 'other' : 'afterParen' }
+        : { kind: 'bracket', phase: 'other' },
     );
     return true;
   }
@@ -1196,7 +1191,7 @@ function stepInSymbol(input: Chars, i: number, scan: InScanState): number {
     scan.mode = 'template';
     return i + 1;
   }
-  if (stepInBracket(scan.frames, c)) return i + 1;
+  if (stepInBracket(scan.frames, c, scan.constructorAt === i)) return i + 1;
   const next = stepInOperandSymbol(input, i, scan, c);
   if (next !== null) return next;
   top.phase = 'other';
@@ -1289,12 +1284,15 @@ export function comparisonInContext(
     scan = {
       start,
       at: start,
+      constructorAt: 0,
       mode: 'code',
       spaced: true,
       frames: [{ kind: 'root', phase: 'other' }],
     };
     memo.inScan = scan;
   }
+  // Offsets are relative to the IN being classified, never to an earlier memoized scan.
+  scan.constructorAt = 0;
   let i = scan.at - base;
   while (i < 0) {
     i =

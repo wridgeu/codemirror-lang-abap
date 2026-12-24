@@ -3,12 +3,12 @@ import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import type { EditorState } from '@codemirror/state';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
-import { abap } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+import { parsed } from './parsed.ts';
 
 const doc = [
   'REPORT zdemo.', // 0
@@ -34,13 +34,6 @@ const doc = [
   '  lv_x = `a`.', // 20
   '  PERFORM show USING gv_count.', // 21
 ].join('\n');
-
-/** A state of `text` with its finished parse tree (an update moves it into the state). */
-function parsed(text: string): EditorState {
-  const created = EditorState.create({ doc: text, extensions: abap() });
-  ensureSyntaxTree(created, text.length, 5000);
-  return created.update({}).state;
-}
 
 const state = parsed(doc);
 const lines = doc.split('\n');
@@ -233,6 +226,7 @@ function answers(s: EditorState) {
     (abapCompletion(new CompletionContext(s, pos, true)) as CompletionResult | null)?.options.map(
       (o) => o.label,
     );
+  assert.ok(names.length > 0, 'expected references to compare');
   const method = s.doc.toString().indexOf('lv_three = ') + 3;
   return { names, inMethod: labels(method), members: labels(s.doc.length) };
 }
@@ -257,7 +251,7 @@ describe('scopes after an edit', () => {
     );
     return syntaxTree(after)
       .topNode.getChildren('ClassBlock')
-      .some((n) => trees.has(n.tree));
+      .some((n) => n.tree !== null && trees.has(n.tree));
   };
   const edits: [string, (t: string) => { from: number; to?: number; insert?: string }][] = [
     ['inserts a line before every block', () => ({ from: 14, insert: '* moved\n' })],
@@ -278,10 +272,25 @@ describe('scopes after an edit', () => {
     it(`answers as a fresh parse after an edit that ${what}`, () => {
       answers(before); // fill the caches of the trees the edit keeps
       const changed = before.update({ changes: edit(text) }).state;
-      ensureSyntaxTree(changed, changed.doc.length, 5000);
+      assert.ok(ensureSyntaxTree(changed, changed.doc.length, 5000));
       const after = changed.update({}).state;
       assert.ok(reused(after), 'the edit keeps the tree of a class');
-      assert.deepEqual(answers(after), answers(parsed(after.doc.toString())));
+      const actual = answers(after);
+      assert.ok(actual.inMethod?.includes('iv_three'));
+      assert.ok(actual.members);
+      assert.ok(actual.members.includes('mv_two_1'));
+      const edited = after.doc.toString();
+      assert.equal(actual.members.includes('mv_new'), edited.includes('DATA mv_new TYPE'));
+      for (const name of ['gv_top', 'lv_three']) {
+        const use = nameAt(after, edited.lastIndexOf(name));
+        assert.ok(use);
+        const declaration = edited.indexOf(`DATA ${name} TYPE`);
+        assert.equal(
+          declarationOf(after, use)?.from,
+          declaration < 0 ? undefined : declaration + 'DATA '.length,
+        );
+      }
+      assert.deepEqual(actual, answers(parsed(edited)));
     });
   }
 });

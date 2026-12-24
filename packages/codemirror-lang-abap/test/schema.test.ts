@@ -3,11 +3,10 @@ import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionSource } from '@codemirror/autocomplete';
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { ensureSyntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
 
 import { abap, abapLanguage, type AbapSchema, abapSchemaCompletionSource } from '../src/index.ts';
 import { abapWithSql } from '../src/sql.ts';
+import { parsed } from './parsed.ts';
 
 const SCHEMA: AbapSchema = {
   tables: {
@@ -21,28 +20,31 @@ function complete(marked: string, schema: AbapSchema = SCHEMA, explicit = true) 
   const pos = marked.indexOf('§');
   assert.ok(pos >= 0, 'missing cursor mark §');
   const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-  let state = EditorState.create({ doc, extensions: [abap({ schema })] });
-  ensureSyntaxTree(state, doc.length, 5000);
-  state = state.update({}).state;
+  const state = parsed(doc, abap({ schema }));
   const sources = state.languageDataAt<CompletionSource>('autocomplete', pos);
   const context = new CompletionContext(state, pos, explicit);
   const options = [];
   for (const source of sources) {
     const res = source(context);
-    if (res && !('then' in res)) options.push(...res.options);
+    assert.ok(!res || !('then' in res), 'the test must await asynchronous completions');
+    if (res) options.push(...res.options);
   }
   return options;
 }
 
-function schemaOnly(marked: string, schema: AbapSchema = SCHEMA, explicit = true) {
+function schemaResult(marked: string, schema: AbapSchema = SCHEMA, explicit = true) {
   const pos = marked.indexOf('§');
   assert.ok(pos >= 0, 'missing cursor mark §');
   const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-  let state = EditorState.create({ doc, extensions: [abapLanguage] });
-  ensureSyntaxTree(state, doc.length, 5000);
-  state = state.update({}).state;
+  const state = parsed(doc, abapLanguage);
   const res = abapSchemaCompletionSource(schema)(new CompletionContext(state, pos, explicit));
-  return res && !('then' in res) ? res.options : null;
+  assert.ok(!res || !('then' in res), 'schema completion must be synchronous');
+  return res;
+}
+
+function schemaOnly(marked: string, schema: AbapSchema = SCHEMA, explicit = true) {
+  const res = schemaResult(marked, schema, explicit);
+  return res?.options ?? null;
 }
 
 describe('abapSchemaCompletionSource', () => {
@@ -162,7 +164,7 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(schemaOnly('SELECT matnr FROM mara WHERE matnr = @§'), null);
   });
 
-  it('skips comments, literals, inline declaration names, and embedded SQL bodies', () => {
+  it('skips comments, literals, inline declaration names, and embedded SQL bodies', async () => {
     assert.equal(schemaOnly('SELECT * FROM mara " §'), null);
     assert.equal(schemaOnly("DATA x TYPE string VALUE '§'."), null);
     assert.equal(schemaOnly('SELECT * FROM mara INTO @DATA(§).'), null);
@@ -178,24 +180,21 @@ describe('abapSchemaCompletionSource', () => {
     const mixedDoc = `${amdp}\nSELECT * FROM §.`;
     const sqlPos = mixedDoc.indexOf('§');
     const abapPos = mixedDoc.lastIndexOf('§') - 1;
-    const mixed = EditorState.create({
-      doc: mixedDoc.replaceAll('§', ''),
-      extensions: [abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA })],
-    });
-    ensureSyntaxTree(mixed, mixed.doc.length, 5000);
-    const sqlLabels = new Set(
-      mixed.languageDataAt<CompletionSource>('autocomplete', sqlPos).flatMap((src) => {
-        const res = src(new CompletionContext(mixed, sqlPos, true));
-        return res && !('then' in res) ? res.options.map((o) => o.label) : [];
-      }),
+    const mixed = parsed(
+      mixedDoc.replaceAll('§', ''),
+      abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA }),
     );
+    async function labelsAt(pos: number) {
+      const sources = mixed.languageDataAt<CompletionSource>('autocomplete', pos);
+      assert.ok(sources.length > 0, 'expected a completion source at the cursor');
+      const results = await Promise.all(
+        sources.map((src) => src(new CompletionContext(mixed, pos, true))),
+      );
+      return new Set(results.flatMap((res) => res?.options.map((o) => o.label) ?? []));
+    }
+    const sqlLabels = await labelsAt(sqlPos);
     assert.ok(!sqlLabels.has('MARA') && !sqlLabels.has('MAKT'));
-    const abapLabels = new Set(
-      mixed.languageDataAt<CompletionSource>('autocomplete', abapPos).flatMap((src) => {
-        const res = src(new CompletionContext(mixed, abapPos, true));
-        return res && !('then' in res) ? res.options.map((o) => o.label) : [];
-      }),
-    );
+    const abapLabels = await labelsAt(abapPos);
     assert.ok(abapLabels.has('MARA') && abapLabels.has('MAKT'));
   });
 
@@ -259,11 +258,7 @@ describe('abapSchemaCompletionSource', () => {
     );
 
     // Plain-word validFor excludes `~` so typing `m~` re-queries.
-    const state = EditorState.create({
-      doc: 'SELECT FROM mara AS m FIELDS m',
-      extensions: [abapLanguage],
-    });
-    ensureSyntaxTree(state, state.doc.length, 5000);
+    const state = parsed('SELECT FROM mara AS m FIELDS m', abapLanguage);
     const res = abapSchemaCompletionSource(SCHEMA)(
       new CompletionContext(state, state.doc.length, true),
     );
@@ -387,6 +382,66 @@ describe('abapSchemaCompletionSource', () => {
     );
   });
 
+  it('offers fields in grouping and sorting positions but not in output targets', () => {
+    for (const tail of ['GROUP BY', 'GROUP BY matnr HAVING', 'ORDER BY']) {
+      const fields = schemaOnly(`SELECT matnr FROM mara ${tail} §`);
+      assert.deepEqual(
+        fields?.map((o) => o.label),
+        ['MATNR', 'MTART', 'MEINS'],
+        tail,
+      );
+    }
+    for (const tail of [
+      'APPENDING TABLE',
+      'FOR ALL ENTRIES IN',
+      'INTO TABLE',
+      'UP TO',
+      'PACKAGE SIZE',
+      'CONNECTION',
+      'USING CLIENT',
+    ]) {
+      assert.equal(schemaOnly(`SELECT matnr FROM mara WHERE matnr = @id ${tail} §`), null, tail);
+    }
+  });
+
+  it('infers projected rows only for a wildcard from a single table', () => {
+    for (const query of [
+      'SELECT DISTINCT * FROM mara INTO TABLE @DATA(rows)',
+      'SELECT FROM mara FIELDS * INTO TABLE @DATA(rows)',
+      'SELECT FROM mara FIELDS * WHERE matnr = @id INTO TABLE @DATA(rows)',
+      'SELECT FROM mara FIELDS * ORDER BY PRIMARY KEY INTO TABLE @DATA(rows)',
+    ]) {
+      assert.deepEqual(
+        schemaOnly(`${query}.\nWRITE rows[ 1 ]-§.`)?.map((o) => o.label),
+        ['MATNR', 'MTART', 'MEINS'],
+        query,
+      );
+    }
+    for (const query of [
+      'SELECT * FROM mara INNER JOIN makt ON mara~matnr = makt~matnr',
+      'SELECT matnr * 2 AS x FROM mara',
+    ]) {
+      assert.equal(schemaOnly(`${query} INTO TABLE @DATA(rows).\nWRITE rows[ 1 ]-§.`), null, query);
+    }
+  });
+
+  it('stops offering columns in row limits, buffer options and database hints', () => {
+    assert.deepEqual(
+      schemaOnly('SELECT matnr FROM mara ORDER BY §')?.map((option) => option.label),
+      ['MATNR', 'MTART', 'MEINS'],
+    );
+    for (const tail of [
+      'ORDER BY matnr OFFSET',
+      'WHERE a = 1 BYPASSING',
+      'WHERE a = 1 %_HINTS',
+      'ORDER BY PRIMARY KEY UP TO',
+      'ORDER BY PRIMARY KEY OFFSET',
+      'ORDER BY PRIMARY KEY BYPASSING',
+    ]) {
+      assert.equal(schemaOnly(`SELECT matnr FROM mara ${tail} §`), null, tail);
+    }
+  });
+
   it('suppresses unqualified DDIC fields in non-field SQL clauses and host expressions', () => {
     // Non-field clauses and host expressions suppress unqualified DDIC fields.
     assert.equal(schemaOnly('SELECT * FROM mara INTO §.'), null);
@@ -441,8 +496,7 @@ describe('abapSchemaCompletionSource', () => {
 
     // Non-explicit trigger on empty identifier returns null.
     const src = abapSchemaCompletionSource(SCHEMA);
-    const s2 = EditorState.create({ doc: 'SELECT FROM .', extensions: [abap()] });
-    ensureSyntaxTree(s2, s2.doc.length, 5000);
+    const s2 = parsed('SELECT FROM .');
     assert.equal(src(new CompletionContext(s2, 'SELECT FROM '.length, false)), null);
 
     // Local CLASS with same name as DDIC table shadows DDIC table fields on ->.
@@ -525,12 +579,7 @@ describe('abapSchemaCompletionSource', () => {
       '  SELECT * FROM ',
       'ENDMETHOD.',
     ].join('\n');
-    let mixedState = EditorState.create({
-      doc: amdpDoc,
-      extensions: [abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA })],
-    });
-    ensureSyntaxTree(mixedState, amdpDoc.length, 5000);
-    mixedState = mixedState.update({}).state;
+    const mixedState = parsed(amdpDoc, abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA }));
     const amdpPos = amdpDoc.indexOf('FROM ') + 5;
     assert.equal(src(new CompletionContext(mixedState, amdpPos, true)), null);
 
@@ -1091,9 +1140,7 @@ describe('abapSchemaCompletionSource', () => {
   it('completes inside deeply nested parentheses in linear time', () => {
     const depth = 1500;
     const text = `IF ${'( '.repeat(depth)}abc = 1${' )'.repeat(depth)}. ENDIF.`;
-    let state = EditorState.create({ doc: text, extensions: [abap()] });
-    ensureSyntaxTree(state, text.length, 5000);
-    state = state.update({}).state;
+    const state = parsed(text);
     const pos = text.indexOf('abc') + 3;
     const src = abapSchemaCompletionSource(SCHEMA);
     const t0 = performance.now();
@@ -1102,4 +1149,48 @@ describe('abapSchemaCompletionSource', () => {
     assert.equal(res, null);
     assert.ok(elapsed < 250, `expected linear completion (<250ms), got ${elapsed.toFixed(1)}ms`);
   });
+});
+
+it('offers dictionary types through table, range, line and reference modifiers', () => {
+  for (const clause of ['SORTED TABLE OF', 'HASHED TABLE OF', 'LINE OF', 'RANGE OF', 'REF TO']) {
+    const source = `DATA item TYPE ${clause} ma§.`;
+    const result = schemaResult(source);
+    assert.deepEqual(
+      result?.options.map((o) => o.label),
+      ['MARA', 'MAKT', 'MATNR', 'WERKS_D'],
+      source,
+    );
+    assert.equal(result?.from, source.indexOf('ma§'), source);
+  }
+  assert.equal(schemaOnly('DATA item TYPE i VALUE ma§.'), null);
+});
+
+it('replaces only the typed prefix when accepting a schema suggestion', () => {
+  for (const [marked, expected, label, type] of [
+    ['SELECT * FROM ma§', 'SELECT * FROM MARA', 'MARA', 'type'],
+    ['SELECT a~mt§ FROM mara AS a', 'SELECT a~MTART FROM mara AS a', 'MTART', 'property'],
+    ['DATA x TYPE mara-mt§.', 'DATA x TYPE mara-MTART.', 'MTART', 'property'],
+    [
+      'DATA line TYPE mara. WRITE line-mt§.',
+      'DATA line TYPE mara. WRITE line-MTART.',
+      'MTART',
+      'property',
+    ],
+    [
+      'DATA row TYPE mara. WRITE row-mt§.',
+      'DATA row TYPE mara. WRITE row-MTART.',
+      'MTART',
+      'property',
+    ],
+  ] as const) {
+    const result = schemaResult(marked);
+    assert.ok(result, marked);
+    const option = result.options.find((o) => o.label === label);
+    assert.equal(option?.type, type, marked);
+    assert.equal(
+      marked.slice(0, result.from) + label + marked.slice(marked.indexOf('§') + 1),
+      expected,
+      marked,
+    );
+  }
 });

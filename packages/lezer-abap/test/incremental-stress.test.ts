@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { type Input, TreeFragment, type Tree } from '@lezer/common';
+import { TreeFragment, type Tree } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
-import { shape } from './shape.ts';
+import { lineInput, shape } from './shape.ts';
 
 // Chained random edits on documents where line-start CASE / WHEN / ELSE depend on text far before
 // them (an SQL statement, an open CASE expression) and where edits break block structure, so
@@ -122,19 +122,6 @@ function randomEdit(doc: string, random: (n: number) => number): Edit {
   target.lastIndex = from;
   const match = target.exec(doc);
   return match ? { from: match.index, to: match.index + match[0].length, insert: '' } : edit;
-}
-
-/** Reads `text` a line at a time, as CodeMirror's document input does. */
-function lineInput(text: string): Input {
-  return {
-    length: text.length,
-    lineChunks: true,
-    chunk(from) {
-      const end = text.indexOf('\n', from);
-      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
-    },
-    read: (from, to) => text.slice(from, to),
-  };
 }
 
 /** The number of edits in `steps` chained edits of `doc` whose incremental reparse differs. */
@@ -298,5 +285,13 @@ it('parses blocks nested beyond the parse stack, also incrementally, into trees 
   const ifs = `${'IF a = 1.\n'.repeat(5000)}  x = 1.\n${'ENDIF.\n'.repeat(5000)}`;
   for (const at of [ifs.indexOf('\n', 15_000), ifs.indexOf('ENDIF', 60_000)]) {
     assertEditMatches(parser, ifs, { from: at, to: at + 1, insert: '' });
+  }
+});
+
+it('recovers outer delimiters consistently when an inner closer is deleted', () => {
+  for (const expression of ['|{ foo( a ) }|', 'fn( a[ 1 ] )', '|{ a[ 1 ] }| + |{ b }|']) {
+    const doc = `METHOD m.\n${'WRITE x.\n'.repeat(10)}x = ${expression}.\ny = 1.\nENDMETHOD.`;
+    const from = doc.indexOf(expression.includes('[') ? ']' : ')');
+    assertEditMatches(TINY, doc, { from, to: from + 1, insert: '' });
   }
 });

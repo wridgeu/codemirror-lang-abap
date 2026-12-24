@@ -1,8 +1,9 @@
 // Test oracle: parses ABAP files with lezer-abap and with abaplint and compares the blocks (IF,
 // LOOP, METHOD, ...) by where they start, then lists lezer-abap's error nodes. Exits with 1 on
 // any difference. With --require-structure it also exits with 1 when abaplint gives a file no
-// structure (its blocks go unchecked). Usage: node --conditions=abap-source
-// scripts/compare-parse.ts [--require-structure] <file or folder>... (folders: their .abap files,
+// structure (its blocks go unchecked). --require-blocks permits partial corpora but requires
+// at least one compared block. Usage: node --conditions=abap-source
+// scripts/compare-parse.ts [--require-structure | --require-blocks] <file or folder>... (folders: their .abap files,
 // in subfolders too).
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -132,7 +133,7 @@ let comparedBlocks = 0;
 /** Exits 2 with `problem` and the usage. */
 function usage(problem: string): never {
   process.stderr.write(
-    `compare:parse: ${problem}\nusage: compare:parse [--require-structure] <file or folder>...\n`,
+    `compare:parse: ${problem}\nusage: compare:parse [--require-structure | --require-blocks] <file or folder>...\n`,
   );
   process.exit(2);
 }
@@ -140,7 +141,7 @@ function usage(problem: string): never {
 function parse() {
   try {
     return parseArgs({
-      options: { 'require-structure': { type: 'boolean' } },
+      options: { 'require-structure': { type: 'boolean' }, 'require-blocks': { type: 'boolean' } },
       allowPositionals: true,
     });
   } catch (error) {
@@ -155,17 +156,15 @@ if (!files.length) usage('give the .abap files or folders to compare.');
 const differences = files.flatMap(compare);
 for (const path of unchecked)
   process.stdout.write(`no abaplint structure, blocks unchecked: ${path}\n`);
-process.stdout.write(`${files.length} files, ${unchecked.length} without abaplint structure\n`);
+process.stdout.write(
+  `${files.length} files, ${unchecked.length} without abaplint structure, ${comparedBlocks} blocks compared\n`,
+);
 for (const line of differences) process.stdout.write(`${line}\n`);
 process.stdout.write(`${differences.length} differences\n`);
 // A file abaplint cannot read (or a corpus with zero blocks) would otherwise pass unchecked.
-const missingStructure =
-  values['require-structure'] === true && (unchecked.length > 0 || comparedBlocks === 0);
-if (missingStructure) {
-  const reason =
-    unchecked.length > 0
-      ? 'files without abaplint structure (--require-structure)\n'
-      : 'no abaplint blocks compared (--require-structure)\n';
-  process.stdout.write(reason);
-}
-process.exitCode = differences.length || missingStructure ? 1 : 0;
+const missingStructure = values['require-structure'] && unchecked.length > 0;
+const noBlocks = (values['require-structure'] || values['require-blocks']) && comparedBlocks === 0;
+if (missingStructure)
+  process.stdout.write('files without abaplint structure (--require-structure)\n');
+if (noBlocks) process.stdout.write('no abaplint blocks compared\n');
+process.exitCode = differences.length || missingStructure || noBlocks ? 1 : 0;

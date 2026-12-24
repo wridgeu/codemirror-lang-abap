@@ -69,7 +69,8 @@ The root is `Program`.
   class, interface, or EOF (control blocks nest inside).
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
 - AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`
-  token up to `ENDMETHOD`.
+  token up to `ENDMETHOD`. The opening `METHOD` token belongs to the `AmdpMethod` group, even
+  when the body is empty.
 - `StructBlock` (`BEGIN OF ... END OF`), `ParenGroup`, `BracketGroup`.
 - `StringTemplate` with `Interpolation` and `TemplateEscape`. Literal text ends at the line end, as
   in ABAP, so an unclosed template stops there; embedded expressions may span lines.

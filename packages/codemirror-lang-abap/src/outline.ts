@@ -2,6 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
+import { NAMES } from './nodes.ts';
 import { blockName, chainEnd } from './scope.ts';
 import { meaningful, nextOf } from './siblings.ts';
 
@@ -52,7 +53,7 @@ function nameOf(state: EditorState, block: SyntaxNode): string {
 // The statements that declare methods in a class definition.
 const DECLARES_METHODS = /^(?:class-)?methods$/iu;
 // A method name, which the parser reads as a keyword where it may start a statement (`, stop`).
-const NAME_NODES = new Set(['Identifier', 'Keyword']);
+const NAME_NODES = new Set([...NAMES, 'Keyword']);
 
 /** The end of the declaration that starts at `node`: the `,` or `.` after it. */
 function declarationEnd(node: SyntaxNode): number {
@@ -88,15 +89,6 @@ function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutline
   return out;
 }
 
-/** The methods a class or interface definition declares. */
-function definedMethods(state: EditorState, block: SyntaxNode): AbapOutlineEntry[] {
-  const statements =
-    block.name === 'InterfaceBlock'
-      ? block.getChildren('Statement')
-      : block.getChildren('SectionBlock').flatMap((section) => section.getChildren('Statement'));
-  return statements.flatMap((statement) => declaredMethods(state, statement));
-}
-
 /**
  * The outline entries among `parent`'s children; classes and interfaces get their methods as
  * children: the method blocks of an implementation, the declarations of a definition.
@@ -104,12 +96,22 @@ function definedMethods(state: EditorState, block: SyntaxNode): AbapOutlineEntry
 function entries(state: EditorState, parent: SyntaxNode): AbapOutlineEntry[] {
   const out: AbapOutlineEntry[] = [];
   for (let node = parent.firstChild; node; node = node.nextSibling) {
+    if (
+      node.name === 'SectionBlock' ||
+      node.name === 'EnhancementBlock' ||
+      node.name === 'EnhancementSectionBlock'
+    ) {
+      out.push(...entries(state, node));
+      continue;
+    }
+    if (node.name === 'Statement' && parent.name !== 'Program') {
+      out.push(...declaredMethods(state, node));
+      continue;
+    }
     const kind = KINDS[node.name];
     if (!kind) continue;
     const { from, to } = node;
-    let children: AbapOutlineEntry[] = [];
-    if (kind === 'class') children = [...entries(state, node), ...definedMethods(state, node)];
-    else if (kind === 'interface') children = definedMethods(state, node);
+    const children = kind === 'class' || kind === 'interface' ? entries(state, node) : [];
     out.push({ kind, name: nameOf(state, node), from, to, children });
   }
   return out;

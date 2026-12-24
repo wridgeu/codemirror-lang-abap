@@ -18,7 +18,7 @@
     "format:check": "oxfmt --check",
     "typecheck": "tsc",
     "test": "node --conditions=abap-source --test \"packages/*/test/*.test.ts\"",
-    "test:words": "node --conditions=abap-source --test scripts/check-words.test.ts scripts/check-blocks.test.ts scripts/check-followers.test.ts scripts/compare-tokens.test.ts scripts/compare-parse.test.ts",
+    "test:words": "node --conditions=abap-source --test \"scripts/*.test.ts\"",
     "test:mutation": "stryker run",
     "test:e2e": "npm run build && playwright test",
     "generate:followers": "node --conditions=abap-source scripts/write-followers.ts",

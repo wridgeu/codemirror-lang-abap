@@ -677,3 +677,49 @@ CONVERT UTCLONG lv_u INTO DATE lv_d TIME lv_t FRACTIONAL SECONDS lv_s TIME ZONE 
 ==>
 
 Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,TypeName,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# A hyphenated keyword in operand position selects a component
+
+line-count = 1.
+WRITE line-size.
+IF read-only = abap_true. ENDIF.
+
+==>
+
+Program(Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),ENDIF,"."))
+
+# Namespace prefixes and range components stay names in field lists
+
+SORT lt BY /ns/field type.
+SORT lt BY sign option low high.
+DATA x LIKE /ns/table OF i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))
+
+# Adjacent operators preserve host variables, field symbols and pragmas
+
+a=@lv. a=<fs>. a+##NEEDED. a<>@lv.
+
+==>
+
+Program(Statement(Identifier,Operator,HostVariable,"."),Statement(Identifier,Operator,FieldSymbol,"."),Statement(Identifier,Operator,Pragma,"."),Statement(Identifier,Operator,HostVariable,"."))
+
+# FILTER membership and predicate IN inside a call
+
+x = FILTER ty( lt IN rt WHERE a = b ).
+x = FILTER #( lt IN rt WHERE a = b ).
+IF a IN r AND xsdbool( a IN r ) = abap_true. ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Identifier,ParenGroup("(",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,BuiltinFunction,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),Operator,BuiltinConstant,"."),ENDIF,"."))
+
+# Namespaced association
+
+SELECT * FROM zi_a\/ns/assoc INTO TABLE @DATA(lt).
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,AssociationSelector,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))

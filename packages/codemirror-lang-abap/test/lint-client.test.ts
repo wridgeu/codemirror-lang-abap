@@ -6,7 +6,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
 import { type AbapLintEndpoint, LintClient, NoAnswer } from '../src/lint-client.ts';
-import { type Check, readAnswer, readCheck } from '../src/lint-protocol.ts';
+import { type Check, readAnswer, readCheck, readReady } from '../src/lint-protocol.ts';
 
 type Listener = (event: object) => void;
 type EventType = 'message' | 'messageerror' | 'error';
@@ -104,6 +104,21 @@ const issue = {
 describe('the lint protocol', () => {
   const address = { type: 'abap-lint:answer', client: 'c', id: 0 };
 
+  it('distinguishes a worker session from a bare ready signal and unrelated messages', () => {
+    const type = 'abap-lint:ready';
+    assert.deepEqual(readReady(type), { session: undefined });
+    assert.deepEqual(readReady({ type, session: 'worker-2' }), { session: 'worker-2' });
+    for (const data of [
+      null,
+      {},
+      { type },
+      { type, session: 1 },
+      { type: 'other', session: 'worker-2' },
+    ]) {
+      assert.equal(readReady(data), undefined);
+    }
+  });
+
   it('reads well-formed answers to the client', () => {
     assert.deepEqual(readAnswer({ ...address, issues: [issue] }, 'c'), { id: 0, result: [issue] });
     assert.deepEqual(readAnswer({ ...address, error: 'e' }, 'c'), {
@@ -130,6 +145,9 @@ describe('the lint protocol', () => {
     for (const fields of [
       {},
       { issues: 'none' },
+      { issues: [{ ...issue, key: 0 }] },
+      { issues: [{ ...issue, start: { 0: 1, 1: 2, length: 2 } }] },
+      { issues: [{ ...issue, end: [1, 2, 3] }] },
       { issues: [{ ...issue, severity: 'Fatal' }] },
       { issues: [{ ...issue, start: [1, Number.NaN] }] },
       { issues: [{ ...issue, end: [1] }] },
@@ -165,6 +183,10 @@ describe('the lint protocol', () => {
       malformed: { client: 'c', id: 1 },
     });
     assert.equal(readCheck({ ...sound, id: '1', config: '{}' }), undefined);
+    assert.deepEqual(readCheck({ ...sound, filename: null, config: '{}' }), {
+      ok: false,
+      malformed: { client: 'c', id: 1 },
+    });
     assert.equal(readCheck('abap-lint:hello'), undefined);
   });
 });
@@ -182,10 +204,18 @@ describe('the lint client', () => {
     const { endpoint, client, serve } = ready();
     const answers = [ask(client, {}, 'a'), ask(client, {}, 'b'), ask(client, {}, 'c')];
     serve();
-    assert.deepEqual(
-      endpoint.checks.map((c) => c.text),
-      ['a'],
-    );
+    assert.equal(endpoint.posted.length, 2);
+    const first = endpoint.checks[0];
+    assert.ok(first);
+    const { client: sender, id, ...payload } = first;
+    assert.ok(sender.length > 0);
+    assert.ok(Number.isInteger(id));
+    assert.deepEqual(payload, {
+      type: 'abap-lint:check',
+      text: 'a',
+      filename: 'zcode.prog.abap',
+      config: '{}',
+    });
     endpoint.answer(endpoint.checks[0]);
     endpoint.answer(endpoint.checks[1]);
     assert.deepEqual(
@@ -706,4 +736,15 @@ describe('the lint client', () => {
         String(error.errors[1]) === 'Error: second boom',
     );
   });
+});
+
+it('rejects queued checks on an unreadable handshake and can retry', async () => {
+  const { client, endpoint, serve } = ready();
+  const first = ask(client, {}, 'a', 100);
+  endpoint.send(null, 'messageerror');
+  assert.match(String(await first), /could not be read/u);
+  const next = ask(client, {}, 'b');
+  serve();
+  endpoint.answer(endpoint.checks[0]);
+  assert.deepEqual(await next, []);
 });

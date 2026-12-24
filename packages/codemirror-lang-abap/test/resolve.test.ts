@@ -2,22 +2,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
-import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
+import { syntaxTree } from '@codemirror/language';
+import type { EditorState } from '@codemirror/state';
+import { goToAbapDeclaration } from 'codemirror-lang-abap';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
 import { declarationOf, membersAfter, nameAt, occurrences } from '../src/resolve.ts';
 import { placeAt, scopeKept } from '../src/scope.ts';
-
-/** A state of `text` with its finished parse tree (an update moves it into the state). */
-function parsed(text: string): EditorState {
-  const created = EditorState.create({ doc: text, extensions: abap() });
-  ensureSyntaxTree(created, text.length, 5000);
-  return created.update({}).state;
-}
+import { parsed } from './parsed.ts';
 
 /** The state of `source` without its cursor mark `§`, and where the mark was. */
 function at(source: string): { state: EditorState; pos: number } {
@@ -1137,7 +1131,7 @@ describe('composed interfaces', () => {
     const counted = { ...place, global: { ...place.global, classes } };
     const members = membersAfter(counted, ['obj', '->'])?.map((o) => o.label);
     assert.ok(members?.includes('lif0~m0'), members?.join());
-    assert.ok(reads <= 3, `${reads}`);
+    assert.ok(reads > 0 && reads <= 3, `${reads}`);
   });
 });
 
@@ -1485,6 +1479,158 @@ describe('FORM parameters and METHOD headers', () => {
       '1: ty_x TYPE i.',
     );
   });
+});
+
+describe('SQL operand resolution', () => {
+  it('distinguishes database columns from identically named program operands', () => {
+    const prefix = 'DATA qty TYPE i.\n';
+    for (const [abapOperand, statements] of [
+      [
+        true,
+        [
+          'UPDATE mara FROM qty.',
+          'INSERT mara FROM qty.',
+          'MODIFY mara FROM TABLE qty.',
+          'DELETE mara FROM TABLE qty.',
+          'OPEN CURSOR qty FOR SELECT matnr FROM mara.',
+          'SELECT matnr FROM mara APPENDING TABLE qty.',
+          'SELECT matnr FROM mara INTO TABLE qty.',
+          'SELECT matnr FROM mara UP TO qty ROWS INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE matnr = qty INTO TABLE rows.',
+          'SELECT (qty) FROM mara INTO TABLE rows.',
+          'SELECT matnr FROM (qty) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) INTO TABLE rows.',
+          'SELECT matnr FROM mara INTO TABLE rows WHERE (qty).',
+          'SELECT matnr FROM mara INTO TABLE rows WHERE (qty)',
+          'SELECT matnr FROM mara WHERE ( matnr = qty ) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE ( qty IS INITIAL OR matnr = qty ) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE matnr = @( qty + 1 ) INTO TABLE @rows.',
+        ],
+      ],
+      [
+        false,
+        [
+          'INSERT qty FROM wa.',
+          'MODIFY qty FROM TABLE rows.',
+          'DELETE qty FROM TABLE rows.',
+          'DELETE FROM qty WHERE matnr = id.',
+          'UPDATE qty SET matnr = id.',
+          'INSERT INTO qty VALUES wa.',
+          'OPEN CURSOR cur FOR SELECT qty FROM mara.',
+          'SELECT matnr FROM mara GROUP BY qty INTO TABLE rows.',
+          'SELECT matnr FROM mara ORDER BY qty INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty NOT BETWEEN a AND b INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty IS NOT NULL INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty NOT IN ranges INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE ( qty ) + 1 = value INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) = value INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) IS NOT NULL INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) NOT IN ranges INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) BETWEEN a AND b INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) + 1 = value INTO TABLE rows.',
+          'SELECT max( qty ) FROM mara INTO result.',
+          'SELECT matnr FROM mara WHERE matnr = qty INTO TABLE @rows.',
+        ],
+      ],
+    ] as const) {
+      for (const statement of statements) {
+        const doc = prefix + statement;
+        const state = parsed(doc);
+        const pos = doc.lastIndexOf('qty') + 1;
+        assert.equal(syntaxTree(state).resolve(pos).name, 'Identifier', statement);
+        const ref = nameAt(state, pos);
+        if (abapOperand) {
+          assert.ok(ref, statement);
+          assert.equal(declarationOf(state, ref)?.from, prefix.indexOf('qty'), statement);
+        } else assert.ok(ref === null, statement);
+      }
+    }
+  });
+});
+
+describe('expression binder scope', () => {
+  it('resolves row, index and LET variables only in their expression scope', () => {
+    const doc =
+      'DATA idx TYPE i.\nresult = VALUE #( FOR row IN rows INDEX INTO idx LET temp = idx IN ( row + temp + idx ) ).\nWRITE idx.';
+    const state = parsed(doc);
+    for (const [needle, decl] of [
+      ['row +', 'row IN'],
+      ['temp +', 'temp ='],
+      ['idx )', 'idx LET'],
+      ['idx IN', 'idx LET'],
+      ['idx.', 'idx TYPE'],
+    ] as const) {
+      const ref = nameAt(state, doc.indexOf(needle) + 1);
+      assert.ok(ref, needle);
+      assert.equal(declarationOf(state, ref)?.from, doc.indexOf(decl), needle);
+    }
+    const offered = options(doc.replace('row +', '§row +'));
+    for (const name of ['row', 'temp', 'idx'])
+      assert.ok(offered?.includes(`${name}:variable`), name);
+  });
+
+  it('offers the innermost binding once and hides later bindings', () => {
+    const source =
+      'result = VALUE #( FOR row IN rows LET temp = row IN ( VALUE #( FOR row IN other INDEX INTO idx ( § ) ) ) ).';
+    const offered = options(source);
+    assert.ok(offered);
+    for (const entry of ['row:variable', 'temp:variable', 'idx:variable'])
+      assert.equal(offered.filter((x) => x === entry).length, 1, entry);
+    const before = options('result = VALUE #( FOR row IN rows LET temp = §row IN ( temp ) ).');
+    assert.ok(before);
+    assert.ok(before.includes('row:variable'));
+    assert.ok(!before.includes('temp:variable'));
+  });
+
+  it('keeps field-symbol rows distinct from a variable with the same spelling', () => {
+    const source = 'DATA line TYPE i.\nresult = VALUE #( FOR <line> IN rows ( <line> + line ) ).';
+    const state = parsed(source);
+    for (const [use, definition] of [
+      ['<line> +', '<line> IN'],
+      ['line )', 'line TYPE'],
+    ] as const) {
+      const ref = nameAt(state, source.indexOf(use) + 2);
+      assert.ok(ref);
+      assert.equal(declarationOf(state, ref)?.from, source.indexOf(definition));
+    }
+  });
+});
+
+describe('SQL qualifier visibility', () => {
+  const prefix = [
+    'INTERFACE n. DATA attr TYPE i. ENDINTERFACE.',
+    'CLASS lcl DEFINITION. PUBLIC SECTION. INTERFACES n. METHODS m. ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION. METHOD m.',
+  ].join('\n');
+  for (const [kind, query] of [
+    [
+      'CTE',
+      'WITH +cte AS ( SELECT a FROM t1 WHERE col = n~attr ) SELECT a FROM +cte AS n WHERE a = n~attr INTO TABLE lt.',
+    ],
+    [
+      'chained AS:',
+      'SELECT SINGLE matnr FROM mara AS: m WHERE matnr = n~attr, n WHERE matnr = n~attr.',
+    ],
+    [
+      'chained FROM:',
+      'SELECT SINGLE matnr FROM: mara AS m WHERE matnr = n~attr, makt AS n WHERE matnr = n~attr.',
+    ],
+    [
+      'UNION',
+      'SELECT matnr FROM mara AS m WHERE matnr = n~attr UNION SELECT matnr FROM makt AS n WHERE matnr = n~attr INTO TABLE lt.',
+    ],
+  ]) {
+    it(`resolves the interface attribute only outside the SQL alias scope in ${kind}`, () => {
+      const doc = `${prefix}\n${query}\nENDMETHOD. ENDCLASS.`;
+      const state = parsed(doc);
+      const first = nameAt(state, doc.indexOf('~attr') + 2);
+      assert.ok(first);
+      assert.equal(declarationOf(state, first)?.from, doc.indexOf('attr TYPE'));
+      const last = doc.lastIndexOf('~attr') + 2;
+      assert.equal(syntaxTree(state).resolve(last).name, 'Identifier');
+      assert.ok(nameAt(state, last) === null);
+    });
+  }
 });
 
 describe('inline typing and expressions', () => {
@@ -2265,7 +2411,7 @@ describe('inline typing and expressions', () => {
     // Unescaped Open SQL column names do not resolve to same-named ABAP variables.
     const sqlDoc = 'DATA matnr TYPE i. SELECT SINGLE matnr FROM mara INTO @matnr.';
     const sqlState = parsed(sqlDoc);
-    assert.equal(nameAt(sqlState, sqlDoc.indexOf('matnr FROM')), null);
+    assert.ok(nameAt(sqlState, sqlDoc.indexOf('matnr FROM')) === null);
     assert.deepEqual(
       occurrences(sqlState, nameAt(sqlState, 5)!).map((n) => n.from),
       [5, sqlDoc.indexOf('@matnr')],
@@ -2701,7 +2847,7 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     const chainedState = parsed(chainedDoc);
     const chainedMatnrDecl = chainedDoc.indexOf('matnr TYPE');
-    assert.equal(nameAt(chainedState, chainedDoc.lastIndexOf('matnr')), null);
+    assert.ok(nameAt(chainedState, chainedDoc.lastIndexOf('matnr')) === null);
     assert.deepEqual(
       occurrences(chainedState, nameAt(chainedState, chainedMatnrDecl)!).map((n) => n.from),
       [chainedMatnrDecl],
@@ -2730,7 +2876,7 @@ describe('inline typing and expressions', () => {
       '\n',
     );
     const chainedDmlState = parsed(chainedDml);
-    assert.equal(nameAt(chainedDmlState, chainedDml.indexOf('MODIFY mara') + 7), null);
+    assert.ok(nameAt(chainedDmlState, chainedDml.indexOf('MODIFY mara') + 7) === null);
 
     // Chained SELECT isolates table qualifiers per branch so branch 1 `mara` does not shadow branch 2 `mara~attr`.
     const chainedQual = [
@@ -2813,4 +2959,113 @@ describe('inline typing and expressions', () => {
       letYPos,
     );
   });
+});
+
+it('keeps classic SQL predicate columns separate from same-named ABAP operands', () => {
+  for (const op of [
+    '=',
+    '<>',
+    '!=',
+    '<',
+    '>',
+    '<=',
+    '>=',
+    'EQ',
+    'NE',
+    'LT',
+    'LE',
+    'GT',
+    'GE',
+    'LIKE',
+    'NOT LIKE',
+  ]) {
+    const source = `DATA amount TYPE i. SELECT SINGLE id FROM t INTO result WHERE amount ${op} amount.`;
+    const state = parsed(source);
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, source.lastIndexOf('amount')],
+      source,
+    );
+  }
+});
+
+it('links dynamic SQL clause text to its declaration while leaving static names alone', () => {
+  for (const query of [
+    'SELECT SINGLE (part) FROM t INTO @result.',
+    'SELECT FROM t FIELDS (part) INTO TABLE @rows.',
+    'SELECT * FROM t JOIN (part) AS b ON t~id = b~id INTO TABLE @rows.',
+    'SELECT * FROM t WHERE id = @x OR (part) INTO TABLE @rows.',
+    'SELECT * FROM t WHERE NOT (part) INTO TABLE @rows.',
+    'SELECT * FROM t ORDER BY (part) INTO TABLE @rows.',
+    'SELECT id FROM t GROUP BY id HAVING (part) INTO TABLE @rows.',
+    'UPDATE t SET (part) WHERE id = @x.',
+    'INSERT (part) FROM @wa.',
+    'MODIFY (part) FROM @wa.',
+    'DELETE (part) FROM @wa.',
+  ]) {
+    const source = `DATA part TYPE string. SELECT SINGLE part FROM t INTO @x. ${query}`;
+    const state = parsed(source);
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, source.indexOf('(part)') + 1],
+      query,
+    );
+  }
+});
+
+it('distinguishes database targets from local work areas and cursors', () => {
+  for (const statement of [
+    'INSERT rec FROM rec.',
+    'MODIFY rec CLIENT SPECIFIED FROM rec.',
+    'DELETE rec USING CLIENTS IN clients FROM rec.',
+    'DELETE rec USING ALL CLIENTS FROM rec.',
+    'UPDATE rec FROM rec.',
+    'OPEN CURSOR rec FOR SELECT rec FROM rec.',
+  ]) {
+    const source = `DATA rec TYPE i. ${statement}`;
+    const state = parsed(source);
+    const operand = statement.startsWith('OPEN')
+      ? source.indexOf('rec FOR')
+      : source.lastIndexOf('rec');
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, operand],
+      statement,
+    );
+  }
+});
+
+it('resolves report declarations and keeps FORM parameters and statics local', () => {
+  const report = [
+    'PARAMETER p_flag TYPE i.',
+    'TABLES mara.',
+    'NODES spfli.',
+    'FORM show TABLES rows STRUCTURE mara.',
+    'STATICS counter TYPE i.',
+  ].join('\n');
+  for (const [name, target] of [
+    ['p_flag', '1: p_flag TYPE i.'],
+    ['mara', '2: mara.'],
+    ['spfli', '3: spfli.'],
+    ['rows', '4: rows STRUCTURE mara.'],
+    ['counter', '5: counter TYPE i.'],
+  ] as const) {
+    assert.equal(declared(`${report}\nWRITE ${name}§.\nENDFORM.`), target, name);
+  }
+  for (const local of ['rows', 'counter'])
+    assert.equal(declared(`${report}\nENDFORM.\nWRITE ${local}§.`), null, local);
+});
+
+it('resolves a class event and a REFERENCE parameter in its raising method', () => {
+  const definition = [
+    'CLASS lcl DEFINITION.',
+    'PUBLIC SECTION.',
+    'CLASS-EVENTS finished.',
+    'EVENTS changed.',
+    'METHODS run IMPORTING REFERENCE(payload) TYPE i.',
+    'ENDCLASS.',
+  ].join('\n');
+  const body = `${definition}\nCLASS lcl IMPLEMENTATION.\nMETHOD run.\nWRITE payload.\nRAISE EVENT finished.\nENDMETHOD.\nENDCLASS.`;
+  assert.equal(declared(mark(body, 'finished', 1)), '3: finished.');
+  assert.equal(declared(mark(body, 'payload', 1)), '5: payload) TYPE i.');
 });

@@ -1904,11 +1904,6 @@ function find(
   return found;
 }
 
-/**
- * Every occurrence of the name `node` refers to (including `node`): the names that resolve to the
- * same declaration, or, undeclared, alike. In `ranges` only, if given, as the editor marks only
- * what it shows.
- */
 /** Whether `target` is declared inside `proc` (excluding the procedure's own header name). */
 const isProcedureLocal = (proc: SyntaxNode | null, target: number | string): boolean =>
   Boolean(
@@ -1919,6 +1914,11 @@ const isProcedureLocal = (proc: SyntaxNode | null, target: number | string): boo
     headerName(proc.firstChild)?.from !== target,
   );
 
+/**
+ * Every occurrence of the name `node` refers to (including `node`): the names that resolve to the
+ * same declaration, or, undeclared, alike. In `ranges` only, if given, as the editor marks only
+ * what it shows.
+ */
 export function occurrences(
   state: EditorState,
   node: SyntaxNode,

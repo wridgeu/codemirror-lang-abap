@@ -1,6 +1,8 @@
 import type { EditorView } from '@codemirror/view';
 import { expect, type Page, test } from '@playwright/test';
 
+import { SAMPLES } from '../demo/samples.ts';
+
 interface CmContentElement extends HTMLElement {
   cmTile?: { root?: { view?: EditorView }; view?: EditorView };
 }
@@ -48,7 +50,7 @@ const EXPECTED_PRESETS = [
 
 test.describe('codemirror-lang-abap playground E2E', () => {
   for (const preset of EXPECTED_PRESETS) {
-    test(`preset ${preset.id} renders outline, folds, and live abaplint worker diagnostics with zero errors`, async ({
+    test(`preset ${preset.id} renders outline, folds, and live abaplint worker diagnostics without browser errors`, async ({
       page,
     }) => {
       const errors: string[] = [];
@@ -60,11 +62,17 @@ test.describe('codemirror-lang-abap playground E2E', () => {
       await page.goto('/');
       await expect(page.locator('.cm-editor')).toBeVisible();
       await page.selectOption('#preset', preset.id);
+      const sample = SAMPLES.find((s) => s.id === preset.id);
+      if (!sample) throw new Error(`Missing preset ${preset.id}`);
+      await expect(page.locator('.cm-line').first()).toHaveText(sample.code.split('\n')[0]!);
       await expect(page.locator('#outline li')).not.toHaveCount(0);
       expect(await page.locator('#outline li').count()).toBeGreaterThanOrEqual(preset.minOutline);
       // Wait for debounced @abaplint/core Web Worker diagnostics to paint into the editor.
       await expect(page.locator('.cm-lint-marker').first()).toBeVisible({ timeout: 10_000 });
-      expect(await page.locator('.cm-foldGutter .cm-gutterElement').count()).toBeGreaterThan(0);
+      await page.getByTitle('Fold line', { exact: true }).first().click();
+      await expect(page.locator('.cm-foldPlaceholder')).toBeVisible();
+      await page.locator('.cm-foldPlaceholder').click();
+      await expect(page.locator('.cm-foldPlaceholder')).toHaveCount(0);
       expect(errors).toEqual([]);
     });
   }
@@ -129,25 +137,29 @@ test.describe('codemirror-lang-abap playground E2E', () => {
     await expect(page.locator('.cm-editor')).toBeVisible();
 
     // Occurrences + Go to Declaration on lt_items.
-    const usagePos = await page.evaluate(() => {
+    await page.evaluate(() => {
       const el = document.querySelector<CmContentElement>('.cm-content');
       const view = el?.cmTile?.root?.view ?? el?.cmTile?.view;
       if (!view) throw new Error('EditorView not found');
-      const pos = view.state.doc.toString().lastIndexOf('lt_items') + 2;
+      const usage = view.state.doc.toString().lastIndexOf('ASSIGN lt_items[');
+      if (usage < 0) throw new Error('Missing lt_items usage');
+      const pos = usage + 'ASSIGN lt'.length;
       view.focus();
       view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-      return view.state.doc.lineAt(pos).number;
     });
     await expect(page.locator('.cm-abap-occurrence').first()).toBeVisible();
     expect(await page.locator('.cm-abap-occurrence').count()).toBeGreaterThanOrEqual(2);
 
     await page.click('#btn-goto');
-    const declLine = await page.evaluate(() => {
+    const declaration = await page.evaluate(() => {
       const el = document.querySelector<CmContentElement>('.cm-content');
       const view = el?.cmTile?.root?.view ?? el?.cmTile?.view;
-      return view!.state.doc.lineAt(view!.state.selection.main.head).number;
+      if (!view) throw new Error('EditorView not found');
+      const { doc, selection } = view.state;
+      const { from, to } = selection.main;
+      return [doc.lineAt(from).text.trim(), doc.sliceString(from, to)];
     });
-    expect(declLine).toBeLessThan(usagePos);
+    expect(declaration).toEqual(['DATA(lt_items) = lo_store->get_items( ).', 'lt_items']);
 
     // Outline click jumps to the selected block.
     await page.selectOption('#preset', 'oo');

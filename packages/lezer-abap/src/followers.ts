@@ -251,8 +251,8 @@ inverted-date
 job
 join @with exact hierarchy inner left many one right
 key appending connection generate initial into load multiple of options privileged read-only rows
-  value with without @class,data,types boxed @create decimals length @with except intersect union
-  @delete not @delete,with offset up
+  value with without @class,data,types boxed @select bypassing @create decimals length @with except
+  intersect union @delete not @delete,select,with offset up
 kind
 language @method graph sql sqlscript
 last appending connection into options privileged rows @with except intersect union @delete,with

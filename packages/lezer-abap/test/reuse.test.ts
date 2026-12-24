@@ -6,7 +6,7 @@ import { LRParser } from '@lezer/lr';
 
 import { parser } from '../src/index.ts';
 import { reuseEnd, reuseStart } from '../src/statement.ts';
-import { shape } from './shape.ts';
+import { lineInput, shape } from './shape.ts';
 
 const chars = (text: string) => ({
   peek: (i: number) => (i < 0 || i >= text.length ? -1 : text.charCodeAt(i)),
@@ -82,19 +82,6 @@ describe('reuseEnd', () => {
     assert.equal(stop('* c.\nX', 'X'), 0);
   });
 });
-
-/** Reads `text` a line at a time, as CodeMirror's document input does. */
-function lineInput(text: string): Input {
-  return {
-    length: text.length,
-    lineChunks: true,
-    chunk(from) {
-      const end = text.indexOf('\n', from);
-      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
-    },
-    read: (from, to) => text.slice(from, to),
-  };
-}
 
 type Node = Tree | TreeBuffer;
 

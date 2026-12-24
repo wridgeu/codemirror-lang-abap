@@ -26,6 +26,7 @@ import {
   MINUS,
   NEWLINE,
   PERIOD,
+  PIPE,
   PLUS,
   QUESTION,
   QUOTE,
@@ -244,7 +245,7 @@ type object data name version id file language package modifier time action valu
 number kind key keys count component user text test task state source sort position method class
 form function date timestamp timezone code index line column order length offset program read
 save create get run handle mode size title level message node parent child root result failed
-reported mapped entities entity
+reported mapped entities entity sign option low high field
 `;
 for (const word of NAME_KEYWORDS.trim().split(/\s+/u)) {
   const entry = findEntry(word);
@@ -371,8 +372,9 @@ const minusSelects = (next: number) =>
   next === GT || isWord(next) || next === SLASH || next === LPAREN;
 
 /** The lower-case word (with hyphens) after blanks from `offset`, and the offset after it. */
-function nextWord(input: InputStream, offset: number) {
-  const start = skipBlank(input, offset, offset + HEADER_LIMIT);
+function nextWord(input: InputStream, offset: number, allowEscape = false) {
+  let start = skipBlank(input, offset, offset + HEADER_LIMIT);
+  if (allowEscape && input.peek(start) === BANG && isStart(input.peek(start + 1))) start++;
   let word = '';
   let i = start;
   for (
@@ -800,40 +802,27 @@ const AFTER_NAMES = wordSet(`
  */
 function inNameList(input: InputStream, entry: Entry, next: number) {
   const word = entry.word;
-  // Comment words could pass for names or a head: a raw walk finds a head, a slower one that skips
-  // comments confirms it. shortcut: a raw walk stops at a comment's `.`, missing a head before it.
   return (
     entry.name &&
     !AFTER_NAMES.has(word) &&
-    walkToHead(input, word, rawBefore) &&
     // `key TYPE string` declares; `WITH KEY type name` lists names.
     !((word === 'type' || word === 'like') && typeFollows(input, next, word)) &&
-    walkToHead(input, word, codeBefore)
+    walkToHead(input, word)
   );
-}
-
-/** Offset of the last character at or before `i` after blanks, comments included. */
-function rawBefore(input: InputStream, i: number) {
-  while (isSpace(input.peek(i))) i--;
-  return i;
 }
 
 /** Offset of the last character at or before `i` outside blanks and comments. */
 const codeBefore = (input: InputStream, i: number) => precedingChar(input, i).at;
 
-/** Whether the words before the input position, read with `before`, lead to a head of `word`. */
-function walkToHead(
-  input: InputStream,
-  word: string,
-  before: (input: InputStream, i: number) => number,
-) {
+/** Follow names back to their list head, skipping comments even when they end in punctuation. */
+function walkToHead(input: InputStream, word: string) {
   let i = -1;
   let list: 'spaced' | 'comma' = 'spaced';
   for (let n = 0; n < 8; n++) {
-    i = before(input, i);
+    i = codeBefore(input, i);
     if (input.peek(i) === COMMA) {
       list = 'comma';
-      i = before(input, i - 1);
+      i = codeBefore(input, i - 1);
     }
     const entry = entryEndingAt(input, i);
     if (entry === null) return false;
@@ -935,6 +924,15 @@ function entryEndingAt(input: InputStream, end: number) {
     power = Math.imul(power, 31);
     if (length < 64) prevBuf[63 - length] = c;
     length++;
+  }
+  // Skip the entire /namespace/name when looking back through an operand list.
+  if (input.peek(start) === SLASH && isStart(input.peek(start + 1))) {
+    let slash = start - 1;
+    while (isWord(input.peek(slash))) slash--;
+    if (slash < start - 1 && input.peek(slash) === SLASH) {
+      entryStart = slash;
+      return;
+    }
   }
   entryStart = start + 1;
   if (nameOnlyAt(input, entryStart)) return;
@@ -1078,14 +1076,14 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
   of: (input: InputStream, _stack: Stack, term: number, end: number) =>
     nextWord(input, end).word === 'of' ? term : -1,
   class(input: InputStream, _stack: Stack, term: number, end: number) {
-    const kind = nextWord(input, nextWord(input, end).end);
+    const kind = nextWord(input, nextWord(input, end, true).end);
     if (kind.word === 'implementation') return term;
     if (kind.word !== 'definition') return -1;
     const extra = nextWord(input, kind.end).word;
     return extra === 'deferred' || extra === 'load' || extra === 'local' ? -1 : term;
   },
   interface(input: InputStream, _stack: Stack, term: number, end: number) {
-    const name = nextWord(input, end);
+    const name = nextWord(input, end, true);
     if (!name.word) return -1;
     const extra = nextWord(input, name.end).word;
     return extra === 'deferred' || extra === 'load' ? -1 : term;
@@ -1157,7 +1155,7 @@ function plainBlockTerm(input: InputStream, entry: Entry, end: number) {
   if (term === terms.METHOD) return byDatabase(input, end) ? terms.AmdpMethod : term;
   // FORM ... DEFINITION declares a subroutine.
   if (term === terms.FORM)
-    return nextWord(input, nextWord(input, end).end).word === 'definition' ? -1 : term;
+    return nextWord(input, nextWord(input, end, true).end).word === 'definition' ? -1 : term;
   return term;
 }
 
@@ -1206,8 +1204,8 @@ function misplaced(context: BlockContext, term: number) {
 
 /** The offset after the method name (`meth` or `intf~meth`) following `METHOD` at `end`, or -1. */
 function methodNameEnd(input: InputStream, end: number) {
-  let name = nextWord(input, end);
-  if (input.peek(name.end) === TILDE) name = nextWord(input, name.end + 1);
+  let name = nextWord(input, end, true);
+  if (input.peek(name.end) === TILDE) name = nextWord(input, name.end + 1, true);
   return name.word ? name.end : -1;
 }
 
@@ -1325,7 +1323,7 @@ const SQL_SCRIPT_ENDS: ReadonlyMap<
   [
     'class',
     (input, end) => {
-      const name = nextWord(input, end);
+      const name = nextWord(input, end, true);
       const kind = nextWord(input, name.end).word;
       return name.word !== '' && (kind === 'definition' || kind === 'implementation');
     },
@@ -1855,6 +1853,10 @@ function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: nu
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const kind = entry.kind;
+  // ANY is a built-in type, but after a comparison it can quantify a subquery.
+  if (entry.word === 'any' && lastOf(stack) === LAST_OPERATOR) {
+    return startsOperand(input, entry, end) ? terms.Keyword : terms.Identifier;
+  }
   if (input.peek(end) === LPAREN) {
     const term = termBeforeParen(input, stack, entry, end);
     if (term >= 0) return term;
@@ -1896,6 +1898,8 @@ function readWord(input: InputStream, stack: Stack, prefix: number) {
   }
   if (!entry) return input.acceptToken(terms.Identifier, end);
   const term = knownWordTerm(input, stack, entry, end);
+  // A keyword used as an operand may instead be a component chain (line-count).
+  if (term === terms.Identifier) end = nameEnd;
   input.acceptToken(term, ENDING_TERMS[term] ? 0 : end);
 }
 
@@ -1915,6 +1919,7 @@ function readSelector(input: InputStream, ch: number) {
   else if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (afterOperand && selectorAt(input, 0)) input.acceptToken(terms.StaticSelector, 2);
+    else if (isFieldSymbolAt(input, 1)) input.acceptToken(terms.Operator, 1);
   } else if (afterOperand && selectorAt(input, 0)) {
     input.acceptToken(terms.InterfaceSelector, 1);
   }
@@ -1994,8 +1999,9 @@ function readNameEscape(input: InputStream) {
 }
 
 /** \_assoc: a CDS association in a path expression (zi_a\_b, BY \_child). */
-function readAssociation(input: InputStream) {
-  if (isStart(input.peek(1))) input.acceptToken(terms.AssociationSelector, 1);
+function associationAt(input: InputStream, offset: number) {
+  const next = input.peek(offset);
+  return isStart(next) || (next === SLASH && namespaceLength(input, offset) > 0);
 }
 
 /** Comments, selectors and the other tokens starting with a symbol. */
@@ -2003,7 +2009,8 @@ function readSymbol(input: InputStream, ch: number) {
   if (ch === DQUOTE || (ch === STAR && commentAt(input, 0))) readComment(input);
   else if (ch === HASH) readPragma(input);
   else if (SELECTOR_STARTS.has(ch)) readSelector(input, ch);
-  else if (ch === BACKSLASH) readAssociation(input);
+  else if (ch === BACKSLASH && associationAt(input, 1))
+    input.acceptToken(terms.AssociationSelector, 1);
   else if (ch === AT_SIGN) readHost(input);
   else if (ch === BANG) readNameEscape(input);
 }
@@ -2043,6 +2050,10 @@ function readEmbeddedSql(input: InputStream, stack: Stack, ch: number): boolean 
   const opener = contextOf(stack).opener;
   if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) return readSqlScript(input);
   if (opener === terms.EXEC && stack.canShift(terms.SqlComment)) {
+    if (ch === PIPE) {
+      input.acceptToken(terms.Operator, input.peek(1) === PIPE ? 2 : 1);
+      return true;
+    }
     return (
       readSqlComment(input, ch) ||
       (ch === QUOTE && readSqlString(input)) ||
@@ -2093,11 +2104,12 @@ export const abapTokens: ExternalTokenizer = new ExternalTokenizer(
 );
 
 /**
- * Whether no token starts with `c` (`next` follows it) outside literals and comments: `{`, `;`, a
+ * Whether no token starts at `offset` outside literals and comments: `{`, `;`, a
  * `\` before no name, control and non-ASCII characters (both halves of a surrogate pair).
  */
-function startsNoToken(c: number, next: number) {
-  if (c === BACKSLASH) return !isStart(next);
+function startsNoToken(input: InputStream, offset: number) {
+  const c = input.peek(offset);
+  if (c === BACKSLASH) return !associationAt(input, offset + 1);
   return c === LBRACE || c === SEMICOLON || c > TILDE || (c >= 0 && c < SPACE && !isSpace(c));
 }
 
@@ -2115,10 +2127,13 @@ export const strayTokens: ExternalTokenizer = new ExternalTokenizer(
     if (ch === PERIOD) {
       if (stack.canShift(terms.MissingClose)) input.acceptToken(terms.MissingClose, 0);
     } else if (ch === RPAREN || ch === RBRACKET || ch === RBRACE) {
-      input.acceptToken(terms.Invalid, 1);
+      const group = contextOf(stack).group;
+      if (group && (group.mask & delimiterBit(ch)) !== 0 && stack.canShift(terms.MissingClose)) {
+        input.acceptToken(terms.MissingClose, 0);
+      } else input.acceptToken(terms.Invalid, 1);
     } else {
       let end = 0;
-      while (startsNoToken(input.peek(end), input.peek(end + 1))) end++;
+      while (startsNoToken(input, end)) end++;
       if (end > 0) input.acceptToken(terms.Invalid, end);
     }
   },
@@ -2142,6 +2157,8 @@ interface BlockContext {
   /** Open blocks and branches, this one included. */
   depth: number;
   parent: BlockContext | null;
+  /** Delimiters in this statement, so a mismatched closer can still close an outer group. */
+  group: { outer: BlockContext; mask: number } | null;
   /** The class of the last token (LAST_OPEN, ...). */
   last: LastClass;
   /** This block's contexts by `last`, shared by all of them. */
@@ -2226,6 +2243,14 @@ const OPEN_TERMS = [
   terms.MissingClose,
 ];
 // Punctuation the terms file does not name, by its name in the parser.
+const delimiterByTerm = new Uint8Array(TERM_TABLE_SIZE);
+delimiterByTerm[terms.InterpolationStart] = RBRACE;
+const closingTerms = new Set([terms.InterpolationEnd, terms.MissingClose]);
+function delimiterBit(close: number) {
+  if (close === RPAREN) return 1;
+  return close === RBRACKET ? 2 : 4;
+}
+
 const OPEN_NAMES = new Set(['[', ',', ':', '.']);
 const OPERAND_NAMES = new Set([')', ']']);
 
@@ -2240,10 +2265,16 @@ function lastClasses(parser: LRParser) {
   );
   for (let term = 1; term < classes.length; term++) {
     const name = parser.getName(term);
-    if (name === '(') classes[term] = LAST_PAREN;
-    else if (OPEN_NAMES.has(name)) classes[term] = LAST_OPEN;
-    else if (OPERAND_NAMES.has(name)) classes[term] = LAST_OPERAND;
-    else if (/^[A-Z]/u.test(name)) classes[term] = LAST_KEYWORD;
+    if (name === '(') {
+      delimiterByTerm[term] = RPAREN;
+      classes[term] = LAST_PAREN;
+    } else if (OPEN_NAMES.has(name)) {
+      if (name === '[') delimiterByTerm[term] = RBRACKET;
+      classes[term] = LAST_OPEN;
+    } else if (OPERAND_NAMES.has(name)) {
+      closingTerms.add(term);
+      classes[term] = LAST_OPERAND;
+    } else if (/^[A-Z]/u.test(name)) classes[term] = LAST_KEYWORD;
   }
   const set = (list: number[], value: LastAction) => {
     for (const term of list) classes[term] = value;
@@ -2272,10 +2303,6 @@ function withLast(context: BlockContext, last: LastClass) {
   return (context.lasts[last] ??= { ...context, last });
 }
 
-// Statements, headers, blocks and branches: nodes that end with their period (not StructBlock,
-// which ends at END OF inside a statement).
-const STATEMENT_NODE = /^(?!StructBlock$)[A-Z]\w*(Block|Branch|Header)$|^Statement$/u;
-
 /**
  * The class of the last token in `node`, a node an incremental parse reuses after a token of class
  * `before`: back from its last leaf past the tokens that keep the class; an operator takes its
@@ -2296,7 +2323,13 @@ function lastIn(node: Tree, before: LastClass) {
 /** Moves `cursor` down the last children to a leaf, a statement or a template; its class. */
 function lastLeafClass(cursor: TreeCursor) {
   for (;;) {
-    if (cursor.type.isTop || STATEMENT_NODE.test(cursor.type.name)) return LAST_OPEN;
+    if (
+      cursor.type.isTop ||
+      NODES[cursor.type.id] ||
+      cursor.type.id === terms.Statement ||
+      cursor.type.name === 'BlockHeader'
+    )
+      return LAST_OPEN;
     if (cursor.type.id === terms.StringTemplate) return LAST_OPERAND;
     if (!cursor.lastChild()) return actionFor(cursor.type.id);
   }
@@ -2384,6 +2417,7 @@ function open(parent: BlockContext, opener: number): BlockContext {
   const lasts: BlockContext[] = [];
   return (lasts[LAST_KEYWORD] = {
     opener,
+    group: null,
     loop,
     mask,
     hash,
@@ -2396,6 +2430,7 @@ function open(parent: BlockContext, opener: number): BlockContext {
 
 const ROOT: BlockContext = {
   opener: -1,
+  group: null,
   loop: null,
   mask: 0,
   hash: 0,
@@ -2405,6 +2440,15 @@ const ROOT: BlockContext = {
   lasts: [],
 };
 ROOT.lasts[LAST_OPEN] = ROOT;
+
+// Parentheses in opaque macro and EXEC SQL bodies are plain tokens, except inside templates.
+function tracksGroup(context: BlockContext, term: number): boolean {
+  return (
+    term === terms.InterpolationStart ||
+    context.group !== null ||
+    (context.opener !== terms.DEFINE && context.opener !== terms.EXEC)
+  );
+}
 
 /**
  * The open blocks and branches, innermost first, and the class of the last token. How a statement
@@ -2417,6 +2461,15 @@ export const blockContext: ContextTracker<BlockContext> = new ContextTracker<Blo
   start: ROOT,
   shift(context, term) {
     if (NODE_OF[term]) return open(context, term);
+    const close = delimiterByTerm[term];
+    if (close && tracksGroup(context, term)) {
+      // A closer inside a template cannot reach a parenthesis outside the interpolation.
+      const mask = close === RBRACE ? 0 : (context.group?.mask ?? 0);
+      const group = { outer: context, mask: mask | delimiterBit(close) };
+      context = { ...context, group, lasts: [] };
+    } else if (context.group && closingTerms.has(term)) {
+      context = context.group.outer;
+    }
     const last = actionFor(term);
     if (last === LAST_KEPT) return context;
     return withLast(context, last === LAST_BY_OPERATOR ? operatorClass(context.last) : last);
@@ -2431,7 +2484,7 @@ export const blockContext: ContextTracker<BlockContext> = new ContextTracker<Blo
     }
     return context;
   },
-  hash: (context) => context.hash * 8 + context.last,
+  hash: (context) => (context.hash * 8 + context.last) * 8 + (context.group?.mask ?? 0),
   // A reused block header skips the shift of its opening keyword: open the block here.
   reuse(context, node) {
     if (node.type.name !== 'BlockHeader') return withLast(context, lastIn(node, context.last));

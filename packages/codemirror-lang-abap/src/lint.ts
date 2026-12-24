@@ -18,6 +18,8 @@ import type { Issue } from './lint-protocol.ts';
 export type { AbapLintEndpoint } from './lint-client.ts';
 export { type Abaplint, serveAbapLinter } from './lint-worker.ts';
 
+const DEFAULT_FILENAME = 'zcode.prog.abap';
+
 /** A JSON value: what an abaplint configuration is made of, and what can reach a worker. */
 export type AbapLintJson =
   | string
@@ -79,7 +81,7 @@ function diagnosticsOf(doc: Text, issues: readonly Issue[]): AbapDiagnostic[] {
  */
 export function abapLinter(
   abaplint: Abaplint,
-  { filename = 'zcode.prog.abap', config = {} }: AbapLinterConfig = {},
+  { filename = DEFAULT_FILENAME, config = {} }: AbapLinterConfig = {},
 ): (view: { state: EditorState }) => AbapDiagnostic[] {
   const parsed = new abaplint.Config(configJson(abaplint, config));
   return ({ state }) =>
@@ -123,33 +125,21 @@ class Installed {
 }
 
 /**
- * A @codemirror/lint linter that checks the document with abaplint in a worker that runs
- * serveAbapLinter, so the editor does not wait: `abapWorkerLinter(new Worker(url, { type:
- * 'module' }))` is the extension, `linter` included.
+ * Check the document in a worker running serveAbapLinter. Install the returned extension directly.
+ * The caller owns the worker or port and is responsible for closing it.
  *
- * The sources on one endpoint (a Worker, MessagePort or SharedWorker's `port`) send one check at a
- * time; of the documents an editor sends meanwhile only its last is checked next, and the others
- * resolve with no diagnostics (their document changed, so @codemirror/lint drops them). Every
- * check settles: it is rejected after `timeout`, and a check still waiting when the extension
- * leaves an editor (a Compartment reconfigured, the view destroyed) resolves with no diagnostics
- * at once, so it can never show over its successor's (note: due to @codemirror/lint's private
- * batching, resolving with `[]` on `Compartment.reconfigure([])` while in flight still causes
- * @codemirror/lint to dispatch `setDiagnostics(state, [])` on the next microtask, which re-enables
- * its internal lint extensions and can overwrite diagnostics set synchronously in the same turn;
- * leaving the promise unsettled would break multi-linter batching, and rejecting would log an
- * exception). An answer that came before stays with the
- * lint run that asked: @codemirror/lint shows a run's results once all its sources settled, or 200
- * ms after the last that did, checking only that the document is unchanged. So while a sibling
- * source of that run is still pending, or after one failed, the old run's results can replace
- * newer ones; once all of them settled, they cannot. After a timeout the next check goes out once
- * the worker answers, and the editors whose checks timed out lint again then. The latest
- * successful answer for a source (in time or late) is cached and reused on consecutive requests
- * for that same document, so each source gets its turn and a worker slower than `timeout` checks
- * each document once. The endpoint stays the caller's: nothing here closes or terminates it.
+ * Each endpoint runs one check at a time and keeps only the latest pending document per editor.
+ * Superseded and cancelled requests resolve with no diagnostics. Removing this extension can
+ * therefore clear diagnostics set synchronously during reconfiguration. CodeMirror batches
+ * results across linters, so an older batch for an unchanged document can arrive after a newer one.
+ *
+ * A timeout rejects the request. When the worker replies, queued checks resume and affected
+ * editors lint again. Each source reuses its last successful result, including late replies,
+ * for consecutive requests for the same document.
  */
 export function abapWorkerLinter(
   worker: AbapLintEndpoint,
-  { filename = 'zcode.prog.abap', config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
+  { filename = DEFAULT_FILENAME, config = {}, timeout = 60_000 }: AbapWorkerLinterConfig = {},
 ): Extension {
   const client = clientOf(worker);
   const json = JSON.stringify(config);

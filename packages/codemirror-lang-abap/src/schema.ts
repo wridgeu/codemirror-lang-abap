@@ -9,19 +9,17 @@ import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
+import { isStatementNode } from './nodes.ts';
 import { hasVisibleName, membersAfter, SELECTOR_PATTERN, terminalTypeName } from './resolve.ts';
 import { chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 import {
-  ALIAS_TOKENS,
+  isCteBody,
   isOffsetAdjacent,
-  isStatementNode,
-  joinGroupChildren,
-  opaqueSourceAnchor,
-  readAliasAfter,
-  readTableEntry,
   scopeFirstToken,
   SQL_SET_OPS,
+  sqlClause,
+  sqlSources,
 } from './sql-context.ts';
 
 /**
@@ -57,20 +55,6 @@ const TYPE_MODIFIERS = new Set([
   'of',
   'to',
 ]);
-const SQL_FIELD_CLAUSES = new Set(['select', 'fields', 'where', 'on', 'order', 'group', 'having']);
-const SQL_NON_FIELD_CLAUSES = new Set([
-  'from',
-  'join',
-  'into',
-  'appending',
-  'up',
-  'package',
-  'connection',
-  'for',
-  'using',
-  'client',
-]);
-
 function toCompletion(item: string | Completion, defaultType: string): Completion | null {
   if (typeof item === 'string') return item ? { label: item, type: defaultType } : null;
   if (!item || typeof item.label !== 'string' || !item.label) return null;
@@ -143,7 +127,6 @@ function inEmbeddedSql(node: SyntaxNode): boolean {
   return false;
 }
 
-/** Whether `scope` is a `SELECT` statement, `SELECT ... ENDSELECT` header, or subquery `ParenGroup`. */
 const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
   isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
 
@@ -211,24 +194,17 @@ function enclosingStatement(
   prev: SyntaxNode | null = null,
 ): SyntaxNode | null {
   for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
-    if (cur.name === 'Statement' || cur.name === 'BlockHeader') return cur;
+    if (isStatementNode(cur)) return cur;
   }
   for (let cur: SyntaxNode | null = prev; cur; cur = cur.parent) {
-    if (cur.name === 'Statement' || cur.name === 'BlockHeader') return cur;
+    if (isStatementNode(cur)) return cur;
   }
   return null;
 }
 
 /** Whether `scope` is a `Statement` or `BlockHeader` already terminated by a `.` at or before `pos`. */
 const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
-  (scope.name === 'Statement' || scope.name === 'BlockHeader') &&
-  scope.lastChild?.name === '.' &&
-  scope.lastChild.to <= pos;
-
-const isCteBody = (group: SyntaxNode, doc: Text): boolean => {
-  const prev = prevOf(group);
-  return prev !== null && lowerText(prev, doc) === 'as';
-};
+  isStatementNode(scope) && scope.lastChild?.name === '.' && scope.lastChild.to <= pos;
 
 function isHostRooted(node: SyntaxNode | null): boolean {
   if (!node) return false;
@@ -316,197 +292,6 @@ function isSqlFromStatement(
   );
 }
 
-type SourceSummary = { kind: 'none' } | { kind: 'single'; table: string } | { kind: 'multiple' };
-
-interface SqlSources {
-  summary: SourceSummary;
-  aliases: Map<string, string | null>;
-  tables: Set<string>;
-  hasDynamic: boolean;
-  pendingColon?: number;
-  pending?: ChainPending;
-}
-
-const addSource = (summary: SourceSummary, table: string): SourceSummary =>
-  summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
-
-function recordOpaqueSource(anchor: SyntaxNode, sources: SqlSources, doc: Text): void {
-  sources.hasDynamic = true;
-  const alias = readAliasAfter(anchor, doc);
-  if (typeof alias === 'string') {
-    sources.aliases.set(alias, null);
-  } else if (alias) {
-    sources.pendingColon = alias.from;
-    sources.pending = { kind: 'alias', table: null };
-  }
-}
-
-function pushJoinGroup(
-  group: SyntaxNode,
-  stack: SyntaxNode[],
-  sources: SqlSources,
-  doc: Text,
-): void {
-  const children = joinGroupChildren(group, doc);
-  if (!children) return;
-  if (children.length === 0) {
-    recordOpaqueSource(group, sources, doc);
-    return;
-  }
-  stack.push(...children);
-}
-
-/** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`; returns true if consumed. */
-function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): boolean {
-  if (!node) return false;
-  let consumed = false;
-  const stack: SyntaxNode[] = [node];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    if (cur.name === 'ParenGroup') {
-      pushJoinGroup(cur, stack, sources, doc);
-      consumed = true;
-      continue;
-    }
-    const opaque = opaqueSourceAnchor(cur, doc);
-    if (opaque) {
-      recordOpaqueSource(opaque, sources, doc);
-      consumed = true;
-      continue;
-    }
-    const entry = readTableEntry(cur, doc);
-    if (!entry) continue;
-    consumed = true;
-    sources.summary = addSource(sources.summary, entry.table);
-    if (typeof entry.alias === 'string') {
-      sources.aliases.set(entry.alias, entry.table);
-    } else if (entry.alias) {
-      sources.pendingColon = entry.alias.from;
-      sources.pending = { kind: 'alias', table: entry.table };
-    } else {
-      sources.tables.add(entry.table);
-    }
-  }
-  return consumed;
-}
-
-/** `FROM` tokenized as `Identifier` after a space-separated incomplete `~` selector. */
-function isRecoveredFrom(child: SyntaxNode, from: number, doc: Text): boolean {
-  if (child.name !== 'Identifier' || child.from < from || lowerText(child, doc) !== 'from')
-    return false;
-  const prev = prevOf(child);
-  if (!prev || prev.to >= child.from) return false;
-  return (
-    prev.name === 'InterfaceSelector' ||
-    (prev.name === 'Operator' && doc.sliceString(prev.from, prev.to) === '~')
-  );
-}
-
-function resetSources(sources: SqlSources): void {
-  sources.summary = { kind: 'none' };
-  sources.aliases.clear();
-  sources.tables.clear();
-  sources.hasDynamic = false;
-}
-
-function cloneSources(sources: SqlSources): SqlSources {
-  return {
-    summary: sources.summary,
-    aliases: new Map(sources.aliases),
-    tables: new Set(sources.tables),
-    hasDynamic: sources.hasDynamic,
-  };
-}
-
-function restoreSources(target: SqlSources, snapshot: SqlSources): void {
-  target.summary = snapshot.summary;
-  target.aliases = new Map(snapshot.aliases);
-  target.tables = new Set(snapshot.tables);
-  target.hasDynamic = snapshot.hasDynamic;
-}
-
-function collectOrPendingSource(
-  target: SyntaxNode | null,
-  sources: SqlSources,
-  doc: Text,
-): SyntaxNode | null {
-  if (target?.name === ':') {
-    sources.pendingColon = target.from;
-    sources.pending = { kind: 'source' };
-    return null;
-  }
-  return collectSqlSource(target, sources, doc) ? target : null;
-}
-
-function stepSqlSourceToken(
-  child: SyntaxNode,
-  from: number,
-  sources: SqlSources,
-  doc: Text,
-): 'stop' | SyntaxNode {
-  if (isRecoveredFrom(child, from, doc)) {
-    return collectOrPendingSource(nextOf(child), sources, doc) ?? child;
-  }
-  if (child.name !== 'Keyword') return child;
-  const word = lowerText(child, doc);
-  if (SQL_SET_OPS.has(word)) {
-    if (child.from >= from) return 'stop';
-    resetSources(sources);
-    return child;
-  }
-  if (word === 'from' || word === 'join') {
-    return collectOrPendingSource(nextOf(child), sources, doc) ?? child;
-  }
-  return child;
-}
-
-type ChainPending = { kind: 'none' } | { kind: 'source' } | { kind: 'alias'; table: string | null };
-
-function applyChainPending(
-  sep: SyntaxNode,
-  pending: ChainPending,
-  sources: SqlSources,
-  doc: Text,
-): SyntaxNode {
-  const next = nextOf(sep);
-  if (pending.kind === 'source' && next) {
-    return collectSqlSource(next, sources, doc) ? next : sep;
-  }
-  if (pending.kind === 'alias' && next && ALIAS_TOKENS.has(next.name)) {
-    sources.aliases.set(lowerText(next, doc), pending.table);
-    return next;
-  }
-  return sep;
-}
-
-/** Collects `FROM <table> [AS <alias>]` and `JOIN <table> [AS <alias>]` in the `SELECT` branch containing `from`. */
-function sqlSources(scope: SyntaxNode, from: number, doc: Text): SqlSources {
-  const sources: SqlSources = {
-    summary: { kind: 'none' },
-    aliases: new Map(),
-    tables: new Set(),
-    hasDynamic: false,
-  };
-  let chainPrefix: SqlSources | null = null;
-  let pending: ChainPending = { kind: 'none' };
-  for (let child = scopeFirstToken(scope); child; child = child.nextSibling) {
-    if (child.name === ':') {
-      pending = sources.pendingColon === child.from ? sources.pending! : { kind: 'none' };
-      chainPrefix = cloneSources(sources);
-      child = applyChainPending(child, pending, sources, doc);
-    } else if (child.name === ',' && chainPrefix !== null) {
-      if (child.from >= from) break;
-      restoreSources(sources, chainPrefix);
-      child = applyChainPending(child, pending, sources, doc);
-    } else {
-      const res = stepSqlSourceToken(child, from, sources, doc);
-      if (res === 'stop') break;
-      child = res;
-    }
-  }
-  return sources;
-}
-
 /** Descends to the rightmost child starting before `pos`. */
 function descendBefore(node: SyntaxNode, pos: number): SyntaxNode {
   let cur = node;
@@ -576,13 +361,10 @@ type SqlFieldClause = 'field' | 'nonField';
 
 /** Updates whether `child` enters or leaves a SELECT clause that takes unqualified column names. */
 function stepSqlClause(child: SyntaxNode, current: SqlFieldClause, doc: Text): SqlFieldClause {
-  if (child.name === 'SELECT') return 'field';
-  if (child.name !== 'Keyword') return current;
-  const word = lowerText(child, doc);
-  if (word === 'fields' && isWord(prevOf(child), 'corresponding', doc)) return current;
-  if (word === 'for' && isWord(nextOf(child), 'update', doc)) return current;
-  if (SQL_FIELD_CLAUSES.has(word)) return 'field';
-  return SQL_NON_FIELD_CLAUSES.has(word) ? 'nonField' : current;
+  const clause = sqlClause(child, doc);
+  if (!clause) return current;
+  if (isWord(child, 'for', doc) && isWord(nextOf(child), 'update', doc)) return current;
+  return clause.columns ? 'field' : 'nonField';
 }
 
 const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
@@ -595,8 +377,7 @@ const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
 function isHostBracket(group: SyntaxNode): boolean {
   const prev = group.prevSibling;
   if (!prev || prev.to !== group.from) return false;
-  const root = chainStart(prev);
-  return root.name === 'HostVariable' || root.name === 'HostExpression';
+  return isHostRooted(prev);
 }
 
 const isHostContextNode = (node: SyntaxNode, from: number): boolean =>
@@ -657,12 +438,12 @@ function isSqlFieldClause(
   return clause === 'field' && !blocksSqlField(last, place.doc);
 }
 
-/** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
 type SqlAliasMatch =
   | { kind: 'resolved'; table: string }
   | { kind: 'fallback'; table: string }
   | null;
 
+/** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
 function resolveSqlAlias(
   scopes: readonly SyntaxNode[],
   head: string,

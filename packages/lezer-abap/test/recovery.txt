@@ -490,3 +490,22 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,Pragma,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Missing group closers preserve outer delimiters and following statements
+
+x = |{ foo( a }|.
+y = 1.
+x = fn( a[ 1 ) + fn2( 2 ).
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,ParenGroup("(",Identifier,MissingClose),InterpolationEnd)),"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,BracketGroup("[",Number,MissingClose),")"),Operator,Identifier,ParenGroup("(",Number,")"),"."))
+
+# A missing bracket ends before the next interpolation
+
+x = |{ a[ 1 }| + |{ b }|.
+y = 1.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,BracketGroup("[",Number,MissingClose),InterpolationEnd)),Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."),Statement(Identifier,Operator,Number,"."))

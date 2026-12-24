@@ -15,7 +15,7 @@ import {
   matchBrackets,
   syntaxTree,
 } from '@codemirror/language';
-import { EditorState, type Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
@@ -29,12 +29,10 @@ import {
   abapSnippets,
 } from '../src/index.ts';
 import { ADDITIONS, COMMON_STATEMENTS } from '../src/statements.ts';
+import { parsed } from './parsed.ts';
 
 function stateOf(doc: string, config?: Parameters<typeof abap>[0]): EditorState {
-  const state = EditorState.create({ doc, extensions: abap(config) });
-  ensureSyntaxTree(state, doc.length, 5000);
-  // ensureSyntaxTree finishes the parse; an update moves the finished tree into the state.
-  return state.update({}).state;
+  return parsed(doc, abap(config));
 }
 
 /** Calls abapCompletion synchronously. */
@@ -80,9 +78,8 @@ const path = (doc: string) =>
 function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
   const state = stateOf(doc, config);
   const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
-  const result = source?.(
-    new CompletionContext(state, doc.length, true),
-  ) as CompletionResult | null;
+  assert.ok(source);
+  const result = source(new CompletionContext(state, doc.length, true)) as CompletionResult | null;
   return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));
 }
 
@@ -132,25 +129,33 @@ function enterIndent(doc: string): number | null {
 }
 
 /**
- * Runs the key binding of `abap(config)` for `key` with the cursor at the `|` in `doc` (or the
+ * Runs the key binding of `abap()` for `key` with the cursor at the `|` in `doc` (or the
  * selection between two `|`): the document after it with `|` at the cursor, or null when the
  * binding leaves the key to the next one.
  */
-function press(key: string, doc: string, config?: Parameters<typeof abap>[0]): string | null {
+function press(key: string, doc: string): string | null {
   const [anchor = 0, head = anchor] = [...doc.matchAll(/\|/gu)].map((m, i) => m.index - i);
-  const view = {
-    state: stateOf(doc.replaceAll('|', ''), config).update({ selection: { anchor, head } }).state,
-    dispatch(tr: Transaction) {
-      this.state = tr.state;
-    },
-  };
-  const binding = view.state
+  const state = stateOf(doc.replaceAll('|', '')).update({ selection: { anchor, head } }).state;
+  const edit = runKey(state, key);
+  if (!edit) return null;
+  const cursor = edit.state.selection.main.head;
+  return `${edit.state.sliceDoc(0, cursor)}|${edit.state.sliceDoc(cursor)}`;
+}
+
+/** Capture the transaction from the registered binding. A declined key must dispatch nothing. */
+function runKey(state: EditorState, key: string) {
+  const binding = state
     .facet(keymap)
     .flat()
     .find((b) => b.key === key);
-  if (!binding?.run?.(view as unknown as EditorView)) return null;
-  const cursor = view.state.selection.main.head;
-  return `${view.state.sliceDoc(0, cursor)}|${view.state.sliceDoc(cursor)}`;
+  assert.ok(binding?.run, `missing key binding for ${key}`);
+  const edits: Transaction[] = [];
+  const handled = binding.run({
+    state,
+    dispatch: (tr: Transaction) => edits.push(tr),
+  } as unknown as EditorView);
+  assert.equal(edits.length, handled ? 1 : 0, key);
+  return edits[0];
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -691,7 +696,8 @@ describe('codemirror-lang-abap', () => {
     assert.ok(labelsAt(doc, doc.indexOf('ENDFORM')).has('lv_form'));
     assert.ok(!labelsAt(doc, doc.indexOf('FORM f.')).has('lv_form'));
     const options = completeAt(stateOf(doc), doc.length, true)?.options;
-    assert.ok(options?.every((o) => typeof o.label === 'string' && o.label !== ''));
+    assert.ok(options?.length);
+    assert.ok(options.every((o) => typeof o.label === 'string' && o.label !== ''));
   });
 
   it('completes the names declared with TYPE or LIKE, not other names', () => {
@@ -1070,7 +1076,7 @@ describe('codemirror-lang-abap', () => {
     const before = stateOf(doc);
     assert.equal(foldText(before, 52), `\n${body}`);
     const edited = before.update({ changes: { from: 0, insert: '* note\n' } }).state;
-    ensureSyntaxTree(edited, edited.doc.length, 5000);
+    assert.ok(ensureSyntaxTree(edited, edited.doc.length, 5000));
     assert.equal(foldText(edited.update({}).state, 53), `\n${body}`);
   });
 
@@ -1172,6 +1178,52 @@ describe('codemirror-lang-abap', () => {
     assert.equal(entry.prettyPrint()(view), false);
   });
 
+  it('keeps valid member prefixes and re-queries after punctuation or whitespace', () => {
+    const result = complete(
+      'CLASS c DEFINITION. PUBLIC SECTION. METHODS run. ENDCLASS. DATA obj TYPE REF TO c. obj->',
+      true,
+    );
+    assert.ok(result?.validFor instanceof RegExp);
+    for (const prefix of ['', 'r', 'run', 'if_name~run', '/ns/if_x~m'])
+      assert.ok(result.validFor.test(prefix), prefix);
+    for (const prefix of ['.run', 'run.', 'a b', 'a->b'])
+      assert.ok(!result.validFor.test(prefix), prefix);
+  });
+
+  it('labels editing transactions for history and scrolls the edits into view', () => {
+    for (const [key, doc, event] of [
+      ['Enter', 'IF x.', 'input'],
+      ['Mod-/', 'WRITE x.', 'input.comment'],
+      ['Mod-/', '*WRITE x.', 'delete.uncomment'],
+    ] as const) {
+      const state = stateOf(doc).update({ selection: { anchor: doc.length } }).state;
+      const edit = runKey(state, key);
+      assert.equal(edit?.annotation(Transaction.userEvent), event);
+      assert.equal(edit?.scrollIntoView, true);
+    }
+  });
+
+  it('closes independent headers together but declines overlapping edits or selections', () => {
+    const extensions = [abap(), EditorState.allowMultipleSelections.of(true)];
+    const doc = 'IF a.\nIF b.';
+    const first = EditorSelection.cursor(doc.indexOf('.') + 1);
+    const second = EditorSelection.cursor(doc.length);
+    const state = parsed(doc, extensions);
+    const both = state.update({ selection: EditorSelection.create([first, second]) }).state;
+    const edit = runKey(both, 'Enter');
+    assert.equal(edit?.newDoc.toString(), 'IF a.\n  \nENDIF.\nIF b.\n  \nENDIF.');
+    assert.equal(edit?.state.selection.ranges.length, 2);
+    const selected = EditorSelection.range(doc.indexOf('b.'), doc.length);
+    const mixed = state.update({ selection: EditorSelection.create([first, selected]) }).state;
+    assert.equal(runKey(mixed, 'Enter'), undefined);
+    const line = 'IF a.  ';
+    const overlap = parsed(line, extensions).update({
+      selection: EditorSelection.create([first, EditorSelection.cursor(line.length)]),
+    }).state;
+    assert.equal(overlap.selection.ranges.length, 2);
+    assert.equal(runKey(overlap, 'Enter'), undefined);
+  });
+
   it('adds the closer of a block left open on Enter after its opening statement', () => {
     const cases: [string, string][] = [
       ['IF x.|', 'IF x.\n  |\nENDIF.'],
@@ -1205,7 +1257,7 @@ describe('codemirror-lang-abap', () => {
       },
     };
     // Enter parses for at most 50 ms before it adds a closer, which a busy machine may not give.
-    ensureSyntaxTree(view.state, doc.length, 5000);
+    assert.ok(ensureSyntaxTree(view.state, view.state.doc.length, 5000));
     const enter = view.state
       .facet(keymap)
       .flat()
@@ -1240,7 +1292,14 @@ describe('codemirror-lang-abap', () => {
       'CASE a.\n  WHEN 1.|',
     ];
     for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
-    assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
+    const disabled = stateOf('IF x.', { closeBlocks: false });
+    assert.equal(
+      disabled
+        .facet(keymap)
+        .flat()
+        .some((binding) => binding.key === 'Enter'),
+      false,
+    );
   });
 
   it('adds no closer while the closer may lie past what the editor has parsed', (t) => {
@@ -1258,13 +1317,13 @@ describe('codemirror-lang-abap', () => {
       .facet(keymap)
       .flat()
       .find((b) => b.key === 'Enter');
-    // Exhaust CLOSE_PARSE_BUDGET on the first step so ensureSyntaxTree cannot reach the end.
+    // Exhaust COMMAND_PARSE_BUDGET on the first step so ensureSyntaxTree cannot reach the end.
     let now = 0;
     t.mock.method(Date, 'now', () => (now += 100));
     const handled = enter?.run?.(view as unknown as EditorView);
     t.mock.restoreAll();
     assert.equal(handled, false);
-    assert.equal(view.state.doc.toString().includes('ENDIF.'), false);
+    assert.equal(view.state.doc.toString(), doc);
   });
 
   it('toggles `*` comments in column 1 as ADT does', () => {

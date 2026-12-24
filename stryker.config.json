@@ -8,6 +8,7 @@
   ],
   "ignorePatterns": ["tsconfig.json"],
   "testRunner": "tap",
+  "concurrency": 4,
   "reporters": ["clear-text", "progress", "html"],
   "htmlReporter": {
     "fileName": "reports/mutation/index.html"
@@ -25,6 +26,7 @@
       "packages/lezer-abap/test/statement.test.ts"
     ],
     "nodeArgs": [
+      "--max-old-space-size=768",
       "--conditions=abap-source",
       "--import=./scripts/stryker-workspace-hook.ts",
       "--test-reporter=tap",

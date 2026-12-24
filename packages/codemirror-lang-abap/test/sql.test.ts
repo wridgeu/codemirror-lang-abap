@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
@@ -11,6 +11,7 @@ import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, abapCompletion } from '../src/index.ts';
 import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+import { parsed } from './parsed.ts';
 
 /** The keys a state binds. */
 const keys = (state: EditorState) =>
@@ -31,13 +32,14 @@ function toggle(state: EditorState, selection: EditorSelection): string | null {
     .facet(keymap)
     .flat()
     .find((b) => b.key === 'Mod-/');
-  return binding?.run?.(view as unknown as EditorView) ? view.state.doc.toString() : null;
+  assert.ok(binding?.run, 'Mod-/ must be registered');
+  if (binding.run(view as unknown as EditorView)) return view.state.doc.toString();
+  assert.ok(view.state.doc.eq(state.doc), 'declining the command must leave the document intact');
+  return null;
 }
 
 function stateOf(doc: string, support: Extension = abapWithSql(sql({ dialect: PLSQL }))) {
-  const state = EditorState.create({ doc, extensions: support });
-  ensureSyntaxTree(state, doc.length, 5000);
-  return state.update({}).state;
+  return parsed(doc, support);
 }
 
 /** The highlight classes of each word of `doc`, as `word:classes`, from `from` on. */
@@ -51,13 +53,56 @@ function words(state: EditorState, from: number, to: number): string[] {
 }
 
 const exec = 'EXEC SQL.\n  " note\n  SELECT name INTO :lv FROM users\nENDEXEC.\nIF a = 1. ENDIF.';
-const amdp = [
-  'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-  '  lt = select id from "T" where x = 1;',
-  'ENDMETHOD.',
-].join('\n');
+const amdpHeader = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
+const amdp = [amdpHeader, '  lt = select id from "T" where x = 1;', 'ENDMETHOD.'].join('\n');
 
 describe('abapWithSql', () => {
+  it('preserves a SQL wildcard beyond the parsed prefix', () => {
+    const doc = `${'WRITE x.\n'.repeat(30000)}${amdpHeader}\nSELECT\n*\nFROM t;\nENDMETHOD.`;
+    const star = doc.indexOf('*');
+    for (const support of [abap(), abapWithSql(sql())]) {
+      const state = EditorState.create({ doc, extensions: support });
+      assert.ok(syntaxTree(state).length < star, 'the wildcard is outside the initial tree');
+      assert.ok(toggle(state, EditorSelection.single(star)) === null);
+    }
+  });
+
+  it('uses SQL on blank lines before the first statement and in empty methods', () => {
+    for (const tail of ['ENDMETHOD.', 'SELECT 1;\nENDMETHOD.', '  ', '']) {
+      const doc = `${amdpHeader}\n  \n${tail}`;
+      const state = stateOf(doc);
+      assert.equal(
+        state.languageDataAt<{ line: string }>('commentTokens', state.doc.line(2).from + 1)[0]
+          ?.line,
+        '--',
+      );
+    }
+  });
+
+  it('keeps an unfinished header comment in ABAP and parses same-line SQL', () => {
+    const header = `${amdpHeader} " note`;
+    assert.deepEqual(stateOf(header).languageDataAt('commentTokens', header.length - 1), [
+      { line: '"' },
+    ]);
+    const doc = `${amdpHeader} SELECT 1;\nENDMETHOD.`;
+    const pos = doc.indexOf('SELECT') + 1;
+    assert.equal(
+      stateOf(doc).languageDataAt<{ line: string }>('commentTokens', pos)[0]?.line,
+      '--',
+    );
+  });
+
+  it('suppresses ABAP completions in opaque SQLScript', () => {
+    for (const body of ['-- here', "SELECT 'here' FROM dummy;"]) {
+      const doc = `${amdpHeader}\n${body}\nENDMETHOD.`;
+      const state = stateOf(doc, abap());
+      const header = abapCompletion(new CompletionContext(state, 'METHOD'.length, true));
+      assert.ok(header && 'options' in header && header.options.length > 0);
+      assert.ok(
+        abapCompletion(new CompletionContext(state, doc.indexOf('here') + 4, true)) === null,
+      );
+    }
+  });
   it('parses EXEC SQL bodies as SQL, without the ABAP comments', () => {
     const state = stateOf(exec);
     const body = words(state, exec.indexOf('" note'), exec.indexOf('ENDEXEC'));
@@ -270,7 +315,7 @@ describe('abapWithSql', () => {
     for (const state of [stateOf(doc), stateOf(doc, abap())]) {
       const host = nameAt(state, doc.indexOf(':foo') + 2);
       assert.equal(host && declarationOf(state, host)?.from, 5);
-      assert.equal(nameAt(state, doc.indexOf('SELECT foo') + 8), null);
+      assert.ok(nameAt(state, doc.indexOf('SELECT foo') + 8) === null);
       const declaration = nameAt(state, 6);
       const found = declaration ? occurrences(state, declaration).map((n) => n.from) : [];
       assert.deepEqual(found, [5, doc.indexOf(':foo') + 1]);

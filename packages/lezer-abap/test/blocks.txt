@@ -817,3 +817,36 @@ WRITE x.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),LineComment,Statement(Keyword,Identifier,"."))
+
+# Escaped header names keep their block and AMDP context
+
+CLASS !data DEFINITION. ENDCLASS.
+INTERFACE !type. ENDINTERFACE.
+FORM !form DEFINITION.
+METHOD !run BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  SELECT 1 FROM dummy;
+ENDMETHOD.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),ENDINTERFACE,"."),Statement(Keyword,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
+# Native SQL pipes never start templates
+
+EXEC SQL. SELECT a || b FROM dual ENDEXEC.
+EXEC SQL. SELECT a | b ENDEXEC.
+WRITE 1.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,Keyword,Identifier,ENDEXEC,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,ENDEXEC,"."),Statement(Keyword,Number,"."))
+
+# Class enhancements can contain methods and definition sections can contain macros
+
+CLASS c IMPLEMENTATION. ENHANCEMENT 1 zenh. METHOD m. ENDMETHOD. ENDENHANCEMENT. ENDCLASS.
+CLASS c DEFINITION. PUBLIC SECTION. DEFINE foo. END-OF-DEFINITION. ENDCLASS.
+INTERFACE lif. DEFINE m. END-OF-DEFINITION. ENDINTERFACE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDENHANCEMENT,"."),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION,"."),ENDINTERFACE,"."))

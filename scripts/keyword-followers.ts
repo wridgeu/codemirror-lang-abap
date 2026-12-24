@@ -28,6 +28,10 @@ function keywordFollowers(): Map<string, Map<string, string>> {
       if (!after.every((w) => PAREN.test(w))) addFollower(followers, { before, word, first });
     }
   }
+  // abaplint omits these additions after ORDER BY PRIMARY KEY in a standalone SELECT.
+  for (const word of ['up', 'offset', 'bypassing']) {
+    addFollower(followers, { before: ['key'], word, first: ['select'] });
+  }
   const keywords = [...takesName].filter(readsAsKeyword).toSorted();
   return new Map(keywords.map((w) => [w, statementsOf(followers.get(w))]));
 }
