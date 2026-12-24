@@ -33,7 +33,9 @@ openedBy['END'] = ['BEGIN'];
 export function closer(node: SyntaxNode): SyntaxNode | null {
   // The closer may have a pragma or comment before or after its period: `ENDIF ##NEEDED.`.
   let last = meaningful(node.lastChild, false);
-  if (last?.name === '.') last = prevOf(last);
+  if (last?.name === '.') {
+    last = prevOf(last);
+  }
   return last && CLOSERS.has(last.name) ? last : null;
 }
 
@@ -53,9 +55,13 @@ function foldBlock(node: SyntaxNode, state: EditorState): FoldRange | null {
   const tree = node.tree;
   const kept = tree && folds.get(tree);
   // Stryker disable next-line ConditionalExpression: a cache, reading again gives the same.
-  if (kept) return { from: node.from + kept.from, to: node.from + kept.to };
+  if (kept) {
+    return { from: node.from + kept.from, to: node.from + kept.to };
+  }
   const close = closer(node);
-  if (!close) return null;
+  if (!close) {
+    return null;
+  }
   const range = { from: state.doc.lineAt(node.from).to, to: close.from };
   // Only a first line that ends inside the block is the same wherever the block is.
   // Stryker disable next-line all: a cache; foldable() drops the ranges this leaves out.
@@ -105,7 +111,9 @@ type IndentRule = (cx: TreeIndentContext) => number | null;
 
 // A contextual keyword can also be the name on the left of an assignment.
 function startsBoundary(cx: TreeIndentContext, end: RegExp): boolean {
-  if (!end.test(cx.textAfter)) return false;
+  if (!end.test(cx.textAfter)) {
+    return false;
+  }
   const start = cx.pos + cx.textAfter.length - cx.textAfter.trimStart().length;
   const name = cx.node.resolve(start, 1).name;
   return name !== 'Identifier' && name !== 'CATCH_SYSTEM_EXCEPTIONS';
@@ -115,8 +123,12 @@ const blockIndent: IndentRule = (cx) =>
   cx.baseIndent + (startsBoundary(cx, blockEnd) ? 0 : cx.unit);
 // As the SAP pretty printer: CATCH / CLEANUP one level in, the protected body two.
 function tryIndent(cx: TreeIndentContext): number {
-  if (startsBoundary(cx, /^\s*endtry(?=[\s.]|$)/iu)) return cx.baseIndent;
-  if (startsBoundary(cx, /^\s*(?:catch|cleanup)(?=[\s.]|$)/iu)) return cx.baseIndent + cx.unit;
+  if (startsBoundary(cx, /^\s*endtry(?=[\s.]|$)/iu)) {
+    return cx.baseIndent;
+  }
+  if (startsBoundary(cx, /^\s*(?:catch|cleanup)(?=[\s.]|$)/iu)) {
+    return cx.baseIndent + cx.unit;
+  }
   return cx.baseIndent + 2 * cx.unit;
 }
 
@@ -126,7 +138,9 @@ export const openEnded = (name: string): boolean =>
 
 /** The text that ends an open-ended node: the next branch, section or event, or a closer. */
 function endOf(name: string): RegExp {
-  if (name === 'EventBlock') return eventEnd;
+  if (name === 'EventBlock') {
+    return eventEnd;
+  }
   return name === 'SectionBlock' ? sectionEnd : branchEnd;
 }
 
@@ -137,7 +151,9 @@ function endOf(name: string): RegExp {
  */
 function openChildIndent(cx: TreeIndentContext): number | null {
   const child = meaningful(cx.node.childBefore(cx.pos), false);
-  if (!child || !openEnded(child.name) || startsBoundary(cx, endOf(child.name))) return null;
+  if (!child || !openEnded(child.name) || startsBoundary(cx, endOf(child.name))) {
+    return null;
+  }
   return cx.lineIndent(child.from) + cx.unit;
 }
 
@@ -155,8 +171,12 @@ function unfinishedIndent(cx: TreeIndentContext): number | null {
   // A comment or pragma may end the line after the statement.
   let child = meaningful(cx.node.childBefore(cx.pos), false);
   // The statement may be the last one of a branch, section or event before the line.
-  while (child && openEnded(child.name)) child = child.lastChild;
-  if (child?.name !== 'Statement' || child.lastChild?.name === '.') return null;
+  while (child && openEnded(child.name)) {
+    child = child.lastChild;
+  }
+  if (child?.name !== 'Statement' || child.lastChild?.name === '.') {
+    return null;
+  }
   return /\S/u.test(cx.textAfter) ? null : continuationIndent(cx, child);
 }
 
@@ -188,7 +208,9 @@ const keepingOffset =
   (rule: IndentRule): IndentRule =>
   (cx) => {
     const statement = continuedStatement(cx);
-    if (!statement) return rule(cx);
+    if (!statement) {
+      return rule(cx);
+    }
     // `TYPES BEGIN OF s.` ... `TYPES END OF s.` parses as one statement: each part starts at its
     // first line's indentation, but an INCLUDE TYPE is a component of the structure.
     if (afterPeriod(cx)) {
@@ -230,9 +252,13 @@ function structIndent(cx: TreeIndentContext): number {
 
 /** Fold range function of a node type: blocks to their closer, open-ended nodes to their end. */
 function foldFor(type: NodeType): typeof foldBlock | undefined {
-  if (openEnded(type.name)) return foldOpen;
+  if (openEnded(type.name)) {
+    return foldOpen;
+  }
   // A multi-line `VALUE #( ... )` or argument list folds inside its brackets.
-  if (type.name === 'ParenGroup') return foldGroup;
+  if (type.name === 'ParenGroup') {
+    return foldGroup;
+  }
   // Stryker disable next-line StringLiteral: foldBlock folds nothing without a closing keyword.
   return type.name.endsWith('Block') ? foldBlock : undefined;
 }
@@ -243,7 +269,6 @@ function foldFor(type: NodeType): typeof foldBlock | undefined {
 const macroDepth = new Map<string, number>([
   ['if', 1],
   ['loop', 1],
-  ['at', 1],
   ['do', 1],
   ['while', 1],
   ['case', 2],
@@ -267,11 +292,19 @@ const macroDepth = new Map<string, number>([
 function macroWord(text: string): number | undefined {
   const word = /^\s*([a-z]+)(?=[\s.]|$)/iu.exec(text)?.[1];
   const key = word?.toLowerCase();
-  if (!key) return undefined;
-  // Only a complete SELECT header on one line distinguishes a loop from a single read.
-  if (key === 'select' && text.trimEnd().endsWith('.')) {
-    return parser.parse(text).topNode.firstChild?.name === 'SelectBlock' ? 1 : undefined;
+  if (!key) {
+    return undefined;
   }
+  if (key === 'at') {
+    return parser.parse(text).topNode.firstChild?.name === 'EventBlock' ? undefined : 1;
+  }
+
+  if (key === 'select') {
+    const block = parser.parse(text).topNode.firstChild;
+    const complete = block?.firstChild?.lastChild?.name === '.';
+    return block?.name === 'SelectBlock' && complete ? 1 : undefined;
+  }
+
   return macroDepth.get(key);
 }
 
@@ -283,9 +316,13 @@ const macroDepths = new WeakMap<Text, Map<number, number[]>>();
 /** The nesting depth before line `lineNo` of the macro body that starts at line `first`. */
 function depthBefore(doc: Text, first: number, lineNo: number): number {
   let bodies = macroDepths.get(doc);
-  if (!bodies) macroDepths.set(doc, (bodies = new Map()));
+  if (!bodies) {
+    macroDepths.set(doc, (bodies = new Map()));
+  }
   let depths = bodies.get(first);
-  if (!depths) bodies.set(first, (depths = [0]));
+  if (!depths) {
+    bodies.set(first, (depths = [0]));
+  }
   for (let depth = depths.at(-1) ?? 0; depths.length <= lineNo - first;) {
     depth = Math.max(0, depth + (macroWord(doc.line(first + depths.length - 1).text) ?? 0));
     depths.push(depth);
@@ -296,7 +333,9 @@ function depthBefore(doc: Text, first: number, lineNo: number): number {
 // DEFINE: the body one level in, nested by the blocks its lines open; END-OF-DEFINITION under DEFINE.
 function macroIndent(cx: TreeIndentContext): number {
   const base = cx.baseIndent;
-  if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) return base;
+  if (/^\s*end-of-definition(?=[\s.]|$)/iu.test(cx.textAfter)) {
+    return base;
+  }
   const { doc } = cx.state;
   const first = doc.lineAt(cx.node.from).number + 1;
   const line = doc.lineAt(cx.pos);
@@ -305,7 +344,9 @@ function macroIndent(cx: TreeIndentContext): number {
     depth = depthBefore(doc, first, line.number);
     // Enter inside a line: the text before the break is a line of its own.
     const before = macroWord(line.text.slice(0, cx.pos - line.from)) ?? 0;
-    if (cx.pos > line.from) depth = Math.max(0, depth + before);
+    if (cx.pos > line.from) {
+      depth = Math.max(0, depth + before);
+    }
   }
   const own = macroWord(cx.textAfter);
   // A closer sits at its opener's level, a branch one level out.
@@ -343,10 +384,18 @@ function indentFor(type: NodeType): IndentRule | undefined {
 function baseIndentFor(type: NodeType): IndentRule | undefined {
   const name = type.name;
   const group = groupIndent.get(name);
-  if (group) return keepingOffset(group);
-  if (type.isTop) return continuingChild(() => 0);
-  if (name === 'TryBlock') return continuingChild(tryIndent);
-  if (name === 'DefineBlock') return macroIndent;
+  if (group) {
+    return keepingOffset(group);
+  }
+  if (type.isTop) {
+    return continuingChild(() => 0);
+  }
+  if (name === 'TryBlock') {
+    return continuingChild(tryIndent);
+  }
+  if (name === 'DefineBlock') {
+    return macroIndent;
+  }
   return name.endsWith('Block') ? continuingChild(blockIndent) : undefined;
 }
 
@@ -389,7 +438,9 @@ export const abapLanguage: LRLanguage = language;
 // line falls through (undefined) to the syntax tree's indentation. So does a `*` that Enter moves
 // off a line of code (`lv = 2 |* 3.`): it is an operator there, and the new line is a continuation.
 export const starComments = indentService.of((cx, pos) => {
-  if (!cx.textAfterPos(pos).startsWith('*')) return undefined;
+  if (!cx.textAfterPos(pos).startsWith('*')) {
+    return undefined;
+  }
   const line = cx.state.doc.lineAt(pos);
   return pos === cx.simulatedBreak && /\S/u.test(cx.state.sliceDoc(line.from, pos)) ? undefined : 0;
 });

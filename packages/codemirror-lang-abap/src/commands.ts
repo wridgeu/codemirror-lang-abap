@@ -12,7 +12,7 @@ import {
   type SelectionRange,
   Text,
 } from '@codemirror/state';
-import type { Command, EditorView } from '@codemirror/view';
+import type { Command } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { abapLanguage, closer, closerOf, openEnded } from './language.ts';
@@ -25,7 +25,9 @@ import { abapLanguage, closer, closerOf, openEnded } from './language.ts';
 function strayCloser(block: SyntaxNode, name: string): boolean {
   for (let node: SyntaxNode | null = block; node; node = node.parent) {
     for (let next = node.nextSibling; next; next = next.nextSibling) {
-      if (next.type.isError && next.getChild(name)) return true;
+      if (next.type.isError && next.getChild(name)) {
+        return true;
+      }
     }
   }
   return false;
@@ -34,8 +36,9 @@ function strayCloser(block: SyntaxNode, name: string): boolean {
 /** The opening statement, ended by its period, that ends at `pos`, or null. */
 function headerAt(tree: Tree, pos: number): SyntaxNode | null {
   for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node;) {
-    if (node.name === 'BlockHeader')
+    if (node.name === 'BlockHeader') {
       return node.to === pos && node.lastChild?.name === '.' ? node : null;
+    }
     node = node.parent;
   }
   return null;
@@ -59,7 +62,9 @@ function codeEndBefore(state: EditorState, tree: Tree, line: Line, end: number):
     node.from > line.from;
     node = tree.resolveInner(end, -1)
   ) {
-    if (node.name !== 'LineComment' && node.name !== 'Pragma') break;
+    if (node.name !== 'LineComment' && node.name !== 'Pragma') {
+      break;
+    }
     end = line.from + state.sliceDoc(line.from, node.from).trimEnd().length;
   }
   return end;
@@ -72,7 +77,9 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   const end = codeEndBefore(state, tree, line, pos);
   const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
-  if (!block) return null;
+  if (!block) {
+    return null;
+  }
   const close = closingLine(state, block.header, block.close);
   const cx = new IndentContext(state, { simulateBreak: pos, simulateDoubleBreak: true });
   const inner = indentString(state, getIndentation(cx, pos) ?? 0);
@@ -95,17 +102,32 @@ function closingLine(state: EditorState, header: SyntaxNode, closerName: string)
 // Milliseconds an editor command may spend waiting for a parse.
 const COMMAND_PARSE_BUDGET = 50;
 
+/** Publish any parse progress to language and indentation queries without changing the view. */
+function parsedState(state: EditorState, through: number): EditorState | null {
+  const tree = ensureSyntaxTree(state, through, COMMAND_PARSE_BUDGET);
+  if (!tree) {
+    return null;
+  }
+
+  return tree === syntaxTree(state) ? state : state.update({}).state;
+}
+
 /** Whether Enter at `range` could be at the end of a period-ended opening statement. */
 function mayCloseBlock(state: EditorState, range: SelectionRange): boolean {
-  if (!range.empty) return false;
+  if (!range.empty) {
+    return false;
+  }
   const line = state.doc.lineAt(range.head);
   if (
     /\S/u.test(state.sliceDoc(range.head, line.to)) ||
     !state.sliceDoc(line.from, range.head).includes('.')
-  )
+  ) {
     return false;
+  }
   const local = ensureSyntaxTree(state, range.head, 5);
-  if (!local) return true;
+  if (!local) {
+    return true;
+  }
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   const header = headerAt(local, codeEndBefore(state, local, line, pos));
   return (
@@ -123,28 +145,37 @@ function mayCloseBlock(state: EditorState, range: SelectionRange): boolean {
  */
 export const insertNewlineCloseBlock: Command = (view) => {
   const { state } = view;
-  if (state.readOnly || !state.selection.ranges.every((range) => mayCloseBlock(state, range)))
+  if (state.readOnly || !state.selection.ranges.every((range) => mayCloseBlock(state, range))) {
     return false;
+  }
   // Decline when multiple cursors share the same header line to avoid duplicate closers.
   if (state.selection.ranges.length > 1) {
     const seen = new Set<number>();
     for (const range of state.selection.ranges) {
       const lineFrom = state.doc.lineAt(range.head).from;
-      if (seen.has(lineFrom)) return false;
+      if (seen.has(lineFrom)) {
+        return false;
+      }
       seen.add(lineFrom);
     }
   }
   // Only the whole document's tree tells that nothing closes the block: the closer may lie past
   // what the editor has parsed. Without it in time, Enter only breaks the line.
-  const tree = ensureSyntaxTree(state, state.doc.length, COMMAND_PARSE_BUDGET);
-  if (!tree) return false;
+  const parsed = parsedState(state, state.doc.length);
+  if (!parsed) {
+    return false;
+  }
+
+  const tree = syntaxTree(parsed);
   let all = true;
   const spec = state.changeByRange((range) => {
-    const change = closeBlock(state, tree, range);
+    const change = closeBlock(parsed, tree, range);
     all &&= change !== null;
     return change ?? { range };
   });
-  if (!all) return false;
+  if (!all) {
+    return false;
+  }
   view.dispatch(state.update(spec, { scrollIntoView: true, userEvent: 'input' }));
   return true;
 };
@@ -157,7 +188,9 @@ function selectedLines(state: EditorState): Line[] {
     const end = range.empty ? range.to : range.to - 1;
     for (let pos = range.from; pos <= end;) {
       const line = state.doc.lineAt(pos);
-      if (lines.at(-1)?.from !== line.from && /\S/u.test(line.text)) lines.push(line);
+      if (lines.at(-1)?.from !== line.from && /\S/u.test(line.text)) {
+        lines.push(line);
+      }
       pos = line.to + 1;
     }
   }
@@ -166,52 +199,78 @@ function selectedLines(state: EditorState): Line[] {
 
 /** Whether ABAP is the language at the start of a line: a `*` there is an ABAP comment. */
 function abapLine(state: EditorState, line: Line): boolean {
-  // Without a SQL overlay the language is still ABAP throughout an opaque AMDP body.
+  if (!abapLanguage.isActiveAt(state, line.from, 1)) {
+    return false;
+  }
+
+  // Without an overlay both SQL dialects still report ABAP as their active language.
   const start = line.to - line.text.trimStart().length;
-  return (
-    abapLanguage.isActiveAt(state, line.from, 1) &&
-    syntaxTree(state).resolve(start, 1).name !== 'SqlScript'
-  );
+  const node = syntaxTree(state).resolve(start, 1);
+  if (node.name === 'SqlScript') {
+    return false;
+  }
+
+  const exec = node.matchContext(['ExecSqlBlock']);
+  return !exec || node.name === 'ENDEXEC' || node.name === 'BlockHeader';
 }
 
 /**
- * Comment toggling as in ADT (Ctrl+7): a `*` in column 1 of each selected ABAP line, or, when every
- * selected line has one, the `*` taken away (see uncomment). Lines that are all `"` comments are
- * left to toggleComment, and so are pure SQL selections unless unstarring them restores a starred
- * SQL block delimiter (`*ENDMETHOD.` / `*ENDEXEC.`). In mixed ABAP/SQL selections, SQL lines are
- * only starred when starring the ABAP lines flips their language or their enclosing SQL block's
- * delimiter.
+ * Toggle column-one stars on selected ABAP lines. Leave quote comments and SQL to their own
+ * bindings unless the selection also changes a SQL block delimiter.
  */
 export const toggleStarComment: Command = (view) => {
-  let { state } = view;
-  if (state.readOnly) return false;
+  const { state } = view;
+  if (state.readOnly) {
+    return false;
+  }
+
   const lines = selectedLines(state);
   const last = lines.at(-1);
-  if (!last) return false;
-  const tree = ensureSyntaxTree(state, last.to, COMMAND_PARSE_BUDGET);
-  if (!tree) return false;
-  // Language queries use the state's tree. Dispatch edits against the original view state.
-  if (tree !== syntaxTree(state)) state = state.update({}).state;
-  if (lines.every((line) => line.text.startsWith('*'))) return uncomment(view, state, lines);
-  const abapLines = lines.filter((line) => abapLine(state, line));
-  if (!abapLines.length) {
-    const starredLines = lines.filter((line) => line.text.startsWith('*'));
-    return starredLines.length ? uncomment(view, state, starredLines) : false;
+  const parsed = last && parsedState(state, last.to);
+  if (!parsed) {
+    return false;
   }
-  if (lines.every((line) => line.text.trimStart().startsWith('"'))) return false;
-  const starred =
-    abapLines.length < lines.length ? affectedByStarring(state, abapLines, lines) : lines;
-  if (starred.every((line) => line.text.startsWith('*'))) {
-    return uncomment(
-      view,
-      state,
-      lines.filter((line) => line.text.startsWith('*')),
-    );
+
+  const edit = starCommentEdit(parsed, lines);
+  if (!edit) {
+    return false;
   }
-  const changes = starred.map((line) => ({ from: line.from, insert: '*' }));
-  view.dispatch(view.state.update({ changes, userEvent: 'input.comment', scrollIntoView: true }));
+
+  view.dispatch(state.update(edit, { scrollIntoView: true }));
   return true;
 };
+
+function isStarred(line: Line): boolean {
+  return line.text.startsWith('*');
+}
+
+/** Choose the direction from the ABAP lines and include SQL only when a delimiter changes. */
+function starCommentEdit(state: EditorState, lines: Line[]) {
+  if (lines.every((line) => line.text.trimStart().startsWith('"'))) {
+    return null;
+  }
+
+  const abap = lines.filter((line) => abapLine(state, line));
+  if (abap.some((line) => !isStarred(line))) {
+    const targets = abap.length === lines.length ? abap : affectedByStarring(state, abap, lines);
+    const changes = targets.map((line) => ({ from: line.from, insert: '*' }));
+    return { changes, userEvent: 'input.comment' };
+  }
+
+  // Never simulate removing a SQL wildcard. The resulting blank line can look like ABAP.
+  const starred = lines.filter(
+    (line) => isStarred(line) && (line.text.trimEnd() !== '*' || abapLine(state, line)),
+  );
+  const comments = starred.every((line) => abapLine(state, line))
+    ? starred
+    : affectedByUnstarring(state, starred);
+  if (!comments.length) {
+    return null;
+  }
+
+  const changes = comments.map((line) => ({ from: line.from, to: line.from + 1 }));
+  return { changes, userEvent: 'delete.uncomment' };
+}
 
 /** Start offset of the enclosing MethodBlock / ExecSqlBlock around `pos`, or -1. */
 function sqlHostBlock(state: EditorState, pos: number): number {
@@ -220,7 +279,9 @@ function sqlHostBlock(state: EditorState, pos: number): number {
     node;
     node = node.parent
   ) {
-    if (node.name === 'MethodBlock' || node.name === 'ExecSqlBlock') return node.from;
+    if (node.name === 'MethodBlock' || node.name === 'ExecSqlBlock') {
+      return node.from;
+    }
   }
   return -1;
 }
@@ -232,9 +293,10 @@ function sqlHostBlock(state: EditorState, pos: number): number {
 function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]): Line[] {
   const changes = state.changes(abapLines.map((line) => ({ from: line.from, insert: '*' })));
   const changed = state.update({ changes }).state;
-  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), COMMAND_PARSE_BUDGET))
+  const after = parsedState(changed, changed.doc.length);
+  if (!after) {
     return abapLines;
-  const after = changed.update({}).state;
+  }
   const flipped = (line: Line) =>
     abapLine(state, line) !== abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
   const flippedBlocks = new Set(
@@ -247,30 +309,14 @@ function affectedByStarring(state: EditorState, abapLines: Line[], lines: Line[]
   );
 }
 
-/**
- * Takes the `*` off starred lines that are ABAP comments. Off SQL lines too when taking `*` off
- * makes them ABAP (or restores the closing delimiter of their own SQL block). A `*` of the SQL
- * itself (`SELECT` on one line, `*` on the next) stays.
- */
-function uncomment(view: EditorView, state: EditorState, lines: Line[]): boolean {
-  const comments = lines.filter((line) => abapLine(state, line));
-  const taken = comments.length < lines.length ? affectedByUnstarring(state, lines) : comments;
-  if (!taken.length) return false;
-  const changes = taken.map((line) => ({ from: line.from, to: line.from + 1 }));
-  view.dispatch(
-    view.state.update({ changes, userEvent: 'delete.uncomment', scrollIntoView: true }),
-  );
-  return true;
-}
-
 /** Lines in `lines` to unstar: ABAP lines plus non-ABAP lines that become ABAP or share a reopened block. */
 function affectedByUnstarring(state: EditorState, lines: Line[]): Line[] {
   const changes = state.changes(lines.map((line) => ({ from: line.from, to: line.from + 1 })));
   const changed = state.update({ changes }).state;
-  if (!ensureSyntaxTree(changed, changes.mapPos(state.doc.length), COMMAND_PARSE_BUDGET)) {
+  const after = parsedState(changed, changed.doc.length);
+  if (!after) {
     return lines.filter((line) => abapLine(state, line));
   }
-  const after = changed.update({}).state;
   const becameAbap = (line: Line) =>
     !abapLine(state, line) && abapLine(after, after.doc.lineAt(changes.mapPos(line.from)));
   const reopenedBlocks = new Set(

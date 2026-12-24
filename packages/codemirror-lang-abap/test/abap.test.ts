@@ -1479,3 +1479,20 @@ describe('codemirror-lang-abap', () => {
     assert.equal(entry.abap().language, abapLanguage);
   });
 });
+
+it('indents a nested opener beyond the initial parse on Enter', () => {
+  const doc = `${'WRITE x.\n'.repeat(400)}IF outer.\n  IF inner.`;
+  const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: abap() });
+  assert.ok(syntaxTree(state).length < doc.length);
+  const edit = runKey(state, 'Enter');
+  assert.equal(edit?.state.sliceDoc(doc.length), '\n    \n  ENDIF.');
+});
+it('indents a macro SELECT with a comment and recognizes report events', () => {
+  for (const [header, body] of [
+    ['AT SELECTION-SCREEN.', '  WRITE 1.'],
+    ['SELECT * FROM mara INTO wa. " loop', '    WRITE wa.\n  ENDSELECT.'],
+  ] as const) {
+    const doc = `DEFINE m.\n  ${header}\n${body}\nEND-OF-DEFINITION.`;
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});

@@ -343,3 +343,21 @@ describe('abapWithSql', () => {
     assert.deepEqual(state.languageDataAt('commentTokens', state.doc.line(2).from, 1), sqlComments);
   });
 });
+
+it('restores a SQL closer without deleting the wildcard above it', () => {
+  for (const [header, closer] of [
+    [amdpHeader, 'ENDMETHOD.'],
+    ['EXEC SQL.', 'ENDEXEC.'],
+  ] as const) {
+    for (const support of [abap(), abapWithSql(sql({ dialect: PLSQL }))]) {
+      const doc = [header, '  SELECT', '*', '  FROM t', `*${closer}`].join('\n');
+      const state = stateOf(doc, support);
+      const star = doc.indexOf('*');
+      assert.equal(
+        toggle(state, EditorSelection.single(star, doc.length)),
+        doc.replace(`*${closer}`, closer),
+      );
+      assert.equal(toggle(state, EditorSelection.single(star)), null);
+    }
+  }
+});

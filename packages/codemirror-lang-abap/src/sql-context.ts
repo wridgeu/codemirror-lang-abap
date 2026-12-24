@@ -40,13 +40,23 @@ const CLAUSES = new Map<string, { operand: SqlClause; columns: boolean }>([
 
 /** The SQL clause introduced by this token, excluding CORRESPONDING FIELDS. */
 export function sqlClause(node: SyntaxNode, doc: Text) {
-  if (node.name === 'SELECT') return CLAUSES.get('select');
-  if (node.name !== 'Keyword' && node.name !== 'Identifier') return undefined;
+  if (node.name === 'SELECT') {
+    return CLAUSES.get('select');
+  }
+  if (node.name !== 'Keyword' && node.name !== 'Identifier') {
+    return undefined;
+  }
   const word = lowerText(node, doc);
   // The lexer treats percent-prefixed names, including the database hint, as identifiers.
-  if (node.name === 'Identifier' && word !== '%_hints') return undefined;
-  if (word === 'update' && isWord(prevOf(node), 'for', doc)) return undefined;
-  if (word === 'fields' && isWord(prevOf(node), 'corresponding', doc)) return undefined;
+  if (node.name === 'Identifier' && word !== '%_hints') {
+    return undefined;
+  }
+  if (word === 'update' && isWord(prevOf(node), 'for', doc)) {
+    return undefined;
+  }
+  if (word === 'fields' && isWord(prevOf(node), 'corresponding', doc)) {
+    return undefined;
+  }
   return CLAUSES.get(word);
 }
 
@@ -80,7 +90,9 @@ const NON_TABLE_KEYWORDS = new Set([
 /** The first meaningful token inside a `Statement`, `BlockHeader`, or subquery `ParenGroup`. */
 export function scopeFirstToken(scope: SyntaxNode): SyntaxNode | null {
   const first = scope.firstChild;
-  if (!first) return null;
+  if (!first) {
+    return null;
+  }
   return scope.name === 'ParenGroup' ? nextOf(first) : first;
 }
 
@@ -103,15 +115,23 @@ const isAsToken = (node: SyntaxNode | null, doc: Text): boolean =>
 function readAliasAfter(node: SyntaxNode, doc: Text): string | SyntaxNode | undefined {
   const asKw = nextOf(node);
   const alias = isAsToken(asKw, doc) ? nextOf(asKw!) : null;
-  if (!alias) return undefined;
-  if (alias.name === ':') return alias;
+  if (!alias) {
+    return undefined;
+  }
+  if (alias.name === ':') {
+    return alias;
+  }
   return ALIAS_TOKENS.has(alias.name) ? lowerText(alias, doc) : undefined;
 }
 
 /** Whether `table` can name a static database table/view in an Open SQL `FROM`/`JOIN` clause. */
 function isTableToken(table: SyntaxNode, doc: Text): boolean {
-  if (NAME_TOKENS.has(table.name)) return true;
-  if (!ALIAS_TOKENS.has(table.name)) return false;
+  if (NAME_TOKENS.has(table.name)) {
+    return true;
+  }
+  if (!ALIAS_TOKENS.has(table.name)) {
+    return false;
+  }
   return !NON_TABLE_KEYWORDS.has(lowerText(table, doc)) || isAsToken(nextOf(table), doc);
 }
 
@@ -123,14 +143,22 @@ function isTableToken(table: SyntaxNode, doc: Text): boolean {
  */
 function joinGroupChildren(group: SyntaxNode, doc: Text): SyntaxNode[] | null {
   const first = scopeFirstToken(group);
-  if (!first || first.name === 'SELECT' || lowerText(first, doc) === 'select') return null;
+  if (!first || first.name === 'SELECT' || lowerText(first, doc) === 'select') {
+    return null;
+  }
   const joins: SyntaxNode[] = [];
   for (let child = first.nextSibling; child; child = child.nextSibling) {
-    if (child.name !== 'Keyword' || lowerText(child, doc) !== 'join') continue;
+    if (child.name !== 'Keyword' || lowerText(child, doc) !== 'join') {
+      continue;
+    }
     const next = nextOf(child);
-    if (next) joins.push(next);
+    if (next) {
+      joins.push(next);
+    }
   }
-  if (joins.length === 0 && first.name !== 'ParenGroup') return [];
+  if (joins.length === 0 && first.name !== 'ParenGroup') {
+    return [];
+  }
   return [first, ...joins];
 }
 
@@ -164,15 +192,21 @@ function recordSource(
   sources: SqlSources,
   doc: Text,
 ): void {
-  if (table === null) sources.hasDynamic = true;
-  else
+  if (table === null) {
+    sources.hasDynamic = true;
+  } else {
     sources.summary =
       sources.summary.kind === 'none' ? { kind: 'single', table } : { kind: 'multiple' };
+  }
 
   const alias = readAliasAfter(anchor, doc);
-  if (typeof alias === 'string') sources.aliases.set(alias, table);
-  else if (alias) sources.pending = { colon: alias.from, action: { kind: 'alias', table } };
-  else if (table !== null) sources.tables.add(table);
+  if (typeof alias === 'string') {
+    sources.aliases.set(alias, table);
+  } else if (alias) {
+    sources.pending = { colon: alias.from, action: { kind: 'alias', table } };
+  } else if (table !== null) {
+    sources.tables.add(table);
+  }
 }
 
 function pushJoinGroup(
@@ -182,7 +216,9 @@ function pushJoinGroup(
   doc: Text,
 ): void {
   const children = joinGroupChildren(group, doc);
-  if (!children) return;
+  if (!children) {
+    return;
+  }
   if (children.length === 0) {
     recordSource(group, null, sources, doc);
     return;
@@ -192,7 +228,9 @@ function pushJoinGroup(
 
 /** Collects a table source or parenthesized join tree (skipping subqueries) into `sources`; returns true if consumed. */
 function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Text): boolean {
-  if (!node) return false;
+  if (!node) {
+    return false;
+  }
   let consumed = false;
   const stack: SyntaxNode[] = [node];
   while (stack.length > 0) {
@@ -208,7 +246,9 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
       consumed = true;
       continue;
     }
-    if (!isTableToken(cur, doc)) continue;
+    if (!isTableToken(cur, doc)) {
+      continue;
+    }
     // A parameterized CDS view carries its alias after the argument group.
     const after = nextOf(cur);
     const anchor = after?.name === 'ParenGroup' && cur.to === after.from ? after : cur;
@@ -220,11 +260,16 @@ function collectSqlSource(node: SyntaxNode | null, sources: SqlSources, doc: Tex
 
 /** Recover FROM tokenized as an identifier after an unfinished selector at the cursor. */
 function sourceKeyword(child: SyntaxNode, from: number, doc: Text): string {
-  if (child.name === 'Keyword') return lowerText(child, doc);
-  if (child.name !== 'Identifier' || child.from < from || lowerText(child, doc) !== 'from')
+  if (child.name === 'Keyword') {
+    return lowerText(child, doc);
+  }
+  if (child.name !== 'Identifier' || child.from < from || lowerText(child, doc) !== 'from') {
     return '';
+  }
   const prev = prevOf(child);
-  if (!prev || prev.to >= child.from) return '';
+  if (!prev || prev.to >= child.from) {
+    return '';
+  }
   const selector =
     prev.name === 'InterfaceSelector' ||
     (prev.name === 'Operator' && doc.sliceString(prev.from, prev.to) === '~');
@@ -290,23 +335,33 @@ export function sqlSourceBranches(
   const branches: SqlSourceBranch[] = [];
   let sources = emptySources();
   let from = scope.from;
-  let chainPrefix: SqlSources | null = null;
-  let pending: ChainPending = { kind: 'none' };
+  let chain: { prefix: SqlSources; pending: ChainPending } | null = null;
   for (let child = scopeFirstToken(scope); child; child = child.nextSibling) {
     if (child.name === ':') {
-      pending = sources.pending?.colon === child.from ? sources.pending.action : { kind: 'none' };
-      chainPrefix = cloneSources(sources);
+      const pending =
+        sources.pending?.colon === child.from
+          ? sources.pending.action
+          : ({ kind: 'none' } as const);
+      chain = { prefix: cloneSources(sources), pending };
       child = applyChainPending(child, pending, sources, doc);
       continue;
     }
     const word = sourceKeyword(child, cursor, doc);
-    const prefix = child.name === ',' ? chainPrefix : null;
-    if (prefix || SQL_SET_OPS.has(word)) {
-      if (child.from >= cursor) break;
+    const continuation = child.name === ',' ? chain : null;
+    if (continuation || SQL_SET_OPS.has(word)) {
+      if (child.from >= cursor) {
+        break;
+      }
       branches.push({ from, sources });
       from = child.to;
-      sources = prefix ? cloneSources(prefix) : emptySources();
-      if (prefix) child = applyChainPending(child, pending, sources, doc);
+      if (continuation) {
+        sources = cloneSources(continuation.prefix);
+        child = applyChainPending(child, continuation.pending, sources, doc);
+      } else {
+        // Commas in the next query belong to its own field list.
+        chain = null;
+        sources = emptySources();
+      }
     } else if (word === 'from' || word === 'join') {
       child = collectOrPendingSource(nextOf(child), sources, doc) ?? child;
     }
