@@ -235,16 +235,16 @@ export const toggleStarComment: Command = (view) => {
   }
 
   const parsed = parsedState(state, last.to);
-  // On timeout adding a prefix is reversible. Removing one requires knowing its language.
-  if (!parsed && lines.every(isQuoteComment)) {
-    return false;
+  if (!parsed) {
+    // Until the language is known, neither an ABAP star nor an SQL comment is safe.
+    return !lines.every(isQuoteComment);
   }
-  const edit = parsed ? starCommentEdit(parsed, lines) : addPrefix(lines);
+
+  const edit = starCommentEdit(parsed, lines);
   if (!edit) {
     // Consume ambiguous edits so the fallback cannot insert an ABAP quote in SQL.
-    return (
-      !parsed ||
-      lines.some((line) => !abapLine(parsed, line) && abapLanguage.isActiveAt(parsed, line.from, 1))
+    return lines.some(
+      (line) => !abapLine(parsed, line) && abapLanguage.isActiveAt(parsed, line.from, 1),
     );
   }
 

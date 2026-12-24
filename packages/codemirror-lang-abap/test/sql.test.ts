@@ -82,16 +82,22 @@ describe('abapWithSql', () => {
     }
   });
 
-  it('uses column-one stars on timeout and defers ambiguous removals', (t) => {
+  it('defers adding and removing stars until the language is known', (t) => {
     const prefix = 'WRITE x.\n'.repeat(2000);
     let time = 0;
-    t.mock.method(Date, 'now', () => (time += 100));
+    let step = 100;
+    t.mock.method(Date, 'now', () => (time += step));
     for (const tail of ['  WRITE y.', '* note']) {
+      step = 100;
       const doc = prefix + tail;
       const state = EditorState.create({ doc, extensions: abap() });
       const result = toggle(state, EditorSelection.single(prefix.length), true);
       assert.equal(syntaxTreeAvailable(state, doc.length), false);
-      assert.equal(result?.slice(prefix.length), tail === '* note' ? tail : '*  WRITE y.');
+      assert.equal(result?.slice(prefix.length), tail);
+      step = 0;
+      const retry = toggle(state, EditorSelection.single(prefix.length), true);
+      assert.equal(syntaxTreeAvailable(state, doc.length), true);
+      assert.equal(retry?.slice(prefix.length), tail === '* note' ? ' note' : '*  WRITE y.');
     }
   });
 
@@ -516,4 +522,15 @@ it('leaves quote comments to the default binding on a parse timeout', (t) => {
   const result = toggle(state, EditorSelection.single(prefix.length, doc.length), true);
   assert.equal(syntaxTreeAvailable(state, doc.length), false);
   assert.equal(result?.slice(prefix.length), 'a\nb');
+});
+
+it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {
+  const doc = `${'WRITE x.\n'.repeat(2000)}${amdpHeader}\n  SELECT 1 FROM dummy;\nENDMETHOD.`;
+  let time = 0;
+  t.mock.method(Date, 'now', () => (time += 100));
+  const state = EditorState.create({ doc, extensions: abapWithSql(sql()) });
+  const pos = doc.indexOf('SELECT');
+  const result = toggle(state, EditorSelection.single(pos), true);
+  assert.equal(syntaxTreeAvailable(state, pos), false);
+  assert.equal(result?.slice(pos - 2), doc.slice(pos - 2));
 });

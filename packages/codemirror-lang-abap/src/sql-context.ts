@@ -63,7 +63,7 @@ export function sqlClause(node: SyntaxNode, doc: Text) {
 /** Open SQL set operators that combine query branches (`UNION`, `INTERSECT`, `EXCEPT`). */
 export const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
-/** Whether a token starts another query branch, ending any active statement chain. */
+/** Whether a token joins two branches of a query. */
 export function isSqlSetOperator(node: SyntaxNode | null, doc: Text): boolean {
   return node?.name === 'Keyword' && SQL_SET_OPS.has(lowerText(node, doc));
 }
@@ -363,8 +363,8 @@ export function sqlSourceBranches(
         sources = cloneSources(continuation.prefix);
         child = applyChainPending(child, continuation.pending, sources, doc);
       } else {
-        // Commas in the next query belong to its own field list.
-        chain = null;
+        // A set operator starts a new query branch inside the current chain item.
+        // The next chain comma still repeats everything before the colon.
         sources = emptySources();
       }
     } else if (word === 'from' || word === 'join') {

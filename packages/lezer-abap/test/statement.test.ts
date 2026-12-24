@@ -479,6 +479,10 @@ it('keeps additions distinct from contextual names in lists', () => {
 it('reads adjacent parentheses as functional calls even for SQL quantifiers', () => {
   for (const word of ['any', 'all', 'some']) {
     for (const source of [
+      `${word}( ).`,
+      `IF ${word}( ) = 1. ENDIF.`,
+      `WRITE ${word}( ).`,
+      `foo( ${word}( ) ).`,
       `x = ${word}( ).`,
       `IF x = ${word}( a ). ENDIF.`,
       `x = |{ ${word}( ) }|.`,
@@ -513,5 +517,23 @@ it('ends unfinished procedure enhancements before a new method', () => {
   for (const header of ['FORM f.', 'MODULE m OUTPUT.', 'FUNCTION f.']) {
     const tree = parser.parse(`${header} ENHANCEMENT 1 zenh. WRITE 1. METHOD m. ENDMETHOD.`);
     assert.equal(tree.topNode.lastChild?.name, 'MethodBlock', header);
+  }
+});
+
+it('keeps selectors separate from escaped component and method names', () => {
+  for (const [selector, role] of [
+    ['=>', 'StaticSelector'],
+    ['-', 'StructureSelector'],
+    ['~', 'InterfaceSelector'],
+    ['->', 'InstanceSelector'],
+  ] as const) {
+    for (const name of ['run', '/ns/run']) {
+      const src = `x = obj${selector}!${name}.`;
+      const tree = parser.parse(src);
+      assert.equal(tree.resolve(src.indexOf(selector), 1).name, role, src);
+      const target = tree.resolve(src.indexOf('!') + 1, 1);
+      assert.equal(target.name, 'Identifier', src);
+      assert.equal(src.slice(target.from, target.to), name, src);
+    }
   }
 });

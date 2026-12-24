@@ -1480,7 +1480,8 @@ describe('codemirror-lang-abap', () => {
   });
 });
 
-it('indents a nested opener beyond the initial parse on Enter', () => {
+it('indents a nested opener beyond the initial parse on Enter', (t) => {
+  t.mock.method(Date, 'now', () => 0);
   const doc = `${'WRITE x.\n'.repeat(400)}IF outer.\n  IF inner.`;
   const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: abap() });
   assert.ok(syntaxTree(state).length < doc.length);

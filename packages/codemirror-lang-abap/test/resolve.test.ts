@@ -3090,9 +3090,9 @@ it('resolves tightly wrapped comparisons as columns and dynamic conditions as da
     );
   }
 });
-it('ends chained predicate scope at a set operator', () => {
+it('restores database column context after the first chained query target', () => {
   const doc =
-    'DATA mtart TYPE i. SELECT matnr FROM mara WHERE: matnr = 1 UNION SELECT matnr, mtart FROM makt.';
+    'DATA mtart TYPE i. SELECT: matnr FROM mara UNION SELECT matnr FROM makt INTO TABLE @lt1, mtart FROM mara INTO TABLE @lt2.';
   const state = parsed(doc);
   assert.deepEqual(
     occurrences(state, nameAt(state, 5)!).map((n) => n.from),

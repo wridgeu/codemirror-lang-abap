@@ -414,9 +414,6 @@ function scanClauseIn(
   ) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
-    if (chainClause !== null && isSqlSetOperator(child, doc)) {
-      chainClause = null;
-    }
     if (child.name === ':') chainClause = clause;
     else if (child.name === ',' && chainClause !== null) clause = chainClause;
     else clause = stepSqlClause(child, clause, doc);

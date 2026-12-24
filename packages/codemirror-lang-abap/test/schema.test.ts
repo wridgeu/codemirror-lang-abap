@@ -1195,20 +1195,28 @@ it('replaces only the typed prefix when accepting a schema suggestion', () => {
   }
 });
 
-it('does not reuse a chained alias for columns after a set operator', () => {
+it('isolates a set query from the following chained SELECT', () => {
+  const schema = { tables: { ...SCHEMA.tables, MARC: ['MATNR', 'WERKS'] } };
   for (const op of ['UNION', 'INTERSECT', 'EXCEPT']) {
-    const source = `SELECT matnr FROM mara AS: m ${op} SELECT matnr, mtart FROM makt WHERE mtart~§ = 1.`;
-    assert.equal(schemaOnly(source), null, op);
-  }
-});
-
-it('offers columns after a set operator following a chained source', () => {
-  for (const op of ['UNION', 'INTERSECT', 'EXCEPT']) {
-    const source = `SELECT matnr FROM: mara ${op} SELECT matnr, m§ FROM makt.`;
+    const prefix = `SELECT: matnr FROM mara AS m ${op} SELECT matnr FROM makt AS k INTO TABLE @lt1, `;
+    assert.equal(
+      schemaOnly(`${prefix}matnr FROM marc WHERE k~§ = 1 INTO TABLE @lt2.`, schema),
+      null,
+      op,
+    );
     assert.deepEqual(
-      schemaOnly(source)?.map((o) => o.label),
-      ['MATNR', 'SPRAS', 'MAKTX'],
+      schemaOnly(`${prefix}matnr FROM marc WHERE § INTO TABLE @lt2.`, schema)?.map((o) => o.label),
+      ['MATNR', 'WERKS'],
       op,
     );
   }
+});
+
+it('restores a chained FIELDS prefix after a set query', () => {
+  const doc =
+    'SELECT FROM mara AS m FIELDS: m~matnr UNION SELECT FROM makt AS k FIELDS k~matnr INTO TABLE @lt1, m~§mtart INTO TABLE @lt2.';
+  assert.deepEqual(
+    schemaOnly(doc)?.map((o) => o.label),
+    ['MATNR', 'MTART', 'MEINS'],
+  );
 });

@@ -354,15 +354,19 @@ function offsetTargetAt(input: InputStream, offset: number) {
 function selectorAt(input: InputStream, offset: number) {
   const c = input.peek(offset);
   const next = input.peek(offset + 1);
+  if (next === BANG && (c === MINUS || c === TILDE)) {
+    return nameStartsAt(input, offset + 2);
+  }
   if (c === MINUS) return minusSelects(next);
   if (c === PLUS) return offsetTargetAt(input, offset + 1);
   if (c === EQUALS) {
     // `=>(name)` calls a dynamic method: (lv_class)=>(lv_method).
     const after = input.peek(offset + 2);
-    return next === GT && (isStart(after) || after === SLASH || after === LPAREN);
+    if (next !== GT) return false;
+    if (after === BANG) return nameStartsAt(input, offset + 3);
+    return isStart(after) || after === SLASH || after === LPAREN;
   }
-  if (c !== TILDE) return false;
-  return next === BANG ? nameStartsAt(input, offset + 2) : isStart(next) || next === SLASH;
+  return c === TILDE && (isStart(next) || next === SLASH);
 }
 
 /**
@@ -1855,6 +1859,9 @@ function isLengthSpec(input: InputStream, end: number) {
 /** The term of a word directly before `(`, else -1. */
 function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: number) {
   // CAST data( r ): the generic types are types in type position, even before (.
+  if (entry.word === 'any') {
+    return typePosition(input, stack, end) ? terms.TypeName : terms.Identifier;
+  }
   if (GENERIC_TYPES.has(entry.word) && typePosition(input, stack, end)) return terms.TypeName;
   if (entry.declaration) return terms.DeclarationKeyword;
   if (entry.func) return isLengthSpec(input, end) ? terms.Identifier : terms.BuiltinFunction;
@@ -1870,8 +1877,7 @@ function contextFreeTerm(input: InputStream, stack: Stack, entry: Entry, end: nu
   }
   // ANY is a built-in type, but after a comparison it can quantify a subquery.
   if (entry.word === 'any' && lastOf(stack) === LAST_OPERATOR) {
-    const quantifier = input.peek(end) !== LPAREN && startsOperand(input, entry, end);
-    return quantifier ? terms.Keyword : terms.Identifier;
+    return startsOperand(input, entry, end) ? terms.Keyword : terms.Identifier;
   }
   // No keyword comes before a selector or a table expression `[`.
   if (selectorAt(input, end) || input.peek(end) === LBRACKET) {

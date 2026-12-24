@@ -436,8 +436,8 @@ const extensions = [abap(), abapHover()];
   `toggleComment`, as `"` is the line comment token. In plain ABAP mode, SQL continuation
   lines use `-- ` so toggling a comment cannot be confused with removing a leading wildcard or
   multiplication operator. A line beginning with such an operator is left unchanged.
-  If parsing times out, the command can still add stars. It leaves already-starred selections
-  unchanged until the parser can distinguish comments from SQL.
+  If parsing times out, the command leaves the selection unchanged until it can distinguish
+  ABAP from SQL. Quote-only comments still use the default binding.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
