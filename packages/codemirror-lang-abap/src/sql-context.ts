@@ -63,6 +63,11 @@ export function sqlClause(node: SyntaxNode, doc: Text) {
 /** Open SQL set operators that combine query branches (`UNION`, `INTERSECT`, `EXCEPT`). */
 export const SQL_SET_OPS = new Set(['union', 'intersect', 'except']);
 
+/** Whether a token starts another query branch, ending any active statement chain. */
+export function isSqlSetOperator(node: SyntaxNode | null, doc: Text): boolean {
+  return node?.name === 'Keyword' && SQL_SET_OPS.has(lowerText(node, doc));
+}
+
 /** Token names allowed as an Open SQL `AS <alias>` identifier (including contextual keywords). */
 const ALIAS_TOKENS = new Set([
   ...NAME_TOKENS,

@@ -441,3 +441,45 @@ it('round-trips an ordinary SQL continuation without introducing an ambiguous st
   assert.equal(toggle(stateOf(doc, abap()), cursor, true), commented);
   assert.equal(toggle(stateOf(commented, abap()), cursor, true), doc);
 });
+
+it('preserves SQL operators immediately before a starred closer', () => {
+  for (const [header, closer] of [
+    [amdpHeader, 'ENDMETHOD.'],
+    ['EXEC SQL.', 'ENDEXEC.'],
+  ] as const) {
+    for (const support of [abap(), abapWithSql(sql())]) {
+      for (const [head, expression] of [
+        ['SELECT', '* FROM t'],
+        ['SELECT price', '* 2 AS total FROM t'],
+      ] as const) {
+        const doc = [header, head, expression, `*${closer}`].join('\n');
+        const expected = [header, head, expression, closer].join('\n');
+        const start = doc.indexOf(expression);
+        assert.equal(
+          toggle(stateOf(doc, support), EditorSelection.single(start, doc.length)),
+          expected,
+        );
+        const mixed = `${doc}\n*WRITE x.`;
+        assert.equal(
+          toggle(stateOf(mixed, support), EditorSelection.single(start, mixed.length)),
+          `${expected}\nWRITE x.`,
+        );
+      }
+    }
+  }
+});
+
+it('keeps indented native SQL delimiters and ABAP comments in ABAP', () => {
+  const doc = '  EXEC SQL.\n  " note\n  SELECT 1 FROM t\n  ENDEXEC.';
+  for (const support of [abap(), abapWithSql(sql())]) {
+    const state = stateOf(doc, support);
+    assert.equal(
+      toggle(state, EditorSelection.single(doc.indexOf('ENDEXEC')), true),
+      doc.replace('  ENDEXEC.', '*  ENDEXEC.'),
+    );
+    assert.equal(
+      toggle(state, EditorSelection.single(doc.indexOf('note')), true),
+      doc.replace('" note', 'note'),
+    );
+  }
+});

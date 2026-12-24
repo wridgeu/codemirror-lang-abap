@@ -3078,3 +3078,24 @@ it('keeps nested SQL comparison columns separate from local variables', () => {
     [5],
   );
 });
+
+it('resolves tightly wrapped comparisons as columns and dynamic conditions as data', () => {
+  for (const suffix of ['= 1', '+ 1 = 2', 'EQ 1', 'IS NOT NULL', 'IN ( 1, 2 )', '']) {
+    const doc = `DATA qty TYPE i. SELECT matnr FROM mara WHERE ( (qty) ) ${suffix} INTO TABLE rows.`;
+    const state = parsed(doc);
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      suffix ? [5] : [5, doc.lastIndexOf('qty')],
+      doc,
+    );
+  }
+});
+it('ends chained predicate scope at a set operator', () => {
+  const doc =
+    'DATA mtart TYPE i. SELECT matnr FROM mara WHERE: matnr = 1 UNION SELECT matnr, mtart FROM makt.';
+  const state = parsed(doc);
+  assert.deepEqual(
+    occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+    [5],
+  );
+});

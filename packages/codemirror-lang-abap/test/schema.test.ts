@@ -1201,3 +1201,14 @@ it('does not reuse a chained alias for columns after a set operator', () => {
     assert.equal(schemaOnly(source), null, op);
   }
 });
+
+it('offers columns after a set operator following a chained source', () => {
+  for (const op of ['UNION', 'INTERSECT', 'EXCEPT']) {
+    const source = `SELECT matnr FROM: mara ${op} SELECT matnr, m§ FROM makt.`;
+    assert.deepEqual(
+      schemaOnly(source)?.map((o) => o.label),
+      ['MATNR', 'SPRAS', 'MAKTX'],
+      op,
+    );
+  }
+});

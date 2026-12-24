@@ -17,7 +17,7 @@ import {
   isCteBody,
   isOffsetAdjacent,
   scopeFirstToken,
-  SQL_SET_OPS,
+  isSqlSetOperator,
   sqlClause,
   sqlSources,
 } from './sql-context.ts';
@@ -132,9 +132,7 @@ const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
 
 const canUnwrapQueryGroup = (first: SyntaxNode, doc: Text): boolean => {
   const after = nextOf(first);
-  return (
-    after?.name === ')' || (after?.name === 'Keyword' && SQL_SET_OPS.has(lowerText(after, doc)))
-  );
+  return after?.name === ')' || isSqlSetOperator(after, doc);
 };
 
 const isUnwrappable = (cur: SyntaxNode | null, first: SyntaxNode | null, doc: Text): boolean =>
@@ -416,6 +414,9 @@ function scanClauseIn(
   ) {
     if (child.name === 'LineComment' || child.name === 'Pragma') continue;
     last = child;
+    if (chainClause !== null && isSqlSetOperator(child, doc)) {
+      chainClause = null;
+    }
     if (child.name === ':') chainClause = clause;
     else if (child.name === ',' && chainClause !== null) clause = chainClause;
     else clause = stepSqlClause(child, clause, doc);

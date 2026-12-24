@@ -199,15 +199,19 @@ function selectedLines(state: EditorState): Line[] {
 
 /** Whether ABAP is the language at the start of a line: a `*` there is an ABAP comment. */
 function abapLine(state: EditorState, line: Line): boolean {
-  if (!abapLanguage.isActiveAt(state, line.from, 1)) {
+  const start = line.to - line.text.trimStart().length;
+  if (!abapLanguage.isActiveAt(state, start, 1)) {
     return false;
   }
 
   // Without an overlay both SQL dialects still report ABAP as their active language.
-  const start = line.to - line.text.trimStart().length;
   const node = syntaxTree(state).resolve(start, 1);
   if (node.name === 'SqlScript') {
     return false;
+  }
+
+  if (node.name === 'LineComment' && !isStarred(line)) {
+    return true;
   }
 
   const exec = node.matchContext(['ExecSqlBlock']);
@@ -380,12 +384,15 @@ function affectedByUnstarring(state: EditorState, lines: Line[], selection: Line
       .map((line) => sqlHostBlock(after, changes.mapPos(line.from))),
   );
   reopenedBlocks.delete(-1);
-  // A body starred together with its closer has a prefix on every selected line.
-  // Otherwise only restore the delimiter, leaving SQL operators in the body alone.
+  // A selection starting midway through an SQL expression can contain only starred
+  // lines. Its leading operator still belongs to the preceding, unselected expression.
+  let previous = 0;
   for (const line of selection) {
-    if (!isStarred(line)) {
+    const startsRange = line.number !== previous + 1;
+    if (!isStarred(line) || (startsRange && continuesSql(state, line))) {
       reopenedBlocks.delete(sqlHostBlock(after, changes.mapPos(line.from)));
     }
+    previous = line.number;
   }
   return lines.filter(
     (line) =>

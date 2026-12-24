@@ -6,14 +6,22 @@ import { abap, type AbapConfig, abapLanguage } from './index.ts';
 import { fastCopyParser } from './nodes.ts';
 
 /** The ranges of native SQL in an EXEC SQL block: its body without ABAP comment lines. */
-function execSqlRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
+function execSqlRanges(node: SyntaxNodeRef, input: Input): { from: number; to: number }[] {
   const ranges = [];
   // The body runs from the end of `EXEC SQL.` to ENDEXEC, or to the end of an unclosed block.
   let from = node.node.firstChild?.to ?? node.to;
   for (let child = node.node.firstChild?.nextSibling; child; child = child.nextSibling) {
     // ABAP comments (`"` and `*` lines) are no SQL: `"` would open an SQL quoted name.
     if (child.name === 'LineComment' || child.name === 'ENDEXEC') {
-      if (child.from > from) ranges.push({ from, to: child.from });
+      // CodeMirror chooses the line comment token at column one. Keep indentation
+      // before ABAP comments and the closing delimiter outside the SQL overlay.
+      const gapStart = child.prevSibling?.to ?? from;
+      const gap = input.read(gapStart, child.from);
+      const newline = gap.lastIndexOf('\n');
+      const to = newline < 0 ? child.from : gapStart + newline + 1;
+      if (to > from) {
+        ranges.push({ from, to });
+      }
       from = child.name === 'ENDEXEC' ? node.to : child.to;
     }
   }
@@ -40,7 +48,8 @@ function sqlScriptRange(node: SyntaxNodeRef, input: Input): { from: number; to: 
 function sqlInside(sql: Parser) {
   return parseMixed((node, input) => {
     if (node.name !== 'ExecSqlBlock' && node.name !== 'MethodBlock') return null;
-    const overlay = node.name === 'MethodBlock' ? sqlScriptRange(node, input) : execSqlRanges(node);
+    const overlay =
+      node.name === 'MethodBlock' ? sqlScriptRange(node, input) : execSqlRanges(node, input);
     return overlay.length ? { parser: sql, overlay } : null;
   });
 }

@@ -361,7 +361,8 @@ function selectorAt(input: InputStream, offset: number) {
     const after = input.peek(offset + 2);
     return next === GT && (isStart(after) || after === SLASH || after === LPAREN);
   }
-  return c === TILDE && (isStart(next) || next === SLASH);
+  if (c !== TILDE) return false;
+  return next === BANG ? nameStartsAt(input, offset + 2) : isStart(next) || next === SLASH;
 }
 
 /**

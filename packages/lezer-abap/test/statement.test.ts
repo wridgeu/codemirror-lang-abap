@@ -503,7 +503,11 @@ it('recognizes escaped namespace prefixes in class and AMDP headers', () => {
   assert.equal(parser.parse(cls).topNode.firstChild?.name, 'ClassBlock');
   const src =
     'METHOD !/ns/if~!/ns/run BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\nSELECT 1;\nENDMETHOD.';
-  assert.equal(parser.parse(src).resolve(src.indexOf('SELECT'), 1).name, 'SqlScript');
+  const tree = parser.parse(src);
+  assert.equal(tree.resolve(src.indexOf('SELECT'), 1).name, 'SqlScript');
+  assert.equal(tree.resolve(src.indexOf('~'), 1).name, 'InterfaceSelector');
+  const method = tree.resolve(src.indexOf('/ns/run'), 1);
+  assert.equal(src.slice(method.from, method.to), '/ns/run');
 });
 it('ends unfinished procedure enhancements before a new method', () => {
   for (const header of ['FORM f.', 'MODULE m OUTPUT.', 'FUNCTION f.']) {

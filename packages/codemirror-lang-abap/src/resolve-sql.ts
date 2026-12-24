@@ -5,6 +5,7 @@ import { isStatementNode } from './nodes.ts';
 import { chainEnd, chainStart, isWord, lowerText } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 import {
+  isSqlSetOperator,
   sqlSourceBranches,
   type SqlClause,
   sqlClause,
@@ -210,6 +211,9 @@ function clauseSpansOf(tree: Tree, scope: SyntaxNode, doc: Text): readonly SqlCl
   let colonClause: SqlClause | null = null;
   const spans: SqlClauseSpan[] = [{ from: scope.from, clause }];
   for (let c = first; c; c = c.nextSibling) {
+    if (colonClause !== null && isSqlSetOperator(c, doc)) {
+      colonClause = null;
+    }
     if (c.name === ':' && colonClause === null) {
       colonClause = clause;
       continue;
@@ -363,7 +367,7 @@ function isDynamicSqlOperand(head: SyntaxNode, tail: SyntaxNode, doc: Text): boo
   const group = head.parent;
   if (group?.name !== 'ParenGroup' || group.prevSibling?.to === group.from) return false;
   if (!isSoleParenChain(head, tail) || !isDynamicPrev(group, doc)) return false;
-  return !continuesSqlExpression(group, doc);
+  return !groupedColumn(head, tail, doc);
 }
 
 function isVisibleSqlQualifier(
