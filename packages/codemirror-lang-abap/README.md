@@ -433,7 +433,9 @@ const extensions = [abap(), abapHover()];
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
 - Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
   again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
-  `toggleComment`, as `"` is the line comment token. A standalone SQL wildcard is preserved.
+  `toggleComment`, as `"` is the line comment token. In plain ABAP mode, SQL continuation
+  lines use `-- ` so toggling a comment cannot be confused with removing a leading wildcard or
+  multiplication operator. A line beginning with such an operator is left unchanged.
   If parsing times out, the command can still add stars. It leaves already-starred selections
   unchanged until the parser can distinguish comments from SQL.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.

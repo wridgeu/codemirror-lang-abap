@@ -232,7 +232,7 @@ export const toggleStarComment: Command = (view) => {
 
   const parsed = parsedState(state, last.to);
   // On timeout adding a prefix is reversible. Removing one requires knowing its language.
-  const edit = parsed ? starCommentEdit(parsed, lines) : addStars(lines);
+  const edit = parsed ? starCommentEdit(parsed, lines) : addPrefix(lines);
   if (!edit) {
     // Consume ambiguous edits so the fallback cannot insert an ABAP quote in SQL.
     return (
@@ -249,12 +249,12 @@ function isStarred(line: Line): boolean {
   return line.text.startsWith('*');
 }
 
-function addStars(lines: Line[]) {
-  if (lines.every(isStarred)) {
+function addPrefix(lines: Line[], prefix = '*') {
+  if (lines.every((line) => line.text.startsWith(prefix))) {
     return null;
   }
 
-  const changes = lines.map((line) => ({ from: line.from, insert: '*' }));
+  const changes = lines.map((line) => ({ from: line.from, insert: prefix }));
   return { changes, userEvent: 'input.comment' };
 }
 
@@ -267,23 +267,46 @@ function starCommentEdit(state: EditorState, lines: Line[]) {
   const abap = lines.filter((line) => abapLine(state, line));
   if (abap.some((line) => !isStarred(line))) {
     const targets = abap.length === lines.length ? abap : affectedByStarring(state, abap, lines);
-    return addStars(targets);
+    return addPrefix(targets);
   }
 
   const candidates = lines.filter((line) => abapLine(state, line) || !sqlStar(line));
   const starred = candidates.filter(isStarred);
   const opaque =
     !abap.length && lines.every((line) => abapLanguage.isActiveAt(state, line.from, 1));
-  if (opaque && candidates.every(isStarred)) {
-    return removeStars(starred);
-  }
-
   const comments =
     starred.length === abap.length ? abap : affectedByUnstarring(state, starred, lines);
-  if (opaque && !comments.length) {
-    return addStars(candidates);
+  if (!opaque || comments.length) {
+    return removePrefix(comments);
   }
-  return removeStars(comments);
+
+  const first = candidates[0];
+  if (first && continuesSql(state, first)) {
+    return toggleSqlContinuation(candidates);
+  }
+  return addPrefix(candidates) ?? removePrefix(starred);
+}
+
+/** A leading star after unfinished SQL may be a wildcard or multiplication operator. */
+function continuesSql(state: EditorState, line: Line): boolean {
+  for (let n = line.number; n > 1; n--) {
+    const previous = state.doc.line(n - 1);
+    const text = previous.text.trim();
+    if (text && !text.startsWith('--')) {
+      return !abapLine(state, previous) && !text.endsWith(';');
+    }
+  }
+  return false;
+}
+
+/** Use a reversible SQL prefix on continuations where a star would be ambiguous. */
+function toggleSqlContinuation(lines: Line[]) {
+  if (lines.every(isStarred)) {
+    return null;
+  }
+
+  const prefix = '-- ';
+  return addPrefix(lines, prefix) ?? removePrefix(lines, prefix);
 }
 
 /** A wildcard or the end of a block comment is SQL syntax even beside a starred closer. */
@@ -295,12 +318,12 @@ function sqlStar(line: Line): boolean {
   return !rest || rest.startsWith(',') || line.text.startsWith('*/');
 }
 
-function removeStars(comments: Line[]) {
+function removePrefix(comments: Line[], prefix = '*') {
   if (!comments.length) {
     return null;
   }
 
-  const changes = comments.map((line) => ({ from: line.from, to: line.from + 1 }));
+  const changes = comments.map((line) => ({ from: line.from, to: line.from + prefix.length }));
   return { changes, userEvent: 'delete.uncomment' };
 }
 

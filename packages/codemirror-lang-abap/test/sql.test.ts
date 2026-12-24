@@ -414,3 +414,30 @@ it('restores SQL delimiters without cutting leading operators or comment endings
     }
   }
 });
+
+it('preserves leading SQL operators when toggling only their line in plain ABAP', () => {
+  for (const [header, closer] of [
+    [amdpHeader, 'ENDMETHOD.'],
+    ['EXEC SQL.', 'ENDEXEC.'],
+  ] as const) {
+    for (const [before, expression] of [
+      ['SELECT', '* FROM t;'],
+      ['SELECT price', '* 2 AS total FROM t;'],
+      ['SELECT price', '*factor AS total FROM t;'],
+      ['SELECT price', '* ( qty + 1 ) FROM t;'],
+      ['SELECT\n', '* FROM t;'],
+    ] as const) {
+      const doc = [header, before, expression, closer].join('\n');
+      const cursor = EditorSelection.single(doc.indexOf(expression) + 1);
+      assert.equal(toggle(stateOf(doc, abap()), cursor, true), doc, expression);
+    }
+  }
+});
+
+it('round-trips an ordinary SQL continuation without introducing an ambiguous star', () => {
+  const doc = [amdpHeader, 'SELECT id', '  FROM t;', 'ENDMETHOD.'].join('\n');
+  const cursor = EditorSelection.single(doc.indexOf('FROM'));
+  const commented = doc.replace('  FROM', '--   FROM');
+  assert.equal(toggle(stateOf(doc, abap()), cursor, true), commented);
+  assert.equal(toggle(stateOf(commented, abap()), cursor, true), doc);
+});
