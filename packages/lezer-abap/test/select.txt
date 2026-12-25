@@ -658,3 +658,80 @@ SELECT a, join FROM t JOIN to ON to~x = t~y INTO TABLE @lt.
 ==>
 
 Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,ParenGroup("(",Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,",",Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,",",Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# The other aggregate functions make one row
+
+SELECT MEDIAN( a ) FROM t INTO @x.
+SELECT STDDEV( a ) FROM t INTO @x.
+SELECT VAR( a ) FROM t INTO @x.
+SELECT CORR( a, b ) FROM t INTO @x.
+SELECT CORR_SPEARMAN( a, b ) FROM t INTO @x.
+SELECT STRING_AGG( a ) FROM t INTO @x.
+
+==>
+
+Program(Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,",",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,",",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,Keyword,HostVariable,"."))
+
+# Aggregates among the measures of a hierarchy are not those of the query
+
+SELECT * FROM HIERARCHY_DESCENDANTS_AGGREGATE(
+    SOURCE h AS x JOIN t AS y ON x~a = y~a MEASURES SUM( y~b ) AS s WHERE x~a > 1 WITH TOTAL )
+  INTO @ls.
+ENDSELECT.
+SELECT * FROM HIERARCHY_ANCESTORS_AGGREGATE( SOURCE h MEASURES PRODUCT( a ) AS p, MAX( a ) AS m )
+  INTO @ls.
+ENDSELECT.
+SELECT MAX( s ) FROM HIERARCHY_DESCENDANTS_AGGREGATE( SOURCE h MEASURES SUM( a ) AS s ) INTO @x.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Number,Keyword,Keyword,")"),Keyword,HostVariable,"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,HostVariable,"."),ENDSELECT,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,HostVariable,"."))
+
+# PACKAGE SIZE before FROM makes a loop
+
+SELECT * INTO TABLE lt PACKAGE SIZE 100 FROM t.
+ENDSELECT.
+SELECT * INTO TABLE lt FROM t.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,Keyword,Identifier,Keyword,Keyword,Number,Keyword,Identifier,"."),ENDSELECT,"."),Statement(Keyword,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."))
+
+# The END of a CASE in ABAP SQL behind NULL
+
+SELECT a FROM t WHERE CASE a WHEN 1 THEN 2 ELSE NULL END = 2 INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Keyword,Operator,Number,Keyword,Keyword,HostVariable,"."))
+
+# Lines of a CASE in ABAP SQL inside CASE and IF
+
+CASE x.
+  WHEN 1.
+    IF y = 1.
+      SELECT CASE a
+        WHEN 1 THEN 2
+        ELSE 3 END AS b FROM t INTO TABLE @lt.
+    ENDIF.
+ENDCASE.
+
+==>
+
+Program(CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),ENDIF,".")),ENDCASE,"."))
+
+# A column missing before the FROM of a common table expression
+
+WITH +a AS ( SELECT a, FROM t ) SELECT b FROM +a INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,",",Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# Columns in brackets of a chained SELECT
+
+SELECT: SINGLE a FROM t WHERE ( type, class ) IN ( ( 1, 2 ) ) INTO @c, SINGLE c FROM t INTO @d.
+
+==>
+
+Program(Statement(Keyword,":",Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,",",Identifier,")"),OperatorWord,ParenGroup("(",ParenGroup("(",Number,",",Number,")"),")"),Keyword,HostVariable,",",Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."))

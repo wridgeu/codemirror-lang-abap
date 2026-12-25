@@ -63,6 +63,7 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'a FROM tab INTO TABLE rows PACKAGE SIZE 10.',
         'a FROM tab INTO TABLE @DATA(rows) PACKAGE SIZE @( n + 1 ).',
         'a FROM tab PACKAGE SIZE 10 INTO TABLE rows.',
+        'a INTO TABLE rows PACKAGE SIZE 10 FROM tab.',
         'a FROM tab PACKAGE SIZE 10 WHERE a = 1 APPENDING TABLE rows.',
         'id FROM t INTO table.',
         'id FROM t INTO CORRESPONDING FIELDS OF table.',
@@ -74,7 +75,6 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'COUNT( * ) FROM tab INTERSECT SELECT COUNT( * ) FROM t2 INTO n.',
         'COUNT( * ) FROM tab EXCEPT SELECT COUNT( * ) FROM t2 INTO n.',
         'FROM tab FIELDS matnr, qty INTO wa.',
-        'matnr FROM tab HAVING COUNT( * ) > 1 INTO wa.',
       ],
     ],
   ] as const) {

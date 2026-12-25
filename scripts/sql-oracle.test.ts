@@ -125,9 +125,21 @@ it('distinguishes method calls from constructor types for every built-in type na
   }
 });
 
+/** Checks that of `queries` the parser opens a block for those that abaplint reads as loops. */
+function checkLoops(queries: readonly string[]) {
+  const reference = statements(queries.join('\n'));
+  assert.equal(reference.length, queries.length);
+  for (const [i, sql] of queries.entries()) {
+    const kind = reference[i]!.get().constructor.name;
+    assert.ok(kind === 'Select' || kind === 'SelectLoop', `${kind}: ${sql}`);
+    const block = kind === 'Select' ? 'Statement' : 'SelectBlock';
+    assert.equal(parser.parse(sql).topNode.firstChild?.name, block, sql);
+  }
+}
+
 it('agrees with abaplint on SELECT loops when the table target resembles a clause', () => {
   for (const name of ['where', 'from', 'order', 'group', 'offset', 'having', 'rows']) {
-    for (const sql of [
+    checkLoops([
       `SELECT id FROM t INTO TABLE ${name} WHERE id = 1.`,
       `SELECT id FROM t INTO TABLE ${name} WHERE eq = 1.`,
       `SELECT id FROM t INTO TABLE ${name} ORDER BY id.`,
@@ -136,16 +148,52 @@ it('agrees with abaplint on SELECT loops when the table target resembles a claus
       `SELECT id FROM t INTO CORRESPONDING FIELDS OF TABLE ${name} WHERE id = 1.`,
       `SELECT id FROM t INTO TABLE ${name} PACKAGE SIZE 10.`,
       `SELECT COUNT( * ) FROM t INTO TABLE ${name} PACKAGE SIZE 10.`,
-    ]) {
-      const reference = statements(sql);
-      assert.equal(reference.length, 1, sql);
-      const kind = reference[0]?.get().constructor.name;
-      assert.ok(kind === 'Select' || kind === 'SelectLoop', sql);
-      assert.equal(
-        parser.parse(sql).topNode.firstChild?.name,
-        kind === 'Select' ? 'Statement' : 'SelectBlock',
-        sql,
-      );
-    }
+    ]);
+  }
+});
+
+/** Every SELECT with one of each of `parts`, in their order. */
+const selects = (...parts: readonly (readonly string[])[]) =>
+  parts
+    .reduce<string[]>(
+      (texts, part) => texts.flatMap((text) => part.map((p) => `${text} ${p}`)),
+      ['SELECT'],
+    )
+    .map((text) => `${text}.`);
+
+it('agrees with abaplint on SELECT loops for all columns, sources, targets and clauses', () => {
+  const sources = [
+    'FROM t',
+    'FROM t AS x INNER JOIN u AS y ON x~a = y~a',
+    'FROM HIERARCHY_DESCENDANTS_AGGREGATE( SOURCE t MEASURES SUM( a ) AS b )',
+    'FROM HIERARCHY_ANCESTORS_AGGREGATE( SOURCE t MEASURES PRODUCT( a ) AS b, MAX( a ) AS c )',
+  ];
+  const targets = [
+    'INTO s',
+    'INTO (a, b)',
+    'INTO CORRESPONDING FIELDS OF s',
+    'INTO TABLE lt',
+    'APPENDING TABLE lt',
+    'INTO TABLE lt PACKAGE SIZE 10',
+  ];
+  const clauses = [
+    'WHERE a IN ( SELECT MAX( a ) FROM u )',
+    'GROUP BY a HAVING MAX( b ) > 1',
+    'HAVING MAX( a ) > 1',
+    'ORDER BY package size',
+  ];
+  for (const columns of [
+    '*',
+    'package size',
+    'COUNT( * )',
+    'DISTINCT MAX( a )',
+    'CAST( SUM( a ) AS INT4 )',
+    'SUM( a ) OVER( PARTITION BY b )',
+  ]) {
+    checkLoops([
+      ...selects([columns], targets, sources, clauses),
+      ...selects([columns], sources, targets, clauses),
+      ...selects([columns], sources, clauses, targets),
+    ]);
   }
 });

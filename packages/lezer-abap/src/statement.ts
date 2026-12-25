@@ -120,14 +120,14 @@ const AGGREGATE = '(agg)';
 const OVER = '(over)';
 const FUNCTIONS: ReadonlyMap<string, string> = new Map([
   ...Array.from(
-    wordSet(`
-      avg count max min sum string_agg product median stddev var corr corr_spearman grouping
-    `),
+    wordSet('avg count max min sum string_agg product median stddev var corr corr_spearman'),
     (word) => [word, AGGREGATE] as const,
   ),
   ['over', OVER],
 ]);
 const isFunction = (item: string) => item === AGGREGATE || item === OVER;
+// What stands before brackets whose functions are not the query's: ABAP, and the measures of a source.
+const OWN_FUNCTIONS = wordSet('@ hierarchy_descendants_aggregate hierarchy_ancestors_aggregate');
 
 /**
  * Reads the statement from `offset` to its period, without comments and the colon of a chain.
@@ -165,8 +165,7 @@ const STATEMENT_LIMIT = 10_000;
  * The outline of the statement from `offset` to its period: its items between blanks, a bracket
  * group as `()`. What follows the SELECT of `SELECT a, SUM( b ) FROM t INTO TABLE @DATA(lt).` gives
  * ` a , (agg) () from t into table @data () `. Of the items in brackets only AGGREGATE and OVER
- * show, but not those of a subquery or in the ABAP of `@( )` and `[ ]`. '' if the statement is too
- * long.
+ * show, but not those of a subquery, of OWN_FUNCTIONS or in `[ ]`. '' if the statement is too long.
  */
 export function statementOutline(input: Chars, offset: number) {
   const end = offset + STATEMENT_LIMIT;
@@ -186,7 +185,7 @@ export function statementOutline(input: Chars, offset: number) {
     if (item === ')' || item === ']') groups.pop();
     else if (item === '(' || item === '[') {
       if (groups.length === 0) outline += '() ';
-      groups.push(shows && item === '(' && before !== '@');
+      groups.push(shows && item === '(' && !OWN_FUNCTIONS.has(before));
     } else if (groups.length === 0) outline += `${item} `;
     else if (item === 'select') groups[groups.length - 1] = false;
     else if (shows && isFunction(item)) outline += `${item} `;
@@ -243,10 +242,10 @@ const SET_OPERATION = new RegExp(
 export function isSelectLoop(outline: string) {
   const from = outline.indexOf(' from ');
   if (from < 0 || outline.startsWith(' single ')) return false;
-  if (INTO_TABLE.test(outline)) return PACKAGES.test(outline.slice(from));
-  if (outline.includes(' group by ') || SET_OPERATION.test(outline)) return true;
-  // The functions of HAVING are none of the columns.
-  return !SINGLE_ROW.test(outline.split(' having ', 1)[0]!);
+  const into = outline.search(INTO_TABLE);
+  // Not columns called so before both clauses: `SELECT package size FROM t INTO TABLE lt`.
+  if (into >= 0) return PACKAGES.test(outline.slice(Math.min(from, into)));
+  return outline.includes(' group by ') || SET_OPERATION.test(outline) || !SINGLE_ROW.test(outline);
 }
 
 /** Whether the main query of WITH, after its common table expressions, opens a loop. */

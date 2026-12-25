@@ -64,10 +64,20 @@ const TYPE_KEYWORDS = new Set(['type', 'like']);
 const TABLE_KINDS = new Set(['table', 'range']);
 const REF = new Set(['ref']);
 const CAST = new Set(['cast']);
+const BEFORE_SOURCE = new Set(['from', 'join']);
 
-/** Whether the word is in the brackets of a function or CAST: `AVG( a AS dec( 1, 1 ) )`. */
-const inFunction = ({ group }: Context) =>
-  group !== null && (group.outer.last === 'operand' || afterKeyword(group.outer, CAST));
+/**
+ * Whether the word is in the brackets of a function or CAST, `AVG( a AS dec( 1, 1 ) )`, but not of a
+ * data source: `FROM hierarchy_descendants( SOURCE h AS x )`.
+ */
+function inFunction({ group }: Context) {
+  if (!group) return false;
+  const { outer } = group;
+  return (
+    afterKeyword(outer, CAST) ||
+    (outer.last === 'operand' && !afterKeyword(outer.before!, BEFORE_SOURCE))
+  );
+}
 
 /**
  * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
