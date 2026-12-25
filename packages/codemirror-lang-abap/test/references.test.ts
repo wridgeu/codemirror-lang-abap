@@ -40,7 +40,7 @@ describe('names before = in a call', () => {
     'IF ( ‹x› = 1 ) OR ( ‹x› = 2 ).',
     'y = xsdbool( ‹x› = 1 ).',
     'y = COND #( WHEN ( ‹x› = 1 ) THEN 1 ).',
-    'y = REDUCE i( INIT ‹x› = 0 FOR wa IN lt NEXT ‹x› = ‹x› + wa ).',
+    'y = REDUCE i( INIT n = 0 FOR wa IN lt NEXT ‹x› = ‹x› + wa ).',
     // Not valid: parentheses in a call hold an expression.
     'lo->m( ( ‹x› = 1 ) ).',
     // Not finished: the name before the parentheses is missing.

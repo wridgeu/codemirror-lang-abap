@@ -377,6 +377,29 @@ describe('procedure names', () => {
     assert.deepEqual(marks(mark(inline, '<fs>', 3)), ['11:30', '12:8']);
   });
 
+  it('count from the GROUP BY of a LOOP on when declared inline as its line', () => {
+    linked(
+      'DATA «ls» TYPE i.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(ls) WHERE a = ‹ls› GROUP BY ( a = ls-a s = GROUP SIZE ) INTO DATA(g).',
+      '    LOOP AT GROUP g INTO ls GROUP BY ls-b.',
+    );
+    linked(
+      'DATA g LIKE LINE OF lt.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(«ls») WHERE a = ls GROUP BY ( a = ‹ls›-a b = g-b ) INTO DATA(g).',
+      '    LOOP AT GROUP g INTO ‹ls› GROUP BY ‹ls›-b.',
+    );
+    linked(
+      'DATA «g» LIKE LINE OF lt.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(ls) GROUP BY ( a = ls-a b = ‹g›-b ) INTO DATA(g).',
+      '    WRITE g-a.',
+    );
+    const lt = `TYPES: ${struct('ty', 'aa')}\nDATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.`;
+    assert.deepEqual(labels(`${lt}\nFORM foo.\nLOOP AT lt INTO DATA(ls) GROUP BY ls-§`), ['aa']);
+  });
+
   it('count from the end of their item, so their own typing reads a farther name', () => {
     const own = [
       `DATA: ${struct('foo', 'aa')}`,

@@ -36,7 +36,8 @@ export interface Declaration {
   at: number;
   /**
    * Where code starts to see it: after the statement of an inline declaration (`DATA(x) = x + 1`
-   * reads another x), after its item of a declaring statement (`DATA: a LIKE a, b LIKE a`).
+   * reads another x) or in the GROUP BY of its LOOP, after its item of a declaring statement
+   * (`DATA: a LIKE a, b LIKE a`).
    */
   from: number;
   typing?: Typing | undefined;
@@ -175,12 +176,19 @@ export function blockName(block: SyntaxNode, doc: Text): string {
   return name ? doc.sliceString(name.from, chainEnd(name).to) : '';
 }
 
-/** Where the statement `node` is in ends, also one that a structure without an END holds. */
-function statementEnd(node: SyntaxNode): number {
+/**
+ * Where code starts to see what the inline declaration `node` declares: at the end of its
+ * statement, also one that a structure without an END holds, the line of a LOOP at its GROUP BY.
+ */
+function seenFrom(node: SyntaxNode, doc: Text): number {
   let part = node;
   while (part.parent!.name !== 'StructBlock' && !isStatementNode(part.parent!)) part = part.parent!;
+  const isLoop = part.parent!.firstChild!.name === 'LOOP';
   let end: SyntaxNode | null = part;
-  while (end && end.name !== '.') end = nextOf(end);
+  while (end && end.name !== '.') {
+    if (isLoop && isWord(end, 'group', doc)) return end.from;
+    end = nextOf(end);
+  }
   return (end ?? part.parent!).to;
 }
 
@@ -327,8 +335,8 @@ export class DeclarationReader {
     const name = declaration.getChild('VariableDefinition') ?? declaration.getChild('FieldSymbol');
     if (!name) return;
     const typing = inlineTyping(declaration, this.doc);
-    const inlined = this.declaration(name, 'variable', statementEnd(declaration), typing);
-    declare(this.scope.declared.data, inlined);
+    const from = seenFrom(declaration, this.doc);
+    declare(this.scope.declared.data, this.declaration(name, 'variable', from, typing));
   }
 
   /** Reads the section the statements after it are in: PUBLIC, PROTECTED or PRIVATE SECTION. */

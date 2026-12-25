@@ -1,6 +1,6 @@
-// The names FOR and LET declare inside an expression's parentheses: `FOR wa IN lt INDEX INTO i`,
-// `LET x = 1 y = x IN`. Code in the parentheses sees each from where it is declared on, the last
-// one of its name first.
+// The names FOR, LET and the INIT of REDUCE declare inside an expression's parentheses: `FOR wa IN
+// lt INDEX INTO i`, `LET x = 1 y = x IN`, `INIT n = 0 s TYPE string`. Code in the parentheses sees
+// each from where it is declared on, the last one of its name first.
 import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
@@ -8,16 +8,16 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 import { operandEnd, operandName, operandText } from './chains.ts';
 import { kept } from './kept.ts';
 import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
-import { operandTyping, type Typing } from './typing.ts';
+import { operandTyping, typeClause, type Typing } from './typing.ts';
 
-/** A variable FOR or LET declares. */
+/** A variable FOR, LET or INIT declares. */
 export interface Binder {
   /** Its name as written, and lower-cased. */
   label: string;
   key: string;
   /** Where the name starts. */
   at: number;
-  /** Where code starts to see it: after the table of a FOR, after the value of a LET. */
+  /** Where code starts to see it: after the table of a FOR, after the value in a LET or INIT. */
   from: number;
   typing?: Typing | undefined;
   /** Where the names in the typing are looked up from. */
@@ -29,7 +29,7 @@ export interface Binder {
 // The binders of a group of parentheses, by syntax tree and the group's start.
 const bindersByTree = new WeakMap<Tree, Map<number, Binder[]>>();
 
-/** The variables FOR and LET declare directly in the parentheses `group`, in order. */
+/** The variables FOR, LET and INIT declare directly in the parentheses `group`, in order. */
 export function bindersIn(tree: Tree, group: SyntaxNode, doc: Text): readonly Binder[] {
   const groups = kept(bindersByTree, tree, () => new Map<number, Binder[]>());
   let binders = groups.get(group.from);
@@ -50,7 +50,7 @@ function* groupsAround(tree: Tree, pos: number): Generator<SyntaxNode> {
     if (node.name === 'ParenGroup') yield node;
 }
 
-/** The FOR or LET variable `key` (lower case) that code at `pos` sees, if any. */
+/** The FOR, LET or INIT variable `key` (lower case) that code at `pos` sees, if any. */
 export function findBinder(tree: Tree, pos: number, key: string, doc: Text): Binder | undefined {
   for (const group of groupsAround(tree, pos)) {
     const seen = bindersIn(tree, group, doc).filter((b) => b.key === key && b.from < pos);
@@ -59,7 +59,7 @@ export function findBinder(tree: Tree, pos: number, key: string, doc: Text): Bin
   return undefined;
 }
 
-/** The FOR and LET variables that code at `pos` sees, as completion offers them. */
+/** The FOR, LET and INIT variables that code at `pos` sees, as completion offers them. */
 export const bindersAt = (tree: Tree, pos: number, doc: Text): Completion[] =>
   [...groupsAround(tree, pos)].flatMap((group) =>
     bindersIn(tree, group, doc)
@@ -85,7 +85,8 @@ class BinderReader {
   read(group: SyntaxNode): void {
     for (let node = group.firstChild; node; node = nextOf(node)) {
       if (this.is(node, 'for')) this.for(node);
-      else if (this.is(node, 'let')) this.let(node);
+      else if (this.is(node, 'let')) this.helpers(node, 'in');
+      else if (this.is(node, 'init')) this.helpers(node, 'for');
       // `INDEX INTO i`: no other INTO stands in an expression's parentheses.
       else if (this.is(node, 'into')) this.add(nextOf(node));
     }
@@ -137,21 +138,29 @@ class BinderReader {
     return { from: operandEnd(table).to, typing: { like: operandText(table, this.doc) } };
   }
 
-  /** `LET x = 1 y = x IN`: each is seen after its own value, all of them up to IN. */
-  private let(word: SyntaxNode): void {
+  /**
+   * The variables from LET or INIT at `word` up to the keyword `last`, `LET x = 1 y = x IN` and
+   * `INIT x = 0 y TYPE i FOR`: each is seen after its own value or type.
+   */
+  private helpers(word: SyntaxNode, last: string): void {
     const names: SyntaxNode[] = [];
     let end = nextOf(word);
-    for (; end && !this.is(end, 'in'); end = nextOf(end)) {
-      const operator = nextOf(end);
-      if (operator && lowerText(operator, this.doc) === '=') names.push(end);
-    }
+    for (; end && !this.is(end, last); end = nextOf(end)) if (this.isHelper(end)) names.push(end);
     for (const [i, name] of names.entries()) {
       const next = names[i + 1] ?? end;
+      const value = nextOf(name)!;
       this.add(name, {
-        // Without IN the last one's value is not complete.
+        // Without the keyword the last one's value is not complete.
         from: next ? prevOf(next)!.to : Infinity,
-        typing: operandTyping(nextOf(nextOf(name)!), this.doc),
+        typing: typeClause(value, this.doc) ?? operandTyping(nextOf(value), this.doc),
       });
     }
+  }
+
+  /** Whether a value or type follows the name `name`: `x = 1`, `x TYPE i`, `x LIKE y`. */
+  private isHelper(name: SyntaxNode): boolean {
+    const next = nextOf(name);
+    if (!next) return false;
+    return lowerText(next, this.doc) === '=' || this.is(next, 'type') || this.is(next, 'like');
   }
 }
