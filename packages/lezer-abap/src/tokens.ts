@@ -1941,15 +1941,19 @@ ENDING_TERMS[terms.MissingClose] = 1;
 
 const SELECTOR_STARTS = new Set([MINUS, EQUALS, TILDE, PLUS]);
 
-/** `-`, `->`, `->*`, `=>`, `~` and `+` directly after an operand select a component or offset. */
+/**
+ * `-`, `->`, `->*`, `=>`, `~` and `+` directly after an operand select a component or offset, `~*`
+ * all columns of a table.
+ */
 function readSelector(input: InputStream, ch: number) {
   const afterOperand = operandEndsAt(input, -1);
   if (ch === PLUS) readOffset(input, afterOperand);
   else if (ch === MINUS) readMinus(input, afterOperand);
   else if (ch === EQUALS) {
     if (afterOperand && selectorAt(input, 0)) input.acceptToken(terms.StaticSelector, 2);
-  } else if (afterOperand && selectorAt(input, 0)) {
-    input.acceptToken(terms.InterfaceSelector, 1);
+  } else if (afterOperand) {
+    if (input.peek(1) === STAR) input.acceptToken(terms.AllColumns, 2);
+    else if (selectorAt(input, 0)) input.acceptToken(terms.InterfaceSelector, 1);
   }
 }
 
@@ -2261,6 +2265,7 @@ const OPERAND_TERMS = [
   terms.String,
   terms.SqlString,
   terms.Dereference,
+  terms.AllColumns,
   terms.InterpolationEnd,
 ];
 const OTHER_TERMS = [

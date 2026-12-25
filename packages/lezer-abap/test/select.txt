@@ -17,6 +17,15 @@ SELECT * FROM t APPENDING CORRESPONDING FIELDS OF TABLE lt.
 
 Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."))
 
+# All columns of a table, before a clause and a comma
+
+SELECT t~* FROM t INTO TABLE lt.
+SELECT a~*, b~* FROM t AS a CROSS JOIN u AS b INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Operator,",",Identifier,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
 # Aggregates without GROUP BY are single rows
 
 SELECT COUNT(*) FROM t INTO lv.

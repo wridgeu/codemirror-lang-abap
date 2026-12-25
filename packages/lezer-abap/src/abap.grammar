@@ -147,16 +147,17 @@ token {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | ":" | "," | ParenGroup | OpenParenGroup |
-  BracketGroup | OpenBracketGroup | StructBlock | InlineDeclaration | HostExpression | StringTemplate
+  HostVariable | Number | String | Operator | AllColumns | ":" | "," | ParenGroup |
+  OpenParenGroup | BracketGroup | OpenBracketGroup | StructBlock | InlineDeclaration |
+  HostExpression | StringTemplate
 }
 
 opaqueToken {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | ":" | "," | MacroParameter | StringTemplate |
-  DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
+  HostVariable | Number | String | Operator | AllColumns | ":" | "," | MacroParameter |
+  StringTemplate | DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
 }
 
 // An embedded expression a period ends (OpenInterpolation) ends its template too.
@@ -190,7 +191,8 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
   implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
-  SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord]
+  SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord],
+  AllColumns[@name=Operator]
 }
 
 @external propSource abapHighlighting from "./highlight.ts"
