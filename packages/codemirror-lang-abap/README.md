@@ -123,10 +123,10 @@ To complete members the document does not declare (a backend's classes, the dict
 source that reads the selector chain before the cursor with `abapCompletionPath`, as
 `completionPath` of `@codemirror/lang-javascript` does. For `lo_obj->attr-co` it gives
 `{ path: ['lo_obj', '->', 'attr', '-'], name: 'co' }`: names and the selectors after them, then
-the name typed so far. A call is its name with `( )`, without its arguments, and a constructor
-keeps its operator: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )', '->']`, `NEW lcl(
-)->` gives `['NEW lcl( )', '->']`, and a table expression keeps `[ ]`: `tab[ 1 ]-` gives
-`['tab[ ]', '-']`. A plain name has an empty path; an empty table body (`tab[]-`) gives null.
+the name typed so far. A call is its name with `( )`, without its arguments, and a constructor is
+one name with its operator and type: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )',
+'->']`, `NEW lcl( )->` gives `['NEW lcl( )', '->']`. A table expression keeps `[ ]`: `tab[ 1 ]-`
+gives `['tab[ ]', '-']`. A plain name has an empty path; an empty table body (`tab[]-`) gives null.
 
 ```js
 import { abap, abapCompletionPath, abapLanguage } from 'codemirror-lang-abap';
@@ -491,8 +491,8 @@ and pragmas, or while the name of an inline declaration is typed (`DATA(na`).
   check.
 - `abapLanguage.parser` is a pre-configured copy that V8 keeps in fast mode. Calling
   `.configure()` on it works but returns a slower copy.
-- Structure component completion caps expansion at 4,096 distinct labels and 24 nested type/include
-  levels to keep completion responsive on pathological definitions.
+- Looking up a name gives up after 200 declarations nested in each other or 4,000 in all, to stay
+  responsive on definitions that include each other over and over.
 
 ## Development
 

@@ -10,8 +10,8 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
 import { isStatementNode } from './nodes.ts';
-import { hasVisibleName, membersAfter, SELECTOR_PATTERN, terminalTypeName } from './resolve.ts';
-import { chainStart, isWord, lowerText, type Place, placeAt } from './scope.ts';
+import { hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
+import { chainStart, isWord, lowerText, partsOf, type Place, placeAt } from './scope.ts';
 import { nextOf, prevOf } from './siblings.ts';
 import {
   isCteBody,
@@ -585,7 +585,7 @@ export function abapSchemaCompletionSource(schema: AbapSchema): CompletionSource
       return completeSelector(normalized, place, path.path, context.pos - path.name.length);
     // Names matching a keyword prefix (`line-`, `top-`) may still select fields of a DDIC structure.
     if (path.name.includes('-')) {
-      const parts = path.name.split(SELECTOR_PATTERN);
+      const parts = partsOf(path.name);
       const tail = parts.pop() ?? '';
       const dash = completeSelector(normalized, place, parts, context.pos - tail.length);
       if (dash) return dash;

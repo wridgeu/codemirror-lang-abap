@@ -9,7 +9,8 @@ import { goToAbapDeclaration } from 'codemirror-lang-abap';
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
-import { declarationOf, membersAfter, nameAt, occurrences } from '../src/resolve.ts';
+import { declarationOf, nameAt, occurrences } from '../src/references.ts';
+import { membersAfter } from '../src/resolve.ts';
 import { placeAt, scopeKept } from '../src/scope.ts';
 import { parsed } from './parsed.ts';
 
@@ -272,6 +273,36 @@ describe('namespaces', () => {
     for (const nth of [2, 3, 4, 5, 6, 7, 8]) assert.equal(declared(mark(source, 'lcx', nth)), lcx);
     assert.deepEqual(marks(mark(source, 'lcl', 1)), ['5:5', '20:14']);
     assert.deepEqual(marks(mark(source, 'lcx', 1)), ['6:5', '21:29']);
+  });
+
+  it('read what follows TYPE in a declaration as a type, never as data of its name', () => {
+    const source = [
+      'DATA matnr TYPE matnr.',
+      'DATA: BEGIN OF ls, matnr TYPE matnr, END OF ls.',
+      'FORM f USING p TYPE matnr.',
+      'ENDFORM.',
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING p TYPE TABLE OF matnr.',
+      'ENDCLASS.',
+      'WRITE matnr.',
+    ].join('\n');
+    for (const nth of [1, 3, 4, 5]) assert.equal(declared(mark(source, 'matnr', nth)), null);
+    assert.deepEqual(marks(mark(source, 'matnr')), ['1:5', '9:6']);
+  });
+
+  it('read what follows TYPE elsewhere as a type, or as data where no type has the name', () => {
+    const uses = [
+      'CREATE DATA lr TYPE HANDLE lv§.',
+      'ASSIGN a TO <f> CASTING TYPE HANDLE lv§.',
+      'MESSAGE text TYPE lv§.',
+      'DESCRIBE FIELD a TYPE lv§.',
+      'CASE TYPE OF lv§.',
+    ];
+    for (const use of uses) {
+      assert.equal(declared(`DATA lv TYPE c.\n${use}`), '1: lv TYPE c.', use);
+      assert.equal(declared(`DATA lv TYPE c.\nTYPES lv TYPE i.\n${use}`), '2: lv TYPE i.', use);
+    }
   });
 });
 
@@ -1017,6 +1048,41 @@ describe('chains through calls', () => {
     const { state, pos } = at(put(source, 'x = lcl=>create( )->ge§t( ).'));
     assert.equal(declarationHover(state, pos)?.text, 'METHODS get RETURNING VALUE(rs) TYPE ty.');
     assert.deepEqual(marks(put(source, 'x = lcl=>create( )->get§( ).')), ['9:12', '13:9', '19:22']);
+  });
+
+  it('name a method, not a variable of the call’s name', () => {
+    assert.equal(declared('DATA run TYPE i.\nrun§( ).'), null);
+    assert.deepEqual(marks('DATA run TYPE i.\nrun§( ).\nrun = 1.'), ['2:0']);
+  });
+
+  it('start with a constructor of a class’s own type', () => {
+    const types = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES: BEGIN OF ts, comp TYPE i, END OF ts, tt TYPE TABLE OF ts WITH EMPTY KEY.',
+      'ENDCLASS.',
+      '@@',
+    ].join('\n');
+    for (const use of [
+      'x = VALUE lcl=>ts( )-§',
+      'x = NEW lcl=>ts( )->§',
+      'DATA(ls) = VALUE lcl=>ts( ).\nls-§',
+      'DATA(lr) = NEW lcl=>ts( ).\nlr->§',
+      'LOOP AT VALUE lcl=>tt( ( comp = 1 ) ) INTO DATA(ls).\nls-§',
+    ])
+      assert.deepEqual(options(put(types, use)), ['comp:property'], use);
+  });
+
+  it('read the addition EXACT of MOVE as no constructor', () => {
+    const moved = 'DATA: BEGIN OF ls, comp TYPE i, END OF ls.\nMOVE EXACT ls-comp§ TO x.';
+    assert.equal(declared(moved), '1: comp TYPE i, END OF ls.');
+  });
+
+  it('follow inline declarations that build on each other, however many', () => {
+    const steps = Array.from({ length: 60 }, (_, i) => `DATA(x${i + 1}) = x${i}->next( ).`);
+    const chained = ['DATA(x0) = NEW lcl( ).', ...steps, 'x60->§'].join('\n');
+    assert.deepEqual(labels(put(source, chained)), members);
+    assert.deepEqual(labels(put(source, `lo${'->next( )'.repeat(500)}->§`)), members);
   });
 });
 
@@ -1931,14 +1997,8 @@ describe('inline typing and expressions', () => {
     }
     aliasLines.push('WRITE lif26=>ca§.');
     const t0 = performance.now();
-    const cappedAlias = declared(aliasLines.join('\n'));
+    assert.equal(declared(aliasLines.join('\n')), '131: ca FOR lif25~ca.');
     assert.ok(performance.now() - t0 < 500, 'alias diamond stayed fast');
-    // Depth 26 exceeds the alias traversal cap, while depth 24 resolves cleanly.
-    assert.equal(cappedAlias, null);
-    assert.equal(
-      declared([...aliasLines.slice(0, -1), 'WRITE lif24=>ca§.'].join('\n')),
-      '121: ca FOR lif23~ca.',
-    );
 
     // Self-referencing multi-way INCLUDE TYPE ty_s-xN.
     const selfInc = [

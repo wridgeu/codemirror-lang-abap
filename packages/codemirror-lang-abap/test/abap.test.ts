@@ -1019,6 +1019,10 @@ describe('codemirror-lang-abap', () => {
       name: '',
     });
     assert.deepEqual(path('x = NEW lcl( )->'), { path: ['NEW lcl( )', '->'], name: '' });
+    assert.deepEqual(path('x = VALUE lcl=>ty( a = 1 )-sub-co'), {
+      path: ['VALUE lcl=>ty( )', '-', 'sub', '-'],
+      name: 'co',
+    });
     assert.deepEqual(path('x = lt[ 1 ]-'), { path: ['lt[ ]', '-'], name: '' });
     assert.deepEqual(path('x = lt[ 1 ]-co'), { path: ['lt[ ]', '-'], name: 'co' });
     assert.deepEqual(path('x = lo->items[ key = val ]-sub-'), {

@@ -2,15 +2,14 @@ import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { CONSTRUCTORS, NAME_TOKENS, nameFrom } from './nodes.ts';
+import { NAME_TOKENS, nameFrom } from './nodes.ts';
 import {
-  afterOperand,
   chainOf,
-  constructed,
   isTableIndex,
   isWord,
   lowerText,
   operandEnd,
+  operandTyping,
   type Typing,
 } from './scope.ts';
 import { nextOf } from './siblings.ts';
@@ -125,30 +124,13 @@ function forSource(
   };
 }
 
-/** Typing of `LET x = NEW|CAST|VALUE|CONV|REF ...` when it ends cleanly before `IN`/next binding. */
-function letCtorSource(
-  nameNode: SyntaxNode,
-  keyword: SyntaxNode,
-  doc: Text,
-): BinderSource | undefined {
-  const word = lowerText(keyword, doc);
-  if (!CONSTRUCTORS.has(word)) return undefined;
-  const target = nextOf(keyword);
-  if (!target) return undefined;
-  const typing = constructed(word, target, doc, (after) => endsLetRhs(after, doc));
-  return typing ? { typing, resolveAt: nameNode.from } : undefined;
-}
-
-/** Typing of `LET x = rhs` (constructor or plain operand) when `rhs` ends cleanly before `IN`/next binding. */
+/** Typing of `LET x = rhs` when `rhs` is one operand up to `IN` or the next binding. */
 function letSource(nameNode: SyntaxNode, doc: Text): BinderSource | undefined {
-  const op = nextOf(nameNode);
-  const first = op && nextOf(op);
-  if (!first) return undefined;
-  if (first.name === 'Keyword') return letCtorSource(nameNode, first, doc);
-  if (!isBinderChainStart(first)) return undefined;
-  const end = operandEnd(first);
-  if (!endsLetRhs(afterOperand(end), doc)) return undefined;
-  return { typing: { like: chainOf(first, end, doc).toLowerCase() }, resolveAt: nameNode.from };
+  const operator = nextOf(nameNode);
+  const typing = operandTyping(operator && nextOf(operator), doc, (after) =>
+    endsLetRhs(after, doc),
+  );
+  return typing && { typing, resolveAt: nameNode.from };
 }
 
 function recordBinder(

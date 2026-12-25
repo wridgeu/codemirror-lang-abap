@@ -11,7 +11,7 @@ import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, abapCompletion } from '../src/index.ts';
-import { declarationOf, nameAt, occurrences } from '../src/resolve.ts';
+import { declarationOf, nameAt, occurrences } from '../src/references.ts';
 import { parsed } from './parsed.ts';
 
 /** The keys a state binds. */

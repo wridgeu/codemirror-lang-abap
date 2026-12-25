@@ -10,7 +10,7 @@ import {
 import type { SyntaxNode } from '@lezer/common';
 
 import { nameFrom } from './nodes.ts';
-import { nameAt, occurrences } from './resolve.ts';
+import { nameAt, occurrences } from './references.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
 

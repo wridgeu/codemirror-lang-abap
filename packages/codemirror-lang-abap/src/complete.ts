@@ -23,14 +23,8 @@ import {
 } from 'lezer-abap/words';
 
 import { isStatementNode, SELECTORS } from './nodes.ts';
-import {
-  declaredMembers,
-  expressionBindersAt,
-  inStaticMethod,
-  membersAfter,
-  SELECTOR_PATTERN,
-  sees,
-} from './resolve.ts';
+import { expressionBindersAt } from './resolve-binders.ts';
+import { declaredMembers, inStaticMethod, membersAfter, sees } from './resolve.ts';
 import {
   chainOf,
   chainStart,
@@ -39,6 +33,7 @@ import {
   lineage,
   lowerText,
   methodAt,
+  partsOf,
   type Place,
   placeAt,
   seesLocal,
@@ -248,7 +243,8 @@ export interface AbapCompletionPath {
   /**
    * Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. A call is its
    * name with `( )`, arguments left out (`'create( )'`), a table expression its name with `[ ]`
-   * (`'tab[ ]'`), a constructor its operator too (`'NEW lcl( )'`). Empty for a plain name.
+   * (`'tab[ ]'`), a constructor one name with its operator and type (`'NEW lcl=>ty( )'`). Empty
+   * for a plain name.
    */
   path: readonly string[];
   /** The name typed so far (empty right after a selector). */
@@ -319,7 +315,7 @@ function callChainBefore(context: CompletionContext, pos: number): string | null
 
 /** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
 function splitPath(text: string): AbapCompletionPath {
-  const parts = text.split(SELECTOR_PATTERN);
+  const parts = partsOf(text);
   const name = parts.pop() ?? '';
   return { path: parts, name };
 }
@@ -347,11 +343,9 @@ function ownMembers(place: Place, names: Completion[]): Set<string> {
  * of the class around the place that it does not see hides only the method suggestions.
  */
 function localNames(place: Place): Completion[] {
-  const names =
-    place.pos !== undefined ? expressionBindersAt(place.tree, place.pos, place.doc) : [];
-  if (place.local) {
-    for (const [key, option] of place.local.names) if (seesLocal(place, key)) names.push(option);
-  }
+  const names = expressionBindersAt(place.tree, place.pos, place.doc);
+  for (const [key, option] of place.local?.scope.names ?? [])
+    if (seesLocal(place, key)) names.push(option);
   names.push(...(methodAt(place)?.parameters.options ?? []));
   return names;
 }

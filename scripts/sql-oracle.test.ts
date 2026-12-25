@@ -7,7 +7,7 @@ import { abapLanguage, abapSchemaCompletionSource } from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
 import { TYPES } from 'lezer-abap/words';
 
-import { declarationOf, nameAt } from '../packages/codemirror-lang-abap/src/resolve.ts';
+import { declarationOf, nameAt } from '../packages/codemirror-lang-abap/src/references.ts';
 import { parsed } from '../packages/codemirror-lang-abap/test/parsed.ts';
 
 function statements(source: string) {

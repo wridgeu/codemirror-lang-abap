@@ -30,7 +30,7 @@ export interface AbapConfig {
   schema?: AbapSchema;
 }
 export { abapOutline, type AbapOutlineEntry } from './outline.ts';
-export { goToAbapDeclaration } from './resolve.ts';
+export { goToAbapDeclaration } from './references.ts';
 export { abapHover } from './hover.ts';
 export { abapOccurrences } from './occurrences.ts';
 export { prettyPrint, type PrettyPrintOptions } from './pretty.ts';

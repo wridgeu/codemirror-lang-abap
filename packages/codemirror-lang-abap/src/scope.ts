@@ -23,31 +23,35 @@ import { meaningful, nextOf, prevOf } from './siblings.ts';
  * name may be a chain of names and selectors (`lcl=>ty_s`, `lif~tt`, `ls-comp`, `lo->get`).
  */
 export interface Typing {
-  /** The name as declared, for a structure component. */
-  label?: string;
-  /** Where the declaring name starts, relative to its scope: for structure components. */
-  at?: number;
-  /** `TYPE REF TO name`, `NEW name( )`, `CAST name( )`, `REF name( )`: a class, an interface or a data type. */
+  /** `TYPE REF TO name`: a class, an interface or a data type. */
   ref?: string;
   /**
    * With `ref`: it names a data object, the reference points to data of its type (a table's line):
    * `LOOP AT tab REFERENCE INTO DATA(x)`, `REF #( name )`.
    */
   refData?: boolean;
-  /** `TYPE name`, `TYPE TABLE OF name`, `VALUE name( )`: a table type stands for its line. */
+  /** `TYPE name`, `TYPE TABLE OF name`: a table type stands for its line. */
   type?: string;
   /**
    * `LIKE name`, `LIKE LINE OF name`, `LOOP AT name INTO DATA(x)`, `DATA(x) = name`: typed as a
    * data object; a chain ending in a call (`DATA(x) = lo->name( )`) as the method's RETURNING
-   * parameter.
+   * parameter, a constructor (`DATA(x) = NEW name( )`) as what it gives.
    */
   like?: string;
   /** BEGIN OF ... END OF: the components, by lower-cased name. */
-  components?: Map<string, Typing>;
+  components?: Map<string, Component>;
   /** INCLUDE TYPE / INCLUDE STRUCTURE inside BEGIN OF ... END OF: components taken over. */
   includes?: Include[];
   /** Whether `type` came from an Open SQL `FROM <table>` source (never shadowed by a data object). */
   externalType?: boolean;
+}
+
+/** A component of a structure. */
+interface Component extends Typing {
+  /** Its name as declared. */
+  label: string;
+  /** Where that name starts, relative to the scope; a range table's components have none. */
+  at?: number;
 }
 
 /** `INCLUDE TYPE name [RENAMING WITH SUFFIX suffix]` in a structure. */
@@ -143,10 +147,8 @@ export interface Scope {
   bases: Map<Typing, number>;
   /** Global scope: the class and interface definitions, by lower-cased name. */
   classes: Map<string, ClassInfo>;
-  /** Class scope: the members. */
-  members: Member[];
   /** Class scope: the members, by lower-cased name (first declaration kept). */
-  membersByName: Map<string, Member>;
+  members: Map<string, Member>;
   /** Class scope: the interfaces it implements (INTERFACES), lower-cased, with their section. */
   interfaces: { name: string; visibility: Visibility }[];
   /** Class scope: what its aliases stand for, by lower-cased name: `ALIASES a FOR lif~m`, `lif~m`. */
@@ -218,8 +220,6 @@ const RANGES = new Set(['select-options', 'ranges']);
 const INCLUDE = 'include';
 // FORM parameters follow these keywords, a name or `VALUE( )`.
 const FORM_PARAMETER_AFTER = new Set(['using', 'changing', 'tables']);
-// Constructor operators whose type is a class (the others name a data type).
-const REF_OPERATORS = new Set(['new', 'cast']);
 
 /** A declared name: its node, completion type and the declaring statement's keyword ('' else). */
 type Visit = (node: SyntaxNode, type: string, keyword: string) => void;
@@ -284,17 +284,32 @@ export function chainStart(node: SyntaxNode): SyntaxNode {
   return first;
 }
 
+// How a chain's text writes a call and a table expression, whatever they hold: `create( )`, `tab[ ]`.
+export const CALL = '( )';
+export const ROW = '[ ]';
+
 const chainPart = (node: SyntaxNode, doc: Text): string => {
-  if (node.name === 'ParenGroup') return '( )';
-  if (node.name === 'BracketGroup') return '[ ]';
+  if (node.name === 'ParenGroup') return CALL;
+  if (node.name === 'BracketGroup') return ROW;
   if (isFieldSymbolHost(node)) return doc.sliceString(node.lastChild!.from, node.lastChild!.to);
   return doc.sliceString(nameFrom(node, doc), node.to);
 };
 
 /**
+ * The constructor operator before the operand at `first`, as typed: `VALUE` of `VALUE t( )`, not
+ * the addition of `MOVE EXACT a TO b`.
+ */
+export function constructorBefore(first: SyntaxNode, doc: Text): string {
+  const word = prevOf(first);
+  if (word?.name !== 'Keyword' || isWord(prevOf(word), 'move', doc)) return '';
+  const operator = doc.sliceString(word.from, word.to);
+  return CONSTRUCTORS.has(operator.toLowerCase()) ? operator : '';
+}
+
+/**
  * The text of the chain from `first` to `last`, as typed but with call arguments and table
- * expressions normalized (`lcl=>create( )->get`, `lt[ ]-comp`), and the constructor operator
- * before a class it calls on (`NEW lcl( )->run`, `CAST lif( x )->run`).
+ * expressions normalized (`lcl=>create( )->get`, `lt[ ]-comp`), and with the constructor operator
+ * where it passes the constructor's parentheses (`NEW lcl( )->run`, `VALUE t( )-comp`).
  */
 export function chainOf(first: SyntaxNode, last: SyntaxNode, doc: Text): string {
   let text = '';
@@ -302,10 +317,24 @@ export function chainOf(first: SyntaxNode, last: SyntaxNode, doc: Text): string 
     text += chainPart(n, doc);
     if (n.to >= last.to) break;
   }
-  const word =
-    first.to < last.to && first.nextSibling?.name === 'ParenGroup' ? prevOf(first) : null;
-  const operator = word?.name === 'Keyword' ? doc.sliceString(word.from, word.to) : '';
-  return REF_OPERATORS.has(operator.toLowerCase()) ? `${operator} ${text}` : text;
+  const operator = text.includes(CALL) ? constructorBefore(first, doc) : '';
+  return operator ? `${operator} ${text}` : text;
+}
+
+const SELECTOR = /(->|=>|~|-)/u;
+// A constructor in a chain's text: only its operator has a space after a word.
+const CONSTRUCTOR = /^\w+ .*?\( \)/u;
+
+/**
+ * The names and selectors of a chain's text, in turn: `lo->attr` gives `lo`, `->`, `attr`. What a
+ * constructor gives is one name, whatever its type is: `NEW lcl=>ty( )->comp` gives
+ * `NEW lcl=>ty( )`, `->`, `comp`.
+ */
+export function partsOf(text: string): string[] {
+  const constructor = CONSTRUCTOR.exec(text)?.[0] ?? '';
+  const parts = text.slice(constructor.length).split(SELECTOR);
+  parts[0] = constructor + parts[0];
+  return parts;
 }
 
 /** The text of the chain that starts at `node` (to `last`), lower-cased: `lcl=>ty_s`. */
@@ -687,7 +716,7 @@ function afterName(node: SyntaxNode): SyntaxNode | null {
 
 /** The lines of a range table of `line`: SIGN, OPTION, LOW and HIGH. */
 function rangeOf(line: Typing): Typing {
-  const component = (label: string, typing?: Typing): [string, Typing] => [
+  const component = (label: string, typing?: Typing): [string, Component] => [
     label,
     { ...typing, label },
   ];
@@ -735,19 +764,6 @@ function rangeFor(node: SyntaxNode, doc: Text): Typing | undefined {
   return field && rangeOf({ like: chainText(field, doc) });
 }
 
-/** Whether a call's parentheses sit inside the chain from `first` to `last`, before a selector. */
-function hasChainCall(first: SyntaxNode, last: SyntaxNode): boolean {
-  for (let n: SyntaxNode | null = first; n && n.to <= last.to; n = n.nextSibling) {
-    if (n.name === 'ParenGroup') return n.to < last.to;
-  }
-  return false;
-}
-
-/** Whether `node` starts a data-object chain (not a bare selector). */
-function startsChain(node: SyntaxNode | null): node is SyntaxNode {
-  return Boolean(node && CHAIN.has(node.name) && !SELECTORS.has(node.name));
-}
-
 type EndCheck = (after: SyntaxNode | null) => boolean;
 const endsStatement: EndCheck = (after) => !after || after.name === '.';
 
@@ -756,67 +772,33 @@ function referenced(hash: SyntaxNode, doc: Text, ends: EndCheck): Typing | undef
   const group = nextOf(hash);
   if (group?.name !== 'ParenGroup' || !ends(nextOf(group))) return undefined;
   const first = group.firstChild && nextOf(group.firstChild);
-  if (!startsChain(first)) return undefined;
-  const end = operandEnd(first);
-  return afterOperand(end)?.name === ')'
-    ? { ref: chainText(first, doc, end), refData: true }
-    : undefined;
+  const target = operandTyping(first, doc, (after) => after?.name === ')')?.like;
+  return target === undefined ? undefined : { ref: target, refData: true };
 }
 
-/** The typing of a chained constructor call (`NEW c( )->m( )`, `VALUE s( )-comp`). */
-function chainedConstructed(word: string, text: string): Typing | undefined {
-  if (REF_OPERATORS.has(word)) return { like: text };
-  return word === 'ref' ? undefined : { type: text.replace('( )', '') };
-}
-
-/** The typing of a constructor expression (`word target( ... )` or chained `target( )->...`). */
-export function constructed(
-  word: string,
-  target: SyntaxNode,
+/**
+ * The typing of the expression at `first` if it is one operand: a data object, table expression,
+ * method call or constructor (`gs`, `lt[ 1 ]`, `lo->attr`, `lcl=>create( )`, `NEW lcl( )->get( )`,
+ * `VALUE t( )`, `REF #( x )`). Undefined for others: `ends` tells by the token after the operand.
+ */
+export function operandTyping(
+  first: SyntaxNode | null,
   doc: Text,
   ends: EndCheck = endsStatement,
 ): Typing | undefined {
-  if (word === 'ref' && doc.sliceString(target.from, target.to) === '#')
-    return referenced(target, doc, ends);
-  const end = NAMES.has(target.name) ? aloneOperand(target, ends) : null;
-  if (!end) return undefined;
-  if (hasChainCall(target, end)) return chainedConstructed(word, chainText(target, doc, end));
-  if (end.name !== 'ParenGroup') return undefined;
-  const name = chainText(target, doc, end.prevSibling!);
-  return REF_OPERATORS.has(word) || word === 'ref' ? { ref: name } : { type: name };
-}
-
-/**
- * The typing of what follows `=`: a constructor expression (`NEW c( )`, `CAST c( )`, `REF t( x )`,
- * `REF #( x )`, `VALUE t( )`, `CONV t( )`), or a data object, table expression or method call
- * alone (`= gs`, `= lt[ 1 ]`, `= lo->attr`, `= lcl=>create( )`, `= NEW lcl( )->get( )`).
- * Undefined for other expressions.
- */
-function assigned(operator: SyntaxNode, doc: Text): Typing | undefined {
-  const first = nextOf(operator);
-  if (first?.name !== 'Keyword') {
-    const end = first && aloneOperand(first);
-    return end ? { like: chainText(first, doc, end) } : undefined;
-  }
-  const word = lowerText(first, doc);
-  const target = CONSTRUCTORS.has(word) ? nextOf(first) : null;
-  return target ? constructed(word, target, doc) : undefined;
+  const next = first && nextOf(first);
+  const operand = next && constructorBefore(next, doc) ? next : first;
+  if (operand && isWord(first, 'ref', doc) && doc.sliceString(operand.from, operand.to) === '#')
+    return referenced(operand, doc, ends);
+  if (!operand || !CHAIN.has(operand.name) || SELECTORS.has(operand.name)) return undefined;
+  const end = operandEnd(operand);
+  return ends(afterOperand(end)) ? { like: chainText(operand, doc, end) } : undefined;
 }
 
 /** The first meaningful token after an operand ending at `end` (skipping an attached `[ ... ]`). */
-export function afterOperand(end: SyntaxNode): SyntaxNode | null {
+function afterOperand(end: SyntaxNode): SyntaxNode | null {
   const next = end.nextSibling;
   return next?.name === 'BracketGroup' && next.from === end.to ? nextOf(next) : nextOf(end);
-}
-
-/**
- * The end of the operand at `first` (`get( )` with its call, `lt[ 1 ]` before its brackets) if
- * `ends` accepts the token after it.
- */
-function aloneOperand(first: SyntaxNode, ends: EndCheck = endsStatement): SyntaxNode | null {
-  if (!CHAIN.has(first.name) || SELECTORS.has(first.name)) return null;
-  const end = operandEnd(first);
-  return ends(afterOperand(end)) ? end : null;
 }
 
 /** `CATCH [BEFORE UNWIND] cx INTO DATA(lx)`: a reference to `cx` when one class is caught. */
@@ -871,10 +853,7 @@ function assignedTo(declaration: SyntaxNode, doc: Text): Typing | undefined {
   if (!isWord(first, 'assign', doc) || !isWord(to, 'to', doc)) return undefined;
   const casting = nextOf(declaration);
   if (isWord(casting, 'casting', doc)) return typeClause(casting!, doc);
-  const src = nextOf(first!);
-  if (!startsChain(src)) return undefined;
-  const end = operandEnd(src);
-  return afterOperand(end)?.from === to!.from ? { like: chainText(src, doc, end) } : undefined;
+  return operandTyping(nextOf(first!), doc, (after) => after?.from === to!.from);
 }
 
 /** The INTO or APPENDING keyword introducing an inline SQL target. */
@@ -951,7 +930,7 @@ function selectedTable(declaration: SyntaxNode, doc: Text): Typing | undefined {
 function inlineTyping(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const operator = nextOf(declaration);
   if (operator?.name === 'Operator' && doc.sliceString(operator.from, operator.to) === '=')
-    return assigned(operator, doc);
+    return operandTyping(nextOf(operator), doc);
   return (
     tableLine(declaration, doc) ??
     caught(declaration, doc) ??
@@ -987,6 +966,12 @@ function statementAround(node: SyntaxNode): SyntaxNode | null {
   let n = node.parent;
   while (n && !isStatementNode(n)) n = n.parent;
   return n;
+}
+
+/** Whether `node` is in a statement or block header that declares names: `DATA`, `FORM f USING`. */
+export function inDeclaration(node: SyntaxNode, doc: Text): boolean {
+  const first = statementAround(node)?.firstChild;
+  return !!first && (HEADERS.has(first.name) || DECLARING.has(lowerText(first, doc)));
 }
 
 /** The namespace of the name a block header declares (`f` of `FORM f`), if `node` is one. */
@@ -1036,8 +1021,7 @@ export const emptyScope = (): Scope => ({
   types: new Map(),
   bases: new Map(),
   classes: new Map(),
-  members: [],
-  membersByName: new Map(),
+  members: new Map(),
   interfaces: [],
   aliases: new Map(),
   parameters: new Map(),
@@ -1197,7 +1181,7 @@ class Recorder {
     const block = node.parent as SyntaxNode;
     const own = structName(node, this.doc);
     const at = node.from - this.base;
-    const typing: Typing = own
+    const typing: Component = own
       ? { components: new Map(), label, at }
       : { ...typeClause(node, this.doc), label, at };
     if (own) this.structs.set(block.from, typing);
@@ -1235,12 +1219,11 @@ class Recorder {
     const at = node.from - this.base;
     const block = node.parent as SyntaxNode;
     if (node.from === enumeration.name.from) {
-      setFirst(this.scope.types, key, { label, at });
       if (this.definition) this.member(node, label, 'types');
       return;
     }
     const own = node.from === enumeration.structure?.from;
-    const typing: Typing = own
+    const typing: Component = own
       ? { components: new Map(), label, at }
       : { type: lowerText(enumeration.name, this.doc), label, at };
     if (own) this.structs.set(block.from, typing);
@@ -1277,10 +1260,9 @@ class Recorder {
     if (kind) {
       const option = { label, type: kind[0], boost: 1 };
       const at = node.from - this.base;
-      const member: Member = { option, isStatic: kind[1], visibility, at };
-      this.scope.members.push(member);
       const key = label.toLowerCase();
-      if (!this.scope.membersByName.has(key)) this.scope.membersByName.set(key, member);
+      if (!this.scope.members.has(key))
+        this.scope.members.set(key, { option, isStatic: kind[1], visibility, at });
     }
     if (keyword === 'interfaces')
       this.scope.interfaces.push({ name: label.toLowerCase(), visibility });
@@ -1424,20 +1406,25 @@ export function scopeOf(tree: Tree, root: SyntaxNode | null, doc: Text): Scope {
 export const scopeKept = (tree: Tree, root: SyntaxNode): boolean =>
   scopesByTree.get(tree)?.has(root.from) === true;
 
+/** The scope of a procedure, class or interface, and where its block starts. */
+export interface Block {
+  scope: Scope;
+  from: number;
+}
+
 /** Where a name is looked up: the scopes around a position and the class it is in. */
 export interface Place {
   tree: Tree;
   doc: Text;
   global: Scope;
-  /** The enclosing procedure body's scope, and where that body starts. */
-  local?: Scope | undefined;
-  localFrom?: number | undefined;
+  /** The enclosing procedure. */
+  local?: Block;
   /** The enclosing method's name, lower-cased (`zif~m` for an interface method). */
-  method?: string | undefined;
+  method?: string;
   /** The enclosing class or interface. */
   owner?: ClassInfo | undefined;
   /** Where names are looked up from: a procedure's own names count from their declaration on. */
-  pos?: number | undefined;
+  pos: number;
 }
 
 /**
@@ -1447,12 +1434,9 @@ export interface Place {
  */
 export function localDeclared(place: Place, key: string, namespace: Namespace): number | undefined {
   const { local } = place;
-  const at = local?.declared[namespace].get(key);
+  const at = local?.scope.declared[namespace].get(key);
   if (local === undefined || at === undefined) return undefined;
-  const base = place.localFrom ?? 0;
-  return place.pos === undefined || base + visibleFrom(local, at) < place.pos
-    ? base + at
-    : undefined;
+  return local.from + visibleFrom(local.scope, at) < place.pos ? local.from + at : undefined;
 }
 
 /**
@@ -1469,7 +1453,7 @@ export function seesLocal(place: Place, key: string): boolean {
   let declared = false;
   for (const namespace of NAMESPACES) {
     if (localDeclared(place, key, namespace) !== undefined) return true;
-    declared ||= place.local?.declared[namespace].has(key) === true;
+    declared ||= place.local?.scope.declared[namespace].has(key) === true;
   }
   return !declared;
 }
@@ -1492,8 +1476,7 @@ export function placeAt(tree: Tree, pos: number, doc: Text): Place {
   for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
     const inside = node.from < pos && pos <= node.to;
     if (inside && PROCEDURES.has(node.name) && !place.local) {
-      place.local = scopeOf(tree, node, doc);
-      place.localFrom = node.from;
+      place.local = { scope: scopeOf(tree, node, doc), from: node.from };
       if (node.name === 'MethodBlock') place.method = blockName(node, doc).toLowerCase();
     }
     if (inside && DEFINITIONS.has(node.name)) {
