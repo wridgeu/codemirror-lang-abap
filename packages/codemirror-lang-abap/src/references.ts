@@ -64,7 +64,8 @@ function isName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   // A built-in type, unless the document declares one that is called so: `TYPES s TYPE string`.
   if (node.name === 'TypeName') return typeof identityOf(tree, node, doc) === 'number';
   if (node.parent!.name === 'ExecSqlBlock') return chainStart(node).prevSibling!.name === ':';
-  return !isOpenSqlName(tree, node, doc);
+  // An inline declaration names no column, not even below a SELECT without its period.
+  return node.name === 'VariableDefinition' || !isOpenSqlName(tree, node, doc);
 }
 
 /**
@@ -380,7 +381,8 @@ function callsMethod(node: SyntaxNode, doc: Text): boolean {
     return /[\s)]/u.test(doc.sliceString(group.from, group.from + 2));
   if (chainEnd(node).from !== node.from || wordsOf(node.parent!, doc) !== 'call method')
     return false;
-  return statementTokens(node)[2]!.from === chainStart(node).from;
+  // METHOD itself reads as a name in `CALL METHOD.`
+  return statementTokens(node)[2]?.from === chainStart(node).from;
 }
 
 /**

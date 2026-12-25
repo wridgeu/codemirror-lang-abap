@@ -265,7 +265,10 @@ function valueStructure(name: SyntaxNode | null, doc: Text): SyntaxNode | null {
 /** The name after BEGIN OF that `node` repeats in `END OF [ENUM|MESH] name [STRUCTURE s]`, else null. */
 export function openingName(node: SyntaxNode, doc: Text): SyntaxNode | null {
   let of = prevOf(node);
-  if (isWord(of, 'structure', doc)) return valueStructure(openingName(prevOf(of!)!, doc), doc);
+  if (isWord(of, 'structure', doc)) {
+    const name = prevOf(of!);
+    return name && valueStructure(openingName(name, doc), doc);
+  }
   if (isWord(of, 'enum', doc) || isWord(of, 'mesh', doc)) of = prevOf(of!);
   const block = of && prevOf(of);
   return block?.name === 'StructBlock' ? structName(block, doc) : null;

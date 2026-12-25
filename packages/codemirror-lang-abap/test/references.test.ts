@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { goToAbapDeclaration } from 'codemirror-lang-abap';
 
+import { declarationHover } from '../src/hover.ts';
 import { nameAt } from '../src/references.ts';
 import { at, inMethod, linked } from './marked.ts';
 
@@ -206,6 +207,18 @@ describe('names called like a built-in type or a keyword', () => {
     const { state, pos } = at('DATA string TYPE §string.');
     assert.equal(nameAt(state, pos), null);
   });
+});
+
+describe('names in unfinished code', () => {
+  it('have no declaration where the statement breaks off', () => {
+    for (const code of ['CALL METHOD§.', 'STRUCTURE x§.', 'END OF ENUM e STRUCTURE§.']) {
+      const { state, pos } = at(code);
+      assert.equal(declarationHover(state, pos), null, code);
+    }
+  });
+
+  it('are those of inline declarations below a SELECT without its period, no columns', () =>
+    linked('SELECT', 'DATA(«ls») = lt[ 1 ].', 'WRITE ‹ls›-a.'));
 });
 
 describe('members the document does not declare', () => {
