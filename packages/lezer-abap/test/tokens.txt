@@ -1622,13 +1622,14 @@ CLASS c DEFINITION.
       form RAISING cx,
       module EXCEPTIONS e,
       method REDEFINITION,
+      interface REDEFINITION,
       define FINAL REDEFINITION,
       initialization FOR EVENT e OF c.
 ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,",",Identifier,Keyword,Keyword,",",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,".")),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,",",Identifier,Keyword,",",Identifier,Keyword,Keyword,",",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,".")),ENDCLASS,"."))
 
 # VALUE( ) of the parameters of a class event
 
