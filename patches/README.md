@@ -20,7 +20,7 @@ an incremental parse can reuse the node across a change that the token after it 
    fragment's nodes sit earlier than in the current one, so the parse skipped those between: up to
    a buffer's worth of text (about 1 KB) parsed anew. The patch moves to the next fragment first.
 
-`lezer-abap` still works around the first two in `src/statement.ts` (`reuseEnd` stops reuse at the
-statement before a change), because users install the unpatched `@lezer/lr`; CI runs the tests on
+`lezer-abap` still works around the first two in `src/index.ts` (`periodBefore` stops reuse at the
+last period before a change), because users install the unpatched `@lezer/lr`; CI runs the tests on
 the unpatched release too. The third costs only speed: without it an incremental parse after a
 deletion parses up to about 1 KB more. Remove the patch once a release fixes them.

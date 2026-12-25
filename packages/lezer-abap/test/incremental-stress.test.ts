@@ -49,6 +49,8 @@ const DOCS = [
   `CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS m.\nENDCLASS.\nCLASS c IMPLEMENTATION.\n${Array.from({ length: 15 }, (_, i) => branches(i)).join('')}ENDCLASS.\n${'FORM f.\n  DO.\n    IF x = 1.\n    ENDIF.\n  ENDDO.\nENDFORM.\n'.repeat(8)}`,
   // Dynpro flow logic, where MODULE calls a module.
   `PROCESS BEFORE OUTPUT.\n  MODULE status.\n${'  LOOP AT itab.\n    MODULE y.\n  ENDLOOP.\n  CHAIN.\n    FIELD a MODULE b ON CHAIN-REQUEST.\n  ENDCHAIN.\n'.repeat(20)}PROCESS AFTER INPUT.\n  MODULE user_command.\n`,
+  // Statements read as one run of tokens: in a structure, a macro body and native SQL.
+  `DATA BEGIN OF s.\n${'  DATA data TYPE type.\n  DATA type TYPE value.\n'.repeat(15)}DATA END OF s.\nDEFINE m.\n${'  data type type i.\n  sort &1 by name type.\n'.repeat(15)}END-OF-DEFINITION.\nEXEC SQL.\n${'  open c for select a, name from t where type = 1.\n'.repeat(15)}ENDEXEC.\n`,
 ];
 const INSERTS = [
   '.',
@@ -82,6 +84,12 @@ const INSERTS = [
   '\nCATCH ',
   '\nFORM f.\n',
   '\nPROCESS AFTER INPUT.\n',
+  '\nLOOP AT t INTO s.\n',
+  '\nENDLOOP.\n',
+  '\nIF a.\n',
+  '\nDEFINE m.\n',
+  '\nEXEC SQL.\n',
+  '\n|{ a }| ',
 ];
 // Deleted whole: periods, quotes, template bars, comment lines, SQL and CASE words, line breaks.
 const TARGETS = [

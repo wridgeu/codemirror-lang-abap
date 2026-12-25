@@ -188,6 +188,17 @@ ENDMETHOD.
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),⚠),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
 
+# CASE without its operand yet keeps its branches
+
+CASE
+  WHEN 1.
+    x = 1.
+ENDCASE.
+
+==>
+
+Program(CaseBlock(BlockHeader(CASE),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Number,".")),ENDCASE,"."))
+
 # Stray WHEN after a mistyped CASE
 
 METHOD m.
@@ -213,6 +224,19 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,"."),ENDMETHOD,"."))
+
+# A stray ENDIF does not make an IF of the procedure header before it
+
+FORM a.
+FORM b.
+  ENDIF.
+ENDFORM.
+
+==>
+
+Program(
+  FormBlock(BlockHeader(FORM, Identifier, "."), ⚠),
+  FormBlock(BlockHeader(FORM, Identifier, "."), ⚠(ENDIF), Statement("."), ENDFORM, "."))
 
 # IF in a class definition
 

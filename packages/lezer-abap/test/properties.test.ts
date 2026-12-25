@@ -4,10 +4,10 @@ import { it } from 'node:test';
 import { TreeFragment } from '@lezer/common';
 import * as fc from 'fast-check';
 
-import { argumentEnd } from '../src/chars.ts';
 import { parser } from '../src/index.ts';
 import { abapSource, editOf } from './arbitraries.ts';
 import { shape } from './shape.ts';
+import { treeFiles } from './tree-tests.ts';
 
 const anyText = fc.oneof(abapSource(), fc.string({ maxLength: 200, unit: 'binary' }));
 
@@ -69,8 +69,36 @@ it('ignores letter case', () => {
   );
 });
 
+/** `text` cut before each token behind a blank, except in native SQL and the text of templates. */
+function piecesOf(text: string) {
+  const starts = new Set([0]);
+  parser.parse(text).iterate({
+    enter({ name, from, node }) {
+      const inTemplate = name === 'TemplateEscape' || name === 'InterpolationStart';
+      if (!node.firstChild && !inTemplate && /\s/u.test(text.charAt(from - 1))) starts.add(from);
+      return name !== 'ExecSqlBlock';
+    },
+  });
+  const cuts = [...starts, text.length];
+  return cuts.slice(1).map((to, i) => text.slice(cuts[i], to));
+}
+
+/** The nodes of `text` without its comments. */
+const nodesOf = (text: string) =>
+  String(parser.parse(text)).replaceAll(/LineComment,|,LineComment/gu, '');
+
+it('reads the words around a comment of any length as those around a line break', () => {
+  const comment = `" ${'c'.repeat(300)} = 1\n`;
+  for (const { name, text } of treeFiles.flatMap(({ tests }) => tests)) {
+    // In SQLScript `"` starts a quoted name.
+    if (/sqlscript/iu.test(text)) continue;
+    const pieces = piecesOf(text);
+    assert.equal(nodesOf(pieces.join(comment)), nodesOf(pieces.join('\n')), name);
+  }
+});
+
 it('parses the same when the input parses another text while it is read', () => {
-  // The tokenizer keeps the word it reads in module state; a nested parse must leave it intact.
+  // No state of a parse may live in a module: a nested parse would change it.
   const text = 'IF a. ENDIF. DATA(x) = VALUE #( ). x = ls-comp.';
   const input = {
     length: text.length,
@@ -102,15 +130,13 @@ const ordinary = (length: number): string =>
   'METHOD m.\n  IF a = 1.\n    x = lo->m( b ).\n  ENDIF.\nENDMETHOD.\n'.repeat(length / 60 + 1);
 
 it('parses pathological input in time comparable to ordinary code', () => {
-  // Relative to ordinary code of the same length, so slow machines pass too. Bounded work stays
-  // below 25x. The unbounded look-behind for line-start CASE / WHEN / ELSE (fixed) measured 344x on
-  // the SQL CASE input, and about 2500x instrumented. Stryker instruments the tokenizer but not
-  // @lezer/lr, which inflates the scan-heavy inputs (86x to 143x seen), hence its own limit; a
-  // mutant that removes the bound mostly times out there anyway. The SELECT look-ahead needs no
-  // input here: it runs only at a statement start and stops at its period, so it stays linear.
-  // Both times are medians, so a single slow run neither fails the test nor hides a regression.
-  // Stryker's instrumented code defines the global `__stryker__`.
-  const limit = '__stryker__' in globalThis ? 1000 : 100;
+  // Relative to ordinary code of the same length, so slow machines pass too. Work that grows with
+  // the text alone stays below 4x; reading on or back over the statement for each word measured 40x
+  // and more on the last inputs. The SELECT look-ahead needs no input here: it runs only at a
+  // statement start and stops at its period, so it stays linear. Both times are medians, so a
+  // single slow run neither fails the test nor hides a regression. Stryker, whose code defines the
+  // global `__stryker__`, slows down the tokenizer but not @lezer/lr, hence its own limit.
+  const limit = '__stryker__' in globalThis ? 200 : 20;
   const inputs = [
     `SELECT a,\n${'  CASE WHEN a = 1 THEN 1\n  ELSE 2 END,\n'.repeat(2000)} FROM t INTO TABLE @r.`,
     `x = ${Array.from({ length: 20000 }, () => 'a').join(' + ')}.`,
@@ -127,6 +153,12 @@ it('parses pathological input in time comparable to ordinary code', () => {
     String.raw`] } ; { \ § `.repeat(2000),
     'x = f( g[ |{ a.\n'.repeat(1500),
     '##a[. '.repeat(4000),
+    // Tokens that read by ones far before or behind them in one statement: a closing bracket by
+    // the open ones, IN by the expression before it, a word by the run of words after it.
+    '}('.repeat(40_000),
+    'f( a IN b )'.repeat(40_000),
+    `IF ${'a IN '.repeat(40_000)}`,
+    'any/1'.repeat(12_000),
   ];
   for (const src of inputs) {
     const code = ordinary(src.length);
@@ -149,11 +181,4 @@ it('matches fresh parse after removing and restoring /* inside an EXEC SQL block
     { fromA: openAt, toA: openAt + 2, fromB: openAt, toB: openAt + 2 },
   ]);
   assert.equal(shape(parser.parse(old, reinserted)), shape(parser.parse(old)));
-});
-
-it('does not scan pragma arguments past their exclusive limit', () => {
-  const text = '[abc]';
-  const input = { peek: (i: number) => (i >= 0 && i < text.length ? text.charCodeAt(i) : -1) };
-  assert.equal(argumentEnd(input, 0, 4), 4);
-  assert.equal(argumentEnd(input, 0, 5), 5);
 });

@@ -1,0 +1,162 @@
+import type { InputStream, Stack } from '@lezer/lr';
+
+import {
+  DQUOTE,
+  MINUS,
+  NEWLINE,
+  PERIOD,
+  PIPE,
+  QUOTE,
+  SLASH,
+  STAR,
+  TILDE,
+  atLineStart,
+  isSpace,
+  isStart,
+  lineEnd,
+  lineText,
+  nameEnd,
+  nextWord,
+  pragmaEnd,
+  skipBlank,
+} from './chars.ts';
+import { contextOf } from './context.ts';
+import * as terms from './parser.terms.ts';
+
+// SQL that is no ABAP: the SQLScript body of an AMDP method, one opaque token, and the comments,
+// strings and quoted names of EXEC SQL blocks.
+
+/** The offset after the SQL comment at `i` (`--` to the line end, or `/* ... *\/`), or `i`. */
+function commentEnd(input: InputStream, i: number) {
+  const c = input.peek(i);
+  const next = input.peek(i + 1);
+  if (c === MINUS && next === MINUS) return lineEnd(input, i);
+  if (c !== SLASH || next !== STAR) return i;
+  for (let end = i + 2; ; end++) {
+    if (input.peek(end) === -1) return end;
+    if (input.peek(end) === STAR && input.peek(end + 1) === SLASH) return end + 2;
+  }
+}
+
+/**
+ * The offset after the `'` string or `"` name at `i`: it may span lines, and a doubled quote is
+ * part of it.
+ */
+function quotedEnd(input: InputStream, i: number) {
+  const quote = input.peek(i);
+  let end = i + 1;
+  for (let c = input.peek(end); c !== -1; c = input.peek(++end)) {
+    if (c !== quote) continue;
+    if (input.peek(end + 1) !== quote) return end + 1;
+    end++;
+  }
+  return end;
+}
+
+/** The offset after the comment, the quoted text or else the character at `i`. */
+function stepEnd(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (c === QUOTE || c === DQUOTE) return quotedEnd(input, i);
+  return Math.max(commentEnd(input, i), i + 1);
+}
+
+/** A quoted name (`"ID"`, `"Order ID"`), not an ABAP comment (`" done`, `"done "ok"`). */
+const QUOTED_NAME = /^"(?!\s)(?:[^"]|"")+"(?![\w%$!"])/u;
+
+/**
+ * Whether the word ending at `end` (ENDMETHOD, ENDEXEC) is a statement: its period follows, maybe
+ * after pragmas, and no column after that (`endexec.id`, `endexec.*`, `endexec."ID"`). A quoted
+ * text that ends the line is a comment, not a column, after a word first on its line (`atStart`).
+ */
+export function closesHere(input: InputStream, end: number, atStart: boolean) {
+  let i = skipBlank(input, end);
+  for (let next = pragmaEnd(input, i); next > i; next = pragmaEnd(input, i)) {
+    i = skipBlank(input, next);
+  }
+  if (input.peek(i) !== PERIOD) return false;
+  const text = lineText(input, i + 1);
+  const column = /^[\w%$*]/u.exec(text) ?? QUOTED_NAME.exec(text);
+  if (!column) return true;
+  return atStart && column[0].startsWith('"') && text.slice(column[0].length).trim() === '';
+}
+
+/** The offset after the method name (`meth` or `intf~meth`) that follows METHOD at `end`, or -1. */
+function methodNameEnd(input: InputStream, end: number) {
+  const name = nameEnd(input, end);
+  return name >= 0 && input.peek(name) === TILDE ? nameEnd(input, name + 1) : name;
+}
+
+/**
+ * Whether BY DATABASE follows the name in the METHOD header from `end`: an AMDP method, with an
+ * SQLScript body. Reads only those words: a header without its period would otherwise scan on into
+ * the methods after it.
+ */
+export function byDatabase(input: InputStream, end: number) {
+  const name = methodNameEnd(input, end);
+  if (name < 0) return false;
+  const by = nextWord(input, name);
+  return by.word === 'by' && nextWord(input, by.end).word === 'database';
+}
+
+/**
+ * Whether the word at `i`, the first of its line, ends an SQLScript body: `ENDMETHOD.` /
+ * `ENDCLASS.`, or (when the ENDMETHOD is missing) `METHOD name.` / `METHOD name BY` / `CLASS name
+ * DEFINITION|IMPLEMENTATION`, not an SQLScript column or alias named like them (`method,`).
+ */
+function endsSqlScript(input: InputStream, i: number) {
+  // A quoted name (`"SCHEMA"."T"`) starts no ABAP word: nextWord would skip it as a comment.
+  if (!isStart(input.peek(i))) return false;
+  const { word, end } = nextWord(input, i);
+  if (word === 'endmethod' || word === 'endclass') return closesHere(input, end, true);
+  if (word !== 'method' && word !== 'class') return false;
+  const name = word === 'method' ? methodNameEnd(input, end) : nameEnd(input, end);
+  if (name < 0) return false;
+  const after = nextWord(input, name).word;
+  if (word === 'class') return after === 'definition' || after === 'implementation';
+  return after === 'by' || closesHere(input, name, true);
+}
+
+/**
+ * The length of the SQLScript body at the input position: up to the line that ends it
+ * (endsSqlScript) outside SQLScript comments and quotes, or to the end of the input.
+ */
+function sqlScriptLength(input: InputStream) {
+  // The offset of the line while only blanks were read in it, then null.
+  let line: number | null = 0;
+  let i = 0;
+  for (let c = input.peek(0); c !== -1; c = input.peek(i)) {
+    if (c === NEWLINE) line = ++i;
+    else if (isSpace(c)) i++;
+    else if (line !== null && endsSqlScript(input, i)) break;
+    else {
+      line = null;
+      i = stepEnd(input, i);
+    }
+  }
+  return line ?? i;
+}
+
+/** The token of native SQL in an EXEC SQL block that ABAP reads otherwise: its term and length. */
+function execSqlToken(input: InputStream, ch: number): [term: number, length: number] | null {
+  const comment = commentEnd(input, 0);
+  if (comment > 0) return [terms.SqlComment, comment];
+  if (ch === PIPE) return [terms.Operator, input.peek(1) === PIPE ? 2 : 1];
+  if (ch === QUOTE) return [terms.SqlString, quotedEnd(input, 0)];
+  const name = ch === DQUOTE && QUOTED_NAME.exec(lineText(input, 0));
+  return name ? [terms.Identifier, name[0].length] : null;
+}
+
+/** Reads the SQLScript body or the native SQL token at the input position, if it is one. */
+export function readNativeSql(input: InputStream, stack: Stack, ch: number): boolean {
+  const { opener } = contextOf(stack).block;
+  if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
+    // A comment behind the header's period is ABAP.
+    const length = ch === DQUOTE && !atLineStart(input) ? 0 : sqlScriptLength(input);
+    if (length > 0) input.acceptToken(terms.SqlScript, length);
+    return length > 0;
+  }
+  if (opener !== terms.EXEC || !stack.canShift(terms.SqlComment)) return false;
+  const token = execSqlToken(input, ch);
+  if (token) input.acceptToken(...token);
+  return token !== null;
+}

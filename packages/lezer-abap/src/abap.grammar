@@ -1,7 +1,7 @@
 // ABAP for Lezer: statements (tokens up to `.`, chains included) nested in block nodes. Statement
 // contents stay token runs with bracket groups, inline declarations and component selectors; exact
 // ABAP syntax is left to a full parser such as abaplint. Words are read by the `abapTokens`
-// tokenizer in tokens.ts, which also decides where block keywords open and close blocks.
+// tokenizer in tokens.ts; blocks.ts decides where block keywords open and close blocks.
 
 @top Program { (Statement | block | EventBlock)* }
 
@@ -9,7 +9,7 @@
 // statement can hold (strayTokens in tokens.ts): skipped, the code around it parses as without it.
 @skip { space | LineComment | Pragma | nameEscape | Invalid }
 
-@context blockContext from "./tokens.ts"
+@context blockContext from "./context.ts"
 
 // Procedure and control block bodies hold statements and control blocks only, so a missing
 // ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
@@ -39,14 +39,14 @@ Statement { tokenRun }
 // A control block or method ends at its END keyword, or (half-typed code) with a zero-length
 // blockEnd before the next METHOD / FORM / CLASS / ... when the procedure or class around lacks its
 // END keyword: that one then ends with the syntax error (a method before METHOD ends here too), and
-// the next one starts cleanly (tokens.ts).
+// the next one starts cleanly (blocks.ts).
 end<kw> { kw "." | blockEnd }
 
 // A header may end before its first token: `IF⏎ENDMETHOD.` while IF is being typed.
 BlockHeader<kw> { kw (tokenRun | implicitPeriod) }
 
 // A statement missing its period before a block keyword on the next line (half-typed code) ends
-// there with a zero-length implicitPeriod instead of swallowing the block (tokens.ts). The first
+// there with a zero-length implicitPeriod instead of swallowing the block (blocks.ts). The first
 // token stays out of the repeat: an incremental parse reuses repeat nodes, and one that started a
 // statement could then be glued onto an open run, skipping the implicitPeriod before it.
 tokenRun { "." | token token* ("." | implicitPeriod) }

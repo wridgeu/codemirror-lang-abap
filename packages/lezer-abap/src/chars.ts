@@ -1,9 +1,9 @@
 import type { InputStream } from '@lezer/lr';
 
-// Character codes and classes, and the line helpers the tokenizer and the statement scan share.
+// Character codes and classes, and the reads ahead that the tokenizer and the statement scan share.
 // Everything works on char codes from `input.peek`, offsets relative to the input position.
 
-/** What the scans read: a tokenizer's input stream, or the whole text (index.ts). */
+/** The input, or a part of it (statementOutline in statement.ts). */
 export type Chars = Pick<InputStream, 'peek'>;
 
 /** `c` in lower case (ASCII letters only). */
@@ -66,11 +66,6 @@ export function operandEndsAt(input: Chars, offset: number): boolean {
   return isWord(c) || c === RPAREN || c === RBRACKET || c === GT;
 }
 
-// Look-ahead bounds: words of a statement header, and a whole SELECT / WITH statement (a word
-// crossing it is read as far as its item, 32 characters: readItemWord).
-export const HEADER_LIMIT = 256;
-export const STATEMENT_LIMIT = 4000;
-
 /** Whether a comment starts at `offset`: `"` anywhere, `*` in column 1. */
 export function commentAt(input: Chars, offset: number) {
   const c = input.peek(offset);
@@ -80,93 +75,93 @@ export function commentAt(input: Chars, offset: number) {
   return before === NEWLINE || before === -1;
 }
 
-/**
- * Offset of the last line break (or of the input start's -1) before `offset`, at most back to
- * `min` (returned when none is found). Scans forward in growing windows: the input stream caches
- * text forward from a position, so a backward scan fetches a new chunk for every character in
- * CodeMirror's line-chunked input.
- */
-export function lineBreakBefore(input: Chars, offset: number, min: number) {
-  let to = offset;
-  for (let size = 64; to > min; size *= 2) {
-    const from = Math.max(to - size, min);
-    let found = null;
-    for (let j = from; j < to; j++) {
-      const c = input.peek(j);
-      if (c === NEWLINE || c === -1) found = j;
-    }
-    if (found !== null) return found;
-    to = from;
-  }
-  return min;
-}
-
-/** Offset of the next character after spaces and comments, from `offset`, at most to `limit`. */
-export function skipBlank(input: Chars, offset: number, limit: number) {
+/** Offset of the next character after spaces and comments, from `offset`. */
+export function skipBlank(input: Chars, offset: number) {
   let i = offset;
-  while (i < limit) {
+  for (;;) {
     if (isSpace(input.peek(i))) i++;
-    else if (commentAt(input, i)) i = lineEnd(input, i, limit);
-    else break;
+    else if (commentAt(input, i)) i = lineEnd(input, i);
+    else return i;
   }
+}
+
+/** ABAP lines have at most 255 characters. */
+const LINE_LENGTH = 255;
+
+/** The text from `offset` to its line end, at most as long as an ABAP line. */
+export function lineText(input: Chars, offset: number) {
+  let text = '';
+  for (let i = offset; i < offset + LINE_LENGTH; i++) {
+    const c = input.peek(i);
+    if (c === NEWLINE || c === -1) break;
+    text += String.fromCharCode(c);
+  }
+  return text;
+}
+
+const PRAGMA = /^##\w+(?:\[[^\]]*\])*/u;
+
+/** Offset after the pragma at `offset` (`##NAME`, `##NAME[argument]`), or `offset` without one. */
+export function pragmaEnd(input: Chars, offset: number) {
+  if (input.peek(offset) !== HASH) return offset;
+  return offset + (PRAGMA.exec(lineText(input, offset))?.[0].length ?? 0);
+}
+
+/** Offset of the line break (or input end) from `offset`. */
+export function lineEnd(input: Chars, offset: number) {
+  let i = offset;
+  while (input.peek(i) !== NEWLINE && input.peek(i) !== -1) i++;
   return i;
 }
 
-/** Whether `c` may stand in a pragma name: `[a-zA-Z0-9_]`, not the word characters `%` / `$`. */
-export const isPragmaName = (c: number) => isWord(c) && c !== 37 && c !== 36;
+/** Whether only blanks come before the input position on its line. */
+export function atLineStart(input: Chars) {
+  let i = -1;
+  while (isLineSpace(input.peek(i))) i--;
+  const c = input.peek(i);
+  return c === NEWLINE || c === -1;
+}
 
-// Per-input cache of a line segment known to contain no `]`, avoiding quadratic rescanning on
-// repeated unterminated pragma arguments (`##a[. ##a[. ...`) without retaining finished inputs.
-const noBracketLine = new WeakMap<object, { from: number; to: number }>();
+/** The end of the word characters from `offset`. */
+export function wordEnd(input: Chars, offset: number) {
+  let i = offset;
+  while (isWord(input.peek(i))) i++;
+  return i;
+}
+
+/** A `/namespace/` prefix length at `offset`, or 0. */
+export function namespaceLength(input: Chars, offset: number) {
+  if (input.peek(offset) !== SLASH) return 0;
+  const i = wordEnd(input, offset + 1);
+  return i > offset + 1 && input.peek(i) === SLASH && isStart(input.peek(i + 1))
+    ? i + 1 - offset
+    : 0;
+}
+
+/** Whether a name, simple or with its namespace, starts at `offset`. */
+export const nameStartsAt = (input: Chars, offset: number) =>
+  isStart(input.peek(offset)) || namespaceLength(input, offset) > 0;
 
 /**
- * Offset after the pragma at `offset`, as `readPragma` in tokens.ts reads it (`##`, a name
- * of at least one `[a-zA-Z0-9_]`, then `[argument]`s without `]` or a line break), or `offset`
- * when none starts there. A pragma never crosses its line end; `limit` is returned when the read
- * reaches it before the pragma ends (the caller reads again with a further limit).
+ * The lower-case word (with `-` and `/`) after the blanks at `offset`, or '', and the offset after
+ * it; at most a line of it, or each word in a long run of them would read on to its end.
  */
-export function pragmaEnd(input: Chars, offset: number, limit: number): number {
-  if (input.peek(offset) !== HASH || input.peek(offset + 1) !== HASH) return offset;
-  let i = offset + 2;
-  while (i < limit && isPragmaName(input.peek(i))) i++;
-  if (i === offset + 2) return i < limit ? offset : limit;
-  for (let next = argumentEnd(input, i, limit); next > i; next = argumentEnd(input, i, limit)) {
-    i = next;
+export function nextWord(input: Chars, offset: number) {
+  const start = skipBlank(input, offset);
+  let word = '';
+  for (
+    let c = input.peek(start);
+    (isWord(c) || c === MINUS || c === SLASH) && word.length < LINE_LENGTH;
+    c = input.peek(start + word.length)
+  ) {
+    word += String.fromCharCode(fold(c));
   }
-  return i;
+  return { word, end: start + word.length };
 }
 
-/** Finds `]` on the current line from `start` up to `limit`, or caches no-`]` and returns null. */
-function findBracketClose(input: Chars, start: number, limit: number, pos: number): number | null {
-  let i = start;
-  while (i < limit) {
-    const c = input.peek(i);
-    if (c === RBRACKET) return i + 1;
-    if (c === NEWLINE || c === -1) {
-      noBracketLine.set(input, { from: pos + start - 1, to: pos + i });
-      return null;
-    }
-    i++;
-  }
-  return limit;
-}
-
-/** Offset after the pragma argument `[...]` at `offset`, `offset` when none is there, or `limit`. */
-export function argumentEnd(input: Chars, offset: number, limit: number): number {
-  if (offset >= limit || input.peek(offset) !== LBRACKET) return Math.min(offset, limit);
-  const pos = 'pos' in input && typeof input.pos === 'number' ? input.pos : 0;
-  const abs = pos + offset;
-  const cached = noBracketLine.get(input);
-  if (cached && abs >= cached.from && abs < cached.to) {
-    return pos + limit > cached.to ? offset : limit;
-  }
-  const closed = findBracketClose(input, offset + 1, limit, pos);
-  return closed === null ? offset : closed;
-}
-
-/** Offset of the line break (or input end) from `offset`, at most `limit`. */
-export function lineEnd(input: Chars, offset: number, limit: number) {
-  let i = offset;
-  while (i < limit && input.peek(i) !== NEWLINE && input.peek(i) !== -1) i++;
-  return i;
+/** The offset after the name, maybe escaped (`!name`), after the blanks at `offset`, or -1. */
+export function nameEnd(input: Chars, offset: number) {
+  const start = skipBlank(input, offset);
+  const { word, end } = nextWord(input, input.peek(start) === BANG ? start + 1 : start);
+  return word ? end : -1;
 }

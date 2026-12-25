@@ -105,8 +105,9 @@ npm run test:mutation
 ```
 
 Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. It is slow, so it
-is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
-code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
+is not part of `verify`. Run it when you change the tokenizer (`packages/lezer-abap/src`) or the
+completion code, and check the report in `reports/mutation/index.html` for surviving mutants in your
+change.
 
 The default run uses four workers and limits each TAP process to 768 MiB of V8 old space.
 Some mutations cause unbounded allocations. Check timeouts and runtime errors separately

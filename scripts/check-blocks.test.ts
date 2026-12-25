@@ -3,16 +3,16 @@
 // the tokenizer's TAKEN_AFTER / TAKEN_BEFORE know each place: otherwise a block word first on a
 // line after a line without its period ends that statement (implicit-period recovery). Places in
 // brackets and string templates are left out (no statement ends inside them), and CASE / WHEN /
-// ELSE in SQL statements, which inSqlCase reads.
+// ELSE in SQL statements, which staysInLine reads.
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { SQL_STATEMENTS } from '../packages/lezer-abap/src/statement.ts';
 import {
   TAKEN_AFTER,
   TAKEN_BEFORE,
   endsStatementBefore,
-} from '../packages/lezer-abap/src/tokens.ts';
+} from '../packages/lezer-abap/src/blocks.ts';
+import { SQL_STATEMENTS } from '../packages/lezer-abap/src/statement.ts';
 import { type Place as WordPlace, START, wordPlaces } from './abaplint-grammar.ts';
 
 // Places no word before or after tells, by statement and block word, with the words before it
@@ -38,7 +38,7 @@ function blockPlaces(): Place[] {
   });
 }
 
-// CASE / WHEN / ELSE in an SQL statement: inSqlCase's.
+// CASE / WHEN / ELSE in an SQL statement: staysInLine's.
 const SQL_CASE = new Set(['case', 'when', 'else']);
 
 /**

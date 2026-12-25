@@ -1,18 +1,15 @@
-import { type Input, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
+import { type PartialParse, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
 import { LRParser } from '@lezer/lr';
 
+import { MAX_BLOCK_DEPTH } from './context.ts';
 import { parser as generated } from './parser.ts';
-import { reuseEnd, reuseStart } from './statement.ts';
-import { MAX_BLOCK_DEPTH } from './tokens.ts';
 
-// Incremental parses reuse nodes of the old tree only where a fresh parse would build the same.
-// Lezer checks how far tokens looked ahead, but loses that on a node a comment follows and on
-// nodes built around reused ones, it does not check how far tokens looked behind (the statement
-// scan for line-start CASE / WHEN / ELSE goes back to the statement start), and it reuses nodes
-// that hold syntax errors, whose recovery depended on what was around them. So reuse stops at the
-// statement before a change (reuseEnd), restarts only behind the next line after it that ends a
-// statement (reuseStart), and skips every node that holds an error node. The grammar and the block context cover how nodes are reused (abap.grammar,
-// blockContext in tokens.ts).
+// Incremental parses reuse nodes of the old tree only where a fresh parse would build the same. A
+// token reads by the ones before it, which the context hash covers (context.ts), and by the text
+// after it. Lezer checks how far tokens looked ahead, but loses that on a node a comment follows
+// and on nodes built around reused ones, so reuse stops at the last period before a change. Lezer
+// also reuses nodes that hold syntax errors, whose recovery depended on what was around them: none
+// of those is reused.
 
 /** Trees and buffers known to hold no error node (memo: reused subtrees keep their entry). */
 const clean = new WeakSet<Tree | TreeBuffer>();
@@ -142,25 +139,6 @@ function splitAtErrors(f: TreeFragment, range: { from: number; to: number }, out
   if (held.has(errors.length)) part(f, { from, to: range.to, errorStart, errorEnd: false }, out);
 }
 
-// The scans read a few lines around a change, character by character: one `read` fetches them.
-const WINDOW = 512;
-
-/** Reads the input at absolute positions within `[from, to)`, from a window around the last read. */
-function charsOf(input: Input, from = 0, to = input.length) {
-  let start = from;
-  let text = '';
-  return {
-    peek(pos: number) {
-      if (pos < from || pos >= to) return -1;
-      if (pos < start || pos >= start + text.length) {
-        start = Math.max(from, pos - WINDOW / 2);
-        text = input.read(start, Math.min(to, start + WINDOW));
-      }
-      return text.charCodeAt(pos - start);
-    },
-  };
-}
-
 const depths = new WeakMap<Tree, number>();
 
 /** How deep trees nest in `tree` (memo: reused subtrees keep their entry). */
@@ -176,34 +154,35 @@ function depthOf(tree: Tree): number {
 }
 
 /**
- * Whether `tree` nests deep enough that a block word in it may have read as a plain word (tokens.ts
+ * Whether `tree` nests deep enough that a block word in it may have read as a plain word (blocks.ts
  * caps how deep blocks open): its nodes read otherwise at another depth. A block takes at least
  * one tree level. Nodes of shallower trees reused deeper, under hundreds of pasted blocks, are
- * left to the context hash (deepAt in tokens.ts).
+ * left to the context hash (hashOfDepth in context.ts).
  */
 const tooDeep = (tree: Tree) => depthOf(tree) > MAX_BLOCK_DEPTH / 2;
 
-/** Reads the single contiguous parse range, or null when gaps between ranges prevent scanning. */
-function textForRanges(input: Input, ranges: readonly { from: number; to: number }[]) {
-  if (ranges.length > 1) return null;
-  const only = ranges[0];
-  return charsOf(input, only?.from ?? 0, only?.to ?? input.length);
+/**
+ * The end of the last period token of `tree` up to `pos`, or `min` when there is none behind it. A
+ * token looks ahead only within its statement, so the nodes up to there have not seen what follows
+ * `pos`. (Lezer keeps how far a token looked ahead on its node, but not when a comment follows it:
+ * Stack.storeNode puts the comment before the record. Reused nodes lose theirs in Stack.useNode.)
+ */
+function periodBefore(tree: Tree, pos: number, min: number) {
+  const cursor = tree.cursorAt(pos, -1);
+  cursor.childBefore(pos);
+  do {
+    if (cursor.name === '.' && cursor.to <= pos) return cursor.to;
+  } while (cursor.prev() && cursor.to > min);
+  return min;
 }
 
 /** The fragments an incremental parse may reuse nodes from. */
-function reusable(
-  input: Input,
-  fragments: readonly TreeFragment[],
-  ranges: readonly { from: number; to: number }[],
-): TreeFragment[] {
-  const text = textForRanges(input, ranges);
+function reusable(fragments: readonly TreeFragment[]): TreeFragment[] {
   const result: TreeFragment[] = [];
   for (const f of fragments) {
     if (tooDeep(f.tree)) return [];
-    let from = f.from;
-    if (f.openStart) from = text ? reuseStart(text, f.from, f.to) : f.to;
-    let to = f.to;
-    if (f.openEnd) to = text ? reuseEnd(text, f.to, from) : from;
+    const { from, offset } = f;
+    const to = f.openEnd ? periodBefore(f.tree, f.to + offset, from + offset) - offset : f.to;
     if (from < to) splitAtErrors(f, { from, to }, result);
   }
   return result;
@@ -216,10 +195,28 @@ function reusable(
 export const parser: LRParser = generated;
 // An own property, so copies made by `parser.configure` keep it.
 parser.createParse = function (this: LRParser, input, fragments, ranges) {
-  return LRParser.prototype.createParse.call(
-    this,
-    input,
-    reusable(input, fragments, ranges),
-    ranges,
-  );
+  const nodes = reusable(fragments);
+  const parse = LRParser.prototype.createParse.call(this, input, nodes, ranges);
+  if (nodes.length) recoverAsFresh(parse);
+  return parse;
 };
+
+/** What Lezer's parse keeps, but does not declare. */
+interface LezerParse extends PartialParse {
+  /** Not 0 while the parse recovers from a syntax error. */
+  recovering?: number;
+  /** The nodes to reuse, or null. */
+  fragments?: unknown;
+}
+
+/**
+ * Lets `parse` reuse no nodes while it recovers from a syntax error: Lezer tries several ways to go
+ * on for five steps and keeps the best one. A reused node is one step, so an incremental parse
+ * would decide elsewhere than a fresh one, which steps token by token.
+ */
+function recoverAsFresh(parse: LezerParse) {
+  const { fragments } = parse;
+  Object.defineProperty(parse, 'fragments', {
+    get: () => (parse.recovering ? null : fragments),
+  });
+}

@@ -183,17 +183,24 @@ From the repository root, see the
 `src/` to `dist/`. `npm install` in the repository root generates the parser.
 
 The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`, with block
-term mappings in `src/keywords.ts`), classifies it from the surrounding text, and asks the parser
-(`canShift`) where a block keyword fits.
-`src/statement.ts` scans a whole SELECT / WITH statement for the loop rule and the open statement
-before a line-start CASE / WHEN / ELSE. `src/chars.ts` holds the character helpers both share.
+term mappings in `src/keywords.ts`) and classifies it by the tokens before it and the text after it.
+The tokens before it come from a context tracker (`src/context.ts`), which keeps the open statement
+and the open blocks: nothing is read backwards.
+
+- `src/names.ts` tells a keyword from a name that is spelled like one.
+- `src/blocks.ts` decides whether a block keyword opens, branches or closes its block, and asks the
+  parser (`canShift`) where it fits.
+- `src/statement.ts` reads a SELECT / WITH statement ahead, up to 10,000 characters, to tell whether
+  it opens a loop.
+- `src/symbols.ts` and `src/native-sql.ts` read the tokens that are no words and the bodies that are
+  no ABAP, `src/chars.ts` and `src/entries.ts` hold what all of them share.
+- `src/index.ts` limits what an incremental parse reuses to what a fresh one would build.
+
 `src/followers.ts` lists, for each keyword, the words abaplint's statements have as keywords right
 after it, with the first words of the statements that have the pair when they are few (`OF LINE`
 only in SELECTION-SCREEN and TRANSFER); after a keyword, any other keyword reads as a name. It is
 generated from abaplint's statement grammar: run `npm run generate:followers` after updating
 `@abaplint/core` or the word lists (`npm run test:words` fails while it is out of date).
-Statement look-ahead is capped at 4000 characters, and line/statement look-behind is memoized per
-input stream.
 
 Changes: [CHANGELOG.md](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/lezer-abap/CHANGELOG.md).
 

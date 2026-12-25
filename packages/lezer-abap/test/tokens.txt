@@ -532,6 +532,16 @@ SELECTION-SCREEN END OF LINE.
 
 Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Keyword,".",Keyword,END),Keyword,Keyword,"."))
 
+# KEY takes names, but not after EMPTY or DEFAULT
+
+DATA a TYPE STANDARD TABLE OF i WITH EMPTY KEY VALUE IS INITIAL.
+DATA b TYPE STANDARD TABLE OF i WITH DEFAULT KEY VALUE IS INITIAL.
+READ TABLE lt INTO ls WITH KEY default key.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,"."))
+
 # REF and COMMON after a keyword are names unless TO and PART follow
 
 TYPES: BEGIN OF ref, a TYPE REF TO lif, c LIKE ref, END OF ref.
