@@ -12,7 +12,7 @@ import { EVENTS, KEYWORDS } from './words.ts';
 export const BLOCK_TERMS: ReadonlyMap<string, number> = new Map([
   ...EVENTS.map((word): [string, number] => [word, terms.EventKeyword]),
   ...Object.entries(terms)
-    .filter(([name, term]) => /^[A-Z_]+$/u.test(name) && term !== terms.CATCH_SYSTEM_EXCEPTIONS)
+    .filter(([name, term]) => name === name.toUpperCase() && term !== terms.CATCH_SYSTEM_EXCEPTIONS)
     .map(([name, term]): [string, number] => [name.toLowerCase().replaceAll('_', '-'), term]),
 ]);
 

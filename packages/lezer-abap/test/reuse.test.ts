@@ -153,6 +153,15 @@ describe('incremental reuse', () => {
     );
   });
 
+  it('hands Lezer the text before an error node up to it', (t) => {
+    // Lezer keeps the short statements of the form and the stray ENDIF in one buffer.
+    const text = `${doc}FORM f.\n${'x = 1.\n'.repeat(20)}ENDIF.\nENDFORM.\n${doc}`;
+    const createParse = t.mock.method(LRParser.prototype, 'createParse');
+    reparse(text, text.lastIndexOf('x = y + 40'), ' ');
+    const [first] = createParse.mock.calls[1]!.arguments[1];
+    assert.equal(first!.to, text.indexOf('ENDIF.\nENDFORM'));
+  });
+
   it('restarts reuse right behind the statement after the change', () => {
     // Tiny buffers make every block a tree, so reuse can start at any statement.
     const p = parser.configure({ bufferLength: 8 });
@@ -261,6 +270,12 @@ describe('incremental reuse', () => {
     for (const bufferLength of [8, 128, 1024]) {
       reparse(before, 0, 'DO.\n'.repeat(999), { p: parser.configure({ bufferLength }) });
     }
+  });
+
+  it('reuses no nest of blocks that pasted blocks push over the depth cap', () => {
+    // The paste ends well above the cap, but the innermost of the 700 blocks behind it lie below.
+    const nest = `${'DO.\n'.repeat(700)}x.\n${'ENDDO.\n'.repeat(700)}`;
+    reparse(`${'x.\n'.repeat(12)}${nest}`, 0, 'DO.\n'.repeat(450));
   });
 
   it('looks for the last period before each of many changes in its own stretch', (t) => {

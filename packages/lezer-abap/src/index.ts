@@ -168,7 +168,7 @@ const tooDeep = (tree: Tree) => depthOf(tree) > MAX_BLOCK_DEPTH / 2;
  * Stack.storeNode puts the comment before the record. Reused nodes lose theirs in Stack.useNode.)
  */
 function periodBefore(tree: Tree, pos: number, min: number) {
-  const cursor = tree.cursorAt(pos, -1);
+  const cursor = tree.cursorAt(pos);
   cursor.childBefore(pos);
   do {
     if (cursor.name === '.' && cursor.to <= pos) return cursor.to;
