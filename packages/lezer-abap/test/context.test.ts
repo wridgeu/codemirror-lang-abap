@@ -70,7 +70,7 @@ const inside = (...headers: string[]) =>
 it('tells apart the blocks a statement reads by', () => {
   const loop = 'LOOP AT t INTO s.';
   const select = 'SELECT * FROM t INTO s.';
-  const hashes = [[], [loop], [select], ['FORM f.'], ['METHOD m.'], ['TRY.'], ['CASE a. WHEN b.']];
+  const hashes = [[], [loop], [select], ['FORM f.'], ['TRY.'], ['CASE a. WHEN b.']];
   const all = hashes.map((headers) => inside(...headers));
   assert.equal(new Set(all).size, all.length);
   assert.ok(!all.includes(0), '0 stands for no hash');

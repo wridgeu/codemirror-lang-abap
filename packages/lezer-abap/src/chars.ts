@@ -59,6 +59,10 @@ export const isLineSpace = (c: number) => c === SPACE || c === TAB || c === CR;
 /** Whether `c` opens a literal or template (`'`, backquote, `|`). */
 export const isQuote = (c: number) => c === QUOTE || c === BACKQUOTE || c === PIPE;
 
+/** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
+export const endsOperand = (c: number) =>
+  c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
+
 /** Whether an operand ends at `offset` (word char, `)`, `]`, `>`, or dereference `->*`). */
 export function operandEndsAt(input: Chars, offset: number): boolean {
   const c = input.peek(offset);
@@ -159,9 +163,8 @@ export function nextWord(input: Chars, offset: number) {
   return { word, end: start + word.length };
 }
 
-/** The offset after the name, maybe escaped (`!name`), after the blanks at `offset`, or -1. */
+/** The offset after the name, maybe escaped (`!name`), after the blanks at `offset`, if there is one. */
 export function nameEnd(input: Chars, offset: number) {
   const start = skipBlank(input, offset);
-  const { word, end } = nextWord(input, input.peek(start) === BANG ? start + 1 : start);
-  return word ? end : -1;
+  return nextWord(input, input.peek(start) === BANG ? start + 1 : start).end;
 }

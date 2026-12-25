@@ -466,7 +466,7 @@ ENDIF.
 
 Program(Statement(Keyword,Identifier),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."),ENDIF,"."))
 
-# CATCH after WRITE x without its period is read as an addition of WRITE
+# CATCH after a statement without its period starts its branch
 
 TRY.
   WRITE x
@@ -475,7 +475,7 @@ ENDTRY.
 
 ==>
 
-Program(TryBlock(BlockHeader(TRY,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),ENDTRY,"."))
+Program(TryBlock(BlockHeader(TRY,"."),Statement(Keyword,Identifier),CatchBranch(BlockHeader(CATCH,Identifier,".")),ENDTRY,"."))
 
 # Backslash before newline in unclosed string template does not hide END before ELSE
 
@@ -549,3 +549,123 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,OperatorWord,"."),Statement(Identifier,Operator,Number,"."))),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# A closing word on its own line ends the unfinished statement before it
+
+IF a = 1.
+  x =
+ENDIF.
+DO 3 TIMES.
+  x = f( a,
+ENDDO.
+WHILE a = 1.
+  x = lt[
+ENDWHILE.
+LOOP AT lt INTO ls WHERE a = 1 AND
+ENDLOOP.
+CASE a.
+  WHEN 1.
+    CLEAR: b,
+ENDCASE.
+METHOD m.
+  MOVE a TO
+ENDMETHOD.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator),ENDIF,"."),DoBlock(BlockHeader(DO,Number,Keyword,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,",",MissingClose)),ENDDO,"."),WhileBlock(BlockHeader(WHILE,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",MissingClose)),ENDWHILE,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Number,OperatorWord),ENDLOOP,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Keyword,":",Identifier,",")),ENDCASE,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,Keyword),ENDMETHOD,"."))
+
+# A statement of one word on its own line ends the unfinished one before it
+
+IF a = 1.
+  CLEAR:
+ELSE.
+  x = a +
+ENDIF.
+x =
+TRY.
+  y = f( b =
+CLEANUP.
+ENDTRY.
+x = |{ a }| &&
+DO.
+ENDDO.
+x =
+START-OF-SELECTION.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword,":"),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Identifier,Operator)),ENDIF,"."),Statement(Identifier,Operator),TryBlock(BlockHeader(TRY,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,MissingClose)),CleanupBranch(BlockHeader(CLEANUP,".")),ENDTRY,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),Operator),DoBlock(BlockHeader(DO,"."),ENDDO,"."),Statement(Identifier,Operator),EventBlock(BlockHeader(EventKeyword,".")))
+
+# A block opens below an unfinished expression, call or condition
+
+x =
+IF a = 1.
+ENDIF.
+x = f(
+LOOP AT lt INTO ls.
+ENDLOOP.
+x = a +
+CASE b.
+ENDCASE.
+IF a = 1 AND
+WHILE b = 1.
+ENDWHILE.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",MissingClose)),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),Statement(Identifier,Operator,Identifier,Operator),CaseBlock(BlockHeader(CASE,Identifier,"."),ENDCASE,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,OperatorWord),WhileBlock(BlockHeader(WHILE,Identifier,Operator,Number,"."),ENDWHILE,"."),ENDIF,"."))
+
+# A block word that an operator or AND awaits on the next line is an operand
+
+x =
+  method.
+IF a BETWEEN 1 AND
+  loop AND b =
+  form OR c.
+ENDIF.
+x = f( a = b +
+  loop ).
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Identifier,Operator,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,Identifier,Operator,Identifier,")"),"."))
+
+# WHEN and ELSE of an expression and the WHILE of FOR start lines in it
+
+CASE a.
+  WHEN 1.
+    x = COND #(
+      WHEN a = 1 THEN 2
+      WHEN b THEN 3
+      ELSE 4 ).
+    y = VALUE #( FOR i = 1
+      WHILE i < 3 ( i ) ).
+ENDCASE.
+
+==>
+
+Program(CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Identifier,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Identifier,Operator,Number,ParenGroup("(",Identifier,")"),")"),".")),ENDCASE,"."))
+
+# CATCH, CLASS, INTERFACE, EXEC SQL and PUBLIC SECTION start after a statement without its period
+
+CLASS c DEFINITION.
+  PRIVATE SECTION.
+    DATA a TYPE i
+  PUBLIC SECTION.
+    DATA b TYPE i
+ENDCLASS.
+x = 1
+INTERFACE i.
+ENDINTERFACE.
+x = 1
+CLASS c IMPLEMENTATION.
+ENDCLASS.
+x = 1
+EXEC SQL.
+ENDEXEC.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName)),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName)),ENDCLASS,"."),Statement(Identifier,Operator,Number),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),ENDINTERFACE,"."),Statement(Identifier,Operator,Number),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),Statement(Identifier,Operator,Number),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),ENDEXEC,"."))

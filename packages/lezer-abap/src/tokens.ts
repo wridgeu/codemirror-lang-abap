@@ -53,7 +53,7 @@ import {
 } from './names.ts';
 import { readNativeSql } from './native-sql.ts';
 import * as terms from './parser.terms.ts';
-import { CONSTRUCTOR_OPERATOR_SET } from './statement.ts';
+import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
 import { readSymbol, selectorAt } from './symbols.ts';
 
 // The external tokenizers. One reads every word and every symbol that depends on what is around it;
@@ -87,12 +87,6 @@ function isTableKind(input: InputStream, end: number) {
   return next.word === 'table' && !TYPE_KEYWORDS.has(nextWord(input, next.end).word);
 }
 
-// Keywords written directly before `(` with their argument: `VALUE(rv)`, `REFERENCE(p)`,
-// `RAISING RESUMABLE(cx)`.
-const KEYWORDS_BEFORE_PAREN = new Set(['value', 'reference', 'resumable']);
-// ABAP SQL keywords written as calls: `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
-// `FROM HIERARCHY( SOURCE ... )`.
-const SQL_CALL_KEYWORDS = new Set(['cast', 'over', 'hierarchy']);
 const KEYWORD_KINDS: ReadonlySet<number> = new Set([
   KEYWORD,
   BLOCK,
@@ -100,12 +94,24 @@ const KEYWORD_KINDS: ReadonlySet<number> = new Set([
   PREFIX_OPERATOR,
 ]);
 const LENGTH = /^\(\d+\)/u;
+// Statements that declare parameters (METHODS, CLASS-METHODS, ...), by their first word up to a hyphen.
+const PARAMETER_STATEMENTS = wordSet('methods class events form function');
+// The keywords written directly before `(`, with the statements that have them: `VALUE(rv)`,
+// `REFERENCE(p)`, `RAISING RESUMABLE(cx)`, `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
+// `FROM HIERARCHY( SOURCE ... )`.
+const KEYWORDS_BEFORE_PAREN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['value', PARAMETER_STATEMENTS],
+  ['reference', PARAMETER_STATEMENTS],
+  ['resumable', PARAMETER_STATEMENTS],
+  ['cast', SQL_STATEMENTS],
+  ['over', SQL_STATEMENTS],
+  ['hierarchy', SQL_STATEMENTS],
+]);
 
 /**
- * The term of a word directly before `(`, else -1: a functional call has a blank after `(` and
- * keywords stand apart, so a keyword there is a name (`cleanup( lo )`, `IF exists( a )`). Without
- * the blank, `(` holds a length or a parameter: `exception(1)` and `sign(1)` are names with their
- * length, `VALUE(rv)` and `REFERENCE(p)` keywords.
+ * The term of a word directly before `(`, null if that does not tell. Keywords stand apart from
+ * `(`, apart from a few (KEYWORDS_BEFORE_PAREN), so one there names a method or a variable with its
+ * length: `cleanup( lo )`, `IF exists( a )`, `data(72)`, `sign(1)`.
  */
 function termBeforeParen(input: InputStream, context: Context, { entry, end }: Word) {
   const { kind, word } = entry;
@@ -114,13 +120,12 @@ function termBeforeParen(input: InputStream, context: Context, { entry, end }: W
     if (typePosition(input, context, end)) return terms.TypeName;
     if (kind === TYPE) return terms.Identifier;
   }
+  if (!KEYWORD_KINDS.has(kind) && !entry.func) return null;
+  if (LENGTH.test(lineText(input, end))) return terms.Identifier;
   if (entry.declaration) return terms.DeclarationKeyword;
-  if (entry.func)
-    return LENGTH.test(lineText(input, end)) ? terms.Identifier : terms.BuiltinFunction;
-  if (!KEYWORD_KINDS.has(kind) || SQL_CALL_KEYWORDS.has(word)) return -1;
-  const inside = input.peek(end + 1);
-  const holdsArgument = !isSpace(inside) && inside !== RPAREN;
-  return holdsArgument && KEYWORDS_BEFORE_PAREN.has(word) ? -1 : terms.Identifier;
+  if (entry.func) return terms.BuiltinFunction;
+  const isKeyword = KEYWORDS_BEFORE_PAREN.get(word)?.has(context.first);
+  return isKeyword ? terms.Keyword : terms.Identifier;
 }
 
 // Terms of the kinds that do not depend on the context.
@@ -131,12 +136,12 @@ const KIND_TERMS: ReadonlyMap<number, number> = new Map([
   [SYSVAR, terms.SystemVariable],
 ]);
 
-/** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
+/** The term of a word before `(`, before a selector or of a fixed kind, else null. */
 function contextFreeTerm(input: InputStream, context: Context, word: Word) {
   const { entry, end } = word;
   if (input.peek(end) === LPAREN) {
     const term = termBeforeParen(input, context, word);
-    if (term >= 0) return term;
+    if (term !== null) return term;
   }
   // ANY is a built-in type, but also a kind of table, and after a comparison it can quantify a
   // subquery.
@@ -149,7 +154,7 @@ function contextFreeTerm(input: InputStream, context: Context, word: Word) {
   // No keyword, type or constant comes before a selector or a table expression `[`.
   const selected = selectorAt(input, end) || input.peek(end) === LBRACKET;
   if (selected && entry.kind !== SELF_KIND && entry.kind !== SYSVAR) return terms.Identifier;
-  return KIND_TERMS.get(entry.kind) ?? -1;
+  return KIND_TERMS.get(entry.kind) ?? null;
 }
 
 /**
@@ -172,8 +177,7 @@ const CONDITION_WORDS = wordSet(
  * operand right after a condition word or `(`. Elsewhere it is a keyword: `FOR x IN itab`, `FIND x
  * IN text`, `IN BYTE MODE`.
  */
-function comparisonIn({ block, last, keyword, expression }: Context) {
-  if (block.opener === terms.EXEC) return false;
+function comparisonIn({ last, keyword, expression }: Context) {
   if (last !== 'operand') return keyword?.word === 'not';
   // Not the first argument of a constructor operator: `FILTER ty( lt IN rt WHERE a = b )`.
   if (expression!.last === 'paren') return expression!.before!.last !== 'type';
@@ -201,13 +205,6 @@ function keywordTerm(input: InputStream, context: Context, known: Word) {
   return word === 'in' && comparisonIn(context) ? terms.OperatorWord : terms.Keyword;
 }
 
-/** A block word's token: its block term, a zero-length break, a keyword or a name. */
-function blockWordTerm(input: InputStream, stack: Stack, word: Word) {
-  const block = blockToken(input, stack, word);
-  if (block >= 0) return block;
-  return readsAsName(input, contextOf(stack), word) ? terms.Identifier : terms.Keyword;
-}
-
 // Template format options whose values are keywords (`DATE = RAW`, `STYLE = SIMPLE`).
 const FORMAT_OPTIONS = wordSet('align case sign zero xsd style number date time timestamp alpha');
 
@@ -225,19 +222,15 @@ function wordTerm(input: InputStream, stack: Stack, word: Word) {
   // The name of a common table expression: `WITH +data AS ( ... )`.
   if (input.peek(-1) === PLUS && context.first === 'with') return terms.Identifier;
   const fixed = contextFreeTerm(input, context, word);
-  if (fixed >= 0) return fixed;
-  const { entry, end } = word;
-  if (entry.section && stack.canShift(terms.SectionKeyword)) {
-    if (nextWord(input, end).word === 'section') return terms.SectionKeyword;
-  }
-  switch (entry.kind) {
+  if (fixed !== null) return fixed;
+  switch (word.entry.kind) {
     case WEAK_TYPE:
-      return typePosition(input, context, end) ? terms.TypeName : terms.Identifier;
+      return typePosition(input, context, word.end) ? terms.TypeName : terms.Identifier;
     case OPERATOR_WORD:
     case PREFIX_OPERATOR:
       return operatorWordTerm(input, context, word);
     case BLOCK:
-      return blockWordTerm(input, stack, word);
+      return blockToken(input, stack, word) ?? keywordTerm(input, context, word);
     case KEYWORD:
       return keywordTerm(input, context, word);
     default:

@@ -785,3 +785,153 @@ SELECT * FROM zi_a\/ns/assoc INTO TABLE @DATA(lt).
 ==>
 
 Program(Statement(Keyword,Operator,Keyword,Identifier,AssociationSelector,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# A keyword as an operand of its own, in brackets, lists and templates, is a name
+
+x = lt[ index ].
+x = lt[ value ]-a.
+f( name ).
+f( EXPORTING a = type value = line ).
+CLEAR: count, text.
+x = |{ value }{ name }|.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,"]"),"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,"]"),StructureSelector,Identifier,"."),Statement(Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd),Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."))
+
+# A keyword directly before the length of a variable is a name
+
+WRITE value(len).
+WRITE value(10).
+CLEAR value(3).
+CONCATENATE 'x' value(3) INTO reference(5).
+DATA data(100) TYPE c.
+data(10) = 'x'.
+final(3) = 'x'.
+CASE value(3).
+ENDCASE.
+
+==>
+
+Program(Statement(Keyword,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,String,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Identifier,ParenGroup("(",Number,")"),Operator,String,"."),Statement(Identifier,ParenGroup("(",Number,")"),Operator,String,"."),CaseBlock(BlockHeader(CASE,Identifier,ParenGroup("(",Number,")"),"."),ENDCASE,"."))
+
+# VALUE( ), REFERENCE( ) and RESUMABLE( ) are keywords where parameters are declared
+
+INTERFACE i.
+  METHODS m IMPORTING VALUE(a) TYPE i REFERENCE(b) TYPE i RETURNING VALUE(value) TYPE i RAISING RESUMABLE(cx).
+  CLASS-METHODS m RETURNING VALUE(a) TYPE i.
+  EVENTS e EXPORTING VALUE(a) TYPE i.
+ENDINTERFACE.
+FORM f USING VALUE(a) TYPE i.
+ENDFORM.
+FUNCTION f IMPORTING VALUE(a) TYPE i.
+ENDFUNCTION.
+x = value( a ) + reference( a ) + resumable( a ).
+
+==>
+
+Program(InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDINTERFACE,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDFUNCTION,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",Identifier,")"),"."))
+
+# CAST( ), OVER( ) and HIERARCHY( ) are keywords in ABAP SQL only
+
+SELECT a, SUM( b ) OVER( PARTITION BY c ) AS d FROM HIERARCHY( SOURCE v ) WHERE a = CAST( b AS i ) AND a && CAST( b AS c ) = c INTO TABLE @t.
+UPDATE t SET a = CAST( b AS i ).
+x = cast( 1 ) + over( 1 ) + hierarchy( 1 ).
+
+==>
+
+Program(Statement(Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Keyword,Identifier,")"),Keyword,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),OperatorWord,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",Number,")"),"."))
+
+# The END of a CASE in ABAP SQL is an operand of the condition or calculation around it
+
+SELECT CASE a WHEN 1 THEN 2 END * 2 AS a, CASE a WHEN 1 THEN 'x' END && 'y' AS b FROM t WHERE CASE a WHEN 1 THEN 2 ELSE 3 END = 3 AND CASE a WHEN 1 THEN b END EQ 1 INTO TABLE @t.
+SELECT a FROM t WHERE CASE a WHEN 1 THEN CASE b WHEN 2 THEN 3 END END = 3 INTO TABLE @t.
+UPDATE t SET a = CASE b WHEN 1 THEN 2 END + 2.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Operator,Number,Keyword,Identifier,",",Keyword,Identifier,Keyword,Number,Keyword,String,Keyword,Operator,String,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Number,Keyword,Operator,Number,OperatorWord,Keyword,Identifier,Keyword,Number,Keyword,Identifier,Keyword,OperatorWord,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Operator,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Operator,Number,"."))
+
+# END is a name before = in a list of parameters and in a condition
+
+f( start = 1 end = 2 ).
+UPDATE t SET start = 1 end = 2.
+INSERT t FROM @( VALUE #( start = 1 end = 2 ) ).
+IF d BETWEEN start AND end.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Number,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,HostExpression(HostMarker,ParenGroup("(",Keyword,Operator,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),")")),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# NULL is a keyword where an operand of ABAP SQL stands
+
+SELECT NULL AS a, NULL AS b, CASE a WHEN 1 THEN NULL WHEN 2 THEN NULL ELSE NULL END AS c, CAST( NULL AS i ) AS d FROM t INTO TABLE @t.
+x = null.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Identifier,",",Keyword,Keyword,Identifier,",",Keyword,Identifier,Keyword,Number,Keyword,Keyword,Keyword,Number,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,",",Keyword,ParenGroup("(",Keyword,Keyword,TypeName,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# A keyword right behind an operand is no operand of the operator word after it
+
+PERFORM f USING lt ls CHANGING lt ls.
+FORM f USING lt ls.
+ENDFORM.
+x = CORRESPONDING #( a EXCEPT * ).
+CALL METHOD OF excel 'QUIT'.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Identifier,"."),ENDFORM,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Operator,")"),"."),Statement(Keyword,Keyword,Keyword,Identifier,String,"."))
+
+# The sign of the operand after a keyword is no operator
+
+IF a IS INITIAL OR - b < c AND NOT - c > d EQUIV + a = b.
+ENDIF.
+IF a BETWEEN - a AND + b.
+ENDIF.
+DO.
+  WAIT UNTIL - a > b.
+ENDDO.
+SELECT DISTINCT - a AS a FROM t WHERE - a < b GROUP BY a HAVING - SUM( a ) < b INTO TABLE @t.
+SELECT SINGLE - a AS a FROM t WHERE a IN ( SELECT - a AS a FROM t ) INTO @a.
+SELECT FROM t FIELDS - a AS a INTO TABLE @t.
+SELECT CASE WHEN - a > b THEN - a ELSE + a END AS a FROM t INTO TABLE @t.
+UPDATE t SET a = 1 WHERE - a = 1.
+x = COND #( WHEN - a > b THEN - a ELSE + a ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,Operator,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Operator,Identifier,OperatorWord,Operator,Identifier,"."),ENDIF,"."),DoBlock(BlockHeader(DO,"."),Statement(Keyword,Keyword,Operator,Identifier,Operator,Identifier,"."),ENDDO,"."),Statement(Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,Keyword,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,ParenGroup("(",Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Operator,Identifier,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Number,Keyword,Operator,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Operator,Identifier,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,")"),"."))
+
+# A keyword before an arithmetic operator is its operand
+
+x = f( to - from ).
+x = f( value ** 2 ) + f( value / 2 ) + f( value * 2 ) + f( value + 1 ).
+x = f( value && 'a' ) + f( ( count > 0 ) ) + f( ( length < 5 ) ).
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,String,")"),Operator,Identifier,ParenGroup("(",ParenGroup("(",Identifier,Operator,Number,")"),")"),Operator,Identifier,ParenGroup("(",ParenGroup("(",Identifier,Operator,Number,")"),")"),"."))
+
+# A keyword before IN, BETWEEN, LIKE and IS, negated or not, is what they compare
+
+IF ( name IN r ) OR ( name NOT IN r ) OR ( id BETWEEN 1 AND 2 ) OR ( id NOT BETWEEN 1 AND 2 ).
+ENDIF.
+IF ( name IS INITIAL ) OR ( type IS NOT BOUND ).
+ENDIF.
+SELECT SINGLE a FROM t WHERE ( name LIKE 'a%' OR name NOT LIKE @a ) INTO @a.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Identifier,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,Number,OperatorWord,Number,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Number,OperatorWord,Number,")"),"."),ENDIF,"."),IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Keyword,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Keyword,")"),"."),ENDIF,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Keyword,String,OperatorWord,Identifier,OperatorWord,Keyword,HostVariable,")"),Keyword,HostVariable,"."))
+
+# AS in ABAP SQL names an alias, also one spelled like a keyword that declares
+
+SELECT FROM t AS like FIELDS a INTO TABLE @t.
+SELECT FROM t AS type INNER JOIN t AS like ON type~a = like~a FIELDS type~a AS like INTO TABLE @t.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))

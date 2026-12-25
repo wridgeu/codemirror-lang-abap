@@ -30,7 +30,8 @@ export type Cond =
   | 'exec'
   | 'of'
   | 'process'
-  | 'get';
+  | 'get'
+  | 'section';
 
 const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
   class: 'class',
@@ -75,8 +76,6 @@ export interface Entry {
   declaration: boolean;
   /** CLASS, METHOD, FORM, ...: the next word is the name it declares or calls. */
   opener: boolean;
-  /** PUBLIC / PROTECTED / PRIVATE. */
-  section: boolean;
   /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
   name: boolean;
   /**
@@ -115,7 +114,6 @@ function entryFor(word: string): Entry {
     cond: '',
     declaration: false,
     opener: false,
-    section: false,
     name: false,
     followers: null,
   };
@@ -155,6 +153,10 @@ for (const [word, term] of BLOCK_TERMS) {
 Object.assign(entryFor('process'), { kind: BLOCK, term: terms.FlowEvent, cond: 'process' });
 // GET node [LATE | FIELDS ...]: a report event; other GET statements (GET TIME) are keywords.
 Object.assign(entryFor('get'), { kind: BLOCK, term: terms.EventKeyword, cond: 'get' });
+// PUBLIC SECTION: elsewhere they are keywords (`CREATE PRIVATE`).
+for (const word of ['public', 'protected', 'private']) {
+  Object.assign(entryFor(word), { kind: BLOCK, term: terms.SectionKeyword, cond: 'section' });
+}
 for (const word of FUNCTIONS) entryFor(word).func = true;
 // Keywords that name fields and parameters in real code (abapGit, RAP).
 const NAME_KEYWORDS = wordSet(`
@@ -168,7 +170,6 @@ for (const word of NAME_KEYWORDS) {
   const entry = findEntry(word);
   if (entry) entry.name = true;
 }
-for (const word of ['public', 'protected', 'private']) entryFor(word).section = true;
 for (const line of KEYWORD_FOLLOWERS.trim().split(/\n(?! )/u)) {
   const [word, ...words] = line.split(/\s+/u);
   const followers = new Map<string, readonly string[] | null>();

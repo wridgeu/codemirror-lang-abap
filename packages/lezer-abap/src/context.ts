@@ -3,7 +3,7 @@ import { ContextTracker, type InputStream, type LRParser, type Stack } from '@le
 import { RBRACE, RBRACKET, RPAREN, fold, isWord } from './chars.ts';
 import { type Entry, readKnown, readName, wordSet } from './entries.ts';
 import * as terms from './parser.terms.ts';
-import { CONSTRUCTOR_OPERATOR_SET } from './statement.ts';
+import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
 
 // What the tokenizer knows of the code before a word: the open blocks, and the open statement token
 // by token. Lezer hands every token and node the parser takes to the context tracker below, so a
@@ -122,7 +122,7 @@ const LIST_HEADS = wordSet('by key components comparing fields select single dis
 const COMMA_HEADS = wordSet('by fields select single distinct');
 
 /** Whether the last token is one of the keywords `words`. */
-export const afterKeyword = ({ keyword }: Context, words: ReadonlySet<string>) =>
+export const afterKeyword = ({ keyword }: Pick<Context, 'keyword'>, words: ReadonlySet<string>) =>
   keyword !== null && words.has(keyword.word);
 
 /** Whether the keyword `word` after `context` is one more name of a list (NAME_AFTER). */
@@ -305,10 +305,16 @@ const CLOSE_OF: ReadonlyMap<Role, number> = new Map([
   ['expression', RBRACE],
 ]);
 
+// Keywords that end an operand in ABAP SQL: `CASE a WHEN 1 THEN NULL END EQ 2`.
+const SQL_OPERANDS = wordSet('end null');
+
 /** The context after the token with the role `role` at the input position. */
 function afterToken(context: Context, role: Exclude<Role, 'close' | 'end'>, input: InputStream) {
   const keyword = role === 'keyword' ? keywordHere(input) : null;
-  const next = after(context, lastOf(context, role), keyword);
+  const isOperand = afterKeyword({ keyword }, SQL_OPERANDS) && SQL_STATEMENTS.has(context.first);
+  const next = isOperand
+    ? after(context, 'operand')
+    : after(context, lastOf(context, role), keyword);
   if (context.last === 'start') next.first = wordHere(input);
   if (role === 'colon' && !context.group) next.chain ??= context;
   return next;
@@ -353,15 +359,14 @@ const hashOfDepth = (depth: number) => (depth > MAX_BLOCK_DEPTH / 2 ? depth : 0)
 const TERM_TABLE_SIZE = Math.max(...Object.values(terms)) + 1;
 
 // Openers whose block decides how a word inside reads, however deep: the block's mask.
-export const IN_METHOD = 1;
-export const IN_PROCEDURE = 2;
-export const IN_CASE = 4;
-export const IN_IF = 8;
-export const IN_TRY = 16;
-export const IN_FLOW_LOGIC = 32;
+export const IN_PROCEDURE = 1;
+export const IN_CASE = 2;
+export const IN_IF = 4;
+export const IN_TRY = 8;
+export const IN_FLOW_LOGIC = 16;
 const MASK_OF = new Uint8Array(TERM_TABLE_SIZE);
-MASK_OF[terms.METHOD] = IN_METHOD | IN_PROCEDURE;
-MASK_OF[terms.AmdpMethod] = IN_METHOD | IN_PROCEDURE;
+MASK_OF[terms.METHOD] = IN_PROCEDURE;
+MASK_OF[terms.AmdpMethod] = IN_PROCEDURE;
 MASK_OF[terms.FORM] = IN_PROCEDURE;
 MASK_OF[terms.FUNCTION] = IN_PROCEDURE;
 MASK_OF[terms.MODULE] = IN_PROCEDURE;

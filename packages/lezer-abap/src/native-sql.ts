@@ -80,10 +80,10 @@ export function closesHere(input: InputStream, end: number, atStart: boolean) {
   return atStart && column[0].startsWith('"') && text.slice(column[0].length).trim() === '';
 }
 
-/** The offset after the method name (`meth` or `intf~meth`) that follows METHOD at `end`, or -1. */
+/** The offset after the method name (`meth` or `intf~meth`) that follows METHOD at `end`. */
 function methodNameEnd(input: InputStream, end: number) {
   const name = nameEnd(input, end);
-  return name >= 0 && input.peek(name) === TILDE ? nameEnd(input, name + 1) : name;
+  return input.peek(name) === TILDE ? nameEnd(input, name + 1) : name;
 }
 
 /**
@@ -92,9 +92,7 @@ function methodNameEnd(input: InputStream, end: number) {
  * the methods after it.
  */
 export function byDatabase(input: InputStream, end: number) {
-  const name = methodNameEnd(input, end);
-  if (name < 0) return false;
-  const by = nextWord(input, name);
+  const by = nextWord(input, methodNameEnd(input, end));
   return by.word === 'by' && nextWord(input, by.end).word === 'database';
 }
 
@@ -108,12 +106,13 @@ function endsSqlScript(input: InputStream, i: number) {
   if (!isStart(input.peek(i))) return false;
   const { word, end } = nextWord(input, i);
   if (word === 'endmethod' || word === 'endclass') return closesHere(input, end, true);
-  if (word !== 'method' && word !== 'class') return false;
-  const name = word === 'method' ? methodNameEnd(input, end) : nameEnd(input, end);
-  if (name < 0) return false;
-  const after = nextWord(input, name).word;
-  if (word === 'class') return after === 'definition' || after === 'implementation';
-  return after === 'by' || closesHere(input, name, true);
+  if (word === 'class') {
+    const kind = nextWord(input, nameEnd(input, end)).word;
+    return kind === 'definition' || kind === 'implementation';
+  }
+  if (word !== 'method') return false;
+  const name = methodNameEnd(input, end);
+  return nextWord(input, name).word === 'by' || closesHere(input, name, true);
 }
 
 /**

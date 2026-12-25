@@ -3,20 +3,17 @@ import type { InputStream } from '@lezer/lr';
 import {
   AMPERSAND,
   AT_SIGN,
-  COMMA,
   EQUALS,
   GT,
   LPAREN,
   LT,
   MINUS,
-  PERIOD,
   PLUS,
   QUESTION,
   RBRACE,
-  RBRACKET,
-  RPAREN,
   SLASH,
   STAR,
+  endsOperand,
   isQuote,
   isSpace,
   isStart,
@@ -25,9 +22,8 @@ import {
   nameStartsAt,
   nextWord,
   skipBlank,
-  wordEnd,
 } from './chars.ts';
-import { type Context, IN_FLOW_LOGIC, afterKeyword, goesOnNames } from './context.ts';
+import { type Context, afterKeyword, goesOnNames } from './context.ts';
 import {
   BLOCK,
   type Entry,
@@ -44,32 +40,16 @@ import { selectorAt } from './symbols.ts';
 
 // Whether a keyword is used as a name. ABAP reserves no words: `method = 1`, `CLEAR: type.` and
 // `SORT lt BY name` name data. The tokens before the word (its context) and the text after it tell.
+// Words directly before `(` or a selector never get here (contextFreeTerm in tokens.ts).
 
-/** Whether `c` ends the operand before it: `.`, `,`, `)` or `]`. */
-const endsOperand = (c: number) => c === PERIOD || c === COMMA || c === RPAREN || c === RBRACKET;
-
-/** The offset after an offset / length selector (`+1(2)`, `+off`, `(*)`) at `offset`. */
-function skipOffsetLength(input: InputStream, offset: number) {
-  let i = offset;
-  if (input.peek(i) === PLUS && isWord(input.peek(i + 1))) i = wordEnd(input, i + 1);
-  if (input.peek(i) !== LPAREN) return i;
-  const close = input.peek(i + 1) === STAR ? i + 2 : wordEnd(input, i + 1);
-  return close > i + 1 && input.peek(close) === RPAREN ? close + 1 : i;
-}
-
-// Characters before `=` in a compound assignment: `+=`, `-=`, `*=`, `/=`, `?=` (and `&&=`).
+// Characters before `=` in a compound assignment: `+=`, `-=`, `*=`, `/=`, `?=` and `&&=`.
 const COMPOUND_ASSIGNMENT = new Set([PLUS, MINUS, STAR, SLASH, QUESTION, AMPERSAND]);
 
-/**
- * Whether the word ending at `end` is assigned to or compared, also past an offset / length
- * selector: `=` (not `=>` / `==`) or a compound assignment (`+=`, `&&=`, ...) follows.
- */
+/** Whether the word ending at `end` is assigned to or compared: `=` or a compound assignment follows. */
 export function isAssigned(input: InputStream, end: number) {
-  let i = skipBlank(input, skipOffsetLength(input, end));
-  if (input.peek(i) === AMPERSAND && input.peek(i + 1) === AMPERSAND) i++;
-  if (COMPOUND_ASSIGNMENT.has(input.peek(i))) i++;
-  const next = input.peek(i + 1);
-  return input.peek(i) === EQUALS && next !== GT && next !== EQUALS;
+  let i = skipBlank(input, end);
+  while (COMPOUND_ASSIGNMENT.has(input.peek(i))) i++;
+  return input.peek(i) === EQUALS;
 }
 
 // What follows a constructor operator: `#`, or a type directly before `(` (`VALUE #(`, `CONV /ns/t(`,
@@ -81,18 +61,23 @@ const constructorFollows = (input: InputStream, end: number) =>
 const parenFollows = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end)) === LPAREN;
 
-const GROUP_COMPONENTS = new Set(['size', 'index']);
+const wordFollows = (words: string) => {
+  const next = wordSet(words);
+  return (input: InputStream, end: number) => next.has(nextWord(input, end).word);
+};
 
 // Keywords that start an operand where an operator awaits one, as abaplint's expressions have them
 // (scripts/check-words.test.ts), by what must follow them: constructor operators a type and `(`,
-// ALL / ANY / SOME a subquery, GROUP the SIZE / INDEX of FOR GROUPS, and an ABAP SQL CASE
-// expression anything that does not end the operand (`x = case.`).
+// ALL / ANY / SOME a subquery, GROUP the SIZE / INDEX of FOR GROUPS, an ABAP SQL CASE expression
+// anything that does not end the operand (`x = case.`), and its NULL (`THEN NULL ELSE`, `CAST(
+// NULL AS i )`) a keyword that goes on the expression.
 const OPERAND_STARTS: ReadonlyMap<string, (input: InputStream, end: number) => boolean> = new Map([
   ...Array.from(CONSTRUCTOR_OPERATOR_SET, (word) => [word, constructorFollows] as const),
   ['all', parenFollows],
   ['any', parenFollows],
   ['some', parenFollows],
-  ['group', (input, end) => GROUP_COMPONENTS.has(nextWord(input, end).word)],
+  ['group', wordFollows('size index')],
+  ['null', wordFollows('when else end as')],
   ['case', (input, end) => !endsOperand(input.peek(skipBlank(input, end)))],
 ]);
 
@@ -100,14 +85,28 @@ const OPERAND_STARTS: ReadonlyMap<string, (input: InputStream, end: number) => b
 export const startsOperand = (input: InputStream, { entry, end }: Word) =>
   OPERAND_STARTS.get(entry.word)?.(input, end) === true;
 
+/** Whether a field symbol starts at `i`, maybe half typed (`<f`): a blank follows a comparison. */
+function fieldSymbolStartsAt(input: InputStream, i: number) {
+  const next = input.peek(i + 1);
+  return input.peek(i) === LT && (isWord(next) || next === SLASH);
+}
+
+/** The known word at `i`, or null: a name, or a component's structure named like one (`type-x`). */
+function wordAt(input: InputStream, i: number): Word | null {
+  const entry = entryAt(input, i);
+  if (!entry) return null;
+  const end = i + entry.word.length;
+  return selectorAt(input, end) ? null : { entry, end };
+}
+
+const KEYWORD_KINDS: ReadonlySet<number> = new Set([KEYWORD, BLOCK, OPERATOR_WORD]);
+
 /** operandStartsAt for the word at `i`. */
 function wordStartsOperand(input: InputStream, i: number) {
-  const entry = entryAt(input, i);
-  const kind = entry?.kind;
-  if (!entry || (kind !== KEYWORD && kind !== BLOCK && kind !== OPERATOR_WORD)) return true;
-  const end = i + entry.word.length;
-  if (selectorAt(input, end) || (entry.func && input.peek(end) === LPAREN)) return true;
-  return startsOperand(input, { entry, end }) || endsOperand(input.peek(skipBlank(input, end)));
+  const word = wordAt(input, i);
+  // Keywords stand apart from `(`: `f(`.
+  if (!word || !KEYWORD_KINDS.has(word.entry.kind) || input.peek(word.end) === LPAREN) return true;
+  return startsOperand(input, word) || endsOperand(input.peek(skipBlank(input, word.end)));
 }
 
 /**
@@ -120,8 +119,7 @@ function operandStartsAt(input: InputStream, i: number) {
   if (isStart(c)) return wordStartsOperand(input, i);
   // Not `(`: `BASE lt ( row )` puts a row after a name.
   if (isQuote(c) || c === AT_SIGN || c === MINUS || c === PLUS) return true;
-  if (c === LT) return isWord(input.peek(i + 1));
-  return isWord(c) || nameStartsAt(input, i);
+  return isWord(c) || fieldSymbolStartsAt(input, i) || nameStartsAt(input, i);
 }
 
 /** Whether a keyword that can follow another holds in the open statement (Entry.followers). */
@@ -131,8 +129,14 @@ const followsHere = (context: Context, statements: readonly string[] | null | un
 const followsAsKeyword = (context: Context, entry: Entry, next: string) =>
   followsHere(context, entry.followers?.get(next));
 
-/** Whether a list item stands alone before the word: after `(`, `,` or `:`. */
-const startsItem = ({ last }: Context) => last === 'paren' || last === 'comma' || last === 'colon';
+// What comes before an operand of its own: `(`, `[`, `,`, `:` or an operator.
+const BEFORE_OPERAND: ReadonlySet<Context['last']> = new Set([
+  'paren',
+  'bracket',
+  'comma',
+  'colon',
+  'operator',
+]);
 
 // Keywords that follow TYPE: `TYPE REF TO`, `TYPE STANDARD TABLE OF`, `CASE TYPE OF`, ...
 export const TYPE_WORDS = wordSet(
@@ -149,10 +153,7 @@ const isTypeKeyword = (word: string) => word === 'type' || word === 'like';
  * name`. LIKE takes a data object, whatever its name: `failed LIKE failed`.
  */
 function typeFollows(input: InputStream, i: number, word: string) {
-  const c = input.peek(i);
-  if (c === SLASH || c === LPAREN) return true;
-  if (c === LT) return isWord(input.peek(i + 1));
-  if (!isStart(c)) return false;
+  if (!isStart(input.peek(i))) return nameStartsAt(input, i) || fieldSymbolStartsAt(input, i);
   const entry = entryAt(input, i);
   if (!entry || word === 'like') return true;
   return (
@@ -167,126 +168,107 @@ function typeFollows(input: InputStream, i: number, word: string) {
 export const declaresType = (input: InputStream, word: string, end: number) =>
   isTypeKeyword(word) && typeFollows(input, skipBlank(input, end), word);
 
-const RAISES = new Set(['raise', 'resumable']);
 // Keywords not in KEYWORD_FOLLOWERS (no name can follow them) that still precede TYPE / LIKE:
 // `CASTING TYPE`, `DISPLAY LIKE`, `EXTENSION TYPE`. Keywords in KEYWORD_FOLLOWERS (`CASE TYPE`,
 // `NOT LIKE`, `BASE TYPE`, ...) are derived automatically from followers.ts.
 const KEYWORDS_BEFORE_TYPE = wordSet('casting display extension');
 
-/**
- * Whether the keyword `entry` before TYPE / LIKE (`next`) is one inside a statement: `RAISE
- * EXCEPTION TYPE`, `PROGRAM TYPE` (INSERT REPORT).
- */
-function keptBeforeType(context: Context, entry: Entry, next: string) {
-  if (entry.word === 'exception') return afterKeyword(context, RAISES);
-  return KEYWORDS_BEFORE_TYPE.has(entry.word) || followsAsKeyword(context, entry, next);
-}
-
-// Keywords not in KEYWORD_FOLLOWERS that precede IN / IS / BETWEEN: `FOR ALL ENTRIES IN`, `PLACES
-// IN`, `ROWS BETWEEN`, `RANGE IN`. Keywords in KEYWORD_FOLLOWERS (`NOT IN`, `EXCEPT IN`,
-// `DESTINATION IN`, `VALUE IS`, ...) are derived automatically from followers.ts.
-const KEYWORDS_BEFORE_IN = wordSet('entries places rows range');
+// Keywords not in KEYWORD_FOLLOWERS that precede IN / IS / BETWEEN: `FOR ALL ENTRIES IN`, `ORDER BY
+// a DESCENDING ROWS BETWEEN`, and FOR with a variable called `not`: `FOR not IN lt`. Keywords in
+// KEYWORD_FOLLOWERS (`NOT IN`, `DESTINATION IN`, `VALUE IS`, ...) are derived automatically from
+// followers.ts.
+const KEYWORDS_BEFORE_IN = wordSet('entries rows for');
 // Words after IN that make it no comparison: `IN CHARACTER MODE`, `IN UPDATE TASK`, ...
 const IN_ADDITIONS = wordSet(
   'character byte text binary legacy group update background program local',
 );
 
-/** Whether the keyword `entry` before IS / IN / BETWEEN (`next`) is their operand: `id IN lt`. */
+const COMPARISONS = wordSet('is in between like');
+
+/**
+ * Whether IS, IN, BETWEEN or LIKE, maybe negated, compares the keyword `entry` before it: `id IN
+ * lt`, `name NOT LIKE 'A%'`; `next` is the word after the keyword.
+ */
 function isCompared(input: InputStream, context: Context, entry: Entry, next: Word) {
-  if (KEYWORDS_BEFORE_IN.has(entry.word)) return false; // `ENTRIES IN`
-  if (followsAsKeyword(context, entry, next.entry.word)) return false; // `NOT IN`
-  const { word, end } = nextWord(input, next.end);
+  if (KEYWORDS_BEFORE_IN.has(entry.word)) return false;
+  if (followsAsKeyword(context, entry, next.entry.word)) return false; // `NOT IN`, `WHERE NOT`
+  const negated = next.entry.word === 'not';
+  const comparison = negated ? wordAt(input, skipBlank(input, next.end)) : next;
+  if (!comparison || !COMPARISONS.has(comparison.entry.word)) return false;
+  const { word, end } = nextWord(input, comparison.end);
   // `IMPORTING in TYPE any` declares a parameter `in`.
   if (declaresType(input, word, end)) return false;
-  return next.entry.word !== 'in' || !IN_ADDITIONS.has(word);
+  return comparison.entry.word !== 'in' || !IN_ADDITIONS.has(word);
 }
 
 /**
  * Whether a binary operator word (EQ, CS, MOD, ...) with an operand after it follows a word, which
- * is then that operator's operand (`IF value CS 'x'`), not a keyword: the operator word reads as
+ * is then that operator's operand (`( value CS 'x' )`), not a keyword: the operator word reads as
  * one too, after the name (operatorWordTerm in tokens.ts). One-letter ones (M, O, Z) are left out:
- * they are common names (`TO m`).
+ * they are common names (`SELECT SINGLE m o FROM t`).
  */
-function isBinaryOperator(input: InputStream, { entry, end }: Word) {
-  if (entry.kind !== OPERATOR_WORD || entry.word.length === 1) return false;
-  if (selectorAt(input, end) || input.peek(end) === LPAREN) return false;
-  return operandStartsAt(input, skipBlank(input, end));
-}
+const isBinaryOperator = (input: InputStream, { entry, end }: Word) =>
+  entry.kind === OPERATOR_WORD &&
+  entry.word.length > 1 &&
+  operandStartsAt(input, skipBlank(input, end));
 
-// Keywords an operand follows, so a `+` / `-` after them is a sign.
-const SIGN_BEFORE = wordSet('then else when to by from in into of return with');
-// Keywords a standalone `*` can follow (`SELECT *`, `SELECT SINGLE FOR UPDATE *`, `FIELDS *`).
-const STAR_BEFORE = wordSet('select distinct single update fields like type from');
+// Keywords that an operand follows: a `+` or `-` after them is its sign, a `*` all columns. TO and
+// FROM are left out: they follow an operand, and elsewhere name data (`f( to - from )`).
+const OPERAND_FOLLOWS = wordSet(`
+  and or not equiv between when then else until where having on by select distinct single update
+  fields
+`);
+const ARITHMETIC = new Set([PLUS, MINUS, STAR, SLASH]);
 
 /**
- * Whether the symbol at `i` (after spaces) is a binary operator after `word`: `+` / `-` / `*`
- * before a space, `>`, `<` (not a field symbol) and `&&` (`total + 1`, `value * 2`, `count > 0`).
+ * Whether the symbol at `i` is a binary operator after `word`: `>`, `<`, `&&` or an arithmetic one
+ * (`total + 1`, `value ** 2`), which a blank follows, unlike a sign (`BY -1`).
  */
 function operatorAt(input: InputStream, i: number, word: string) {
+  const c = input.peek(i);
+  if (c === GT || c === AMPERSAND) return true;
+  if (c === LT) return !fieldSymbolStartsAt(input, i);
   const next = input.peek(i + 1);
-  switch (input.peek(i)) {
-    case GT:
-      return true;
-    case LT:
-      return !isWord(next) && next !== SLASH;
-    case AMPERSAND:
-      return next === AMPERSAND;
-    case STAR:
-      return isSpace(next) && !STAR_BEFORE.has(word);
-    case PLUS:
-    case MINUS:
-      return isSpace(next) && !SIGN_BEFORE.has(word);
-    default:
-      return false;
-  }
+  if (!ARITHMETIC.has(c) || (!isSpace(next) && next !== STAR)) return false;
+  // `WRITE: AT / a`: a new line.
+  return c === SLASH ? word !== 'at' : !OPERAND_FOLLOWS.has(word);
 }
 
 // Additions after a method name: `METHODS: create IMPORTING ..., read RETURNING ...`.
 const METHOD_ADDITIONS = wordSet(
   'importing exporting changing returning raising exceptions redefinition abstract final for',
 );
-const COMPARISONS = new Set(['is', 'in', 'between']);
 
 /**
- * Whether what follows at `i` makes the keyword `entry` a name: TYPE / LIKE (`name TYPE string`),
- * IS / IN / BETWEEN (`id IN lt`), a binary operator, or a method addition in a chained declaration
- * (`METHODS: create IMPORTING ...`).
+ * Whether the word is the name that the definition word starting its statement declares or calls:
+ * `CLASS load`, `FUNCTION result`. In `DATA method TYPE string` METHOD is no such word.
  */
-function nameBefore(input: InputStream, context: Context, entry: Entry, i: number) {
-  // No statement starts with a name and one of these: `INCLUDE TYPE`, `METHODS in IMPORTING`.
-  if (context.last === 'start' || isSqlAs(context, entry.word)) return false;
-  if (!isStart(input.peek(i))) return operatorAt(input, i, entry.word);
-  const following = entryAt(input, i);
-  if (!following) return false;
-  const next = { entry: following, end: i + following.word.length };
-  const { word } = following;
-  // A chain item starts with the name it declares, whatever follows it.
-  const declared = context.last === 'comma' || context.last === 'colon';
-  if (isTypeKeyword(word)) {
-    if (!isSpace(input.peek(next.end))) return false;
-    if (declared) return true;
-    return declaresType(input, word, next.end) && !keptBeforeType(context, entry, word);
+const nameAfterOpener = ({ keyword, before }: Context) =>
+  keyword?.opener === true && before!.last === 'start';
+
+/** Whether the word `next` declares the keyword `entry` before it: `name TYPE string`. */
+function isDeclared(input: InputStream, context: Context, entry: Entry, next: Word) {
+  // ABAP SQL declares nothing: `FROM t AS like`, `WHERE ( name LIKE @x )`.
+  if (SQL_STATEMENTS.has(context.first)) return false;
+  const { word } = next.entry;
+  // `METHODS create IMPORTING`, also in each item of a chain: `METHODS: create ..., type TYPE`.
+  if (context.last === 'comma' || context.last === 'colon' || nameAfterOpener(context)) {
+    return isTypeKeyword(word) || METHOD_ADDITIONS.has(word);
   }
-  if (COMPARISONS.has(word)) {
-    return isSpace(input.peek(next.end)) && isCompared(input, context, entry, next);
-  }
-  return (declared && METHOD_ADDITIONS.has(word)) || isBinaryOperator(input, next);
+  if (KEYWORDS_BEFORE_TYPE.has(entry.word) || followsAsKeyword(context, entry, word)) return false;
+  return declaresType(input, word, next.end);
 }
 
-const CALLS = new Set(['call', 'create']);
-
-/**
- * Whether the word is the name a definition word declares (`CLASS load`), calls (`CALL METHOD x`)
- * or, in flow logic, a module (`FIELD a MODULE check`). The definition word starts its statement
- * otherwise: `DATA method TYPE string` and `TYPE REF TO data` use it as a name.
- */
-function nameAfterOpener({ keyword, before, block }: Context) {
-  if (!keyword?.opener) return false;
-  return (
-    before!.last === 'start' ||
-    afterKeyword(before!, CALLS) ||
-    (keyword.word === 'module' && (block.mask & IN_FLOW_LOGIC) !== 0)
-  );
+/** Whether what follows at `i` makes the keyword `entry` a name: its type, or an operator. */
+function nameBefore(input: InputStream, context: Context, entry: Entry, i: number) {
+  // No statement starts with a name and one of these: `INCLUDE TYPE`, `METHODS in IMPORTING`.
+  if (context.last === 'start') return false;
+  const next = wordAt(input, i);
+  if (next && isDeclared(input, context, entry, next)) return true;
+  // Right behind an operand it is no operand of an operator: `PERFORM f USING lt ls`, `a EXCEPT *`.
+  if (context.last === 'operand') return false;
+  if (!next) return operatorAt(input, i, entry.word);
+  return isCompared(input, context, entry, next) || isBinaryOperator(input, next);
 }
 
 // Keywords that follow a list of names: `BY name DESCENDING`, `KEY id WITH ...`, `name FROM`.
@@ -308,30 +290,33 @@ const inNameList = (input: InputStream, context: Context, { entry, end }: Word) 
   !declaresType(input, entry.word, end) &&
   goesOnNames(context, entry.word);
 
-/**
- * Whether the keyword before `=` stays one: `EXCEPTIONS ... OTHERS = 2` (not `others = 1.`), and
- * the format options directly in a template's `{ }` (`{ lv DATE = ISO WIDTH = 10 }`), where no
- * assignment can stand.
- */
-const keywordBeforeEquals = ({ last, group }: Context, entry: Entry) =>
-  entry.word === 'others' ? last !== 'start' : group?.close === RBRACE;
+const CASE_RESULTS = new Set(['then', 'else']);
 
 /**
- * Whether the keyword is used as a name: assigned to (`method = 1`), before a binary operator
- * (`total + 1`) or a comparison (`name IS INITIAL`), declared (`name TYPE string`), the operand an
- * operator awaits (`x = total.`), alone in a list (`CLEAR: name,`), named by a definition word
- * (`CLASS load`) or in a list of names (`SORT lt BY name`).
+ * Whether the keyword before `=` stays one: `EXCEPTIONS ... OTHERS = 2` (not `others = 1.`), the
+ * END of an ABAP SQL CASE, right behind its last result (`ELSE b END = 3`, not `f( start = 1 end =
+ * 2 )`), and the format options directly in a template's `{ }` (`{ lv DATE = ISO WIDTH = 10 }`),
+ * where no assignment can stand.
+ */
+function keywordBeforeEquals({ last, expression, group }: Context, { word }: Entry) {
+  if (word === 'others') return last !== 'start';
+  if (word === 'end') return last === 'operand' && afterKeyword(expression!, CASE_RESULTS);
+  return group?.close === RBRACE;
+}
+
+/**
+ * Whether what follows the keyword makes it a name: assigned to (`method = 1`), before an operator
+ * (`total + 1`) or a comparison (`name IS INITIAL`), declared (`name TYPE string`), an operand of
+ * its own (`x = total.`, `CLEAR: name,`); or it is in a list of names (`SORT lt BY name`).
  */
 export function usedAsName(input: InputStream, context: Context, word: Word) {
   const { entry, end } = word;
-  // Where an operator awaits an operand, any keyword is one unless it starts it (VALUE #( )).
-  if (context.last === 'operator' && !startsOperand(input, word)) return true;
   if (isAssigned(input, end)) return !keywordBeforeEquals(context, entry);
   const next = skipBlank(input, end);
   const byNext = endsOperand(input.peek(next))
-    ? startsItem(context)
-    : next > end && nameBefore(input, context, entry, next);
-  return byNext || nameAfterOpener(context) || inNameList(input, context, word);
+    ? BEFORE_OPERAND.has(context.last)
+    : nameBefore(input, context, entry, next);
+  return byNext || inNameList(input, context, word);
 }
 
 // The first words of statements that hold a query.
@@ -354,21 +339,13 @@ function startsSources(input: InputStream, context: Context, { entry, end }: Wor
   return nameStartsAt(input, name) && operandStartsAt(input, name);
 }
 
-/** Whether `word` is the AS of an alias in ABAP SQL: after an operand or the END of a CASE. */
-const isSqlAs = ({ last, keyword, first }: Context, word: string) =>
-  word === 'as' && (last === 'operand' || keyword?.word === 'end') && SQL_STATEMENTS.has(first);
-
 /** Whether the word is an alias in ABAP SQL, right after its AS. */
 export const isSqlAlias = (context: Context) =>
   afterKeyword(context, AS) && SQL_STATEMENTS.has(context.first);
 
 /** Whether the keyword is the next item of an ABAP SQL list, after its comma: `SELECT a, name`. */
 const isSqlItem = (input: InputStream, { last, chain, first }: Context, word: Word) =>
-  last === 'comma' &&
-  !chain &&
-  SQL_STATEMENTS.has(first) &&
-  input.peek(word.end) !== LPAREN &&
-  !startsOperand(input, word);
+  last === 'comma' && !chain && SQL_STATEMENTS.has(first) && !startsOperand(input, word);
 
 // Keywords after a keyword that are names unless a second word follows them: `LIKE REF TO x` and
 // `BEGIN OF COMMON PART`, but `LIKE ref` and `BEGIN OF common`.
@@ -387,21 +364,24 @@ const CONTINUED: ReadonlyMap<string, string> = new Map([
 function nameAfterKeyword(input: InputStream, context: Context, word: Word) {
   const { entry, end } = word;
   if (!context.keyword?.followers) return false;
-  if (isSqlAlias(context)) return input.peek(end) !== LPAREN;
+  if (isSqlAlias(context)) return true;
   if (startsOperand(input, word)) return false;
-  if (!followsAsKeyword(context, context.keyword, entry.word)) return input.peek(end) !== LPAREN;
+  if (!followsAsKeyword(context, context.keyword, entry.word)) return true;
   const second = CONTINUED.get(entry.word);
   return second !== undefined && nextWord(input, end).word !== second;
 }
 
 /**
  * Whether a keyword (or a block word that neither opens nor closes here) is a name: by how it is
- * used, or after a keyword it cannot follow. A block word first on a line is not read by the
- * keyword before it (isAddition in blocks.ts): there it rather ends a statement typed without its
+ * used, after an operator that awaits an operand, unless it starts it (VALUE #( )), after a word
+ * that defines or calls one, or after a keyword it cannot follow. A block word first on a line is
+ * read by what follows it alone (goesOn in blocks.ts): it rather ends a statement typed without its
  * period.
  */
 export const readsAsName = (input: InputStream, context: Context, word: Word) =>
   !startsSources(input, context, word) &&
-  (usedAsName(input, context, word) ||
+  ((context.last === 'operator' && !startsOperand(input, word)) ||
+    usedAsName(input, context, word) ||
+    nameAfterOpener(context) ||
     nameAfterKeyword(input, context, word) ||
     isSqlItem(input, context, word));

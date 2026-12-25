@@ -97,6 +97,66 @@ it('reads the words around a comment of any length as those around a line break'
   }
 });
 
+/** The blocks and branches of `text`: where each starts, and where the ones with a closer end. */
+function blocksOf(text: string) {
+  const blocks: string[] = [];
+  parser.parse(text).iterate({
+    enter({ name, from, to }) {
+      if (/(?:Block|Branch)$/u.test(name) && name !== 'StructBlock') {
+        blocks.push(/Branch|Event/u.test(name) ? `${name} ${from}` : `${name} ${from} ${to}`);
+      }
+    },
+  });
+  return blocks;
+}
+
+const HALF_TYPED =
+  `x|x =|x = a +|x = a &&|x = 'a|x = lt[|x = lt[ a = 1|x = f(|x = f( a,|x = f( a = |x->|
+x = VALUE #(|CLEAR|CLEAR:|CLEAR: a,|MOVE a TO|CHECK a = 1 AND|CHECK NOT|CHECK a IS|WRITE /|DATA|
+WRITE AT 10 a|DATA a TYPE|DATA: a TYPE i,|CALL METHOD|CALL FUNCTION 'F' EXPORTING a =|PERFORM|
+PERFORM f USING|SELECT SINGLE * FROM t WHERE a =|READ TABLE lt WITH KEY|SORT lt BY|SPLIT a AT|
+RAISE EXCEPTION TYPE|DELETE lt WHERE|SET|GET|RETURN|(|-`.split(/\|\n?/u);
+const BLOCKS_BELOW = [
+  '',
+  'IF a = 1.\nELSEIF b = 1.\nELSE.\nENDIF.\n',
+  'CASE a.\n  WHEN 1.\nENDCASE.\n',
+  'LOOP AT lt INTO ls.\nENDLOOP.\n',
+  'DO.\nENDDO.\n',
+  'WHILE a = 1.\nENDWHILE.\n',
+  'TRY.\nCATCH cx.\nENDTRY.\n',
+  'EXEC SQL.\nENDEXEC.\n',
+  'DEFINE m.\nEND-OF-DEFINITION.\n',
+];
+const BLOCKS_AROUND = [
+  ['', ''],
+  ['IF a = 1.', 'ELSE.\nENDIF.'],
+  ['IF a = 1.', 'ELSEIF b = 1.\nENDIF.'],
+  ['CASE a.\n  WHEN 1.', '  WHEN 2.\nENDCASE.'],
+  ['LOOP AT lt INTO ls.', 'ENDLOOP.'],
+  ['TRY.', 'CATCH cx.\nCLEANUP.\nENDTRY.'],
+  ['SELECT * FROM t INTO ls.', 'ENDSELECT.'],
+  ['CLASS c IMPLEMENTATION.\nMETHOD m.', 'ENDMETHOD.\nMETHOD n.\nENDMETHOD.\nENDCLASS.'],
+  ['START-OF-SELECTION.', 'END-OF-SELECTION.'],
+] as const;
+
+/** Whether `next` goes on `statement`: CASE and WHEN on ABAP SQL, WHEN and WHILE on `VALUE #(`. */
+const goesOn = (statement: string, next: string) =>
+  (/^(?:SELECT|DELETE)/u.test(statement) && /^\s*(?:CASE|WHEN)/u.test(next)) ||
+  (statement.endsWith('#(') && /^\s*WH(?:EN|ILE)/u.test(next));
+
+it('reads the blocks around and below a half-typed statement as without it', () => {
+  for (const [before, after] of BLOCKS_AROUND) {
+    for (const next of BLOCKS_BELOW.map((below) => below + after)) {
+      for (const statement of HALF_TYPED.filter((text) => !goesOn(text, next))) {
+        const [typed, blank] = [statement, ' '.repeat(statement.length)].map((line) =>
+          blocksOf(`${before}\n${line}\n${next}`),
+        );
+        assert.deepEqual(typed, blank, `${statement}\n${next}`);
+      }
+    }
+  }
+});
+
 it('parses the same when the input parses another text while it is read', () => {
   // No state of a parse may live in a module: a nested parse would change it.
   const text = 'IF a. ENDIF. DATA(x) = VALUE #( ). x = ls-comp.';
