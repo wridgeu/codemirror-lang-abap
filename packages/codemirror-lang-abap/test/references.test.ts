@@ -211,9 +211,22 @@ describe('names called like a built-in type or a keyword', () => {
 
 describe('names in unfinished code', () => {
   it('have no declaration where the statement breaks off', () => {
-    for (const code of ['CALL METHOD§.', 'STRUCTURE x§.', 'END OF ENUM e STRUCTURE§.']) {
+    for (const code of [
+      'CALL METHOD§.',
+      'RAISE EVENT x§ = 1.',
+      'STRUCTURE x§.',
+      'END OF ENUM e STRUCTURE§.',
+    ]) {
       const { state, pos } = at(code);
       assert.equal(declarationHover(state, pos), null, code);
+    }
+  });
+
+  it('are parameters of the call before them, not of the TYPE of a statement behind it', () => {
+    // The call lacks its period, and the class of the exception may not be typed yet.
+    for (const raise of ['RAISE EXCEPTION TYPE lcx.', 'RAISE EXCEPTION TYPE']) {
+      const call = `CALL METHOD m EXPORTING ‹p› = 1\n${raise}`;
+      linked(...created('lcx', 'p'), ...inMethod('METHODS m IMPORTING «p» TYPE i.', call));
     }
   });
 

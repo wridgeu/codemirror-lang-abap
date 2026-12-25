@@ -206,10 +206,12 @@ const statementTokens = (node: SyntaxNode): SyntaxNode[] =>
 function statementCall(node: SyntaxNode, doc: Text): Call | null {
   const words = wordsOf(node.parent!, doc);
   if (!CALLING.has(words) && !CREATING.has(words)) return null;
-  const tokens = statementTokens(node);
-  const type = tokens.findIndex((n) => isWord(n, 'type', doc)) + 1;
-  // What is called or created follows TYPE, else the statement's two words.
-  const callee = chainAt(chainEnd(tokens[type || 2]!), doc);
+  // What is called or created stands before its parameters: after TYPE, else the statement's words.
+  const before = statementTokens(node).filter(({ from }) => from < node.from);
+  const type = before.findIndex((n) => isWord(n, 'type', doc)) + 1;
+  const name = before[type || 2];
+  if (!name) return null;
+  const callee = chainAt(chainEnd(name), doc);
   if (CALLING.has(words)) return { callee, operator: '' };
   return { callee, operator: type ? 'new' : 'object' };
 }
