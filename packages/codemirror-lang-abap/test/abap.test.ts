@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 
 import {
   type Completion,
@@ -12,6 +12,7 @@ import {
   getIndentation,
   IndentContext,
   indentRange,
+  indentService,
   matchBrackets,
   syntaxTree,
 } from '@codemirror/language';
@@ -142,8 +143,8 @@ function press(key: string, doc: string): string | null {
   return `${edit.state.sliceDoc(0, cursor)}|${edit.state.sliceDoc(cursor)}`;
 }
 
-/** Capture the transaction from the registered binding. A declined key must dispatch nothing. */
-function runKey(state: EditorState, key: string) {
+/** What the registered binding of `key` returns, and the transactions it dispatches. */
+function tryKey(state: EditorState, key: string) {
   const binding = state
     .facet(keymap)
     .flat()
@@ -154,8 +155,37 @@ function runKey(state: EditorState, key: string) {
     state,
     dispatch: (tr: Transaction) => edits.push(tr),
   } as unknown as EditorView);
+  return { handled, edits };
+}
+
+/** The transaction the binding of `key` dispatches. A declined key must dispatch nothing. */
+function runKey(state: EditorState, key: string) {
+  const { handled, edits } = tryKey(state, key);
   assert.equal(edits.length, handled ? 1 : 0, key);
   return edits[0];
+}
+
+/** Whether Enter at the `|` makes the editor parse more of `doc`. */
+function parsesOnEnter(doc: string): boolean {
+  const state = EditorState.create({
+    doc: doc.replace('|', ''),
+    selection: { anchor: doc.indexOf('|') },
+    extensions: abap(),
+  });
+  assert.ok(syntaxTree(state).length < state.doc.length);
+  tryKey(state, 'Enter');
+  return syntaxTree(state.update({}).state).length > syntaxTree(state).length;
+}
+
+/** What Mod-/ does to the lines from `from` on, with a clock that lets no parse end. */
+function commentUnparsed(t: TestContext, state: EditorState, from: string) {
+  const anchor = state.doc.toString().indexOf(from);
+  const selected = state.update({ selection: { anchor, head: state.doc.length } }).state;
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 1000));
+  const { handled, edits } = tryKey(selected, 'Mod-/');
+  t.mock.restoreAll();
+  return { handled, text: edits.map((edit) => edit.newDoc.sliceString(anchor)) };
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -1217,13 +1247,13 @@ describe('codemirror-lang-abap', () => {
     assert.equal(edit?.state.selection.ranges.length, 2);
     const selected = EditorSelection.range(doc.indexOf('b.'), doc.length);
     const mixed = state.update({ selection: EditorSelection.create([first, selected]) }).state;
-    assert.equal(runKey(mixed, 'Enter'), undefined);
+    assert.equal(runKey(mixed, 'Enter')?.newDoc.toString(), undefined);
     const line = 'IF a.  ';
     const overlap = parsed(line, extensions).update({
       selection: EditorSelection.create([first, EditorSelection.cursor(line.length)]),
     }).state;
     assert.equal(overlap.selection.ranges.length, 2);
-    assert.equal(runKey(overlap, 'Enter'), undefined);
+    assert.equal(runKey(overlap, 'Enter')?.newDoc.toString(), undefined);
   });
 
   it('adds the closer of a block left open on Enter after its opening statement', () => {
@@ -1493,6 +1523,39 @@ it('indents a nested opener beyond the initial parse on Enter', (t) => {
   const edit = runKey(state, 'Enter');
   assert.equal(edit?.state.sliceDoc(doc.length), '\n    \n  ENDIF.');
 });
+
+it('shows indentation services the new line as Enter leaves it', () => {
+  const lines: [number | null, string][] = [];
+  const service = indentService.of((cx, pos) => {
+    lines.push([cx.simulatedBreak, cx.textAfterPos(pos)]);
+    return 3;
+  });
+  const state = parsed('IF a.  ', [service, abap()]).update({ selection: { anchor: 5 } }).state;
+  assert.equal(runKey(state, 'Enter')?.newDoc.toString(), 'IF a.\n   \nENDIF.');
+  assert.deepEqual(lines, [[5, '']]);
+});
+
+it('waits for no parse on Enter where no block can open', (t) => {
+  // A clock that stands still lets every parse that starts end.
+  t.mock.method(Date, 'now', () => 0);
+  const rest = 'WRITE x.\n'.repeat(5_000);
+  assert.ok(parsesOnEnter(`IF a.|\n${rest}`));
+  for (const line of ['WRITE a.|', 'IF a.| b', 'IF a|', 'CASE a.\n  WHEN 1.|'])
+    assert.ok(!parsesOnEnter(`${line}\n${rest}`), line);
+  // Without a period before the cursor, not even the text up to it.
+  assert.ok(!parsesOnEnter(`${rest}IF a|`));
+});
+
+it('adds a closer when only the parse up to the cursor runs out of time', (t) => {
+  const doc = `${'WRITE x.\n'.repeat(400)}IF a.`;
+  const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: abap() });
+  assert.ok(syntaxTree(state).length < doc.length);
+  // The clock passes the first time limit at once, then stands still.
+  let looks = 0;
+  t.mock.method(Date, 'now', () => (looks++ === 0 ? 0 : 1000));
+  assert.equal(runKey(state, 'Enter')?.state.sliceDoc(doc.length), '\n  \nENDIF.');
+});
+
 it('indents a macro SELECT with a comment and recognizes report events', () => {
   for (const [header, body] of [
     ['AT SELECTION-SCREEN.', '  WRITE 1.'],
@@ -1567,6 +1630,46 @@ it('reports only committed edits when toggling across a SQL closer', () => {
   const uncomment = runKey(comment.state, 'Mod-/');
   assert.equal(uncomment?.annotation(Transaction.userEvent), 'delete.uncomment');
   assert.deepEqual(edits, ['EXEC SQL.\n-- SELECT 1 FROM t\n*ENDEXEC.', doc]);
+});
+
+it('changes nothing where a star or quote may belong to the SQL, nor leaves it to toggleComment', () => {
+  for (const doc of [
+    // A star that may end a comment, before a closer that is one.
+    'EXEC SQL.\n|*/\n*ENDEXEC.',
+    // A quoted name at the line start, no ABAP comment.
+    'EXEC SQL.\nSELECT price\n|"factor" AS total FROM t;\nENDEXEC.',
+    // All columns, with blanks after the star.
+    'EXEC SQL.\nSELECT\n|*  \nFROM t;\nENDEXEC.',
+  ]) {
+    const state = stateOf(doc.replace('|', '')).update({ selection: { anchor: doc.indexOf('|') } });
+    const { handled, edits } = tryKey(state.state, 'Mod-/');
+    assert.deepEqual([handled, edits.length], [true, 0], doc);
+  }
+});
+
+describe('comments when a parse runs out of time', () => {
+  it('stay as they are while the language of a line is unknown, but `"` ones toggle by default', (t) => {
+    const lines = 'WRITE x.\n'.repeat(400);
+    for (const [selected, handled] of [
+      ['" note\nWRITE y.', true],
+      ['WRITE y.\n* note', true],
+      ['" note\n" more', false],
+    ] as const) {
+      const state = EditorState.create({ doc: lines + selected, extensions: abap() });
+      assert.ok(syntaxTree(state).length < state.doc.length);
+      assert.deepEqual(commentUnparsed(t, state, selected), { handled, text: [] }, selected);
+    }
+  });
+
+  it('stay in an embedded block, whose closer needs the document parsed without its star', (t) => {
+    const state = stateOf('EXEC SQL.\nSELECT 1 FROM t\n*ENDEXEC.');
+    assert.deepEqual(commentUnparsed(t, state, '*ENDEXEC.'), { handled: true, text: [] });
+  });
+
+  it('go from ABAP lines, which need no second parse', (t) => {
+    const state = stateOf('*IF a.\n*ENDIF.');
+    assert.deepEqual(commentUnparsed(t, state, '*IF'), { handled: true, text: ['IF a.\nENDIF.'] });
+  });
 });
 
 it('suppresses explicit completion only inside the inline name', () => {

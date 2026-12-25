@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { it } from 'node:test';
+import { it, type TestContext } from 'node:test';
 
 import { toggleComment } from '@codemirror/commands';
 import { sql } from '@codemirror/lang-sql';
-import { EditorSelection, type EditorState, type Transaction } from '@codemirror/state';
+import { syntaxTree } from '@codemirror/language';
+import { EditorSelection, EditorState, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import { abap } from 'codemirror-lang-abap';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
@@ -31,15 +32,17 @@ function press(state: EditorState) {
     .flat()
     .find((b) => b.key === 'Mod-/')?.run;
   assert.ok(run);
-  let result = state;
+  let current = state;
   const view = {
-    state,
+    get state() {
+      return current;
+    },
     dispatch: (tr: Transaction) => {
-      result = tr.state;
+      current = tr.state;
     },
   } as unknown as EditorView;
   if (!run(view)) toggleComment(view);
-  return result;
+  return current;
 }
 
 function* selections(state: EditorState) {
@@ -99,7 +102,11 @@ function checkFirstEdit(before: EditorState, after: EditorState, openComment = f
   }
 }
 
+/** A key gives up on a parse that takes too long: on a busy machine none does here. */
+const stopClock = (t: TestContext) => t.mock.method(Date, 'now', () => 0);
+
 it('restores every SQL line range after two Mod-/ presses with the mapped selection', (t) => {
+  stopClock(t);
   let changed = 0,
     checked = 0;
   for (const state of documents()) {
@@ -116,7 +123,8 @@ it('restores every SQL line range after two Mod-/ presses with the mapped select
   t.diagnostic(`${checked} selections, ${changed} edits`);
 });
 
-it('preserves generated SQL across line ranges, cursor positions and fresh parses', () => {
+it('preserves generated SQL across line ranges, cursor positions and fresh parses', (t) => {
+  stopClock(t);
   const expression = fc.constantFrom(
     '* FROM t;',
     '* 2 AS subtotal',
@@ -185,4 +193,15 @@ it('restores every SQL closer without stripping unprefixed body text', () => {
       assert.equal(press(initial).doc.toString(), [header, body, closer].join('\n'));
     }
   }
+});
+
+it('comments embedded SQL as SQL where the editor has not parsed that far', () => {
+  const lines = 'WRITE x.\n'.repeat(400);
+  const state = EditorState.create({
+    doc: `${lines}EXEC SQL.\nSELECT 1\nENDEXEC.`,
+    selection: { anchor: lines.length + 'EXEC SQL.\n'.length },
+    extensions: abapWithSql(sql()),
+  });
+  assert.ok(syntaxTree(state).length < state.doc.length);
+  assert.equal(press(state).sliceDoc(lines.length), 'EXEC SQL.\n-- SELECT 1\nENDEXEC.');
 });

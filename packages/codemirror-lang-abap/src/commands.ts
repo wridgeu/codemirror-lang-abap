@@ -33,41 +33,33 @@ function strayCloser(block: SyntaxNode, name: string): boolean {
   return false;
 }
 
-/** The opening statement, ended by its period, that ends at `pos`, or null. */
-function headerAt(tree: Tree, pos: number): SyntaxNode | null {
-  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node;) {
-    if (node.name === 'BlockHeader') {
-      return node.to === pos && node.lastChild?.name === '.' ? node : null;
-    }
-    node = node.parent;
-  }
-  return null;
+/** A block's opening statement: the block, its opening keyword and the name of its closer. */
+interface Opener {
+  block: SyntaxNode;
+  keyword: SyntaxNode;
+  close: string;
 }
 
-/** The block whose opening statement ends at `pos`, when nothing closes it: its header and closer. */
-function unclosedBlock(tree: Tree, pos: number): { header: SyntaxNode; close: string } | null {
-  const header = headerAt(tree, pos);
-  const close = header?.firstChild && closerOf.get(header.firstChild.name);
+/** The opening statement whose period is right before `pos`, or null. */
+function openerAt(tree: Tree, pos: number): Opener | null {
+  const period = tree.resolveInner(pos, -1);
+  const header = period.name === '.' ? period.parent : null;
+  const block = header?.parent;
+  const keyword = header?.firstChild;
+  const close = keyword && closerOf.get(keyword.name);
   // A branch (CATCH, WHEN, ELSE) ends with its block's closer, not one of its own.
-  if (!header?.parent || !close || openEnded(header.parent.name) || closer(header.parent)) {
-    return null;
-  }
-  return strayCloser(header.parent, close) ? null : { header, close };
+  return block && close && !openEnded(block.name) ? { block, keyword, close } : null;
 }
 
-/** End of the code before `pos` on its line: past blanks, and comments and pragmas after code. */
+/** End of the code before `end` on its line: past blanks, and comments and pragmas after code. */
 function codeEndBefore(state: EditorState, tree: Tree, line: Line, end: number): number {
-  for (
-    let node = tree.resolveInner(end, -1);
-    node.from > line.from;
-    node = tree.resolveInner(end, -1)
-  ) {
+  for (;;) {
+    const node = tree.resolveInner(end, -1);
     if (node.name !== 'LineComment' && node.name !== 'Pragma') {
-      break;
+      return end;
     }
     end = line.from + state.sliceDoc(line.from, node.from).trimEnd().length;
   }
-  return end;
 }
 
 /** The change Enter makes at the end of an unclosed block's opening statement, or null. */
@@ -76,11 +68,11 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   // A comment or pragma after the opening statement stays on its line.
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   const end = codeEndBefore(state, tree, line, pos);
-  const block = abapLanguage.isActiveAt(state, end) ? unclosedBlock(tree, end) : null;
-  if (!block) {
+  const opener = abapLanguage.isActiveAt(state, end) ? openerAt(tree, end) : null;
+  if (!opener || closer(opener.block) || strayCloser(opener.block, opener.close)) {
     return null;
   }
-  const close = closingLine(state, block.header, block.close);
+  const close = closingLine(state, opener);
   const cx = new IndentContext(state, { simulateBreak: pos, simulateDoubleBreak: true });
   const inner = indentString(state, getIndentation(cx, pos) ?? 0);
   return {
@@ -91,11 +83,11 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
 }
 
 /** Preserve the header's literal indentation and match an all-lowercase opener. */
-function closingLine(state: EditorState, header: SyntaxNode, closerName: string) {
-  const opener = state.sliceDoc(header.from, header.firstChild?.to);
-  const word = closerName.replaceAll('_', '-');
-  const head = state.doc.lineAt(header.from).text;
-  const outer = head.slice(0, head.search(/\S|$/u));
+function closingLine(state: EditorState, { keyword, close }: Opener) {
+  const opener = state.sliceDoc(keyword.from, keyword.to);
+  const word = close.replaceAll('_', '-');
+  const head = state.doc.lineAt(keyword.from).text;
+  const outer = head.slice(0, head.search(/\S/u));
   return `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
 }
 
@@ -104,15 +96,13 @@ const COMMAND_PARSE_BUDGET = 50;
 
 /** Publish any parse progress to language and indentation queries without changing the view. */
 function parsedState(state: EditorState, through: number): EditorState | null {
-  const tree = ensureSyntaxTree(state, through, COMMAND_PARSE_BUDGET);
-  if (!tree) {
-    return null;
-  }
-
-  return tree === syntaxTree(state) ? state : state.update({}).state;
+  return ensureSyntaxTree(state, through, COMMAND_PARSE_BUDGET) && state.update({}).state;
 }
 
-/** Whether Enter at `range` could be at the end of a period-ended opening statement. */
+/**
+ * Whether Enter at `range` could be at the end of a period-ended opening statement, by the text
+ * and tree up to it: any other Enter must not wait for the whole document to parse.
+ */
 function mayCloseBlock(state: EditorState, range: SelectionRange): boolean {
   if (!range.empty) {
     return false;
@@ -129,13 +119,7 @@ function mayCloseBlock(state: EditorState, range: SelectionRange): boolean {
     return true;
   }
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
-  const header = headerAt(local, codeEndBefore(state, local, line, pos));
-  return (
-    !!header?.firstChild &&
-    !!header.parent &&
-    closerOf.has(header.firstChild.name) &&
-    !openEnded(header.parent.name)
-  );
+  return openerAt(local, codeEndBefore(state, local, line, pos)) !== null;
 }
 
 /**
@@ -149,15 +133,9 @@ export const insertNewlineCloseBlock: Command = (view) => {
     return false;
   }
   // Decline when multiple cursors share the same header line to avoid duplicate closers.
-  if (state.selection.ranges.length > 1) {
-    const seen = new Set<number>();
-    for (const range of state.selection.ranges) {
-      const lineFrom = state.doc.lineAt(range.head).from;
-      if (seen.has(lineFrom)) {
-        return false;
-      }
-      seen.add(lineFrom);
-    }
+  const headers = new Set(state.selection.ranges.map(({ head }) => state.doc.lineAt(head).from));
+  if (headers.size < state.selection.ranges.length) {
+    return false;
   }
   // Only the whole document's tree tells that nothing closes the block: the closer may lie past
   // what the editor has parsed. Without it in time, Enter only breaks the line.
@@ -205,11 +183,9 @@ function classifyLine(state: EditorState, line: Line) {
   // EXEC SQL can contain ABAP quote comments. A column-one star, however,
   // can be an SQL operator even when the host parser calls it a LineComment.
   const quote = node.name === 'LineComment' && !isStarred(line);
-  const native =
-    node.matchContext(['ExecSqlBlock']) && !closing && node.name !== 'BlockHeader' && !quote;
+  const native = node.matchContext(['ExecSqlBlock']) && !closing && !quote;
   const sql = mounted || node.name === 'SqlScript' || native;
-  const host = sql || closing ? sqlHost(state, node) : null;
-  return { line, sql, mounted, host, closing };
+  return { line, sql, mounted, host: sqlHost(state, node), closing };
 }
 
 type CommentLine = ReturnType<typeof classifyLine>;
@@ -240,8 +216,15 @@ export const toggleStarComment: Command = (view) => {
     parsed,
     lines.map((line) => classifyLine(parsed, line)),
   );
-  if (edit === 'defer' || edit === 'preserve') {
-    return edit === 'preserve';
+  if (edit === 'preserve') {
+    return true;
+  }
+  if (edit === 'defer') {
+    // The next binding reads the language from the view's own tree, which may end before the lines.
+    if (syntaxTree(state) !== syntaxTree(parsed)) {
+      view.dispatch(state.update({}));
+    }
+    return false;
   }
 
   view.dispatch(state.update(edit, { scrollIntoView: true }));
@@ -258,7 +241,7 @@ function isStarred(line: Line): boolean {
 
 const SQL_COMMENT = '-- ';
 
-/** Identify an embedded block by its opening line, stable across column-one edits. */
+/** Identify the block SQL may be embedded in by its opening line, stable across column-one edits. */
 function sqlHost(state: EditorState, node: SyntaxNode) {
   for (let parent: SyntaxNode | null = node; parent; parent = parent.parent) {
     if (parent.name === 'ExecSqlBlock' || parent.name === 'MethodBlock') {
@@ -274,13 +257,13 @@ function sqlHost(state: EditorState, node: SyntaxNode) {
  * Leave unrelated SQL blocks alone in disjoint selections.
  */
 function commentTargets(lines: CommentLine[]) {
-  const selected = new Set(lines.map(({ line }) => line.number));
+  const selected = new Set<number | null>(lines.map(({ line }) => line.number));
   const closing = new Set(lines.filter((item) => item.closing).map((item) => item.host));
   const targets = new Map<number, string>();
   for (const { line, sql, host } of lines) {
-    if (!sql || (host !== null && selected.has(host))) {
+    if (!sql || selected.has(host)) {
       targets.set(line.number, '*');
-    } else if (host !== null && closing.has(host)) {
+    } else if (closing.has(host)) {
       targets.set(line.number, SQL_COMMENT);
     }
   }
@@ -293,9 +276,6 @@ function restoredTargets(state: EditorState, lines: CommentLine[]) {
   const starred = lines.filter(
     ({ line, sql }) => isStarred(line) && (!sql || line.text.trimEnd() !== '*'),
   );
-  if (!starred.length) {
-    return new Map<number, string>();
-  }
   const changes = starred.map(({ line: { from } }) => ({ from, to: from + 1 }));
   const transaction = state.update({ changes, filter: false });
   const through = transaction.changes.mapPos(lines.at(-1)!.line.to);
@@ -336,22 +316,24 @@ function starCommentEdit(state: EditorState, selection: CommentLine[]) {
     return lines.every(isStarred) ? 'preserve' : togglePrefix(lines, SQL_COMMENT);
   }
 
-  const changes = lines.flatMap(({ number, from }) => {
-    const prefix = targets.get(number);
-    if (!prefix) {
-      return [];
-    }
-    return [{ from, to: add ? from : from + prefix.length, insert: add ? prefix : '' }];
-  });
-  return { changes, userEvent: add ? 'input.comment' : 'delete.uncomment' };
+  return prefixEdit(
+    lines.filter(({ number }) => targets.has(number)),
+    ({ number }) => targets.get(number)!,
+    add,
+  );
 }
 
 function togglePrefix(lines: Line[], prefix: string) {
-  const remove = lines.every((line) => line.text.startsWith(prefix));
-  const changes = lines.map(({ from }) => ({
-    from,
-    to: remove ? from + prefix.length : from,
-    insert: remove ? '' : prefix,
-  }));
-  return { changes, userEvent: remove ? 'delete.uncomment' : 'input.comment' };
+  const add = !lines.every((line) => line.text.startsWith(prefix));
+  return prefixEdit(lines, () => prefix, add);
+}
+
+/** Add each line's comment prefix, or remove it. */
+function prefixEdit(lines: Line[], prefixOf: (line: Line) => string, add: boolean) {
+  const changes = lines.map((line) =>
+    add
+      ? { from: line.from, insert: prefixOf(line) }
+      : { from: line.from, to: line.from + prefixOf(line).length },
+  );
+  return { changes, userEvent: add ? 'input.comment' : 'delete.uncomment' };
 }
