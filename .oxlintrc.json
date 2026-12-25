@@ -67,7 +67,7 @@
   },
   "overrides": [
     {
-      "files": ["packages/codemirror-lang-abap/src/{commands,language}.ts"],
+      "files": ["packages/codemirror-lang-abap/src/{blocks,commands,indent,language}.ts"],
       "rules": { "curly": ["error", "all"] }
     },
     {

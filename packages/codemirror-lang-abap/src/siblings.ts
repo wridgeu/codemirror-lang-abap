@@ -3,11 +3,14 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
-const SKIPPED = new Set(['LineComment', 'Pragma']);
-
-/** `node`, or the nearest sibling after it (before it, unless `forward`) that is no comment or pragma. */
+/**
+ * `node`, or the nearest sibling after it (before it, unless `forward`) that is no comment or
+ * pragma, nor text no statement can hold. (An error node is a sibling like others.)
+ */
 export function meaningful(node: SyntaxNode | null, forward = true): SyntaxNode | null {
-  while (node && SKIPPED.has(node.name)) node = forward ? node.nextSibling : node.prevSibling;
+  while (node?.type.isSkipped && !node.type.isError) {
+    node = forward ? node.nextSibling : node.prevSibling;
+  }
   return node;
 }
 

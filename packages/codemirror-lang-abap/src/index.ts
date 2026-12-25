@@ -4,7 +4,8 @@ import { keymap } from '@codemirror/view';
 
 import { insertNewlineCloseBlock, toggleStarComment } from './commands.ts';
 import { abapCompletionSource, type KeywordCase } from './complete.ts';
-import { abapLanguage, starComments } from './language.ts';
+import { starComments } from './indent.ts';
+import { abapLanguage } from './language.ts';
 import { type AbapSchema, abapSchemaCompletionSource } from './schema.ts';
 
 export { abapLanguage } from './language.ts';

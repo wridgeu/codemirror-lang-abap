@@ -15,7 +15,8 @@ import {
 import type { Command } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { abapLanguage, closer, closerOf, openEnded } from './language.ts';
+import { closer, closerOf, openEnded } from './blocks.ts';
+import { abapLanguage } from './language.ts';
 
 /**
  * Whether a closer of the given name follows the block as an error node of the parse: a closer

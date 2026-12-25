@@ -13,6 +13,7 @@ import {
   IndentContext,
   indentRange,
   indentService,
+  indentUnit,
   matchBrackets,
   syntaxTree,
 } from '@codemirror/language';
@@ -511,8 +512,9 @@ describe('codemirror-lang-abap', () => {
     // Enter in front of a `*` comment leaves it a comment.
     const pos = doc.indexOf('* note');
     assert.equal(getIndentation(new IndentContext(state, { simulateBreak: pos }), pos), 0);
-    // A `*` that Enter moves off a line of code is a multiplication, not a comment.
+    // A `*` that Enter moves to a line of its own is a multiplication, not a comment.
     assert.equal(enterIndent('METHOD m.\n  lv = 2 |* 3.\nENDMETHOD.'), 4);
+    assert.equal(enterIndent('lv = 2\n  |* 3.'), 2);
   });
 
   it('continues a statement after a trailing comment', () => {
@@ -1132,6 +1134,8 @@ describe('codemirror-lang-abap', () => {
       'METHOD m.\n  TYPES BEGIN OF ty.\n  TYPES a TYPE i.\n  TYPES END OF ty.\nENDMETHOD.',
       'TYPES:\n  BEGIN OF ty.\n    INCLUDE TYPE ty_base.\nTYPES: b TYPE i,\n  END OF ty.',
       'x = |a{\n  b }c|.\ny = f(\n      a = 1\n    )->g( ).',
+      'DEFINE m.\n  &1 = f( a = 1\n          b = &2 ).\n  CALL FUNCTION f\n    EXPORTING\n      a = &3.\nEND-OF-DEFINITION.',
+      'a = b * c.',
     ];
     for (const doc of docs) assert.equal(reindent(doc), doc);
     // A continuation line moves with its statement's first line.
@@ -1141,14 +1145,59 @@ describe('codemirror-lang-abap', () => {
     );
   });
 
+  it('reindents a line left of its statement as a new line there', () => {
+    const cases = [
+      ['x = 1 +\n2.', 'x = 1 +\n    2.'],
+      ['x = f( a = 1\nb = 2\n).', 'x = f( a = 1\n         b = 2\n       ).'],
+      ['x = f(\na = 1\n).', 'x = f(\n    a = 1\n  ).'],
+      ['x = lt[ a = 1\nb = 2\n].', 'x = lt[ a = 1\n          b = 2\n        ].'],
+      ['x = |a{ b\n+ 1\n}c|.', 'x = |a{ b\n          + 1\n        }c|.'],
+    ];
+    for (const [doc, expected] of cases) {
+      assert.equal(
+        reindent(`METHOD m.\n  ${doc}\nENDMETHOD.`),
+        `METHOD m.\n  ${expected}\nENDMETHOD.`,
+      );
+    }
+  });
+
+  it('starts each part of a structure with periods in between where the first one starts', () => {
+    assert.equal(
+      reindent(
+        'METHOD m.\n  TYPES BEGIN OF s.\n    TYPES a TYPE i.\nINCLUDE TYPE t.\n TYPES END OF s.\nENDMETHOD.',
+      ),
+      'METHOD m.\n  TYPES BEGIN OF s.\n  TYPES a TYPE i.\n          INCLUDE TYPE t.\n  TYPES END OF s.\nENDMETHOD.',
+    );
+    for (const doc of [
+      'TYPES BEGIN OF s.|\nTYPES END OF s.',
+      'TYPES BEGIN OF s. " c|\nTYPES END OF s.',
+      'TYPES BEGIN OF s.\nTYPES a TYPE i.|',
+      'DATA: BEGIN OF s,\n        a TYPE i. " c|',
+    ]) {
+      assert.equal(enterIndent(doc), 0, doc);
+    }
+  });
+
+  it('goes on with an unfinished statement on a blank line only', () => {
+    const doc = 'IF a = 1.\n  x = 1\nENDIF.';
+    assert.equal(reindent(doc), doc);
+    const state = stateOf('IF a = 1.\n  x = 1\n  \nENDIF.');
+    assert.equal(getIndentation(state, state.doc.line(3).from), 4);
+  });
+
   it('indents a new continuation line in the pretty printer layout', () => {
     const cases: [string, number][] = [
       ['DATA: a TYPE i,|', 6],
+      ['DATA: |a TYPE i.', 2],
+      ['x = f( a|', 7],
+      ['x = lt[ a|', 8],
       ['TYPES: BEGIN OF ty,|', 9],
       ['TYPES: BEGIN OF ty,\n         a TYPE i,|', 9],
       ['METHODS run|', 2],
       ['METHODS run\n  IMPORTING|', 4],
       ['METHODS run\n  IMPORTING\n    iv TYPE i|', 4],
+      ['METHODS run\n  IMPORTING  |', 4],
+      ['METHODS run\n  IMPORTING iv TYPE i EXPORTING|', 2],
       ['x = a| + b.', 2],
       ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
@@ -1272,6 +1321,7 @@ describe('codemirror-lang-abap', () => {
       ['CLASS c DEFINITION.|', 'CLASS c DEFINITION.\n  |\nENDCLASS.'],
       ['DEFINE m.|', 'DEFINE m.\n  |\nEND-OF-DEFINITION.'],
       ['TEST-SEAM s.|', 'TEST-SEAM s.\n  |\nEND-TEST-SEAM.'],
+      ['CATCH SYSTEM-EXCEPTIONS a = 1.|', 'CATCH SYSTEM-EXCEPTIONS a = 1.\n  |\nENDCATCH.'],
       ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
       // A comment or pragma after the opening statement stays on its line.
       ['IF a. " check|', 'IF a. " check\n  |\nENDIF.'],
@@ -1307,6 +1357,9 @@ describe('codemirror-lang-abap', () => {
   it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
     const docs = [
       'IF x.|\nENDIF.',
+      // Neither a comment nor text that is no ABAP hides the closer.
+      'IF x.|\nENDIF " c\n.',
+      'IF x.|\nENDIF \u00a7.',
       'IF a.\n  IF b.|\n  x = 1.\nENDIF.',
       'METHOD m.\n  IF a.|\n  x = 1.\nENDMETHOD.\nENDIF.',
       'IF a.\n  WHILE b.|\nENDIF.\nENDWHILE.',
@@ -1387,11 +1440,13 @@ describe('codemirror-lang-abap', () => {
       '    WRITE endtry.',
       '    PERFORM catch.',
       '    ls-endtry = 1.',
-      '  ENDTRY.',
+      '  CATCH',
+      '    cx.',
+      '  CLEANUP.',
+      'ENDTRY',
     ].join('\n');
-    const state = stateOf(doc);
-    const indents = [2, 3, 4, 5].map((n) => getIndentation(state, state.doc.line(n).from));
-    assert.deepEqual(indents, [4, 4, 4, 0]);
+    assert.equal(reindent(doc), doc);
+    assert.equal(reindent('TRY.\n  x = 1.\n  ENDTRY .'), 'TRY.\n    x = 1.\nENDTRY .');
   });
 
   it('writes keywords in the case typed, or in the configured case', () => {
@@ -1472,6 +1527,11 @@ describe('codemirror-lang-abap', () => {
       for (const word of additions) assert.ok(offered.has(word), `${statement}: ${word}`);
     }
     for (const word of COMMON_STATEMENTS) assert.ok(offered.has(word), word);
+  });
+
+  it('keeps FORMAT in the body of an event, unlike FORM', () => {
+    const doc = 'START-OF-SELECTION.\n  FORMAT RESET.\nFORM f.\nENDFORM.';
+    assert.equal(reindent(doc), doc);
   });
 
   it('dedents top-level blocks and dynpro or GET events after an EventBlock', () => {
@@ -1562,7 +1622,7 @@ it('adds a closer when only the parse up to the cursor runs out of time', (t) =>
 
 it('indents a macro SELECT with a comment and recognizes report events', () => {
   for (const [header, body] of [
-    ['AT SELECTION-SCREEN.', '  WRITE 1.'],
+    ['AT SELECTION-SCREEN.', '    WRITE 1.'],
     ['AT LAST.', '    WRITE 1.\n  ENDAT.'],
     ['SELECT SINGLE id " a comment.\n  FROM t INTO result.', '  WRITE result.'],
     ['SELECT * FROM mara INTO wa. " loop', '    WRITE wa.\n  ENDSELECT.'],
@@ -1599,11 +1659,52 @@ it('indents macro statements by complete headers and matching closers', () => {
     ['  if = 2.', '  WRITE 2.'],
     ['  IF &1 = 1. WRITE &1. ENDIF.', '  WRITE 2.'],
     ['  WRITE 1. IF &1 = 1.', '    WRITE 2.', '  ENDIF.'],
-    ['  IF &1 = 1. IF &2 = 2.', '      WRITE 2.', '    ENDIF. ENDIF.', '  WRITE 3.'],
+    ['  IF &1 = 1. IF &2 = 2.', '    WRITE 2.', '  ENDIF. ENDIF.', '  WRITE 3.'],
+    // The blocks these belong to are open where the macro is used.
+    ['  ELSE.', '  WRITE 1.', '  ENDIF.', '  ENDLOOP.', '  WRITE 2.'],
   ]) {
     const doc = ['DEFINE m.', ...body, 'END-OF-DEFINITION.'].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
   }
+});
+
+it('indents each macro of a document by its own body, with the indentation unit in use', () => {
+  const doc = [
+    'METHOD m.',
+    '\tDEFINE a.',
+    '\t\tIF &1 = 1.',
+    '\t\t\tx = f(',
+    '\t\t\t\ty = 1',
+    '\t\t\t).',
+    '\t\tENDIF.',
+    '\tEND-OF-DEFINITION.',
+    '\tDEFINE b.',
+    '\t\tx = 1.',
+    '\t\ty = 2.',
+    '\t\tz = 3.',
+    '\tEND-OF-DEFINITION.',
+    'ENDMETHOD.',
+  ].join('\n');
+  const tabs = [abap(), indentUnit.of('\t'), EditorState.tabSize.of(8)];
+  const state = parsed(doc.replaceAll(/^\t+/gmu, ''), tabs);
+  const changes = indentRange(state, 0, state.doc.length);
+  assert.equal(
+    state.update({ changes }).state.doc.toString(),
+    doc.replace('\t\t\t\ty = 1\n\t\t\t)', '\t\t\ty = 1\n\t\t\t)'),
+  );
+});
+
+it('opens new lines in a macro as in other code', () => {
+  const cases: [string, number][] = [
+    ['DEFINE m.|', 2],
+    ['DEFINE m.\n|', 2],
+    ['DEFINE m.\n  &1 = 2|\nEND-OF-DEFINITION.', 4],
+    ['DEFINE m.\n  x = f( a = &1|\nEND-OF-DEFINITION.', 9],
+    // What shares the line of DEFINE keeps its column.
+    ['DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 17],
+    ['METHOD m.\n\tx = 1. DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 28],
+  ];
+  for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
 });
 
 it('comments a shared cursor line once and ignores whitespace-only lines', () => {
