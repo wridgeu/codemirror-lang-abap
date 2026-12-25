@@ -1145,6 +1145,24 @@ describe('codemirror-lang-abap', () => {
     );
   });
 
+  it('indents a branch by its first word, also with a statement behind it', () => {
+    const doc = 'CASE a.\n  WHEN 1. x = 1.\n    y = 1.\n\n    z = 1.\nENDCASE.';
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  });
+
+  it('lines the words of a block up while a block in it is unclosed', () => {
+    for (const lines of [
+      ['CLASS c IMPLEMENTATION.', '  METHOD m.', '    x = 1.', 'ENDCLASS.'],
+      ['IF a.', '  LOOP AT t.', '    x = 1.', 'ELSE.', '  y = 1.', 'ENDIF.'],
+      ['TRY.', '    IF a.', '      x = 1.', '  CATCH cx.', '    y = 1.', 'ENDTRY.'],
+      ['CASE a.', '  WHEN 1.', '    IF b.', '      x = 1.', '  WHEN 2.', 'ENDCASE.'],
+      ['IF a.', '  LOOP AT t.', '    DO.', '      x = 1.', 'ENDIF.', 'y = 1.'],
+    ]) {
+      const doc = lines.join('\n');
+      assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+    }
+  });
+
   it('reindents a line left of its statement as a new line there', () => {
     const cases = [
       ['x = 1 +\n2.', 'x = 1 +\n    2.'],

@@ -112,11 +112,19 @@ function unfinishedIndent(cx: TreeIndentContext): number | null {
   return continuationIndent(cx, child);
 }
 
-/** `rule`, unless the line goes on with what comes before it in the block. */
+/**
+ * `rule`, unless the line goes on with what comes before it in the block, or belongs to a block
+ * around it: while `cx.node` is unclosed, the closer of an outer block may come next (`IF a.` |
+ * `LOOP AT t.` | `ENDIF.`).
+ */
 const continuingChild =
   (rule: IndentRule): IndentRule =>
-  (cx) =>
-    unfinishedIndent(cx) ?? openChildIndent(cx) ?? rule(cx);
+  (cx) => {
+    if (cx.node.to <= textStart(cx) && startsBoundary(cx, branchEnd)) {
+      return cx.continue();
+    }
+    return unfinishedIndent(cx) ?? openChildIndent(cx) ?? rule(cx);
+  };
 
 // A parameter keyword alone on its line: the parameters below it go one level deeper.
 const parameterKeyword =
@@ -220,7 +228,7 @@ function ruleFor(type: NodeType): IndentRule | undefined {
   if (type.name === 'TryBlock') {
     return continuingChild(tryIndent);
   }
-  return type.name.endsWith('Block') ? continuingChild(blockIndent) : undefined;
+  return /(?:Block|Branch)$/u.test(type.name) ? continuingChild(blockIndent) : undefined;
 }
 
 /** The indentation rule of a node type, for the types that have one. */
