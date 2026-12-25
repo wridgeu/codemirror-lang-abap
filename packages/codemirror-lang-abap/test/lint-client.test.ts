@@ -5,7 +5,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
-import { type AbapLintEndpoint, LintClient, NoAnswer } from '../src/lint-client.ts';
+import { type AbapLintEndpoint, LintClient, type Slot } from '../src/lint-client.ts';
 import { type Check, readAnswer, readCheck, readReady } from '../src/lint-protocol.ts';
 
 type Listener = (event: object) => void;
@@ -47,6 +47,10 @@ class Scripted implements AbapLintEndpoint {
   get checks(): Check[] {
     return this.posted.filter((m) => readCheck(m) !== undefined) as Check[];
   }
+  /** The texts of the checks posted so far. */
+  get texts(): string[] {
+    return this.checks.map((check) => check.text);
+  }
   /** Answers `check` with no issues, or with `fields` in place of the issues. */
   answer(check: Check | undefined, fields: object = { issues: [] }): void {
     assert.ok(check, 'no check to answer');
@@ -54,21 +58,34 @@ class Scripted implements AbapLintEndpoint {
   }
 }
 
+/** What asks for checks, and how often it was told that the worker serves again. */
+class Editor implements Slot {
+  told = 0;
+  served(): void {
+    this.told++;
+  }
+}
+
 /** The outcome of a request: its issues ('dropped' when undefined), or its rejection's message. */
-function ask(client: LintClient, slot: object, text: string, ms = 1000): Promise<unknown> {
+function ask(
+  client: LintClient,
+  slot: Slot,
+  text: string | { text: string; filename?: string; config?: string },
+  ms = 1000,
+): Promise<unknown> {
   return new Promise((resolve) => {
-    const document = { text, filename: 'zcode.prog.abap', config: '{}' };
-    client.request(
-      slot,
-      document,
-      {
-        resolve: (issues) => resolve(issues ?? 'dropped'),
-        reject: (error) => resolve(error),
-      },
-      ms,
-    );
+    const asked = typeof text === 'string' ? { text } : text;
+    const document = { filename: 'zcode.prog.abap', config: '{}', ...asked };
+    const caller = {
+      resolve: (issues: unknown) => resolve(issues ?? 'dropped'),
+      reject: (error: Error) => resolve(error.message),
+    };
+    client.request(slot, document, caller, ms);
   });
 }
+
+/** What `outcome` is by now, or 'pending'. */
+const soFar = (outcome: Promise<unknown>) => Promise.race([outcome, tick().then(() => 'pending')]);
 
 /** A client on a scripted endpoint, and how to start the worker serving. */
 function ready() {
@@ -81,14 +98,16 @@ function ready() {
   return { endpoint, client, serve };
 }
 
+/** The announcement of a worker that calls itself `session`. */
+const announce = (session: string) => ({ type: 'abap-lint:ready', session });
+
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc') as () => void;
 
-/** A slot that asked, waits for the worker to serve and was cancelled; held weakly. */
+/** A slot that asked and was cancelled; held weakly. */
 function cancelled(client: LintClient): WeakRef<object> {
-  const slot = {};
+  const slot = new Editor();
   void ask(client, slot, 'a');
-  client.whenServing(slot, () => assert.fail(`${String(slot)} was cancelled`));
   client.cancel(slot);
   return new WeakRef(slot);
 }
@@ -195,14 +214,16 @@ describe('the lint client', () => {
   it('posts nothing before the first check, then the hello', () => {
     const { endpoint, client } = ready();
     assert.deepEqual(endpoint.posted, []);
-    void ask(client, {}, 'a');
+    assert.equal(endpoint.listeners.message.size, 0);
+    void ask(client, new Editor(), 'a');
+    void ask(client, new Editor(), 'b');
     assert.deepEqual(endpoint.posted, ['abap-lint:hello']);
     assert.equal(endpoint.listeners.message.size, 1);
   });
 
   it('has one check out at a time, whichever slots ask', async () => {
     const { endpoint, client, serve } = ready();
-    const answers = [ask(client, {}, 'a'), ask(client, {}, 'b'), ask(client, {}, 'c')];
+    const answers = ['a', 'b', 'c'].map((text) => ask(client, new Editor(), text));
     serve();
     assert.equal(endpoint.posted.length, 2);
     const first = endpoint.checks[0];
@@ -218,66 +239,166 @@ describe('the lint client', () => {
     });
     endpoint.answer(endpoint.checks[0]);
     endpoint.answer(endpoint.checks[1]);
-    assert.deepEqual(
-      endpoint.checks.map((c) => c.text),
-      ['a', 'b', 'c'],
-    );
+    assert.deepEqual(endpoint.texts, ['a', 'b', 'c']);
     endpoint.answer(endpoint.checks[2]);
     assert.deepEqual(await Promise.all(answers), [[], [], []]);
   });
 
-  it("checks a slot's latest document, and drops the one it replaces", async () => {
+  it("checks a slot's latest document in the turn of the one it replaces", async () => {
     const { endpoint, client, serve } = ready();
-    const slot = {};
-    const first = ask(client, {}, 'first');
+    const slot = new Editor();
+    const first = ask(client, new Editor(), 'first');
     const replaced = ask(client, slot, 'old');
+    const last = ask(client, new Editor(), 'last');
     const latest = ask(client, slot, 'new');
     const again = ask(client, slot, 'new');
     assert.equal(await replaced, 'dropped');
     serve();
     endpoint.answer(endpoint.checks[0]);
     endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(
-      endpoint.checks.map((c) => c.text),
-      ['first', 'new'],
-    );
-    assert.deepEqual(await Promise.all([first, latest, again]), [[], [issue], [issue]]);
+    endpoint.answer(endpoint.checks[2]);
+    assert.deepEqual(endpoint.texts, ['first', 'new', 'last']);
+    assert.deepEqual(await Promise.all([first, latest, again, last]), [[], [issue], [issue], []]);
   });
 
-  it('settles every caller in its time, also those queued behind a dead worker', async (t) => {
+  it('drops a check that is out for a newer document, which waits for its answer', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { endpoint, client, serve } = ready();
     serve();
-    const sent = ask(client, {}, 'a', 50);
+    const slot = new Editor();
+    const old = ask(client, slot, 'old', 50);
+    const latest = ask(client, slot, 'new', 100);
+    assert.equal(await old, 'dropped');
+    t.mock.timers.tick(60);
+    assert.equal(await soFar(latest), 'pending');
+    assert.deepEqual(endpoint.texts, ['old']);
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    assert.deepEqual(endpoint.texts, ['old', 'new']);
+    endpoint.answer(endpoint.checks[1]);
+    assert.deepEqual(await latest, []);
+    // Its time limit went with the check: nothing is late.
+    assert.equal(slot.told, 0);
+  });
+
+  it('checks the document a slot waits for once, for every caller in its own time', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { endpoint, client, serve } = ready();
+    serve();
+    const slot = new Editor();
+    const queued = new Editor();
+    const [first, behind] = [ask(client, slot, 'same', 50), ask(client, queued, 'queued', 50)];
     t.mock.timers.tick(20);
-    const queued = ask(client, {}, 'b', 50);
+    const [second, last] = [ask(client, slot, 'same', 50), ask(client, queued, 'queued', 50)];
     t.mock.timers.tick(30);
-    assert.ok((await sent) instanceof NoAnswer);
-    assert.equal(await Promise.race([queued, tick().then(() => 'pending')]), 'pending');
+    assert.match(String(await first), /no answer in 50 ms/u);
+    assert.match(String(await behind), /no answer in 50 ms/u);
+    assert.equal(await soFar(second), 'pending');
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    endpoint.answer(endpoint.checks[1]);
+    assert.deepEqual(await Promise.all([second, last]), [[issue], []]);
+    assert.deepEqual(endpoint.texts, ['same', 'queued']);
+  });
+
+  it('settles what waits behind a dead worker in time, and sends none of it later', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { endpoint, client, serve } = ready();
+    serve();
+    const sent = ask(client, new Editor(), 'a', 50);
+    t.mock.timers.tick(20);
+    const queued = ask(client, new Editor(), 'b', 50);
+    const patient = ask(client, new Editor(), 'c', 200);
+    t.mock.timers.tick(30);
+    assert.match(String(await sent), /no answer in 50 ms/u);
+    assert.equal(await soFar(queued), 'pending');
     t.mock.timers.tick(20);
     assert.match(String(await queued), /no answer in 50 ms/u);
-    // The worker never answered: nothing more went to it.
-    assert.equal(endpoint.checks.length, 1);
+    // The first check is out for as long as the worker does not answer it.
+    assert.deepEqual(endpoint.texts, ['a']);
+    endpoint.answer(endpoint.checks[0]);
+    assert.deepEqual(endpoint.texts, ['a', 'c']);
+    endpoint.answer(endpoint.checks[1]);
+    assert.deepEqual(await patient, []);
   });
 
-  it('sends again once a worker that timed out answers, and says it serves', async (t) => {
+  it('tells the slots whose checks ran out of time once the worker serves', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { endpoint, client, serve } = ready();
+    const [late, unsent, asked, gone] = [new Editor(), new Editor(), new Editor(), new Editor()];
     serve();
-    const late = ask(client, {}, 'a', 50);
+    void ask(client, late, 'a', 50);
+    for (const slot of [unsent, asked, gone]) void ask(client, slot, 'b', 50);
     t.mock.timers.tick(50);
-    assert.ok((await late) instanceof NoAnswer);
-    const serving = new Promise<void>((resolve) => client.whenServing({}, resolve));
-    const next = ask(client, {}, 'b', 50);
-    endpoint.answer(endpoint.checks[0]);
-    await serving;
+    const next = ask(client, asked, 'c');
+    client.cancel(gone);
+    await tick();
+    assert.equal(late.told, 0);
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
     endpoint.answer(endpoint.checks[1]);
     assert.deepEqual(await next, []);
+    // The one that asked again has its answer, and the one that left wants none.
+    assert.deepEqual([late.told, unsent.told, asked.told, gone.told], [1, 1, 0, 0]);
+    // The late answer was not lost: its document is not checked again.
+    assert.deepEqual(await ask(client, late, 'a'), [issue]);
+    assert.deepEqual(endpoint.texts, ['a', 'c']);
+  });
+
+  it('tells no slot to ask again for a document the worker failed on, too late', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { endpoint, client, serve } = ready();
+    const [failed, other] = [new Editor(), new Editor()];
+    serve();
+    for (const slot of [failed, other]) void ask(client, slot, 'a', 50);
+    t.mock.timers.tick(50);
+    endpoint.answer(endpoint.checks[0], { error: 'boom' });
+    await tick();
+    assert.deepEqual([failed.told, other.told], [0, 1]);
+  });
+
+  it('answers a document again without the worker, until it gets another one', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const slot = new Editor();
+    const first = ask(client, slot, 'a');
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    assert.deepEqual(await first, [issue]);
+    // Out, then queued behind another slot's: either is dropped for the document it had before.
+    const out = ask(client, slot, 'b');
+    assert.deepEqual(await ask(client, slot, 'a'), [issue]);
+    assert.equal(await out, 'dropped');
+    const other = ask(client, new Editor(), 'other');
+    const queued = ask(client, slot, 'c');
+    assert.deepEqual(await ask(client, slot, 'a'), [issue]);
+    assert.equal(await queued, 'dropped');
+    endpoint.answer(endpoint.checks[1]);
+    endpoint.answer(endpoint.checks[2]);
+    assert.deepEqual(await other, []);
+    assert.deepEqual(endpoint.texts, ['a', 'b', 'other']);
+    // Another slot's document is its own to check.
+    void ask(client, new Editor(), 'a');
+    assert.deepEqual(endpoint.texts, ['a', 'b', 'other', 'a']);
+  });
+
+  it('tells documents apart by text, file name and configuration', async () => {
+    const { endpoint, client, serve } = ready();
+    const slot = new Editor();
+    const [text, filename, config] = ['a', 'zother.prog.abap', '{"rules":{}}'];
+    const dropped = [
+      ask(client, slot, 'b'),
+      ask(client, slot, text),
+      ask(client, slot, { text, filename }),
+    ];
+    const latest = ask(client, slot, { text, filename, config });
+    assert.deepEqual(await Promise.all(dropped), ['dropped', 'dropped', 'dropped']);
+    serve();
+    endpoint.answer(endpoint.checks[0]);
+    assert.deepEqual(await latest, []);
+    void ask(client, slot, { text, filename });
+    assert.equal(endpoint.checks.length, 2);
   });
 
   it('cancels a slot: its checks resolve dropped, and a queued one is not sent', async () => {
     const { endpoint, client, serve } = ready();
-    const [out, waiting] = [{}, {}];
+    const [out, waiting] = [new Editor(), new Editor()];
     serve();
     const sent = ask(client, out, 'a');
     const queued = ask(client, waiting, 'b');
@@ -285,14 +406,11 @@ describe('the lint client', () => {
     client.cancel(waiting);
     assert.deepEqual(await Promise.all([sent, queued]), ['dropped', 'dropped']);
     // The cancelled check is still out: the next goes once the worker answers it.
-    const next = ask(client, {}, 'c');
-    assert.equal(endpoint.checks.length, 1);
+    const next = ask(client, new Editor(), 'c');
+    assert.deepEqual(endpoint.texts, ['a']);
     endpoint.answer(endpoint.checks[0], { issues: [issue] });
     endpoint.answer(endpoint.checks[1]);
-    assert.deepEqual(
-      endpoint.checks.map((c) => c.text),
-      ['a', 'c'],
-    );
+    assert.deepEqual(endpoint.texts, ['a', 'c']);
     assert.deepEqual(await next, []);
   });
 
@@ -300,23 +418,18 @@ describe('the lint client', () => {
     const { endpoint, client, serve } = ready();
     serve();
     const slot = cancelled(client);
-    assert.equal(endpoint.checks.length, 1);
+    assert.deepEqual(endpoint.texts, ['a']);
     // A WeakRef holds its target until the job that made it ends.
     await tick();
     gc();
     assert.equal(slot.deref(), undefined);
-    // The worker answers at last: the next check goes, and the cancelled slot's wait is gone.
-    const next = ask(client, {}, 'b');
-    endpoint.answer(endpoint.checks[0]);
-    endpoint.answer(endpoint.checks[1]);
-    assert.deepEqual(await next, []);
   });
 
   it('takes only the answers to its own checks when clients share an endpoint', async () => {
     const { endpoint, client: one, serve } = ready();
     const other = new LintClient(endpoint);
-    const mine = ask(one, {}, 'mine');
-    const theirs = ask(other, {}, 'theirs');
+    const mine = ask(one, new Editor(), 'mine');
+    const theirs = ask(other, new Editor(), 'theirs');
     serve();
     const [check, otherCheck] = endpoint.checks;
     assert.equal(check?.id, otherCheck?.id); // each client numbers its own checks
@@ -325,426 +438,150 @@ describe('the lint client', () => {
     assert.deepEqual(await Promise.all([mine, theirs]), [[], [issue]]);
   });
 
-  it('rejects a malformed answer and goes on', async () => {
+  it('rejects the check whose answer is malformed or cannot be read, and goes on', async () => {
     const { endpoint, client, serve } = ready();
     serve();
-    const broken = ask(client, {}, 'a');
-    const next = ask(client, {}, 'b');
+    const slot = new Editor();
+    const [malformed, unreadable] = [ask(client, slot, 'a'), ask(client, new Editor(), 'b')];
     endpoint.answer(endpoint.checks[0], {});
-    assert.match(String(await broken), /malformed answer/u);
-    endpoint.answer(endpoint.checks[1]);
-    assert.deepEqual(await next, []);
-  });
-
-  it('rejects the check that is out on a message error, and goes on', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const lost = ask(client, {}, 'a');
-    const next = ask(client, {}, 'b');
+    assert.match(String(await malformed), /malformed answer/u);
+    // An error is not kept: the same document is checked again.
+    const again = ask(client, slot, 'a');
     endpoint.send(null, 'messageerror');
-    assert.match(String(await lost), /could not be read/u);
-    endpoint.answer(endpoint.checks[1]);
+    assert.match(String(await unreadable), /could not be read/u);
+    endpoint.answer(endpoint.checks[2], { issues: [issue] });
+    assert.deepEqual(await again, [issue]);
+    assert.deepEqual(endpoint.texts, ['a', 'b', 'a']);
+  });
+
+  it('rejects every check when the handshake cannot be read, and tries it again', async () => {
+    const { endpoint, client, serve } = ready();
+    const failed = [ask(client, new Editor(), 'a'), ask(client, new Editor(), 'b')];
+    endpoint.send(null, 'messageerror');
+    const unreadable = 'the abaplint worker sent a message that could not be read';
+    assert.deepEqual(await Promise.all(failed), [unreadable, unreadable]);
+    const next = ask(client, new Editor(), 'c');
+    assert.deepEqual(endpoint.posted, ['abap-lint:hello', 'abap-lint:hello']);
+    serve();
+    endpoint.answer(endpoint.checks[0]);
     assert.deepEqual(await next, []);
   });
 
-  it('recovers after a lost reply when the worker announces READY again', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const timedOut = ask(client, {}, 'first', 10);
-    assert.match(String(await timedOut), /gave no answer/u);
-    assert.equal(endpoint.checks.length, 1);
-    // Worker restarts and sends READY without answering the lost check.
-    serve();
-    const next = ask(client, {}, 'second', 500);
-    assert.equal(endpoint.checks.length, 2);
-    assert.equal(endpoint.checks[1]?.text, 'second');
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await next, [issue]);
-  });
-
-  it('does not trigger whenServing retries after a late worker error for the failed slot, but wakes unrelated slots', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slotA = {};
-    const slotB = {};
-    const timedOutA = ask(client, slotA, 'a', 10);
-    assert.match(String(await timedOutA), /gave no answer/u);
-    let retriedA = 0;
-    let retriedB = 0;
-    client.whenServing(slotA, () => retriedA++);
-    client.whenServing(slotB, () => retriedB++);
-    endpoint.answer(endpoint.checks[0], { error: 'boom' });
-    assert.equal(retriedA, 0);
-    assert.equal(retriedB, 1);
-  });
-
-  it('requeues an in-flight check when a restarted worker sends READY before timeout', async () => {
+  it('sends the check that is out again when another worker is ready', async () => {
     const { endpoint, client } = ready();
-    const slot = {};
-    const first = ask(client, slot, 'a', 500);
-    // Worker session 1 announces READY once, receives check 0, then restarts as session 2.
-    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
-    assert.equal(endpoint.checks.length, 1);
-    // Duplicate READY from the same session (e.g. HELLO reply) must not resend check 0.
-    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
-    assert.equal(endpoint.checks.length, 1);
-    // New worker session before the first answer immediately retires and requeues check 0.
-    endpoint.send({ type: 'abap-lint:ready', session: 's2' });
-    assert.equal(endpoint.checks.length, 2);
+    const slot = new Editor();
+    const first = ask(client, slot, 'a');
+    assert.deepEqual(endpoint.texts, []);
+    endpoint.send(announce('one'));
+    assert.deepEqual(endpoint.texts, ['a']);
+    // The same worker again, answering a second hello: it has the check.
+    endpoint.send(announce('one'));
+    assert.deepEqual(endpoint.texts, ['a']);
+    endpoint.send(announce('two'));
+    assert.deepEqual(endpoint.texts, ['a', 'a']);
+    // What the first one still says of it counts no more.
+    endpoint.answer(endpoint.checks[0]);
+    assert.equal(await soFar(first), 'pending');
     endpoint.answer(endpoint.checks[1], { issues: [issue] });
     assert.deepEqual(await first, [issue]);
-
-    // A later worker restart invalidates cached results from the previous session.
-    endpoint.send({ type: 'abap-lint:ready', session: 's3' });
-    const rechecked = ask(client, slot, 'a', 500);
-    assert.equal(endpoint.checks.length, 3);
-    endpoint.answer(endpoint.checks[2], { issues: [] });
+    // Nor do the issues of the second, once there is a third.
+    endpoint.send(announce('three'));
+    const rechecked = ask(client, slot, 'a');
+    endpoint.answer(endpoint.checks[2]);
     assert.deepEqual(await rechecked, []);
   });
 
-  it('keeps an unanswered check reserved on duplicate same-session READY even after supersession', async () => {
+  it('takes a worker without a name for another one each time it is ready', async () => {
     const { endpoint, client } = ready();
-    const slot = {};
-    const first = ask(client, slot, 'a', 500);
-    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
-    assert.equal(endpoint.checks.length, 1);
-    const second = ask(client, slot, 'b', 500);
-    assert.equal(await first, 'dropped');
-    // Duplicate same-session READY must not post 'b' while 'a' is still unanswered.
-    endpoint.send({ type: 'abap-lint:ready', session: 's1' });
-    assert.equal(endpoint.checks.length, 1);
-    endpoint.answer(endpoint.checks[0]);
-    assert.equal(endpoint.checks.length, 2);
-    assert.equal(endpoint.checks[1]?.text, 'b');
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await second, [issue]);
-  });
-
-  it('preserves a reentrant request triggered while superseding an in-flight check', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slot = {};
-    let reentrant: Promise<unknown> | undefined;
-    const first = new Promise((resolve, reject) =>
-      client.request(
-        slot,
-        { text: 'a', filename: 'zcode.prog.abap', config: '{}' },
-        {
-          resolve: (value) => {
-            reentrant = ask(client, slot, 'c');
-            resolve(value);
-          },
-          reject,
-        },
-        500,
-      ),
-    );
-    const second = ask(client, slot, 'b');
-    assert.equal(await first, undefined);
-    assert.equal(await second, 'dropped');
-    endpoint.answer(endpoint.checks[0]);
-    assert.equal(endpoint.checks.length, 2);
-    assert.equal(endpoint.checks[1]?.text, 'c');
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await reentrant, [issue]);
-  });
-
-  it('rolls back listeners and fails callers if endpoint.start() throws', async () => {
-    const endpoint = new Scripted();
-    let shouldThrow = true;
-    (endpoint as AbapLintEndpoint).start = () => {
-      if (shouldThrow) throw new Error('port closed');
-    };
-    const client = new LintClient(endpoint);
-    const failed = ask(client, {}, 'a');
-    assert.match(String(await failed), /port closed/u);
-    assert.equal(endpoint.listeners.message.size, 0);
-    assert.equal(endpoint.listeners.messageerror.size, 0);
-    assert.equal(endpoint.listeners.error.size, 0);
-    // Transient start failure can recover on a later request.
-    shouldThrow = false;
-    const next = ask(client, {}, 'b');
+    const outcome = ask(client, new Editor(), 'a');
+    for (const message of ['abap-lint:ready', 'abap-lint:ready', announce('one')]) {
+      endpoint.send(message);
+    }
+    assert.deepEqual(endpoint.texts, ['a', 'a', 'a']);
     endpoint.send('abap-lint:ready');
-    endpoint.answer(endpoint.checks[0]);
-    assert.deepEqual(await next, []);
+    endpoint.answer(endpoint.checks[3]);
+    assert.deepEqual(await outcome, []);
   });
 
-  it('accepts timeout: Infinity without immediately timing out', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const pending = ask(client, {}, 'a', Number.POSITIVE_INFINITY);
-    await tick();
-    endpoint.answer(endpoint.checks[0], { issues: [issue] });
-    assert.deepEqual(await pending, [issue]);
+  it('forgets a check nobody waits for when another worker is ready', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { endpoint, client } = ready();
+    const slot = new Editor();
+    const late = ask(client, slot, 'a', 50);
+    endpoint.send(announce('one'));
+    t.mock.timers.tick(50);
+    assert.match(String(await late), /no answer/u);
+    endpoint.send(announce('two'));
+    const dropped = ask(client, slot, 'b');
+    const latest = ask(client, slot, 'c');
+    assert.equal(await dropped, 'dropped');
+    endpoint.send(announce('three'));
+    endpoint.answer(endpoint.checks[2]);
+    assert.deepEqual(await latest, []);
+    assert.deepEqual(endpoint.texts, ['a', 'b', 'c']);
+    assert.equal(slot.told, 1);
   });
 
-  it('rejects every waiting check when the endpoint throws, and tries again later', async () => {
+  it('rejects every check when the endpoint throws, and tries again later', async () => {
     const { endpoint, client, serve } = ready();
     endpoint.failure = new Error('closed');
-    assert.match(String(await ask(client, {}, 'a')), /closed/u);
+    assert.equal(await ask(client, new Editor(), 'a'), 'closed');
     endpoint.failure = undefined;
-    const retried = ask(client, {}, 'b');
+    const retried = ask(client, new Editor(), 'b');
     assert.deepEqual(endpoint.posted, ['abap-lint:hello']);
     serve();
-    const queued = ask(client, {}, 'c');
+    const queued = [ask(client, new Editor(), 'c'), ask(client, new Editor(), 'd')];
     endpoint.failure = new Error('cannot clone');
     endpoint.answer(endpoint.checks[0]);
-    assert.deepEqual((await Promise.all([retried, queued])).map(String), [
-      '',
-      'Error: cannot clone',
-    ]);
+    assert.deepEqual(await retried, []);
+    assert.deepEqual(await Promise.all(queued), ['cannot clone', 'cannot clone']);
     // Nothing is left out: the next check goes straight to the worker.
     endpoint.failure = undefined;
-    const next = ask(client, {}, 'd');
-    endpoint.answer(endpoint.checks.at(-1));
+    const next = ask(client, new Editor(), 'e');
+    assert.deepEqual(endpoint.texts, ['b', 'e']);
+    endpoint.answer(endpoint.checks[1]);
     assert.deepEqual(await next, []);
   });
 
-  it('joins an in-flight check for the same slot and document without sending a duplicate', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+  it('rejects the checks when the endpoint cannot be started, and tries again later', async () => {
     const { endpoint, client, serve } = ready();
+    let failure: unknown = 'port closed';
+    (endpoint as AbapLintEndpoint).start = () => {
+      if (failure) throw failure;
+    };
+    assert.equal(await ask(client, new Editor(), 'a'), 'port closed');
+    assert.deepEqual(endpoint.posted, []);
+    failure = undefined;
+    const next = ask(client, new Editor(), 'b');
     serve();
-    const slot = {};
-    const first = ask(client, slot, 'same', 50);
-    t.mock.timers.tick(20);
-    const second = ask(client, slot, 'same', 50);
-    assert.equal(endpoint.checks.length, 1);
-    t.mock.timers.tick(30);
-    // First timed out, second still waits on the same in-flight check.
-    assert.ok((await first) instanceof NoAnswer);
-    assert.equal(await Promise.race([second, tick().then(() => 'pending')]), 'pending');
-    endpoint.answer(endpoint.checks[0], { issues: [issue] });
-    assert.deepEqual(await second, [issue]);
-    assert.equal(endpoint.checks.length, 1);
-  });
-
-  it('supersedes an in-flight check when the same slot requests a different document', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slot = {};
-    const oldDoc = ask(client, slot, 'old', 50);
-    assert.equal(endpoint.checks.length, 1);
-    const newDoc = ask(client, slot, 'new', 100);
-    assert.equal(await oldDoc, 'dropped');
-    // Old timer was cleared: ticking past 50 ms does not reject anything.
-    t.mock.timers.tick(60);
-    assert.equal(await Promise.race([newDoc, tick().then(() => 'pending')]), 'pending');
-    endpoint.answer(endpoint.checks[0], { issues: [issue] });
-    assert.equal(endpoint.checks.length, 2);
-    assert.equal(endpoint.checks[1]?.text, 'new');
-    endpoint.answer(endpoint.checks[1], { issues: [] });
-    assert.deepEqual(await newDoc, []);
-  });
-
-  it('does not cache transient errors, so the same document can be retried after messageerror', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slot = {};
-    const failed = ask(client, slot, 'a');
-    endpoint.send(null, 'messageerror');
-    assert.match(String(await failed), /could not be read/u);
-    const retried = ask(client, slot, 'a');
-    assert.equal(endpoint.checks.length, 2);
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await retried, [issue]);
-  });
-
-  it('fails in-flight and queued checks immediately on an endpoint error event', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slot = {};
-    const sent = ask(client, slot, 'a', 60_000);
-    const queued = ask(client, {}, 'b', 60_000);
-    endpoint.fail({ message: 'worker crashed' });
-    assert.deepEqual((await Promise.all([sent, queued])).map(String), [
-      'Error: worker crashed',
-      'Error: worker crashed',
-    ]);
-    // Can retry the same slot/document afterwards and also handles Error objects and empty events.
-    const retried = ask(client, slot, 'a', 60_000);
-    endpoint.fail({ error: new Error('oom') });
-    assert.equal(String(await retried), 'Error: oom');
-    const generic = ask(client, slot, 'a', 60_000);
-    endpoint.fail({});
-    assert.equal(String(await generic), 'Error: the abaplint worker failed');
-  });
-
-  it('flushes whenServing safely: skips cancelled slots, runs after throws, and skips on post failure', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const first = ask(client, {}, 'first');
-    const a = {};
-    const b = {};
-    const c = {};
-    const ran: string[] = [];
-    client.whenServing(a, () => {
-      ran.push('a');
-      client.cancel(b);
-      throw new Error('boom');
-    });
-    client.whenServing(b, () => ran.push('b'));
-    client.whenServing(c, () => ran.push('c'));
-    assert.throws(() => endpoint.answer(endpoint.checks[0]), /boom/u);
-    assert.deepEqual(await first, []);
-    assert.deepEqual(ran, ['a', 'c']);
-
-    // Does not flush whenServing when posting the next check throws.
-    let called = false;
-    const out = ask(client, {}, 'out');
-    const next = ask(client, {}, 'next');
-    client.whenServing({}, () => {
-      called = true;
-    });
-    endpoint.failure = new Error('broken');
-    endpoint.answer(endpoint.checks.at(-1));
-    assert.deepEqual(await out, []);
-    assert.match(String(await next), /broken/u);
-    assert.equal(called, false);
-  });
-
-  it('clears all caller timers and settles remaining callers when a callback throws', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { endpoint, client, serve } = ready();
-    serve();
-    const slot = {};
-    const doc = { text: 'a', filename: 'zcode.prog.abap', config: '{}' };
-    const settled: string[] = [];
-    client.request(
-      slot,
-      doc,
-      {
-        resolve: () => {
-          settled.push('first');
-          throw new Error('bad caller');
-        },
-        reject: () => settled.push('first-reject'),
-      },
-      50,
-    );
-    client.request(
-      slot,
-      doc,
-      {
-        resolve: () => settled.push('second'),
-        reject: () => settled.push('second-reject'),
-      },
-      50,
-    );
-    assert.throws(() => endpoint.answer(endpoint.checks[0], { issues: [issue] }), /bad caller/u);
-    assert.deepEqual(settled, ['first', 'second']);
-    // Ticking past the timeout must not reject either caller.
-    t.mock.timers.tick(100);
-    assert.deepEqual(settled, ['first', 'second']);
-  });
-
-  it('pumps the next queued check even when a caller callback throws', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const doc = { text: 'a', filename: 'zcode.prog.abap', config: '{}' };
-    client.request(
-      {},
-      doc,
-      {
-        resolve: () => {
-          throw new Error('caller threw');
-        },
-        reject: () => {},
-      },
-      1000,
-    );
-    const next = ask(client, {}, 'b');
-    assert.throws(() => endpoint.answer(endpoint.checks[0]), /caller threw/u);
-    assert.deepEqual(
-      endpoint.checks.map((c) => c.text),
-      ['a', 'b'],
-    );
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await next, [issue]);
-  });
-
-  it('clears a stale whenServing callback when the slot makes a newer request', async () => {
-    const { endpoint, client, serve } = ready();
-    serve();
-    const first = ask(client, {}, 'first');
-    const slot = {};
-    let staleCalled = false;
-    client.whenServing(slot, () => {
-      staleCalled = true;
-    });
-    const newer = ask(client, slot, 'newer');
     endpoint.answer(endpoint.checks[0]);
-    endpoint.answer(endpoint.checks[1], { issues: [issue] });
-    assert.deepEqual(await Promise.all([first, newer]), [[], [issue]]);
-    assert.equal(staleCalled, false);
+    assert.deepEqual(await next, []);
   });
 
-  it('keeps a queued slot in place when a newer document supersedes it', async () => {
+  it('rejects every check on an error event of the endpoint', async () => {
     const { endpoint, client, serve } = ready();
     serve();
-    const a = {};
-    const b = {};
-    const c = {};
-    const inFlight = ask(client, b, 'b');
-    const oldA = ask(client, a, 'a1');
-    const queuedC = ask(client, c, 'c');
-    const newA = ask(client, a, 'a2');
-    assert.equal(await oldA, 'dropped');
-    endpoint.answer(endpoint.checks[0]);
-    endpoint.answer(endpoint.checks[1]);
-    endpoint.answer(endpoint.checks[2]);
-    await Promise.all([inFlight, newA, queuedC]);
-    assert.deepEqual(
-      endpoint.checks.map((check) => check.text),
-      ['b', 'a2', 'c'],
-    );
+    const outcomes = (event: object) => {
+      const [sent, queued] = [ask(client, new Editor(), 'a'), ask(client, new Editor(), 'b')];
+      endpoint.fail(event);
+      return Promise.all([sent, queued]);
+    };
+    const crash = { message: 'Uncaught', error: new Error('oom') };
+    const failed = 'the abaplint worker failed';
+    assert.deepEqual(await outcomes({ message: 'crashed' }), ['crashed', 'crashed']);
+    assert.deepEqual(await outcomes(crash), ['oom', 'oom']);
+    assert.deepEqual(await outcomes({ message: '' }), [failed, failed]);
+    assert.deepEqual(await outcomes({}), [failed, failed]);
   });
 
-  it('throws AggregateError when multiple callers throw in the same settle batch', () => {
+  it('gives a check without a time limit the longest delay a timer takes', async (t) => {
+    const timer = t.mock.method(globalThis, 'setTimeout');
     const { endpoint, client, serve } = ready();
     serve();
-    const slot = {};
-    const doc = { text: 'a', filename: 'zcode.prog.abap', config: '{}' };
-    client.request(
-      slot,
-      doc,
-      {
-        resolve: () => {
-          throw new Error('first boom');
-        },
-        reject: () => {},
-      },
-      100,
-    );
-    client.request(
-      slot,
-      doc,
-      {
-        resolve: () => {
-          throw new Error('second boom');
-        },
-        reject: () => {},
-      },
-      100,
-    );
-    assert.throws(
-      () => endpoint.answer(endpoint.checks[0], { issues: [issue] }),
-      (error: unknown) =>
-        error instanceof AggregateError &&
-        error.errors.length === 2 &&
-        String(error.errors[0]) === 'Error: first boom' &&
-        String(error.errors[1]) === 'Error: second boom',
-    );
+    const outcome = ask(client, new Editor(), 'a', Number.POSITIVE_INFINITY);
+    // A timer with a longer delay, or an infinite one, runs out at once.
+    assert.equal(timer.mock.calls[0]?.arguments[1], 2 ** 31 - 1);
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    assert.deepEqual(await outcome, [issue]);
   });
-});
-
-it('rejects queued checks on an unreadable handshake and can retry', async () => {
-  const { client, endpoint, serve } = ready();
-  const first = ask(client, {}, 'a', 100);
-  endpoint.send(null, 'messageerror');
-  assert.match(String(await first), /could not be read/u);
-  const next = ask(client, {}, 'b');
-  serve();
-  endpoint.answer(endpoint.checks[0]);
-  assert.deepEqual(await next, []);
 });

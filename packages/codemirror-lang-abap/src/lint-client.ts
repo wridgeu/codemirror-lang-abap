@@ -1,6 +1,7 @@
 // The editor's side of an endpoint: the handshake, and the schedule of the checks every source on
-// the endpoint sends. Transport and callers are kept apart: one check at most is out at a time,
-// held until the worker answers it, while every caller settles in its own time limit.
+// the endpoint sends. One check at most is out at a time, held until the worker answers it, while
+// every caller settles within its own time limit.
+import { kept } from './kept.ts';
 import {
   check,
   dataOf,
@@ -18,6 +19,7 @@ import {
  */
 export interface AbapLintEndpoint {
   postMessage(message: unknown): void;
+  /** As in the DOM, a listener added again is still called once. */
   addEventListener(
     type: 'message' | 'messageerror' | 'error',
     listener: (event: object) => void,
@@ -34,18 +36,20 @@ export interface AbapLintEndpoint {
 declare function setTimeout(run: () => void, ms: number): unknown;
 declare function clearTimeout(timer: unknown): void;
 
-/** Who waits for a check. Each is settled exactly once, synchronously, by the client. */
+// The longest delay a timer takes; a longer one would run out at once.
+const MAX_DELAY = 0x7fffffff;
+
+/** Where checks come from: an editor, say. It waits for one check at most, its latest. */
+export interface Slot {
+  /** The worker serves again after a check of this slot got no answer in time. */
+  served(): void;
+}
+
+/** Who waits for a check. Each is settled exactly once, synchronously, and must not throw. */
 export interface Caller {
   /** The issues, or undefined when the check was dropped unchecked (superseded or cancelled). */
   resolve(issues: Issue[] | undefined): void;
   reject(error: Error): void;
-}
-
-/** The rejection of a check the worker did not answer in time. */
-export class NoAnswer extends Error {
-  constructor(ms: number) {
-    super(`the abaplint worker gave no answer in ${ms} ms`);
-  }
 }
 
 /** The text and file name to check, and the configuration as JSON. */
@@ -55,385 +59,232 @@ interface Document {
   config: string;
 }
 
-/** A check to send, and the callers that wait for it, each with its timer. */
+/** A check, and the callers that wait for it, each with the timer of its time limit. */
 interface Pending {
-  slot: object;
-  document: Document;
-  callers: Map<Caller, unknown>;
+  readonly slot: Slot;
+  readonly document: Document;
+  readonly callers: Map<Caller, unknown>;
 }
 
 const same = (a: Document, b: Document) =>
   a.text === b.text && a.filename === b.filename && a.config === b.config;
 
-/** What the worker said of a check: its issues, or an error. */
-type Result = Issue[] | Error;
-
-const deliver = (result: Result) => (caller: Caller) =>
-  result instanceof Error ? caller.reject(result) : caller.resolve(result);
-
+/** The error an endpoint's `error` event reports. */
 function errorOf(event: object): Error {
-  const { error, message } = event as { error?: unknown; message?: unknown };
-  if (error instanceof Error) return error;
-  if (typeof message === 'string' && message) return new Error(message);
-  return new Error('the abaplint worker failed');
+  const { error, message } = event as { error?: unknown; message?: string };
+  return error instanceof Error ? error : new Error(message || 'the abaplint worker failed');
 }
 
-function rethrow(failures: unknown[], message: string): void {
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, message);
-}
-
-function settle(pending: Pending, done: (caller: Caller) => void): void {
-  const callers = [...pending.callers];
-  pending.callers.clear();
-  for (const [, timer] of callers) if (timer !== undefined) clearTimeout(timer);
-  const failures: unknown[] = [];
-  for (const [caller] of callers) {
-    try {
-      done(caller);
-    } catch (error) {
-      failures.push(error);
-    }
+/** Settles every caller of a check that the client has let go of. */
+function settle({ callers }: Pending, done: (caller: Caller) => void): void {
+  for (const [caller, timer] of callers) {
+    clearTimeout(timer);
+    done(caller);
   }
-  rethrow(failures, 'lint callers failed');
 }
-
-function settleSuperseded(
-  first: Pending | undefined,
-  second: Pending | undefined,
-  cached?: { caller: Caller; issues: Issue[] },
-): void {
-  const failures: unknown[] = [];
-  for (const stale of [first, second]) {
-    if (!stale) continue;
-    try {
-      settle(stale, (waiting) => waiting.resolve(undefined));
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (cached) {
-    try {
-      cached.caller.resolve(cached.issues);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  rethrow(failures, 'lint callers failed');
-}
-
-const MAX_TIMEOUT = 0x7fffffff;
-
-type ConnectionState =
-  | { kind: 'idle' }
-  | { kind: 'listening' }
-  | { kind: 'handshaking' }
-  | { kind: 'ready'; session: string | undefined };
-
-type InFlightState =
-  | { kind: 'idle' }
-  | { kind: 'active'; id: number; pending: Pending }
-  | { kind: 'orphaned'; id: number };
 
 /** The client of one endpoint. Every source on the endpoint sends its checks through it. */
 export class LintClient {
   readonly #endpoint: AbapLintEndpoint;
   // Two clients may share an endpoint (two copies of this module): ids tell their answers apart.
-  readonly #id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  readonly #id = String(Math.random());
   #next = 0;
-  #generation = 0;
-  #conn: ConnectionState = { kind: 'idle' };
-  readonly #onMessage = (event: object): void => this.#receive(dataOf(event));
-  readonly #onMessageError = (): void => {
-    const error = new Error('the abaplint worker sent a message that could not be read');
-    if (this.#conn.kind === 'handshaking') this.#fail(error);
-    else this.#answered(error);
-  };
-  readonly #onError = (event: object): void => this.#fail(errorOf(event));
+  #state: 'idle' | 'greeting' | 'ready' = 'idle';
+  /** What the worker called itself when it was ready last, if it did. */
+  #session: string | undefined;
   /** The checks to send, each slot's latest, in the order the slots first asked. */
-  readonly #queue = new Map<object, Pending>();
+  readonly #queue = new Map<Slot, Pending>();
   /**
-   * The check the worker has and has not answered, held until it answers. Detaching a slot moves
-   * it to `orphaned` so a worker that never answers keeps no editor alive.
+   * The check the worker has not answered yet, held until it does. Its slot may have dropped it
+   * since: then it holds nothing of the slot, so a worker that never answers keeps no editor alive.
    */
-  #inFlight: InFlightState = { kind: 'idle' };
+  #out: { readonly id: number; pending: Pending | undefined } | undefined;
   /**
-   * Each slot's last answered issues. The same document again gets its issues unsent, so a slot
-   * the worker served (in time or late) never takes the endpoint again for that document. Errors
-   * are not cached, so transient worker/transport failures can be retried.
+   * The issues each slot got last, and for what. The same document again gets them unsent, so a
+   * slot the worker served (in time or late) never takes the endpoint again for that document.
+   * Errors are not kept: another try may succeed.
    */
-  readonly #results = new WeakMap<
-    object,
-    { generation: number; document: Document; issues: Issue[] }
-  >();
-  /** What each slot runs once the worker serves again. */
-  readonly #serving = new Map<object, () => void>();
+  #known = new WeakMap<Slot, { document: Document; issues: Issue[] }>();
+  /** The slots with a check that got no answer in time, to tell once the worker serves again. */
+  readonly #unserved = new Set<Slot>();
 
   constructor(endpoint: AbapLintEndpoint) {
     this.#endpoint = endpoint;
   }
 
   /**
-   * Checks `document` for `caller` in `ms` milliseconds at most, counted from now. A slot (an
-   * editor, say) has one check waiting at most: a newer document replaces the one it waits with
-   * (or supersedes one already in flight), whose callers get undefined, and keeps its place in
-   * the queue; the same document again joins. A document the worker answered with issues for the
-   * slot last settles at once with those issues.
+   * Checks `document` for `caller` in `ms` milliseconds at most, counted from now. The document
+   * the slot waits for already is checked once for both callers; another one takes its place, also
+   * in the queue, and its callers get undefined. The document the slot has issues for settles at
+   * once.
    */
-  request(slot: object, document: Document, caller: Caller, ms: number): void {
-    this.#serving.delete(slot);
-    const known = this.#results.get(slot);
-    if (known && known.generation === this.#generation && same(known.document, document)) {
-      const sentPending = this.#detachSent(slot);
-      const queuedPending = this.#detachQueued(slot);
-      settleSuperseded(sentPending, queuedPending, { caller, issues: known.issues });
+  request(slot: Slot, document: Document, caller: Caller, ms: number): void {
+    this.#unserved.delete(slot);
+    const known = this.#known.get(slot);
+    if (known && same(known.document, document)) {
+      this.#drop(slot);
+      caller.resolve(known.issues);
       return;
     }
-    const sentState = this.#joinOrSupersedeSent(slot, document, caller, ms);
-    if (sentState === 'joined') return;
-    const replaced = this.#enqueue(slot, document, caller, ms);
-    try {
-      settleSuperseded(replaced, sentState);
-    } finally {
-      if (this.#greet()) this.#pump();
-    }
-  }
-
-  #joinOrSupersedeSent(
-    slot: object,
-    document: Document,
-    caller: Caller,
-    ms: number,
-  ): 'joined' | Pending | undefined {
-    const flight = this.#inFlight;
-    if (flight.kind !== 'active' || flight.pending.slot !== slot) return undefined;
-    if (same(flight.pending.document, document)) {
-      flight.pending.callers.set(caller, this.#schedule(flight.pending, caller, ms));
-      return 'joined';
-    }
-    this.#inFlight = { kind: 'orphaned', id: flight.id };
-    return flight.pending;
-  }
-
-  #enqueue(slot: object, document: Document, caller: Caller, ms: number): Pending | undefined {
-    let pending = this.#queue.get(slot);
-    if (pending && !same(pending.document, document)) {
-      const replaced = pending;
-      pending = { slot, document, callers: new Map() };
-      // Register caller before settling `replaced` so a reentrant request settles this caller too.
-      pending.callers.set(caller, this.#schedule(pending, caller, ms));
-      this.#queue.set(slot, pending);
-      return replaced;
-    }
-    if (!pending) this.#queue.set(slot, (pending = { slot, document, callers: new Map() }));
-    pending.callers.set(caller, this.#schedule(pending, caller, ms));
-    return undefined;
-  }
-
-  #schedule(pending: Pending, caller: Caller, ms: number): unknown {
-    if (ms === Number.POSITIVE_INFINITY) return undefined;
-    const delay = Number.isFinite(ms) ? Math.min(Math.max(0, ms), MAX_TIMEOUT) : 0;
-    return setTimeout(() => this.#expire(pending, caller, ms), delay);
-  }
-
-  /** Settles the callers of `slot` with undefined; an answer the worker still sends is dropped. */
-  cancel(slot: object): void {
-    const queuedPending = this.#detachQueued(slot);
-    this.#serving.delete(slot);
-    this.#results.delete(slot);
-    const sentPending = this.#detachSent(slot);
-    settleSuperseded(queuedPending, sentPending);
-  }
-
-  /**
-   * Runs `then` once the worker is ready for the next check: a late answer, or a late handshake.
-   * A slot waits once, for its latest `then`; cancelling the slot drops it.
-   */
-  whenServing(slot: object, then: () => void): void {
-    this.#serving.set(slot, then);
-  }
-
-  /** Detaches the check `slot` has in flight without settling it yet. */
-  #detachSent(slot: object): Pending | undefined {
-    const flight = this.#inFlight;
-    if (flight.kind !== 'active' || flight.pending.slot !== slot) return undefined;
-    this.#inFlight = { kind: 'orphaned', id: flight.id };
-    return flight.pending;
-  }
-
-  /** Detaches the check `slot` has queued without settling it yet. */
-  #detachQueued(slot: object): Pending | undefined {
-    const queued = this.#queue.get(slot);
-    this.#queue.delete(slot);
-    return queued;
-  }
-
-  #expire(pending: Pending, caller: Caller, ms: number): void {
-    pending.callers.delete(caller);
-    const queued = this.#queue.get(pending.slot) === pending;
-    if (queued && !pending.callers.size) this.#queue.delete(pending.slot);
-    caller.reject(new NoAnswer(ms));
-  }
-
-  /** Starts the handshake on the first check, so a client that never checks never posts. */
-  #greet(): boolean {
-    if (this.#conn.kind === 'handshaking' || this.#conn.kind === 'ready') return true;
-    if (this.#conn.kind === 'idle') {
-      const added: Array<['message' | 'messageerror' | 'error', (event: object) => void]> = [];
-      try {
-        this.#endpoint.addEventListener('message', this.#onMessage);
-        added.push(['message', this.#onMessage]);
-        this.#endpoint.addEventListener('messageerror', this.#onMessageError);
-        added.push(['messageerror', this.#onMessageError]);
-        this.#endpoint.addEventListener('error', this.#onError);
-        added.push(['error', this.#onError]);
-        this.#endpoint.start?.();
-        this.#conn = { kind: 'listening' };
-      } catch (error) {
-        for (const [type, listener] of added) this.#endpoint.removeEventListener(type, listener);
-        this.#fail(error instanceof Error ? error : new Error(String(error)));
-        return false;
-      }
-    }
-    this.#conn = { kind: 'handshaking' };
-    return this.#post(HELLO);
-  }
-
-  #receive(data: unknown): void {
-    const ready = readReady(data);
-    if (ready) {
-      this.#onReady(ready.session);
-      return;
-    }
-    const answer = readAnswer(data, this.#id);
-    if (answer && this.#inFlight.kind !== 'idle' && answer.id === this.#inFlight.id) {
-      this.#answered(answer.result);
-    }
-  }
-
-  #onReady(session: string | undefined): void {
-    const restarted =
-      this.#conn.kind === 'ready' &&
-      (session === undefined || this.#conn.session === undefined || session !== this.#conn.session);
-    this.#conn = { kind: 'ready', session };
-    if (restarted) {
-      this.#generation++;
-      if (this.#inFlight.kind !== 'idle') {
-        const pending = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
-        this.#retireSent(pending);
-      }
-    }
+    const pending = this.#pendingFor(slot, document);
+    pending.callers.set(caller, this.#limit(pending, caller, ms));
+    if (this.#state === 'idle') this.#greet();
     this.#pump();
   }
 
-  #retireSent(pending: Pending | undefined): void {
-    this.#inFlight = { kind: 'idle' };
-    if (pending?.callers.size && !this.#queue.has(pending.slot)) {
-      this.#queue.set(pending.slot, pending);
-    }
+  /** Settles the callers of `slot` with undefined; an answer the worker still sends is dropped. */
+  cancel(slot: Slot): void {
+    this.#unserved.delete(slot);
+    this.#drop(slot);
   }
 
-  /** Hands the check that is out its result, keeps issues for its slot, and sends the next. */
-  #answered(result: Result): void {
-    const flight = this.#inFlight;
-    if (flight.kind === 'idle') return;
-    this.#inFlight = { kind: 'idle' };
-    const ok = !(result instanceof Error);
-    const pending = flight.kind === 'active' ? flight.pending : undefined;
-    const failedSlot = ok ? undefined : pending?.slot;
+  /** The check `slot` waits for: it is out or in the queue, never both. */
+  #pendingOf(slot: Slot): Pending | undefined {
+    const out = this.#out?.pending;
+    return out?.slot === slot ? out : this.#queue.get(slot);
+  }
+
+  /** The check of `document` for `slot`: the one it waits for, or a new one in its place. */
+  #pendingFor(slot: Slot, document: Document): Pending {
+    const waiting = this.#pendingOf(slot);
+    if (waiting && same(waiting.document, document)) return waiting;
+    const pending: Pending = { slot, document, callers: new Map() };
+    this.#queue.set(slot, pending);
+    this.#supersede(waiting);
+    return pending;
+  }
+
+  /** Lets go of the check `slot` waits for. */
+  #drop(slot: Slot): void {
+    const waiting = this.#pendingOf(slot);
+    this.#queue.delete(slot);
+    this.#supersede(waiting);
+  }
+
+  /**
+   * Settles the callers of a check nobody wants any more. If it is out, the worker still has to
+   * answer it before the next one goes.
+   */
+  #supersede(pending: Pending | undefined): void {
+    if (!pending) return;
+    if (this.#out?.pending === pending) this.#out.pending = undefined;
+    settle(pending, (caller) => caller.resolve(undefined));
+  }
+
+  /** Starts the time limit of `caller`: its timer. */
+  #limit(pending: Pending, caller: Caller, ms: number): unknown {
+    const { slot, callers } = pending;
+    const expire = () => {
+      callers.delete(caller);
+      // Nothing is sent that nobody waits for. A check that is out stays there, and its slot has
+      // none in the queue.
+      if (callers.size === 0) this.#queue.delete(slot);
+      this.#unserved.add(slot);
+      caller.reject(new Error(`the abaplint worker gave no answer in ${ms} ms`));
+    };
+    return setTimeout(expire, Math.min(ms, MAX_DELAY));
+  }
+
+  /** Starts the handshake: on the first check, so a client that never checks never posts. */
+  #greet(): void {
+    this.#state = 'greeting';
     try {
-      if (pending) {
-        if (ok) {
-          this.#results.set(pending.slot, {
-            generation: this.#generation,
-            document: pending.document,
-            issues: result,
-          });
-        }
-        settle(pending, deliver(result));
-      }
-    } finally {
-      this.#pump(failedSlot);
+      this.#endpoint.addEventListener('message', this.#onMessage);
+      this.#endpoint.addEventListener('messageerror', this.#onMessageError);
+      this.#endpoint.addEventListener('error', this.#onError);
+      this.#endpoint.start?.();
+    } catch (error) {
+      this.#fail(error);
+      return;
+    }
+    this.#post(HELLO);
+  }
+
+  readonly #onMessage = (event: object): void => {
+    const data = dataOf(event);
+    const ready = readReady(data);
+    const answer = readAnswer(data, this.#id);
+    if (ready) this.#onReady(ready.session);
+    else if (answer && answer.id === this.#out?.id) this.#onAnswer(answer.result);
+  };
+
+  /** What could not be read was the worker's READY, or its answer to the check that is out. */
+  readonly #onMessageError = (): void => {
+    const error = new Error('the abaplint worker sent a message that could not be read');
+    if (this.#state === 'greeting') this.#fail(error);
+    else this.#onAnswer(error);
+  };
+
+  readonly #onError = (event: object): void => this.#fail(errorOf(event));
+
+  #onReady(session: string | undefined): void {
+    // A worker says READY when it starts and again on each HELLO. Another session, or one without
+    // a name, may be another worker: it has not got the check that is out, and may find other
+    // issues.
+    if (session === undefined || session !== this.#session) {
+      this.#known = new WeakMap();
+      const lost = this.#out?.pending;
+      this.#out = undefined;
+      if (lost?.callers.size) this.#queue.set(lost.slot, lost);
+    }
+    this.#session = session;
+    this.#state = 'ready';
+    this.#pump();
+  }
+
+  /** Hands the check that is out its result, and sends the next. */
+  #onAnswer(result: Issue[] | Error): void {
+    const pending = this.#out?.pending;
+    this.#out = undefined;
+    if (pending) this.#deliver(pending, result);
+    this.#pump();
+  }
+
+  #deliver(pending: Pending, result: Issue[] | Error): void {
+    const { slot, document } = pending;
+    if (result instanceof Error) {
+      // A slot that got no answer in time is not told to ask again: the worker would fail on the
+      // same document again, too late again, and so on for ever.
+      this.#unserved.delete(slot);
+      settle(pending, (caller) => caller.reject(result));
+    } else {
+      this.#known.set(slot, { document, issues: result });
+      settle(pending, (caller) => caller.resolve(result));
     }
   }
 
-  #pump(skipSlot?: object): void {
-    if (this.#conn.kind !== 'ready' || this.#inFlight.kind !== 'idle') return;
-    const failures: unknown[] = [];
-    const next = this.#takeNextQueued(failures);
-    if (next) {
-      const id = this.#next++;
-      this.#inFlight = { kind: 'active', id, pending: next };
-      const { text, filename, config } = next.document;
-      if (!this.#post(check({ client: this.#id, id }, text, filename, config))) {
-        rethrow(failures, 'lint callers failed');
-        return;
-      }
-    }
-    this.#flushServing(failures, skipSlot);
-    rethrow(failures, 'lint callers failed');
+  /** Once the worker is free: sends the next check, and tells the slots that it serves again. */
+  #pump(): void {
+    if (this.#state !== 'ready' || this.#out) return;
+    // In jobs of their own: what a slot does then, or throws, stays out of the schedule here.
+    for (const slot of this.#unserved) void Promise.resolve().then(() => slot.served());
+    this.#unserved.clear();
+    const [next] = this.#queue.values();
+    if (!next) return;
+    this.#queue.delete(next.slot);
+    this.#out = { id: this.#next++, pending: next };
+    const { text, filename, config } = next.document;
+    this.#post(check({ client: this.#id, id: this.#out.id }, text, filename, config));
   }
 
-  #takeNextQueued(failures: unknown[]): Pending | undefined {
-    while (this.#queue.size) {
-      const [next] = this.#queue.values();
-      if (!next) return undefined;
-      this.#queue.delete(next.slot);
-      const known = this.#results.get(next.slot);
-      if (!known || known.generation !== this.#generation || !same(known.document, next.document))
-        return next;
-      try {
-        settle(next, (caller) => caller.resolve(known.issues));
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    return undefined;
-  }
-
-  // After the send: what these run may ask again, and finds the check out.
-  #flushServing(failures: unknown[], skipSlot?: object): void {
-    if (skipSlot) this.#serving.delete(skipSlot);
-    for (const [slot, run] of Array.from(this.#serving)) {
-      if (this.#serving.get(slot) !== run) continue;
-      this.#serving.delete(slot);
-      try {
-        run();
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-  }
-
-  /** Posts `message`. An endpoint that throws is broken: every caller gets the error. */
-  #post(message: LintMessage): boolean {
+  #post(message: LintMessage): void {
     try {
       this.#endpoint.postMessage(message);
-      return true;
     } catch (error) {
-      this.#fail(error instanceof Error ? error : new Error(String(error)));
-      return false;
+      this.#fail(error);
     }
   }
 
-  /** Fails every in-flight and queued check with `failure`. */
-  #fail(failure: Error): void {
-    const active = this.#inFlight.kind === 'active' ? this.#inFlight.pending : undefined;
-    const failed = [active, ...this.#queue.values()];
-    this.#inFlight = { kind: 'idle' };
+  /** Rejects every check, out or in the queue: the endpoint is broken, or the worker is. */
+  #fail(reason: unknown): void {
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    const failed = [...this.#queue.values()];
+    if (this.#out?.pending) failed.push(this.#out.pending);
     this.#queue.clear();
+    this.#out = undefined;
     // The next check tries the handshake again.
-    if (this.#conn.kind === 'handshaking') this.#conn = { kind: 'listening' };
-    const failures: unknown[] = [];
-    for (const pending of failed) {
-      if (!pending) continue;
-      try {
-        settle(pending, (c) => c.reject(failure));
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    rethrow(failures, 'lint callers failed');
+    if (this.#state === 'greeting') this.#state = 'idle';
+    for (const pending of failed) settle(pending, (caller) => caller.reject(error));
   }
 }
 
@@ -441,8 +292,5 @@ export class LintClient {
 // and its schedule. Keyed weakly: a client lives as long as its endpoint.
 const clients = new WeakMap<AbapLintEndpoint, LintClient>();
 
-export function clientOf(endpoint: AbapLintEndpoint): LintClient {
-  let client = clients.get(endpoint);
-  if (!client) clients.set(endpoint, (client = new LintClient(endpoint)));
-  return client;
-}
+export const clientOf = (endpoint: AbapLintEndpoint): LintClient =>
+  kept(clients, endpoint, () => new LintClient(endpoint));

@@ -5,13 +5,7 @@ import { linter } from '@codemirror/lint';
 import { type EditorState, type Extension, StateEffect, type Text } from '@codemirror/state';
 import { type EditorView, ViewPlugin } from '@codemirror/view';
 
-import {
-  type AbapLintEndpoint,
-  type Caller,
-  clientOf,
-  type LintClient,
-  NoAnswer,
-} from './lint-client.ts';
+import { type AbapLintEndpoint, clientOf, type LintClient, type Slot } from './lint-client.ts';
 import { type Abaplint, configJson, issuesOf } from './lint-core.ts';
 import type { Issue } from './lint-protocol.ts';
 
@@ -101,7 +95,7 @@ export interface AbapWorkerLinterConfig extends AbapLinterConfig {
 const relint = /*@__PURE__*/ StateEffect.define<null>();
 
 /** abapWorkerLinter's extension in one editor: the slot its checks take in the client's queue. */
-class Installed {
+class Installed implements Slot {
   readonly #view: EditorView;
   readonly #client: LintClient;
 
@@ -111,11 +105,24 @@ class Installed {
   }
 
   /**
-   * Lints the editor again once the worker serves, after a check timed out: it gets the late
-   * answer, kept by the client, or sends the check it missed.
+   * The diagnostics of the document, checked as `filename` with `config` in `ms` milliseconds at
+   * most. The promise goes to @codemirror/lint as it is, and is settled synchronously by the
+   * client: a check cancelled when the extension leaves resolves before any later lint run's.
    */
-  missed(): void {
-    this.#client.whenServing(this, () => this.#view.dispatch({ effects: relint.of(null) }));
+  diagnostics(filename: string, config: string, ms: number): Promise<AbapDiagnostic[]> {
+    const { doc } = this.#view.state;
+    return new Promise((resolve, reject) => {
+      const caller = {
+        resolve: (issues: Issue[] | undefined) => resolve(diagnosticsOf(doc, issues ?? [])),
+        reject,
+      };
+      this.#client.request(this, { text: doc.toString(), filename, config }, caller, ms);
+    });
+  }
+
+  /** Lints again: the editor gets the late answer, kept by the client, or sends its check anew. */
+  served(): void {
+    this.#view.dispatch({ effects: relint.of(null) });
   }
 
   /** The extension left the editor, or the editor is destroyed: its checks resolve empty now. */
@@ -144,26 +151,9 @@ export function abapWorkerLinter(
   const client = clientOf(worker);
   const json = JSON.stringify(config);
   const installed = ViewPlugin.define((view) => new Installed(view, client));
-
-  // The promise goes to @codemirror/lint as it is, and is settled synchronously by the client: a
-  // check cancelled when the extension leaves resolves before any later lint run's.
+  // The plugin is there whenever the linter beside it is.
   const source = (view: EditorView) =>
-    new Promise<AbapDiagnostic[]>((resolve, reject) => {
-      const slot = view.plugin(installed);
-      if (!slot) {
-        resolve([]);
-        return;
-      }
-      const { doc } = view.state;
-      const caller: Caller = {
-        resolve: (issues) => resolve(issues ? diagnosticsOf(doc, issues) : []),
-        reject: (error) => {
-          if (error instanceof NoAnswer) slot.missed();
-          reject(error);
-        },
-      };
-      client.request(slot, { text: doc.toString(), filename, config: json }, caller, timeout);
-    });
+    view.plugin(installed)?.diagnostics(filename, json, timeout) ?? [];
 
   return [
     installed,

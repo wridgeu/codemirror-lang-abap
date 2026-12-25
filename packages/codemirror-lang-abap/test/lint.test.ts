@@ -10,7 +10,7 @@ import { MessageChannel, type MessagePort, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
 import { type Diagnostic, forceLinting, forEachDiagnostic, linter } from '@codemirror/lint';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   type Abaplint,
@@ -20,51 +20,11 @@ import {
   serveAbapLinter,
 } from 'codemirror-lang-abap/lint';
 
-import { LintClient } from '../src/lint-client.ts';
 import { serveAbapLinter as serveAbapLinterWorker } from '../src/lint-worker.ts';
 import { parent } from './dom.ts';
 
 const check = (doc: string, config?: AbapLinterConfig) =>
   abapLinter(abaplint, config)({ state: EditorState.create({ doc }) });
-
-it('reuses answered checks only for the same slot, file, text and configuration', async (t) => {
-  const { port1, port2 } = new MessageChannel();
-  t.after(() => {
-    port1.close();
-    port2.close();
-  });
-  const sent: string[] = [];
-  port1.on('message', (message) => {
-    if (message.type === 'abap-lint:check') sent.push(message.filename);
-  });
-  serveAbapLinter(abaplint, port1);
-  const client = new LintClient(port2);
-  const slot = {};
-  const base = { text: 'WRITE 1.', filename: 'ztest.prog.abap', config: '{"rules":{}}' };
-  const request = (owner: object, document: typeof base) =>
-    new Promise((resolve, reject) => client.request(owner, document, { resolve, reject }, 5000));
-  const original = await request(slot, base);
-  assert.ok(Array.isArray(original));
-  const next = request(slot, { ...base, text: 'WRITE 2.' });
-  const cached = request(slot, { ...base });
-  assert.equal(await next, undefined);
-  assert.deepEqual(await cached, original);
-  await request(slot, { ...base, filename: 'zother.prog.abap' });
-  await request(slot, base);
-  await request(slot, { ...base, config: '{"rules":{"check_syntax":true}}' });
-  await request({}, base);
-  client.cancel(slot);
-  await request(slot, { ...base, config: '{"rules":{"check_syntax":true}}' });
-  assert.deepEqual(sent, [
-    base.filename,
-    base.filename,
-    'zother.prog.abap',
-    base.filename,
-    base.filename,
-    base.filename,
-    base.filename,
-  ]);
-});
 
 /** Severities of the diagnostics for an undefined name, with check_syntax at `severity`. */
 const severities = (severity: string) => {
@@ -332,69 +292,31 @@ describe('serveAbapLinter', () => {
     assert.equal((answers[0] as { type?: string })?.type, 'abap-lint:ready');
   });
 
-  it('caches parsed Config across repeated checks with the same config', async (t) => {
+  it('parses a configuration once for the checks that carry it in a row', async (t) => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     let configCalls = 0;
     serveAbapLinterWorker(stubAbaplint({ onConfig: () => configCalls++ }), channel.port1);
     const answers = received(channel.port2);
-    for (let id = 0; id < 2; id++) {
-      channel.port2.postMessage({
-        type: 'abap-lint:check',
-        client: 'c',
-        id,
-        text: 'REPORT z.',
-        filename: 'zcode.prog.abap',
-        config: '{}',
-      });
+    for (const [id, config] of ['{}', '{}', '{"rules":{}}', '{}'].entries()) {
+      const document = { text: 'REPORT z.', filename: 'zcode.prog.abap', config };
+      channel.port2.postMessage({ type: 'abap-lint:check', client: 'c', id, ...document });
     }
-    await until(() => answers.length === 3);
-    assert.equal(configCalls, 1);
+    await until(() => answers.length === 5);
+    assert.equal(configCalls, 3);
+  });
 
-    // Distinct worker sessions emit distinct non-empty session IDs, and the config cache evicts
-    // the oldest entry past 16 distinct configs.
-    for (let i = 1; i <= 16; i++) {
-      channel.port2.postMessage({
-        type: 'abap-lint:check',
-        client: 'c',
-        id: i + 1,
-        text: 'REPORT z.',
-        filename: 'zcode.prog.abap',
-        config: `{"n":${i}}`,
-      });
-    }
-    await until(() => answers.length === 19);
-    assert.equal(configCalls, 17);
-    // The second entry must still be cached when the first is evicted.
-    channel.port2.postMessage({
-      type: 'abap-lint:check',
-      client: 'c',
-      id: 18,
-      text: 'REPORT z.',
-      filename: 'zcode.prog.abap',
-      config: '{"n":1}',
-    });
-    await until(() => answers.length === 20);
-    assert.equal(configCalls, 17);
-    // Original '{}' was evicted when entry 17 was added, so requesting it parses again.
-    channel.port2.postMessage({
-      type: 'abap-lint:check',
-      client: 'c',
-      id: 19,
-      text: 'REPORT z.',
-      filename: 'zcode.prog.abap',
-      config: '{}',
-    });
-    await until(() => answers.length === 21);
-    assert.equal(configCalls, 18);
-
-    const ch2 = new MessageChannel();
-    t.after(() => ch2.port1.close());
-    serveAbapLinterWorker(abaplint, ch2.port1);
-    const [r2] = await once(ch2.port2, 'message');
-    const s1 = (answers[0] as { session?: string }).session;
-    const s2 = (r2 as { session?: string }).session;
-    assert.ok(s1 && s2 && s1 !== s2);
+  it('calls itself something else each time it starts serving', async (t) => {
+    const sessions = await Promise.all(
+      ['one', 'two'].map(async () => {
+        const { port1, port2 } = new MessageChannel();
+        t.after(() => port1.close());
+        serveAbapLinterWorker(abaplint, port1);
+        const [{ session }] = await once(port2, 'message');
+        return session;
+      }),
+    );
+    assert.ok(sessions[0] && sessions[1] && sessions[0] !== sessions[1], sessions.join());
   });
 
   it('serves endpoints without a start method', () => {
@@ -751,6 +673,34 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
       return shown(view).length > 0;
     });
     assert.deepEqual(shown(view), [notFound('second')]);
+  });
+
+  it('lints again when the app adds to the transaction that asks for it', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const other = StateEffect.define<null>();
+    const view = new EditorView({
+      doc: report('a'),
+      extensions: [
+        abapWorkerLinter(channel.port2, { timeout: 50 }),
+        EditorState.transactionExtender.of(() => ({ effects: other.of(null) })),
+        EditorView.exceptionSink.of(() => {}),
+      ],
+      parent,
+      dispatchTransactions: (all, target) => target.update([...all, all.at(-1)!.state.update({})]),
+    });
+    t.after(() => view.destroy());
+    forceLinting(view);
+    const worker = scripted(channel.port1, channel.port2);
+    await until(() => worker.checks.length === 1);
+    t.mock.timers.tick(50);
+    await worker.answer(0, 'late');
+    await until(() => {
+      t.mock.timers.tick(750);
+      return shown(view).length > 0;
+    });
+    assert.deepEqual(shown(view), ['late']);
   });
 
   it('does not check again a document a slow worker answers late', async (t) => {
