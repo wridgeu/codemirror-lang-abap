@@ -21,6 +21,7 @@
       "packages/codemirror-lang-abap/test/*.test.ts",
       "packages/lezer-abap/test/abap.test.ts",
       "packages/lezer-abap/test/context.test.ts",
+      "packages/lezer-abap/test/entries.test.ts",
       "packages/lezer-abap/test/exports.test.ts",
       "packages/lezer-abap/test/properties.test.ts",
       "packages/lezer-abap/test/reuse.test.ts",

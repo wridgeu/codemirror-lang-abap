@@ -58,7 +58,10 @@ npm run test:words
 
 It compares the lists with the keywords, functions and types `@abaplint/core` knows, and fails if
 abaplint has a word the lists lack (excluding the documented allowlists and `st_*` spatial
-functions). A monthly workflow runs it against the latest abaplint.
+functions), or if `src/followers.ts` is out of date (`npm run generate:followers` updates it). It
+also makes random statements from abaplint's grammar and fails if the parser reads a keyword in them
+as a name, with the shortest statement that shows it. A monthly workflow runs it against the latest
+abaplint.
 
 ## Grammar tests
 
