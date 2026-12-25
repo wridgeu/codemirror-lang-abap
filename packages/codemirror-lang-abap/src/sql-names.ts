@@ -250,7 +250,7 @@ class SqlReader {
   private nameAfter(i: number): void {
     this.mark(this.runs[i]![0].to, NAME_AFTER.get(this.text(i)));
     const name = this.runs[i + 1];
-    if (name) this.resume(name.at(-1)!);
+    if (name) this.mark(name.at(-1)!.to);
   }
 
   private startsClause(i: number): boolean {
@@ -284,7 +284,6 @@ class SqlReader {
     this.names = 'other';
     if (first.name === 'ParenGroup' && !isDynamic(first)) {
       this.inside(first, 'table');
-      this.resume(first);
       return;
     }
     const text = this.text(i);
@@ -307,7 +306,6 @@ class SqlReader {
     const names = this.namesOf(i, run);
     this.mark(from, names);
     for (const token of run) if (token.name === 'ParenGroup') this.inside(token, names);
-    this.resume(run.at(-1)!);
   }
 
   /** What the names of the operand at `i` are. */
@@ -339,7 +337,8 @@ class SqlReader {
       const around = { names: inner, query: this.query };
       new SqlReader(this.statement, contentOf(group), around, this.depth + 1).read();
     }
-    this.resume(group, names);
+    // Then the clause goes on, but at its very end the cursor may be in one not closed yet.
+    this.mark(group.to + 1);
   }
 
   /** From `from` on, names are `names`. */
@@ -348,11 +347,6 @@ class SqlReader {
     const start = Math.max(from, this.statement.from);
     while (places.at(-1)!.from > start) places.pop();
     places.push({ from: start, names, query: this.query });
-  }
-
-  /** After `node`, and the blank that may follow, names are `names`. */
-  private resume(node: SyntaxNode, names = this.names): void {
-    this.mark(node.to + 1, names);
   }
 }
 

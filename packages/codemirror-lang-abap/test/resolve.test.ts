@@ -1010,6 +1010,8 @@ describe('chains through calls', () => {
     assert.deepEqual(labels(put(source, 'NEW lcl( )->§')), members);
     assert.deepEqual(labels(put(source, 'CAST lif( lo )->§')), ['run']);
     assert.deepEqual(labels(put(source, 'lo->lif~run( )-§')), ['comp']);
+    // An object has no components.
+    assert.equal(labels(put(source, 'lo->next( )-§')), null);
     assert.deepEqual(labels(put(source, 'DATA(x) = NEW lcl( )->next( )->get( ).\n  x-§')), [
       'comp',
     ]);

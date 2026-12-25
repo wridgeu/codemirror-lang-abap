@@ -35,7 +35,8 @@ function schemaOnly(marked: string, schema: AbapSchema = SCHEMA, explicit = true
   return res?.options ?? null;
 }
 
-const offered = (marked: string) => schemaOnly(marked)?.map((option) => option.label);
+const offered = (marked: string, explicit = true) =>
+  schemaOnly(marked, SCHEMA, explicit)?.map((option) => option.label);
 
 describe('abapSchemaCompletionSource', () => {
   it('completes tables after FROM and JOIN even when a local variable has the same name', () => {
@@ -102,6 +103,12 @@ describe('abapSchemaCompletionSource', () => {
     ]);
   });
 
+  it('waits for a letter or a selector unless asked explicitly', () => {
+    assert.equal(offered('SELECT * FROM §.', false), undefined);
+    assert.deepEqual(offered('SELECT * FROM m§.', false), ['MARA', 'MAKT']);
+    assert.deepEqual(offered('SELECT m~§ FROM mara AS m.', false), ['MATNR', 'MTART', 'MEINS']);
+  });
+
   it('completes fields of what a selector follows, whatever stands before it', () => {
     const fields = ['MATNR', 'MTART', 'MEINS'];
     const lif = [
@@ -113,6 +120,7 @@ describe('abapSchemaCompletionSource', () => {
       'CLASS lcl DEFINITION.',
       '  PUBLIC SECTION.',
       '    INTERFACES lif.',
+      '    METHODS run.',
       'ENDCLASS.',
       'DATA: lo TYPE REF TO lif, lc TYPE REF TO lcl.',
       '',
@@ -121,8 +129,14 @@ describe('abapSchemaCompletionSource', () => {
     assert.deepEqual(offered(`${lif}DATA x LIKE lo->attr-§.`), fields);
     assert.deepEqual(offered(`${lif}x = lc->lif~attr-§.`), fields);
     assert.deepEqual(offered(`${lif}x = lo->get( )-§.`), fields);
+    assert.deepEqual(
+      offered(
+        `${lif}CLASS lcl IMPLEMENTATION.\nMETHOD run.\nx = lif~attr-§.\nENDMETHOD.\nENDCLASS.`,
+      ),
+      fields,
+    );
     for (const source of [
-      `${lif}x = lo->get( )=>§.`,
+      `${lif}x = lo->attr=>§.`,
       `${lif}DATA mara TYPE REF TO lcl.\nx = mara->lif~§.`,
       'DATA x TYPE mara-matnr-§.',
       'DATA x LIKE mara->§.',
@@ -510,6 +524,8 @@ describe('abapSchemaCompletionSource', () => {
       'SELECT m~§* FROM mara AS m.',
       'SELECT * FROM mara WHERE ( § = 1 ) INTO TABLE @lt.',
       'SELECT §(lv_columns) FROM mara.',
+      'SELECT matnr AS m § FROM mara.',
+      'SELECT * FROM mara WHERE EXISTS ( SELECT * FROM makt WHERE spras = 1 ) § INTO TABLE lt.',
       'SELECT mara~§',
       'DELETE FROM mara WHERE §.',
       'DELETE FROM mara WHERE matnr = 1 AND §.',
@@ -532,11 +548,14 @@ describe('abapSchemaCompletionSource', () => {
       'SELECT * FROM mara AS m INNER JOIN (lv_tab) ON makt~§',
       'SELECT (§) FROM mara.',
       'SELECT * FROM (§).',
+      'SELECT * FROM ( mara AS m ) § INTO TABLE lt.',
       'SELECT * FROM mara UNION § SELECT * FROM makt.',
+      'SELECT * FROM mara WHERE matnr = @lv § INTO TABLE @lt.',
       'SELECT CAST( matnr AS § ) FROM mara.',
       'SELECT * FROM mara AS § INTO TABLE lt.',
       'SELECT * FROM mara WHERE matnr LIKE § INTO TABLE lt.',
       String.raw`SELECT * FROM zview\§ INTO TABLE lt.`,
+      'UPDATE mara SET §',
     ]) {
       assert.equal(offered(source), undefined, source);
     }
@@ -594,11 +613,6 @@ describe('abapSchemaCompletionSource', () => {
       ],
     );
 
-    // Non-explicit trigger on empty identifier returns null.
-    const src = abapSchemaCompletionSource(SCHEMA);
-    const s2 = parsed('SELECT FROM .');
-    assert.equal(src(new CompletionContext(s2, 'SELECT FROM '.length, false)), null);
-
     // Local CLASS with same name as DDIC table shadows DDIC table fields on ->.
     assert.equal(
       schemaOnly('CLASS mara DEFINITION.\nENDCLASS.\nDATA lr TYPE REF TO mara.\nWRITE lr->§.'),
@@ -620,6 +634,7 @@ describe('abapSchemaCompletionSource', () => {
     // Statement boundary period stops both direct and comment-separated fallback SELECT scopes.
     assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.§'), null);
     assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.\n§'), null);
+    assert.equal(schemaOnly('SELECT SINGLE matnr FROM mara INTO lv WHERE matnr = id.\n§'), null);
     assert.equal(
       schemaOnly('SELECT SINGLE matnr FROM mara INTO @lv WHERE matnr = @id.\n" note\n§'),
       null,
@@ -680,6 +695,7 @@ describe('abapSchemaCompletionSource', () => {
       'ENDMETHOD.',
     ].join('\n');
     const mixedState = parsed(amdpDoc, abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA }));
+    const src = abapSchemaCompletionSource(SCHEMA);
     for (const amdpPos of [amdpDoc.indexOf('FROM ') + 5, amdpDoc.indexOf('ENDMETHOD')])
       assert.equal(src(new CompletionContext(mixedState, amdpPos, true)), null);
 

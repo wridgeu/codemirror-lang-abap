@@ -6,11 +6,22 @@ import { describe, it } from 'node:test';
 
 import abaplint from '@abaplint/core';
 import { syntaxTree } from '@codemirror/language';
+import type { Text } from '@codemirror/state';
+import type { SyntaxNode } from '@lezer/common';
 
-import { NAME_TOKENS, nameFrom } from '../src/nodes.ts';
-import { sqlPlaceAt, visibleSources } from '../src/sql-names.ts';
+import { isStatementNode, NAME_TOKENS, nameFrom } from '../src/nodes.ts';
+import { sqlPlaceAt, sqlPlaces, visibleSources } from '../src/sql-names.ts';
 import { at } from './marked.ts';
 import { parsed } from './parsed.ts';
+
+/** Checks that the places of `statement` are in the order of the text: finding one relies on it. */
+function assertOrdered(statement: SyntaxNode, doc: Text): void {
+  const starts = sqlPlaces(statement, doc).map(({ from }) => from);
+  assert.deepEqual(
+    starts,
+    starts.toSorted((a, b) => a - b),
+  );
+}
 
 /** `source` with each name replaced by what `kindOf` says of it. */
 function withKinds(source: string, kindOf: (from: number, kind: string) => string): string {
@@ -20,6 +31,7 @@ function withKinds(source: string, kindOf: (from: number, kind: string) => strin
   let end = 0;
   tree.iterate({
     enter({ node, name, from, to }) {
+      if (isStatementNode(node)) assertOrdered(node, state.doc);
       if (!NAME_TOKENS.has(name)) return;
       const start = nameFrom(node);
       const kind = sqlPlaceAt(tree, node, from, state.doc)?.names ?? 'none';

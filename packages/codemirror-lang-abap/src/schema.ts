@@ -158,8 +158,8 @@ function fieldsAfter(
   { place, before, sql }: Spot,
   path: readonly string[],
 ): readonly Completion[] | undefined {
-  // `=>` selects from classes. Structures and classes of the document win over the schema's tables.
-  if (path.at(-1) === '=>' || membersAfter(place, path)?.length) return undefined;
+  // Structures and classes of the document win over the schema's tables.
+  if (membersAfter(place, path)?.length) return undefined;
   // In ABAP SQL LIKE compares.
   const namespace = sql ? undefined : declaredAfter(prevOf(chainStart(before)), place.doc);
   const type = terminalTypeName(place, path, namespace);

@@ -397,8 +397,11 @@ export function resolve(found: Found | undefined): Typed | undefined {
  */
 function beforeSelector(place: Place, path: readonly string[], kind: Kind): Typed | undefined {
   const left = follow(resolvePath(place, path, kind));
-  if (!left || path.at(-1) !== '->' || classOf(left)) return left;
-  return follow(dereference(left));
+  if (!left || classOf(left)) return left;
+  const selector = path.at(-1);
+  // Only classes and interfaces have static members.
+  if (selector === '=>') return undefined;
+  return selector === '->' ? follow(dereference(left)) : left;
 }
 
 /**
@@ -547,11 +550,10 @@ export function distinct(options: readonly Completion[]): Completion[] {
  */
 export function membersAfter(place: Place, path: readonly string[]): Completion[] | null {
   const parts = path.map((part) => part.toLowerCase());
-  const selector = parts.at(-1);
   const left = beforeSelector(place, parts, 'data');
   const info = left && classOf(left);
-  if (info && selector !== '-')
+  if (info && parts.at(-1) !== '-')
     return distinct(classMembers(place, info, staticsOnly(parts, parts.length - 1)));
-  if (!left?.typing.components || selector === '=>') return null;
+  if (!left?.typing.components) return null;
   return distinct(componentLabels(left).map((label) => ({ label, type: 'property' })));
 }
