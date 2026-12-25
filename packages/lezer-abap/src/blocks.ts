@@ -1,7 +1,6 @@
 import type { InputStream, Stack } from '@lezer/lr';
 
 import {
-  COLON,
   PERIOD,
   atLineStart,
   endsOperand,
@@ -23,7 +22,7 @@ import {
   contextOf,
   opensBlock,
 } from './context.ts';
-import { BLOCK, type Cond, type Entry, type Word, findEntry, wordSet } from './entries.ts';
+import { type Cond, type Entry, type Word, findEntry, wordSet } from './entries.ts';
 import { isAssigned, isSqlAlias, usedAsName } from './names.ts';
 import { byDatabase, closesHere } from './native-sql.ts';
 import * as terms from './parser.terms.ts';
@@ -78,7 +77,8 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     if (!node.word || findEntry(node.word)) return null;
     let next = nextWord(input, node.end);
     if (next.word === 'late') next = nextWord(input, next.end);
-    return next.word === 'fields' || input.peek(next.end) === PERIOD ? entry.term : null;
+    const isEvent = next.word ? next.word === 'fields' : input.peek(next.end) === PERIOD;
+    return isEvent ? entry.term : null;
   },
   select: (input, _stack, { entry, end }) =>
     isSelectLoop(statementOutline(input, end)) ? entry.term : null,
@@ -91,8 +91,8 @@ function plainBlockTerm(input: InputStream, { entry, end }: Word) {
   const { term } = entry;
   switch (term) {
     case terms.ENDEXEC:
-      // `:endexec` is a native SQL host variable, `endexec.col` a qualified column.
-      return input.peek(-1) !== COLON && closesHere(input, end, atLineStart(input)) ? term : null;
+      // `endexec.col` is a column.
+      return closesHere(input, end, atLineStart(input)) ? term : null;
     case terms.METHOD:
       return byDatabase(input, end) ? terms.AmdpMethod : term;
     case terms.FORM:
@@ -186,24 +186,9 @@ const endsBlocks = (stack: Stack, term: number) =>
   PROCEDURE_WORDS.has(term) &&
   stack.canShift(terms.blockEnd);
 
-// Block words with a look ahead that also go on other statements, so that one after a statement
-// without its period does not end it: `JOIN t⏎ ON`, `SPLIT a⏎ AT`, `UNION⏎ SELECT`.
-const ADDITIONS: ReadonlySet<Cond | ''> = new Set([
-  'of',
-  'at',
-  'on',
-  'with',
-  'select',
-  'get',
-  'process',
-]);
-
-/**
- * Whether the block word `entry` ends an unfinished statement before it when it starts a line,
- * unless it goes on it (goesOn).
- */
-export const endsStatementBefore = ({ kind, cond }: Entry): boolean =>
-  kind === BLOCK && !ADDITIONS.has(cond);
+// The look aheads of block words that also go on many statements: first on a line, they do not end
+// a statement without its period. `JOIN t⏎ ON`, `SPLIT a⏎ AT`, `UNION⏎ SELECT`.
+export const ADDITIONS: ReadonlySet<Cond | ''> = new Set(['at', 'on', 'with', 'select']);
 
 // Opening words that are a statement with nothing but their period.
 const STAND_ALONE = wordSet('else try do cleanup chain');
@@ -246,22 +231,11 @@ export const TAKEN_BEFORE: ReadonlyMap<string, string> = new Map([
   ['enhancement', 'options'],
 ]);
 
-/**
- * The context before the word as its statement reads it: after a chain's colon or a comma of a
- * chained statement, the one before the colon (`CALL: METHOD a,⏎ METHOD b` is `CALL METHOD a. CALL
- * METHOD b.`). Null after a comma or colon elsewhere.
- */
-function statementBefore(context: Context) {
-  if (context.last !== 'comma' && context.last !== 'colon') return context;
-  return context.group ? null : context.chain;
-}
-
 /** Whether the word before or after the block word takes it (TAKEN_AFTER / TAKEN_BEFORE). */
 function isTaken(input: InputStream, context: Context, { entry, end }: Word) {
   if (TAKEN_BEFORE.get(entry.word) === nextWord(input, end).word) return true;
   const takers = TAKEN_AFTER.get(entry.word);
-  const statement = statementBefore(context);
-  return takers !== undefined && statement !== null && afterKeyword(statement, takers);
+  return takers !== undefined && afterKeyword(context, takers);
 }
 
 // Logical words that stand between operands; not NOT and IS, which keywords follow (IS NOT INITIAL).
@@ -311,14 +285,14 @@ export function blockToken(input: InputStream, stack: Stack, word: Word): number
   // BEGIN OF / END OF stand inside a statement.
   if (entry.cond === 'of') return stack.canShift(entry.term) ? blockTerm(input, stack, word) : null;
   if (context.last !== 'start') {
-    const breaks = endsStatementBefore(entry) && atLineStart(input);
+    const breaks = !ADDITIONS.has(entry.cond) && atLineStart(input);
     if (!breaks || goesOn(input, context, word)) return null;
   }
   const term = blockTerm(input, stack, word);
   if (term === null) return null;
   // Before METHOD: an enhancement holds methods, but none in a method.
   if (endsBlocks(stack, term)) return terms.blockEnd;
-  if (stack.canShift(term)) return term;
-  // Without one of them, the parser's error recovery closes what is open (ENDIF without its IF).
+  // Where the term fits, none of them does. Where neither fits, the parser's error recovery closes
+  // what is open (ENDIF without its IF).
   return ENDINGS.find((ending) => stack.canShift(ending)) ?? term;
 }

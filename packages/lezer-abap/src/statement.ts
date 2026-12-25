@@ -30,6 +30,11 @@ import { wordSet } from './entries.ts';
 
 /** The first words of ABAP SQL statements. */
 export const SQL_STATEMENTS = wordSet('select with open update modify insert delete merge');
+
+/** Statements that declare parameters, by their first word. */
+export const PARAMETER_STATEMENTS = wordSet(
+  'methods class-methods events class-events form function',
+);
 /** Words before CASE that make it an addition (IGNORING CASE), not a CASE expression. */
 export const CASE_ADDITION = wordSet('ignoring respecting upper lower');
 /** Constructor operators: a type (or `#`) and `(` directly follow them. */
@@ -190,22 +195,25 @@ export function statementOutline(input: Chars, offset: number) {
   return cut ? '' : outline;
 }
 
-// How the clauses start that can follow INTO and its target.
-const CLAUSES = [
-  'from',
-  'where',
-  'having',
+// How the clauses start that can follow INTO and its target: those with two words, and those with one,
+// which an internal table may be called too.
+const PHRASES = [
   'group by',
   'order by',
   'up to',
-  'offset',
   'for all',
   'package size',
   'client specified',
   'using client',
   'bypassing buffer',
-  'connection',
   'privileged access',
+].join('|');
+const WORDS = [
+  'from',
+  'where',
+  'having',
+  'offset',
+  'connection',
   'options',
   '%_hints',
   ...SET_OPERATORS,
@@ -214,7 +222,7 @@ const CLAUSES = [
 // fills a structure called `table`.
 const TABLE = '(?:corresponding fields of )?table ';
 const INTO_TABLE = new RegExp(
-  ` appending ${TABLE}| into ${TABLE}(?!$|(?:${CLAUSES}) (?!$|(?:${CLAUSES}) ))`,
+  ` appending ${TABLE}| into ${TABLE}(?!$|(?:${PHRASES}) |(?:${WORDS}) (?!$|(?:${WORDS}|${PHRASES}) ))`,
   'u',
 );
 // PACKAGE SIZE with its number, not the columns of `ORDER BY package size`.
@@ -242,7 +250,5 @@ export function isSelectLoop(outline: string) {
 }
 
 /** Whether the main query of WITH, after its common table expressions, opens a loop. */
-export function isWithLoop(outline: string) {
-  const main = outline.indexOf(' select ');
-  return main >= 0 && isSelectLoop(outline.slice(main + ' select'.length));
-}
+export const isWithLoop = (outline: string) =>
+  isSelectLoop(/ select( .*)/u.exec(outline)?.[1] ?? '');

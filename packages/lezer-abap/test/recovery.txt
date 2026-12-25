@@ -401,7 +401,7 @@ ENDIF.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,"."),Statement(Keyword,Operator,Keyword),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,"."),Statement(Keyword,Operator,Identifier),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
 
 # ELSE after WRITE AT and an operand without its period
 
@@ -422,7 +422,7 @@ ENDDO.
 
 ==>
 
-Program(Statement(Keyword,Operator,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+Program(Statement(Keyword,Operator,Identifier),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
 
 # DO after WRITE /10 and an operand without its period
 
@@ -432,7 +432,7 @@ ENDDO.
 
 ==>
 
-Program(Statement(Keyword,Operator,Number,Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+Program(Statement(Keyword,Operator,Number,Identifier),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
 
 # DO after WRITE (10) and an operand without its period
 
@@ -442,7 +442,7 @@ ENDDO.
 
 ==>
 
-Program(Statement(Keyword,ParenGroup("(",Number,")"),Keyword),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
+Program(Statement(Keyword,ParenGroup("(",Number,")"),Identifier),DoBlock(BlockHeader(DO,"."),ENDDO,"."))
 
 # DO with a pragma after WRITE AT and an operand without its period
 
@@ -452,7 +452,7 @@ ENDDO.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Number,Keyword),DoBlock(BlockHeader(DO,Pragma,"."),ENDDO,"."))
+Program(Statement(Keyword,Keyword,Number,Identifier),DoBlock(BlockHeader(DO,Pragma,"."),ENDDO,"."))
 
 # DO inside an IF header without its period, after CLEAR x
 
@@ -669,3 +669,179 @@ ENDEXEC.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName)),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName)),ENDCLASS,"."),Statement(Identifier,Operator,Number),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),ENDINTERFACE,"."),Statement(Identifier,Operator,Number),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),Statement(Identifier,Operator,Number),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),ENDEXEC,"."))
+
+# Keywords of a statement below one without its period stay keywords
+
+x = a
+CALL FUNCTION 'F' EXPORTING a = b.
+APPEND x TO y
+READ TABLE lt INTO ls.
+x = a
+SORT lt BY b.
+a~b
+INCLUDE TYPE ty.
+WRITE a
+RAISE EXCEPTION TYPE cx.
+SORT lt
+CREATE OBJECT lo EXPORTING a = b.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Keyword,Keyword,String,Keyword,Identifier,Operator,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,InterfaceSelector,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,"."))
+
+# Static selector without its name
+
+x = lcl=>.
+y = 1.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,StaticSelector,"."),Statement(Identifier,Operator,Number,"."))
+
+# Backslashes before no name are skipped
+
+a = 1.
+a\ b.
+\.
+c = 2.
+
+==>
+
+Program(Statement(Identifier,Operator,Number,"."),Statement(Identifier,Invalid,Identifier,"."),Invalid,Statement("."),Statement(Identifier,Operator,Number,"."))
+
+# Native SQL text and comment without their end
+
+EXEC SQL.
+  SELECT 'a
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,String,⚠))
+
+# Native SQL comment without its end
+
+EXEC SQL.
+  SELECT /* a
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,SqlComment,⚠))
+
+# SQLScript without ENDMETHOD before a class definition
+
+METHOD m BY DATABASE PROCEDURE.
+  a = 1;
+CLASS b DEFINITION.
+ENDCLASS.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."))
+
+# SQLScript without ENDMETHOD before a class implementation
+
+METHOD m BY DATABASE PROCEDURE.
+  a = 1;
+CLASS b IMPLEMENTATION.
+ENDCLASS.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."))
+
+# SQLScript without ENDMETHOD before the next method
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  METHOD b BY DATABASE FUNCTION FOR HDB LANGUAGE SQLSCRIPT.
+    a = 1;
+  METHOD b. "second"
+    a = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,"."),LineComment,Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# SQLScript before a method of an interface
+
+CLASS c IMPLEMENTATION.
+  METHOD lif~m BY DATABASE PROCEDURE.
+    a = 1;
+  METHOD lif~b.
+    a = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,InterfaceSelector,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# SQLScript to the end of the text
+
+METHOD m BY DATABASE PROCEDURE.
+  a = 1;
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,⚠))
+
+# An AMDP header at the end of the text
+
+METHOD m BY DATABASE PROCEDURE.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),⚠))
+
+# GET node and PROCESS after an unfinished statement
+
+x = a
+GET spfli.
+  y = 1.
+x = a
+PROCESS BEFORE OUTPUT.
+  MODULE m.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier),EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Identifier)),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")))
+
+# A keyword behind a procedure without its period
+
+x = 1
+FORM when.
+ENDFORM.
+
+==>
+
+Program(Statement(Identifier,Operator,Number),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
+
+# A procedure behind a query without its period
+
+SELECT a FROM t
+FORM f USING name TYPE string.
+ENDFORM.
+
+==>
+
+Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier),⚠),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDFORM,"."))
+
+# Keywords before a word that is not typed yet stay keywords
+
+LOOP AT lt I
+x = 1.
+ENDLOOP.
+DATA a TYPE REF T
+x = 1.
+DATA a LIKE LINE O
+x = 1.
+READ TABLE lt I
+x = 1.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."))

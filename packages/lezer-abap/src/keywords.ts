@@ -16,6 +16,17 @@ export const BLOCK_TERMS: ReadonlyMap<string, number> = new Map([
     .map(([name, term]): [string, number] => [name.toLowerCase().replaceAll('_', '-'), term]),
 ]);
 
+/** Keywords that name fields and parameters in real code (abapGit, RAP). */
+export const NAME_KEYWORDS: readonly string[] = `
+type object data name version id file language package modifier time action value secondary row
+number kind key keys count component user text test task state source sort position method class
+form function date timestamp timezone code index line column order length offset program read
+save create get run handle mode size title level message node parent child root result failed
+reported mapped entities entity sign option low high field ref common
+`
+  .trim()
+  .split(/\s+/u);
+
 const KEYWORD_SET: ReadonlySet<string> = new Set(KEYWORDS);
 
 /** Whether the tokenizer can read `word` as a keyword or block word. */

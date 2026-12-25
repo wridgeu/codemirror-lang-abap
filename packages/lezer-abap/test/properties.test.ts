@@ -90,8 +90,8 @@ const nodesOf = (text: string) =>
 it('reads the words around a comment of any length as those around a line break', () => {
   const comment = `" ${'c'.repeat(300)} = 1\n`;
   for (const { name, text } of treeFiles.flatMap(({ tests }) => tests)) {
-    // In SQLScript `"` starts a quoted name.
-    if (/sqlscript/iu.test(text)) continue;
+    // In the SQLScript of METHOD ... BY DATABASE `"` starts a quoted name.
+    if (/database/iu.test(text)) continue;
     const pieces = piecesOf(text);
     assert.equal(nodesOf(pieces.join(comment)), nodesOf(pieces.join('\n')), name);
   }

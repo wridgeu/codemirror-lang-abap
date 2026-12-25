@@ -23,7 +23,8 @@ const stream = (text: string): Chars => ({
   peek: (i) => (i < 0 || i >= text.length ? -1 : text.charCodeAt(i)),
 });
 
-const outlineOf = (text: string) => statementOutline(stream(text), 0);
+/** The outline of `text`, off the line start: a `*` there starts a comment. */
+const outlineOf = (text: string) => statementOutline(stream(` ${text}`), 0);
 
 it('distinguishes grouped and set queries from single aggregate rows', () => {
   for (const [loop, queries] of [
@@ -49,6 +50,8 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'package size weight FROM t INTO TABLE rows.',
         '* FROM t GROUP BY package size INTO TABLE rows.',
         '* FROM t INTO TABLE rows ORDER BY package size.',
+        // The number is not typed yet.
+        '* FROM t INTO TABLE rows PACKAGE SIZE.',
       ],
     ],
     [
@@ -364,19 +367,42 @@ it('finds the aggregate list after JOIN predicates containing contextual column 
   }
 });
 
-it('distinguishes a work area named table from a table target before SQL clauses', () => {
-  for (const tail of [
-    'ORDER BY id',
-    'GROUP BY id',
-    'UP TO 2 ROWS',
-    'FOR ALL ENTRIES IN rows WHERE id = rows-id',
-    'WHERE id = 1',
+it('tells a structure called `table` from an internal table before SQL clauses', () => {
+  for (const clause of [
+    'FROM t',
+    'WHERE a = 1',
+    'HAVING a = 1',
+    'GROUP BY a',
+    'ORDER BY a',
+    'UP TO 5 ROWS',
+    'OFFSET 5',
+    'FOR ALL ENTRIES IN lt WHERE a = lt-a',
+    'CLIENT SPECIFIED',
+    'USING CLIENT c',
+    'BYPASSING BUFFER',
+    'BYPASSING BUFFER ORDER BY a',
+    'CONNECTION con',
+    'PRIVILEGED ACCESS',
+    "%_HINTS ORACLE 'x'",
+    'UNION SELECT a FROM u',
+    'INTERSECT SELECT a FROM u',
+    'EXCEPT SELECT a FROM u',
   ]) {
-    const query = `id FROM t INTO table ${tail}.`;
-    assert.equal(isSelectLoop(outlineOf(query)), true, query);
+    const intoStructure = `* FROM t INTO table ${clause}.`;
+    assert.equal(isSelectLoop(outlineOf(intoStructure)), true, intoStructure);
+    // An internal table called `where`.
+    const intoTable = `* FROM t INTO TABLE where ${clause}.`;
+    assert.equal(isSelectLoop(outlineOf(intoTable)), false, intoTable);
   }
-  for (const name of ['order', 'group', 'up', 'for']) {
-    const query = `id FROM t INTO TABLE ${name} WHERE id = 1.`;
+  for (const target of [
+    'order WHERE a = 1',
+    'group WHERE a = 1',
+    'up WHERE a = 1',
+    'for WHERE a = 1',
+    'options BYPASSING BUFFER',
+    'where OPTIONS PRIVILEGED ACCESS',
+  ]) {
+    const query = `* FROM t INTO TABLE ${target}.`;
     assert.equal(isSelectLoop(outlineOf(query)), false, query);
   }
 });

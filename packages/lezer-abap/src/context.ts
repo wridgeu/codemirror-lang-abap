@@ -1,6 +1,6 @@
 import { ContextTracker, type InputStream, type LRParser, type Stack } from '@lezer/lr';
 
-import { RBRACE, RBRACKET, RPAREN, fold, isWord } from './chars.ts';
+import { RBRACE, RBRACKET, RPAREN, STAR } from './chars.ts';
 import { type Entry, readKnown, readName, wordSet } from './entries.ts';
 import * as terms from './parser.terms.ts';
 import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
@@ -32,13 +32,15 @@ export interface Block {
  * What the last token is to the word after it:
  * - `start`: there is none, a statement starts here
  * - `operand`: one ends (a name, a literal, a closed bracket group or a template)
- * - `operator`: one awaits an operand (`=`, `+` after an operand or as a sign, EQ, BIT-NOT, the `{`
- *   of a template)
+ * - `operator`: one awaits an operand (`=`, a `+` between operands or as a sign, the `/` of WRITE,
+ *   EQ, BIT-NOT, the `{` of a template)
  * - `type`: the type of a constructor operator or a part of it (`VALUE ty`, `NEW zcl=>ty`, `CONV #`)
  * - `keyword`: a keyword, AND and IS too
  * - `declaration`: DATA, FINAL or FIELD-SYMBOL directly before `(`
- * - `comma`, `colon`, `paren` for `(` and `bracket` for `[`
- * - `other`: a selector, `*` after SELECT, `=` after a keyword, `#`
+ * - `chain`: the colon or a comma of a chained statement. What is before the colon goes on: `WRITE:
+ *   a, b` is `WRITE a. WRITE b.`, so the rest of the context is the one there
+ * - `comma`: another one; `paren` for `(` and `bracket` for `[`
+ * - `other`: a selector, or the `*` that stands for all columns
  */
 type Last =
   | 'start'
@@ -47,8 +49,8 @@ type Last =
   | 'type'
   | 'keyword'
   | 'declaration'
+  | 'chain'
   | 'comma'
-  | 'colon'
   | 'paren'
   | 'bracket'
   | 'other';
@@ -73,7 +75,7 @@ export interface Context {
   /** How many structures are open in it (`BEGIN OF`). */
   structures: number;
   last: Last;
-  /** The last token's word if it is a keyword, else null. */
+  /** The last token's word if it is a keyword, else null; in a chain, the one before the colon. */
   keyword: Entry | null;
   /**
    * The context before the last token, null at the start of a statement. A closed bracket group is
@@ -87,61 +89,34 @@ export interface Context {
   expression: Context | null;
   /** The innermost open bracket group or embedded expression. */
   group: Group | null;
-  /** The statement's first word in lower case, up to a hyphen (`selection`), or ''. */
+  /** The keyword the statement starts with in lower case, or ''. */
   first: string;
   /** The context before the colon of a chained statement (`CALL: METHOD a, METHOD b`), or null. */
   chain: Context | null;
-  /** The keyword a list of names goes on after (`SORT lt BY path name`), or null: see NAME_AFTER. */
+  /** The keyword a list of names goes on after (`SORT lt BY path name`), or null: see LIST_HEADS. */
   names: Entry | null;
 }
 
-// Keywords after which the next keyword is a name, with the keywords that stay keywords there:
-// lists of names (`SORT lt BY name`, `WITH KEY type`, `SELECT id object FROM`) and RAP and
-// parameter names (`IMPORTING keys FOR`, `FAILED failed`, `CALL TRANSFORMATION id`).
-const NAME_AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  Object.entries({
-    by: 'database primary grouping case cast',
-    key: '',
-    components: '',
-    comparing: 'all',
-    fields: 'of case cast',
-    select: 'single distinct from for case cast',
-    single: 'distinct from for case cast',
-    distinct: 'from case cast',
-    importing: 'value reference request',
-    failed: 'reported mapped',
-    reported: 'failed mapped',
-    mapped: 'failed reported',
-    result: 'xml failed reported mapped',
-    transformation: '',
-  }).map(([word, keep]) => [word, wordSet(keep)]),
-);
-// The ones whose names make a list (`BY path name version`); the others name one word. ABAP SQL
-// lists separate the names with commas (`SELECT a, name FROM`), chained statements their items.
+// Keywords that head a list of names without commas: `SORT lt BY path name`, `WITH KEY type id`,
+// `SELECT id object FROM`.
 const LIST_HEADS = wordSet('by key components comparing fields select single distinct');
-const COMMA_HEADS = wordSet('by fields select single distinct');
 
 /** Whether the last token is one of the keywords `words`. */
 export const afterKeyword = ({ keyword }: Pick<Context, 'keyword'>, words: ReadonlySet<string>) =>
   keyword !== null && words.has(keyword.word);
 
-/** Whether the keyword `word` after `context` is one more name of a list (NAME_AFTER). */
-export const goesOnNames = ({ names }: Context, word: string) =>
-  names !== null && !NAME_AFTER.get(names.word)!.has(word);
-
-// `WITH EMPTY KEY` and `WITH DEFAULT KEY` have no components.
-const KEYS_WITHOUT_NAMES = wordSet('empty default');
+// `WITH EMPTY KEY`, `WITH DEFAULT KEY` and `ORDER BY PRIMARY KEY` have no components.
+const KEYS_WITHOUT_NAMES = wordSet('empty default primary');
 
 /** The keyword whose list of names goes on after a token: `last` and `keyword` as in `after`. */
 function namesAfter(context: Context, last: Last, keyword: Entry | null) {
-  const { names } = context;
   if (keyword) {
-    if (keyword.word === 'key' && afterKeyword(context, KEYS_WITHOUT_NAMES)) return null;
-    return NAME_AFTER.has(keyword.word) ? keyword : null;
+    return LIST_HEADS.has(keyword.word) && !afterKeyword(context, KEYS_WITHOUT_NAMES)
+      ? keyword
+      : null;
   }
-  if (!names) return null;
-  if (last === 'comma') return COMMA_HEADS.has(names.word) ? names : null;
-  return (last === 'operand' || last === 'other') && LIST_HEADS.has(names.word) ? names : null;
+  const goesOn = last === 'operand' || last === 'other';
+  return goesOn ? context.names : null;
 }
 
 /** The context at the start of a statement in `block`, in a structure if `structures` are open. */
@@ -182,26 +157,15 @@ function after(context: Context, last: Last, keyword: Entry | null = null): Cont
 
 /** The group that opens after `outer` and ends at `close`. */
 function openGroup(outer: Context, close: number): Group {
-  const around = close === RBRACE ? null : outer.group;
-  if (around?.closers.has(close)) return { close, closers: around.closers, outer };
-  return { close, closers: new Set([...(around?.closers ?? []), close]), outer };
+  const around = close === RBRACE ? undefined : outer.group?.closers;
+  return { close, closers: new Set(around).add(close), outer };
 }
 
-/** The context after the innermost group closes: its template goes on, or a bracket group ends. */
-function closed(context: Context): Context {
-  const { group } = context;
-  if (!group) return after(context, 'operand'); // `)` in a macro body or native SQL
-  return group.close === RBRACE ? group.outer : after(group.outer, 'operand');
-}
-
-/** The word at the input position in lower case, up to a hyphen, or ''. */
-function wordHere(input: InputStream) {
-  let word = '';
-  for (let c = input.next; isWord(c); c = input.peek(word.length)) {
-    word += String.fromCharCode(fold(c));
-  }
-  return word;
-}
+/**
+ * The context after the innermost group closes: it is an operand. A macro body can close a group it
+ * did not open.
+ */
+const closed = (context: Context) => after(context.group?.outer ?? context, 'operand');
 
 /** The table entry of the keyword at the input position, as the tokenizer read it. */
 const keywordHere = (input: InputStream) => readKnown(input, readName(input, 0))?.entry ?? null;
@@ -209,7 +173,8 @@ const keywordHere = (input: InputStream) => readKnown(input, readName(input, 0))
 /** What a token does to the context, apart from being the last one. */
 type Role =
   | Last
-  /** `=`, `+`, `*`, ...: an operator after an operand, or a sign after an operator. */
+  | 'colon'
+  /** `=`, `+`, `*`, ...: an operator or a sign, or all columns. */
   | 'symbol'
   /** `{` in a template. */
   | 'expression'
@@ -308,34 +273,56 @@ const CLOSE_OF: ReadonlyMap<Role, number> = new Map([
 // Keywords that end an operand in ABAP SQL: `CASE a WHEN 1 THEN NULL END EQ 2`.
 const SQL_OPERANDS = wordSet('end null');
 
+/**
+ * The keyword the statement starts with if the keyword `word` goes on it: the one before `word` if
+ * that follows an operand and only its own statement has the two, so a period is missing (`WRITE
+ * a⏎ READ TABLE lt`).
+ */
+export function firstBefore({ first, keyword, before }: Context, word: string) {
+  const statements = before?.last === 'operand' ? keyword?.followers?.get(word) : null;
+  const isAnother = statements?.includes(keyword!.word) && !statements.includes(first);
+  return isAnother ? keyword!.word : first;
+}
+
+/** The context before the colon if an item of a chained statement starts after a token, else null. */
+function headOfItem(context: Context, role: Role) {
+  if (context.group) return null;
+  if (role === 'colon') return context.chain ?? context;
+  return role === 'comma' ? context.chain : null;
+}
+
 /** The context after the token with the role `role` at the input position. */
-function afterToken(context: Context, role: Exclude<Role, 'close' | 'end'>, input: InputStream) {
+function afterToken(
+  context: Context,
+  role: Exclude<Role, 'close' | 'end'>,
+  input: InputStream,
+): Context {
+  const head = headOfItem(context, role);
+  if (head) {
+    const { block, structures } = context;
+    return { ...head, block, structures, last: 'chain', chain: head };
+  }
   const keyword = role === 'keyword' ? keywordHere(input) : null;
   const isOperand = afterKeyword({ keyword }, SQL_OPERANDS) && SQL_STATEMENTS.has(context.first);
   const next = isOperand
     ? after(context, 'operand')
-    : after(context, lastOf(context, role), keyword);
-  if (context.last === 'start') next.first = wordHere(input);
-  if (role === 'colon' && !context.group) next.chain ??= context;
+    : after(context, lastOf(context, role, input), keyword);
+  if (context.last === 'start') next.first = keyword?.word ?? '';
+  else if (keyword) next.first = firstBefore(context, keyword.word);
   return next;
 }
 
-/** Whether `close` ends a group: brackets in macro bodies and native SQL are plain tokens, except in templates. */
-const groups = ({ block, group }: Context, close: number) =>
-  close === RBRACE ||
-  group !== null ||
-  (block.opener !== terms.DEFINE && block.opener !== terms.EXEC);
-
-/** What the token with the role `role` is to the word after it. */
-function lastOf(context: Context, role: Exclude<Role, 'close' | 'end'>): Last {
+/** What the token with the role `role` at the input position is to the word after it. */
+function lastOf(context: Context, role: Exclude<Role, 'close' | 'end'>, input: InputStream): Last {
   if (role === 'expression') return 'operator';
   if (role === 'operand' || role === 'other' || role === 'symbol') {
     const ofType = context.last === 'type' || afterKeyword(context, CONSTRUCTOR_OPERATOR_SET);
     if (ofType) return 'type';
   }
+  if (role === 'colon') return 'other';
   if (role !== 'symbol') return role;
-  // Elsewhere it is no expression operator: `SELECT *`, `DATE = ISO`, `WRITE: /`.
-  return context.last === 'operand' || context.last === 'operator' ? 'operator' : 'other';
+  const isAllColumns = input.next === STAR && context.last !== 'operand'; // `SELECT *`
+  return isAllColumns ? 'other' : 'operator';
 }
 
 /**
@@ -474,7 +461,7 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     const inserted = stack.pos === input.pos;
     const next = inserted ? { ...context } : afterToken(context, role, input);
     const close = CLOSE_OF.get(role);
-    if (close && groups(context, close)) next.group = openGroup(context, close);
+    if (close) next.group = openGroup(context, close);
     if (term === terms.BEGIN) next.structures++;
     if (opensBlock(term)) {
       next.block = openBlock(context.block, term);

@@ -4,43 +4,72 @@
 /**
  * Each line: a keyword a name can follow, then the keywords that can follow it in a statement (a
  * line goes on indented). Another keyword after it is a name: `INTO error`, `LOOP AT keys`.
- * The words after `@first,...` follow it only in statements starting with one of those words
- * (before a hyphen: `selection` for SELECTION-SCREEN).
+ * The words after `@first,...` follow it only in statements starting with one of those words, and
+ * `line.` is LINE where its operand or statement can end behind it.
+ *
+ * The first lines have the keywords that also name things behind what is no keyword: `+` an
+ * operand outside of brackets, `(+` one in brackets, `(`, `[`, and `.` for the start of a
+ * statement. Another such keyword there is a name: `CONCATENATE a text INTO`.
+ *
  * Operands are left out: the tokenizer reads the words they start with (VALUE #( ), DATA( )) by
  * what follows them.
  */
 export const KEYWORD_FOLLOWERS = `
++ @export,import,open code @class,modify create @interfaces data @convert date @get,modify,read,set
+  entity @commit,get,modify,read,set failed reported @authority-check,call,get,modify,read,set field
+  @print-control function size
+  @authority-check,call,delete,export,generate,import,scan,selection-screen,syntax-check id
+  @delete,describe,insert,modify,read,scroll,write index @describe kind @delete,insert,read,submit
+  language
+  @class-data,communication,constant,constants,create,data,describe,find,form,get,parameter,parameters,read,replace,static,statics,transfer,types
+  length @describe,generate,get,modify,print-control,read,scan,scroll,set,syntax-check line @modify
+  mapped @call,create,generate,open,raise,receive,scan,syntax-check message @call,infotypes mode
+  @get,set modifier @generate,infotypes name @describe,message,raise,submit number
+  @delete,find,generate,get,open,replace,scan,select,set,syntax-check,with offset @select-options
+  option @delete,merge,open,select,update,with order @fetch,open,select,with package
+  @get,print-control,set position @get,insert,scan,syntax-check program
+  @call,class-methods,get,methods,modify,read result @select-options,submit sign @call source
+  @delete,insert,read state @convert,write time @editor-call,selection-screen title
+  @assign,class-data,class-events,class-methods,constant,constants,controls,create,data,describe,events,field-symbols,form,message,methods,nodes,open,parameter,parameters,raise,static,statics,types
+  type @submit user
+  @class-data,class-events,class-methods,constant,constants,data,events,field-symbols,get,methods,parameter,parameters,static,statics,types
+  value @insert version
+(+ child index message number type @insert,modify offset order package @submit user. @form value
+( message order source
+[ index key
+. class create data field form function get message method position program read sort
 abap-source
 action import request result
 activation
 adabas
 add
 add-corresponding
-after case @process input
+after case @process input.
 alias
 aliases
-and case current exists not unbounded @search mark @leave,submit return @call,leave skip @commit
-  wait
+and case current exists not unbounded @search mark. @leave,submit return @submit return. @call,leave
+  skip @commit wait.
 append @append initial lines
 area @create handle
 arithmetic
-as text @parameter,parameters,write checkbox @write icon line symbol @parameter,parameters listbox
-  @call separate @selection subscreen window
+as text @parameter,parameters,write checkbox. @write icon. line. symbol. @parameter,parameters
+  listbox. @call separate @selection-screen subscreen. window. @loop,sort text.
 as400
 ascending appending as connection for generate into let load multiple next nulls options privileged
-  rows without @sort ascending by descending stable @loop assigning from reference step to
+  rows. without @sort ascending. by descending. stable. @loop assigning from reference step to
   transporting using where @with except intersect union @delete,with offset up @open with
 assert @assert condition fields id not subkey
 assign @assign component local table
-assigned and bit equiv for let next or then @loop,modify assigning reference using @provide between
+assigned and equiv for let next or then @loop,modify assigning reference using @provide between
   @loop from group into step to transporting @delete not where @wait up @while vary
 assigning
 association
-at @truncate current @field cursor-selection @at,class,methods end @module exit-command @at first
-  last line-selection new selection-screen user-command @loop group @break next @open position
+at @truncate current @field cursor-selection. @at,class-methods,methods end @module exit-command.
+  @at first. last. line-selection. new selection-screen. user-command. @loop group
+  @break,break-point next @open position
 attributes
 authority
-backward @scroll index left line right to
+backward @scroll index left. line right. to
 badi
 base @types type
 between current unbounded
@@ -48,10 +77,10 @@ bit
 block
 blocks @scan enhancement enhancements frame from id include keywords levels line message offset
   overflow preserving program replacing statements structures to tokens with without word
-bound and bit equiv for let next or then @loop,modify assigning reference using @provide between
-  @loop from group into step to transporting @delete not where @wait up @while vary
+bound and equiv for let next or then @loop,modify assigning reference using @provide between @loop
+  from group into step to transporting @delete not where @wait up @while vary
 bounds
-break-point @break at id
+break-point @break,break-point at @break-point id
 buffer appending bypassing client connection except fields for from group having intersect into
   offset options order package privileged union up using where @open with
 by case grouping primary @method database kernel
@@ -59,29 +88,30 @@ call method @call badi customer-function database dialog function selection-scre
   transaction transformation
 calling
 case length when @parameter,parameters as decimals for like radiobutton user-command value
-  @parameter,parameters,select default matchcode memory modif no-display obligatory visible @find
-  from ignoring match of respecting submatches to @find,replace in results @replace into replacement
-  with @select no no-extension option sign @case,parameter,parameters type
+  @parameter,parameters,select-options default matchcode memory modif no-display. obligatory.
+  visible @find from ignoring match of respecting submatches to @find,replace in results @replace
+  into replacement with @select-options no no-extension. option sign @case,parameter,parameters type
 cast
 catch @catch before system-exceptions
 change @on of
-changing control @class,form,methods value
-character mode
+changing control. @class-methods,form,methods value
+character mode.
 check @parameter,parameters as decimals default for length like lower matchcode memory modif
-  no-display obligatory radiobutton type user-command visible @check not select-options @set off on
+  no-display. obligatory. radiobutton type user-command visible @check not select-options. @set off.
+  on.
 class
-class-data @class begin end
+class-data @class-data begin end
 class-events
 class-methods
 clear
-client as specified @class,methods current dependent
+client as specified. @class-methods,methods current. dependent.
 code @generate directory include line message message-id offset shortdump-id trace-file with without
   word @export,import,open page
 collect
 column
 columns appending bypassing client connection fields for from group having into locator offset
-  options order package privileged reader up using where @class,data,types boxed lob writer @open
-  with
+  options order package privileged reader up using where @class-data,data,types boxed. lob writer
+  @open with
 comment
 comparing @delete all @read transporting
 component
@@ -103,109 +133,111 @@ corresponding fields
 count
 country
 cpi
-create @modify by fields from set with @create data object @class private protected public
+create @modify by fields from set with @create data object @class private. protected. public.
 currency
-cursor @get area display length value @get,set field line offset @open new with
+cursor @get area display. length value @get,set field line offset @open new with
 customer-function
 data @data begin end @export,import buffer @interfaces values
-database @method function graph procedure @select selection
+database @method function graph procedure @select-options selection.
 datainfo
 dataset @submit expiration
 date
 db2
 db6
 decimals
-deep appending base exact
-default key @call as calling changing exception-table exceptions exporting importing keeping
-  parameter-table performing starting tables @open at code filter for ignoring message replacement
-  skipping type with @class,methods fail ignore @call,open in @selection program
+deep appending base exact @open appending.
+default key. @call as calling changing exception-table exceptions exporting importing keeping
+  parameter-table performing starting tables @open at code filter for ignoring in. message
+  replacement skipping type with @class-methods,methods fail. ignore. @call,open in
+  @selection-screen program
 define
 delete @delete adjacent dataset dynpro report table textpool @delete,modify from @merge options when
 demand
 department
 descending appending as connection for generate into let load multiple next nulls options privileged
-  rows without @sort ascending by descending stable @loop assigning from reference step to
+  rows. without @sort ascending. by descending. stable. @loop assigning from reference step to
   transporting using where @with except intersect union @delete,with offset up @open with
-destination @call default in
+destination @call default. in
 determination
-dialog @new archive copies cover department destination immediately keep layout line-count line-size
-  list new new-section no-heading no-title no-topofpage parameters print receiver sap with-heading
-  with-title
+dialog @new-page archive copies cover department destination immediately keep layout line-count
+  line-size list new new-section. no-heading. no-title. no-topofpage. parameters print receiver sap
+  with-heading. with-title.
 distinct appending bypassing case client connection fields for from group having into options order
-  package privileged select up using where @open with
+  package privileged select. up using where @open with
 divide
 do @do varying
 dynpro @submit and archive copies cover dataset department destination exporting immediately keep
-  language layout line-count line-size list new receiver sap spool to user using via with
+  language layout line-count line-size list new receiver sap spool to user. using via with
 early
-else case throw unassign
+else case throw unassign.
 elseif @elseif not
 enabling
-end and appending as ascending between bypassing case client connection cross descending else end
-  except fields for from generate group having in inner intersect into is join left like load
-  measures multiple not nulls occurrence of on options or order package privileged right rows
+end and appending as ascending. between bypassing case client connection cross descending. else end.
+  except fields for from generate group having in. inner. intersect into is join left. like load
+  measures multiple not nulls occurrence of on. options or order package privileged right. rows.
   siblings then union up using when where with @delete,with offset
 enhancement @scan options
 enhancement-point
 enhancement-section
-entity except options using @insert accepting @modify client connection @class,methods,raise event
-  @modify,read in @read privileged
+entity except options using @insert accepting @modify client connection @class-methods,methods,raise
+  event @modify,read in @read privileged
 entry @insert directory extension fixed-point program state unicode version
 enum
 equiv not
 errormessage @field on
 escape
-event @class,methods importing
+event @class-methods,methods importing
 events @class of
-exact appending base deep one
-except distinct in select using where
+exact appending base deep one. @open appending.
+except distinct. in. select. using where
 exception @raise type
 exception-table
-exceptions others
+exceptions others.
 excluding
 execute
 expiration
 exponent
 export @export dynpro
-exporting @submit list @class,events,methods value
+exporting value @submit list
 extract
 failed early late
 field @modify format @modify,read value
 field-groups
 field-symbols
-fields case distinct of @read assigning binary casting comparing index into reference transporting
+fields case distinct. of @read assigning binary casting. comparing index into reference transporting
   @loop,read from @loop group step to where @delete,loop,read using @modify,read with
 filter
 filter-table
 filters
 find @find all first pcre regex substring
-first appending connection into options privileged rows @with except intersect union @find,replace
-  occurrence @delete,with offset up @scroll page @open with
+first appending connection into options privileged rows. @with except intersect union @find,replace
+  occurrence @delete,with offset up @scroll page. @open with
 first-line
 font
-for action all authorization change columns create delete determination event failed features
+for action all authorization change columns. create delete determination event failed features
   function global groups hierarchy instance key lock mapped permissions read reported table update
-  validation @open appending input output select @wait asynchronous messaging push @class,methods
-  behavior ddl determine entity modify numbering precheck testing validate @class,data,types blob
-  clob other @syntax dynpro program @class events @selection field @method hdb @editor report
-  @authority user
+  validation @open appending. input. output. select. update. with @wait asynchronous messaging push
+  @class,class-methods,methods behavior testing. @class-data,data,types blob clob other
+  @class-methods,methods ddl determine entity modify numbering precheck validate @syntax-check
+  dynpro program @class events @selection-screen field @method hdb @editor-call report
+  @authority-check user
 form
-format @write as centered currency ddmmyy decimals exponent index left-justified mmddyy no-gap
-  no-grouping no-sign no-zero quickinfo right-justified style time to under using yymmdd
-  @format,modify,write color input intensified inverse reset @format,write frames hotspot
-forward @scroll index left line right to
-free @free memory object @submit selections
+format @write as centered. currency ddmmyy. decimals exponent index left-justified. mmddyy. no-gap.
+  no-grouping. no-sign. no-zero. quickinfo right-justified. style time to under using yymmdd.
+  @format,modify,write color. input. intensified. inverse. reset. @format,write frames hotspot.
+forward @scroll index left. line right. to
+free @free memory. object @submit selections
 friends
-from entity table @demand context @import data internal logfile @delete,import database memory
-  shared @receive function @with hierarchy @exit sql step-loop
+from entity. table @demand context @import data internal logfile memory. @delete,import database
+  memory shared @receive function @with hierarchy @exit sql. step-loop.
 full
-function import request result @method for @selection key
+function import request result @method for @selection-screen key
 function-pool
-get @get badi bit cursor dataset locale parameter permissions pf-status property reference run time
+get @get badi bit cursor dataset locale parameter permissions pf-status property reference run time.
 giving
-group by index size @call default
+group by index. size. @call default.
 groups
-handle @class,data,types for
+handle @class-data,data,types for
 handler
 having case exists not
 hdb @method language
@@ -217,142 +249,143 @@ hold @open new
 id
 identification
 ids
-if @include,perform found @if not
+if @include,perform found. @if not
 immediately @set excluding of
 import @import dynpro nametab
-importing @class,methods request value
-in align base byte case character country currency date decimals exponent for group init next number
-  pad sign style time timestamp timezone when width xsd zero @call background update @open binary
-  legacy text @import char-to-hex @modify,read local @perform program @find,replace section table
-  @new,submit spool
+importing @class-methods,methods request value
+in base byte case character for group init next when @call background update @open binary legacy
+  text @import char-to-hex @modify,read local @perform program. @find,replace section table
+  @new-page,submit spool
 incl
-include @selection blocks comment parameters pushbutton select-options @enhancement bound @scan into
-  program @include structure type
+include @selection-screen blocks comment parameters pushbutton select-options
+  @enhancement-point,enhancement-section bound. @scan into program @include structure type
 including
 increment @assign component table
-index into table
+index into table.
 index-line
-indicators not null @update set
+indicators not null. @update set
 infotypes
 init @communication id
-initial and appending bit bypassing client connection cross decimals equiv except fields for
-  generate group having inner intersect into join left length let like load measures multiple next
-  on options or order package privileged right siblings size then type union up using where with
-  @loop,modify assigning reference @provide between @class,data,types boxed @class,methods changing
-  exceptions exporting preferred raising returning @loop from step to transporting
-  @append,assign,insert line @delete not offset @class,events,methods optional value @class,data
-  read-only @while vary @merge when
-inner case exact exists join many not one where
-insert @merge all @insert initial into lines report table textpool
+initial and appending bypassing client connection cross decimals equiv except fields for generate
+  group having inner. intersect into join left. length let like load measures multiple next on.
+  optional. options or order package privileged right. siblings size then type union up using value
+  where with @loop,modify assigning reference @provide between @class-data,data,types boxed.
+  @class-methods,methods changing exceptions exporting preferred raising returning @loop from step
+  to transporting @append,assign,insert line @append line. @delete not offset @class-data,data
+  read-only. @while vary @merge when
+inner case exact exists join many. not one. where
+insert @merge all. @insert initial into lines report table textpool
 interface
 interfaces
 into corresponding new table @convert date inverted-date sortable time
 inverted-date
 job
-join @with exact hierarchy inner left many one right
-key appending connection generate initial into load multiple of options privileged read-only rows
-  value with without @class,data,types boxed @select bypassing @create decimals length @with except
-  intersect union @delete not @delete,select,with offset up
+join @with exact hierarchy inner. left many. one. right
+key appending connection generate initial into load multiple of options privileged read-only. rows.
+  value with without @class-data,data,types boxed. @select bypassing @create decimals length @with
+  except intersect union @delete not @delete,select,with offset up
 kind
-language @method graph sql sqlscript
-last appending connection into options privileged rows @with except intersect union @delete,with
-  offset up @scroll page @open with
+language @method graph. sql. sqlscript.
+last appending connection into options privileged rows. @with except intersect union @delete,with
+  offset up @scroll page. @open with
 late @get fields
 layout
 leading
 length
 let
-level @class critical dangerous harmless
-like hashed index line range ref sorted standard table
-line index initial of value with @append,insert assigning reference @class,data,types boxed @append
-  casting from sorted step @write centered currency ddmmyy decimals environment exponent frames
-  hotspot input inverse left-justified mmddyy no-gap no-grouping no-sign no-zero quickinfo reset
-  right-justified style time under yymmdd @modify,write color intensified @modify,read field line
-  @modify format @insert,scan into @class,data read-only @append,write to using
+level @class critical. dangerous. harmless.
+like hashed index line range ref sorted standard table @form table.
+line index initial of value with @append,insert assigning reference @class-data,data,types boxed.
+  @append casting. from sorted step @write centered. currency ddmmyy. decimals environment exponent
+  frames hotspot. input. inverse. left-justified. mmddyy. no-gap. no-grouping. no-sign. no-zero.
+  quickinfo reset. right-justified. style time under yymmdd. @modify,write color. intensified.
+  @modify,read field line @modify format @insert,scan into @class-data,data read-only. @append,write
+  to using
 line-count
 line-size
-lines of @selection no @set off on
+lines of @selection-screen no @set off. on.
 link
-load bulk incremental @load report
+load bulk. incremental. @load report
 local @assign copy @class friends @modify,read mode
-lock @class,methods importing
+lock @class-methods,methods importing
 lpi
 many case exists not to where
 mapped early late
 mapping from
 margin
-mask @write as centered color currency ddmmyy decimals environment exponent frames hotspot index
-  input intensified inverse left-justified mmddyy no-gap no-grouping no-sign no-zero quickinfo reset
-  right-justified style time to under yymmdd
+mask @write as centered. color. currency ddmmyy. decimals environment exponent frames hotspot. index
+  input. intensified. inverse. left-justified. mmddyy. no-gap. no-grouping. no-sign. no-zero.
+  quickinfo reset. right-justified. style time to under yymmdd.
 measures
 members for let next @loop assigning from into reference step to transporting using where
 memory id @import accepting endian ignoring in replacement @submit and archive copies cover dataset
   department destination immediately keep language layout line-count line-size list new receiver sap
-  spool to user using via with without @export,import code @export compression @class enabled
+  spool to user. using via with without @export,import code @export compression @class enabled.
 mesh
 message id @raise exporting @scan into
 message-id
 method @call of
-methods @interfaces abstract final
-mode ignoring response responses @import accepting endian @search and ending starting @open at
-  encoding filter for message skipping @shift by circular deleting left right up @import,open code
-  @describe components decimals edit help-id output-length @modify,read entity operations @find from
-  in match of submatches to @describe,replace into @find,replace length results @import,open,replace
-  replacement @concatenate,find,replace respecting @concatenate separated @describe,open type
-  @open,replace with
+methods @interfaces abstract. final.
+mode ignoring @import accepting endian @search and ending starting @open at encoding filter for
+  message skipping @shift by circular. deleting left. right. up @import,open code @describe
+  components decimals edit help-id output-length @modify,read entity operations @find from in match
+  of submatches to @describe,replace into @find,replace length results @import,open,replace
+  replacement @concatenate,find,replace respecting @commit response responses @concatenate separated
+  @describe,open type @open,replace with
 modifier
-modify @modify current entities entity line table @class,methods importing
+modify @modify current entities entity line table @class-methods,methods importing
 module
 move exact
-move-corresponding @move exact
+move-corresponding @move-corresponding exact
 mssqlnt
 multiply
 name
 nametab
-new @new,submit list @call task
-next @break application @fetch cursor
+new @new-page,submit list @call task
+next @break,break-point application @fetch cursor
 nodes
-not allowed assigned between bound case exists in initial instance like matched not null requested
-  supplied @class,methods at @field found
-nulls first last
+not allowed. assigned. between bound. case exists in. initial. instance like matched. not null.
+  requested. supplied. @class-methods,methods at @field found
+nulls first. last.
 number @describe of
-object @class,methods options
+object @class-methods,methods options
 objects
-occurrence all @find,replace of @replace pcre regex substring
+occurrence all. @find,replace of @replace pcre regex substring
 occurrences @find,replace of @replace pcre regex substring
 occurs
-of initial new ref table with @selection block tabbed version @class,data,types boxed @class,data
-  common read-only @modify,read current page @types enum mesh @set file @selection,transfer line
-  @describe lines pages @assign main structure @class,methods mode @find,replace pcre regex
-  substring @set,submit program @call task work
+of initial new ref table with @selection-screen block tabbed version @class-data,data,types boxed.
+  @class-data,data common read-only. @modify,read current page @types enum mesh @set file. @assign
+  initial. main structure @selection-screen,transfer line. @describe lines pages
+  @class-methods,methods mode. @find,replace pcre regex substring @set,submit program @call task.
+  work.
 offset @scan into
-on case exists generate input load not @new archive copies cover department destination immediately
-  keep layout line-count line-size list new new-section no no-heading no-title no-topofpage
-  parameters receiver sap with-heading with-title @write as centered currency ddmmyy decimals
-  environment exponent left-justified mmddyy no-gap no-grouping no-sign no-zero quickinfo
-  right-justified style time to under using yymmdd @at block exit-command radiobutton @field,module
-  chain-input chain-request @on change @export code @format,modify,write color intensified inverse
-  off on reset @perform commit rollback @at,call end @modify field line of @format,write frames
-  hotspot @at,process help-request value-request @modify,write index @class,methods modify save
-  @field request
+on case exists generate input. load not @new-page archive copies cover department destination
+  immediately keep layout line-count line-size list new new-section. no no-heading. no-title.
+  no-topofpage. parameters receiver sap with-heading. with-title. @write as centered. currency
+  ddmmyy. decimals environment exponent left-justified. mmddyy. no-gap. no-grouping. no-sign.
+  no-zero. quickinfo right-justified. style time to under using yymmdd. @at block exit-command.
+  radiobutton @field,module chain-input. chain-request. @on change @export code @format,modify,write
+  color. intensified. inverse. off. on. reset. @perform commit. rollback. @at,call end @modify field
+  line of @format,write frames hotspot. @at,process help-request value-request @process
+  help-request. value-request. @modify,write index @class-methods,methods modify save @field
+  request.
 one case exists not to where
 only generate load @get authorization features global instance
 operations
 option
-optional @class,methods changing exceptions exporting preferred raising returning
-  @class,events,methods value
-options bypassing connection privileged using @class,methods cds @merge client @method deterministic
-  suppress @call from @scan into @class,method,methods read-only
+optional value @class-methods,methods changing exceptions exporting preferred raising returning
+options bypassing connection privileged using @class-methods,methods cds @merge client @method
+  deterministic. suppress @call from @scan into @class-methods,method,methods read-only.
 or case exists not
 oracle
-others others
-outer case exact exists join many not one where
+others others.
+outer case exact exists join many. not one. where
 output-length
 overlay
 pack
-page @modify color intensified @modify,read field of @function,program,report heading @export hint
-  @modify,read,scroll index line @import into @scroll left right to
-pages @scroll index left line right to
+page @modify color. intensified. @modify,read field of @function-pool,program,report heading.
+  @export hint @modify,read,scroll index line @import into @scroll left. right. to
+pages @scroll index left. line right. to
 parameter @get,set id
 parameter-table
 parameters
@@ -363,10 +396,10 @@ perform
 performing
 pf-status
 pool
-position @set end @selection pos_high pos_low
+position @set end @selection-screen pos_high. pos_low.
 pragmas
 priority
-privileged access @get,modify,read entity operations @get of only
+privileged access. @get,modify,read entity operations @get of only
 program @perform changing if of on tables using @scan from @program line-count line-size message-id
   no @insert type
 provide @provide fields
@@ -374,44 +407,44 @@ pushbutton
 put
 quickinfo
 raise @raise entity event exception resumable shortdump
-raising @class,form,methods resumable
+raising @class-methods,form,methods resumable
 range of
 ranges
 read import link result @read current dataset entities entity line report table textpool
-  @class,methods importing
+  @class-methods,methods importing
 received
 receiver
 receiving
 reduce
-ref to
+ref to.
 refresh @refresh control
 regex
 reject
-replace @replace all first in of pcre regex section substring
+replace @replace all first in. of pcre regex section substring
 replacing
 report @report line-count line-size message-id no using
 reported early late
 request for @field module select
-requested and bit equiv for let next or then @loop,modify assigning reference using @provide between
+requested and equiv for let next or then @loop,modify assigning reference using @provide between
   @loop from group into step to transporting @delete not where @wait up @while vary
 reserve
 result @call xml
 results @receive from
 resumable @raise exception
 return @submit archive copies cover dataset department destination exporting immediately keep
-  language layout line-count line-size list new receiver sap spool user using via with without
+  language layout line-count line-size list new receiver sap spool user. using via with without
   @leave,submit to
 returncode
-search @read assigning casting comparing from index into reference transporting using with
+search @read assigning casting. comparing from index into reference transporting using with
 seconds
-select appending bypassing case client connection distinct fields for from group having into options
-  order package privileged single up using where @open with
+select appending bypassing case client connection distinct. fields for from group having into
+  options order package privileged single up using where @open with
 select-options
 selection-screen @submit and archive copies cover dataset department destination exporting
-  immediately keep language layout line-count line-size list new receiver sap spool to user using
-  via without @selection begin comment default end exclude function position pushbutton skip uline
-  @generate directory line message message-id offset shortdump-id trace-file word
-  @generate,selection include @at on output @generate,submit with
+  immediately keep language layout line-count line-size list new receiver sap spool to user. using
+  via without @selection-screen begin comment default end exclude function position pushbutton skip.
+  uline. @generate directory line message message-id offset shortdump-id trace-file word
+  @generate,selection-screen include @at on output. @generate,submit with
 selection-set
 selection-table
 selections
@@ -429,52 +462,53 @@ source @call xml
 specified appending bypassing connection except fields for from group having intersect into options
   order package privileged union up where @delete offset @update set @insert values @open with
 split
-spool @submit dynpro parameters
+spool @submit dynpro. parameters
 spots
 stamp @get field
 start case where
 state
-static @static,statics begin end @enhancement include
+static @static,statics begin end @enhancement-point,enhancement-section include
 statics @static,statics begin end
 statusinfo
 step
-structure for @import boundaries @types boxed @class,form,methods changing raising value
-  @class,methods exceptions exporting optional preferred returning @form using
+structure for @import boundaries. @types boxed. @class-methods,form,methods changing raising value
+  @class-methods,methods exceptions exporting optional. preferred returning @form using
 style
 subkey
 submatches
 submit
-subscreen @selection nesting no title
+subscreen @selection-screen nesting no title
 substring
 subtract
 subtract-corresponding
 suffix
-supplied and bit equiv for let next or then @loop,modify assigning reference using @provide between
+supplied and equiv for let next or then @loop,modify assigning reference using @provide between
   @loop from group into step to transporting @delete not where @wait up @while vary
 supply
 switch
 sybase
 system-call
 system-exceptions
-table for key new of value @class,data,types boxed @class,form,methods changing raising
-  @class,methods exceptions exporting function preferred returning @assign field
-  @class,events,methods optional @class,data read-only @form using with
-tables @move keeping @form value
+table for key new of. optional. value @class-data,data,types boxed. @class-methods,form,methods
+  changing raising @class-methods,methods exceptions exporting function preferred returning @assign
+  field @class-data,data read-only. @form using with
+tables @move-corresponding keeping @form value
 task @call as calling destination exception-table exporting in keeping parameter-table performing
-  starting @call,receive changing exceptions importing tables @set local
+  starting @call,receive changing exceptions importing tables @receive exceptions. @set local.
 test-injection
 test-seam
-text for let next without @sort as ascending by descending stable @loop assigning from into
-  reference step to transporting using where @open mode
+text for let next without @sort as ascending. by descending. stable. @loop assigning from into
+  reference step to transporting using where @open mode.
 textpool
-then case throw @merge delete insert update
+then case throw @merge delete. insert update
 throw resumable
-time @set analyzer clock @get field @write format @convert,get stamp @convert,write zone
+time @set analyzer clock @get field @write format. @convert,get stamp @convert,write zone
 title
 titlebar
-to exact initial many one parent with @class,data,types boxed @scroll column first last page @supply
-  context @leave current list-processing transaction @export data database internal shared @skip
-  line @translate lower upper @export,submit memory @class,data read-only @submit sap-spool
+to exact initial many. one. parent with @class-data,data,types boxed. @scroll column first last page
+  @supply context @leave current list-processing. transaction @export data database internal shared
+  @skip line. @translate lower. upper. @export,submit memory. @class-data,data read-only. @submit
+  sap-spool.
 top-lines
 trace-file
 trace-table
@@ -484,44 +518,43 @@ transfer
 transformation
 translate
 transporting @read all into @loop,read no
-type hashed index line range ref request response sorted standard structure table @assign,create
-  handle @case of @controls tableview tabstrip
+type hashed index line range ref request response sorted standard structure table. @assign,create
+  handle @case of @controls tableview tabstrip.
 type-pool
 type-pools @scan enhancement enhancements frame from id include keywords levels line message offset
   overflow preserving program replacing statements structures to tokens with without word
 types @types begin end
-uline @uline at no-gap @selection modif
-unassign @read binary casting comparing transporting with @loop,read from @loop group step to
+uline @uline at no-gap. @selection-screen modif
+unassign @read binary casting. comparing transporting with @loop,read from @loop group step to
   @insert,read index @loop,modify,read using @loop,modify where
 under
 unpack
 until not
 unwind
-update bypassing case from into @merge all @open at code encoding filter ignoring in message
-  replacement skipping type with @modify fields @merge,modify set @call,set task
-user align alpha case country currency date decimals exponent number pad sign style time timestamp
-  timezone width xsd zero
+update bypassing case from into @merge all. @open at code encoding filter ignoring in. message
+  replacement skipping type with @modify fields @merge,modify set @call,set task @call task.
+user
 user-command
-using all client clients control key @report database @write edit no @raise message @submit
+using all client clients control. key @report database @write edit no @raise message. @submit
   selection-screen selection-sets @call,submit selection-set @form value
 valid from @data between
 validation
-value is @parameter,parameters check @modify from @read into
+value is @parameter,parameters check. @modify from @read into
 values
 vary
 varying
 verification-message
 version
-via @submit job selection-screen
+via @submit job selection-screen.
 warning @field on
-when case exists not @merge matched @when others type
+when case exists not @merge matched @when others. type
 where case exists not
 while not
-with balance case default empty further hashed header indicators key non-unique not privileged
-  sorted subtotal total unique @scan analysis blocks comments declarations explicit implicit
-  inactive includes list pragmas type-pools @call authority-check @open byte-order hold native smart
-  unix windows @loop control @selection frame @submit free selection-table @with hierarchy @clear
-  null @generate precompiled test @include suffix @delete,read table
+with balance. case default empty further hashed header indicators key non-unique not privileged
+  sorted subtotal. total. unique @scan analysis. blocks. comments. declarations. explicit implicit
+  inactive includes. list pragmas type-pools. @call authority-check. @open byte-order hold native
+  smart unix windows @loop control @selection-screen frame. @submit free selection-table @with
+  hierarchy @clear null. @generate precompiled test @include suffix @delete,read table
 word @scan into
 write @write at
 xml

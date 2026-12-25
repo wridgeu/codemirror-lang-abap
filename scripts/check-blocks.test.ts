@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
 import {
+  ADDITIONS,
   IN_BRACKETS,
   TAKEN_AFTER,
   TAKEN_BEFORE,
-  endsStatementBefore,
 } from '../packages/lezer-abap/src/blocks.ts';
-import { findEntry } from '../packages/lezer-abap/src/entries.ts';
+import { BLOCK, findEntry } from '../packages/lezer-abap/src/entries.ts';
 import { SQL_STATEMENTS } from '../packages/lezer-abap/src/statement.ts';
 import { type Place as WordPlace, START, wordPlaces } from './abaplint-grammar.ts';
 
@@ -33,7 +33,8 @@ interface Place extends WordPlace {
 /** Whether a line that starts with `word` ends an unfinished statement before it. */
 function endsBefore({ word, after }: WordPlace) {
   const entry = findEntry(word);
-  if (!entry || !endsStatementBefore(entry)) return false;
+  // BEGIN OF and END OF stand inside a statement.
+  if (entry?.kind !== BLOCK || entry.cond === 'of' || ADDITIONS.has(entry.cond)) return false;
   // PUBLIC, PROTECTED and PRIVATE only before SECTION: not in `CREATE⏎ PUBLIC.`
   return entry.cond !== 'section' || after.includes('section');
 }

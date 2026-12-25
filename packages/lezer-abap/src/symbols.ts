@@ -43,8 +43,8 @@ const anyNameAt = (input: InputStream, offset: number) =>
 
 /**
  * Whether the symbol at `offset`, directly behind an operand, selects something of it: a component
- * (`-comp`, `->attr`, `=>attr`, `~col`), a dynamic one (`-(name)`, `=>(name)`) or an offset
- * (`+2(3)`, `+off`, `+<fs>`). Arithmetic `-` and `+` stand between blanks.
+ * (`-comp`, `->attr`, `=>attr`, `~col`), a dynamic one (`-(name)`) or an offset (`+2(3)`, `+off`,
+ * `+<fs>`). Arithmetic `-` and `+` stand between blanks.
  */
 export function selectorAt(input: InputStream, offset: number) {
   const next = input.peek(offset + 1);
@@ -54,7 +54,7 @@ export function selectorAt(input: InputStream, offset: number) {
     case PLUS:
       return isWord(next) || isFieldSymbolAt(input, offset + 1) || anyNameAt(input, offset + 1);
     case EQUALS:
-      return next === GT && (input.peek(offset + 2) === LPAREN || anyNameAt(input, offset + 2));
+      return next === GT;
     case TILDE:
       return anyNameAt(input, offset + 1);
     default:
@@ -124,22 +124,26 @@ const READERS: ReadonlyMap<number, (input: InputStream) => void> = new Map([
   [BANG, markOf(terms.nameEscape)],
 ]);
 
+// The symbols that make up the grammar's Operator.
+const OPERATOR_SYMBOLS = new Set(Array.from('=<>!~?&+-*/^', (symbol) => symbol.codePointAt(0)!));
+
 /**
- * The length of the comparison at the input position, or 0. The grammar's Operator takes every
- * symbol it can, so it would take the `<` of a field symbol behind it too (`a =<fs>`).
+ * The length of the operator that ends at a field symbol, or 0. The grammar's Operator takes every
+ * symbol it can, so it would take the `<` of the field symbol too: `a =<fs>`, `WRITE /<fs>`.
  */
-function comparisonLength(input: InputStream) {
-  const ch = input.next;
-  const next = input.peek(1);
-  if (ch === EQUALS || ch === GT) return next === EQUALS ? 2 : 1;
-  if (ch === LT) return next === EQUALS || next === GT ? 2 : 1;
-  return ch === BANG && next === EQUALS ? 2 : 0;
+function operatorBeforeFieldSymbol(input: InputStream) {
+  let end = 0;
+  while (OPERATOR_SYMBOLS.has(input.peek(end))) {
+    end++;
+    if (isFieldSymbolAt(input, end)) return end;
+  }
+  return 0;
 }
 
 /** Reads the token that starts with the symbol at the input position, unless it is one of the grammar's own. */
 export function readSymbol(input: InputStream) {
-  const comparison = comparisonLength(input);
-  if (comparison > 0 && isFieldSymbolAt(input, comparison)) {
-    input.acceptToken(terms.Operator, comparison);
-  } else READERS.get(input.next)?.(input);
+  const operator = operatorBeforeFieldSymbol(input);
+  if (operator > 0) input.acceptToken(terms.Operator, operator);
+  // The last token accepted counts: `a+<fs>` is an offset, `*<fs>` in column 1 a comment.
+  READERS.get(input.next)?.(input);
 }

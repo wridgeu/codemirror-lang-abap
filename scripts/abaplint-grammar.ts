@@ -33,7 +33,7 @@ interface Sets {
 
 // Marks in the word sets: a statement start and end, a name or literal.
 export const START = '<start>';
-const END = '<end>';
+export const END = '<end>';
 export const NAME = '<name>';
 
 const kind = (c: Combi) => c.constructor.name;
@@ -217,14 +217,10 @@ export interface Place {
 
 /** The words of each abaplint statement, by statement, with the words it starts with. */
 export function wordPlaces(walk: Walk) {
-  const statements = abaplint.ArtifactsABAP.getStatements().map((s) => {
-    const matcher = s.getMatcher();
-    return {
-      name: s.constructor.name,
-      first: matcher.first().map((w) => w.toLowerCase()),
-      matcher: matcher as unknown as Combi,
-    };
-  });
+  const statements = abaplint.ArtifactsABAP.getStatements().map((s) => ({
+    name: s.constructor.name,
+    matcher: s.getMatcher() as unknown as Combi,
+  }));
   const nodes = new Set<Combi>();
   const collect = (c: Combi) => {
     if (nodes.has(c)) return;
@@ -233,9 +229,9 @@ export function wordPlaces(walk: Walk) {
   };
   for (const { matcher } of statements) collect(matcher);
   const at = wordSets([...nodes], walk);
-  return statements.map(({ name, first, matcher }) => ({
+  return statements.map(({ name, matcher }) => ({
     name,
-    first,
+    first: [...at(matcher).first],
     places: [...aroundIn(matcher, at, walk)].flatMap(([c, around]) => placesOf(wordsOf(c), around)),
   }));
 }

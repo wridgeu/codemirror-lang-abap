@@ -1,6 +1,7 @@
 import type { InputStream, Stack } from '@lezer/lr';
 
 import {
+  COLON,
   DQUOTE,
   MINUS,
   NEWLINE,
@@ -19,6 +20,7 @@ import {
   nextWord,
   pragmaEnd,
   skipBlank,
+  wordEnd,
 } from './chars.ts';
 import { contextOf } from './context.ts';
 import * as terms from './parser.terms.ts';
@@ -141,8 +143,11 @@ function execSqlToken(input: InputStream, ch: number): [term: number, length: nu
   if (comment > 0) return [terms.SqlComment, comment];
   if (ch === PIPE) return [terms.Operator, input.peek(1) === PIPE ? 2 : 1];
   if (ch === QUOTE) return [terms.SqlString, quotedEnd(input, 0)];
-  const name = ch === DQUOTE && QUOTED_NAME.exec(lineText(input, 0));
-  return name ? [terms.Identifier, name[0].length] : null;
+  // A host variable, whatever it spells: `:row`, `:endexec`.
+  if (isStart(ch) && input.peek(-1) === COLON) return [terms.Identifier, wordEnd(input, 0)];
+  if (ch !== DQUOTE) return null;
+  const name = QUOTED_NAME.exec(lineText(input, 0));
+  return name && [terms.Identifier, name[0].length];
 }
 
 /** Reads the SQLScript body or the native SQL token at the input position, if it is one. */
@@ -150,7 +155,8 @@ export function readNativeSql(input: InputStream, stack: Stack, ch: number): boo
   const { opener } = contextOf(stack).block;
   if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
     // A comment behind the header's period is ABAP.
-    const length = ch === DQUOTE && !atLineStart(input) ? 0 : sqlScriptLength(input);
+    if (ch === DQUOTE && !atLineStart(input)) return false;
+    const length = sqlScriptLength(input);
     if (length > 0) input.acceptToken(terms.SqlScript, length);
     return length > 0;
   }

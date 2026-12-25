@@ -81,7 +81,7 @@ action adabas adjust_numbers allow_precision_loss allowed amdp applicationuser a
 associations balance behavior breakup bulk cds cds_client check_before_save child clients cross
 cycles db2 db6 ddl deterministic discarding entities entity error failed finalize following full
 graph grouping hierarchy incremental indicator indicators intersect leaves link locale_sap lock
-locks many mapped matched measures mssqlnt multiple nodetype nulls one operations oracle orphans
+locks many mapped matched measures merge mssqlnt multiple nodetype nulls one operations oracle orphans
 over parent parents partition pcre period pfcg_mapping preceding privileged projection redirected
 reported response responses root row save schema session sets shortdump siblings spantree start
 subtotal sybase total trace-entry unbounded uuid verbatim find replace sum length upper lower match
@@ -95,7 +95,7 @@ validation precheck numbering substring sign
  */
 export const CONTEXT_KEYWORDS = words(`
 augmenting auto bitfield bool break cache changes cid clone constant containing cycle declare
-depth did expose fill flag force forwarding informix merge objmgr orphan
+depth did expose fill flag force forwarding informix objmgr orphan
 product queueonly relating required retain scalar simulation val workspace
 `);
 

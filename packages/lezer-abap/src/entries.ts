@@ -2,7 +2,7 @@ import type { InputStream } from '@lezer/lr';
 
 import { MINUS, fold, isWord } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
-import { BLOCK_TERMS } from './keywords.ts';
+import { BLOCK_TERMS, NAME_KEYWORDS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CONSTANTS,
@@ -79,8 +79,9 @@ export interface Entry {
   /** A keyword real code also uses as a name, so a list of names may hold it (`BY name`). */
   name: boolean;
   /**
-   * The keywords that can follow this keyword where a name can too (KEYWORD_FOLLOWERS), each with
-   * the first words of the statements it is limited to (null: any statement), or null.
+   * The keywords that can follow this keyword, or sign, where a name can too (KEYWORD_FOLLOWERS),
+   * each with the first words of the statements it is limited to (null: any statement), or null.
+   * `line.` is LINE where its operand or statement ends behind it.
    */
   followers: ReadonlyMap<string, readonly string[] | null> | null;
 }
@@ -158,25 +159,20 @@ for (const word of ['public', 'protected', 'private']) {
   Object.assign(entryFor(word), { kind: BLOCK, term: terms.SectionKeyword, cond: 'section' });
 }
 for (const word of FUNCTIONS) entryFor(word).func = true;
-// Keywords that name fields and parameters in real code (abapGit, RAP).
-const NAME_KEYWORDS = wordSet(`
-type object data name version id file language package modifier time action value secondary row
-number kind key keys count component user text test task state source sort position method class
-form function date timestamp timezone code index line column order length offset program read
-save create get run handle mode size title level message node parent child root result failed
-reported mapped entities entity sign option low high field
-`);
-for (const word of NAME_KEYWORDS) {
-  const entry = findEntry(word);
-  if (entry) entry.name = true;
-}
+for (const word of NAME_KEYWORDS) entryFor(word).name = true;
 for (const line of KEYWORD_FOLLOWERS.trim().split(/\n(?! )/u)) {
   const [word, ...words] = line.split(/\s+/u);
   const followers = new Map<string, readonly string[] | null>();
   let statements: readonly string[] | null = null;
   for (const w of words) {
-    if (w.startsWith('@')) statements = w.slice(1).split(',');
-    else followers.set(w, statements);
+    if (w.startsWith('@')) {
+      statements = w.slice(1).split(',');
+      continue;
+    }
+    followers.set(w, statements);
+    // `boxed.` stands for `boxed` too, unless that has statements of its own.
+    const plain = w.replace('.', '');
+    if (!followers.has(plain)) followers.set(plain, statements);
   }
   entryFor(word!).followers = followers;
 }
@@ -234,7 +230,7 @@ export function readKnown(input: InputStream, name: Name): Word | null {
   let { hash, end } = name;
   let entry = lookup(input, hash, 0, end);
   let known = entry ? { entry, end } : null;
-  while (input.peek(end) === MINUS && isWord(input.peek(end + 1)) && hyphenPrefixes.has(hash)) {
+  while (input.peek(end) === MINUS && hyphenPrefixes.has(hash)) {
     ({ hash, end } = readName(input, end + 1, 0, step(hash, MINUS)));
     entry = lookup(input, hash, 0, end);
     if (entry) known = { entry, end };

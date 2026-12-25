@@ -12,12 +12,11 @@ export const fold = (c: number) => (c >= 65 && c <= 90 ? c | 32 : c);
 // Character classes.
 const WORD = 1;
 const START = 2;
-const chars = new Uint8Array(128);
-for (let c = 0; c < 128; c++) {
+const chars = Uint8Array.from({ length: 128 }, (_, c) => {
   const ch = String.fromCharCode(c);
-  if (/[a-zA-Z_%$]/u.test(ch)) chars[c] = WORD | START;
-  else if (/[0-9]/u.test(ch)) chars[c] = WORD;
-}
+  if (/[a-zA-Z_%$]/u.test(ch)) return WORD | START;
+  return /[0-9]/u.test(ch) ? WORD : 0;
+});
 export const isWord = (c: number) => c >= 0 && c < 128 && (chars[c]! & WORD) !== 0;
 export const isStart = (c: number) => c >= 0 && c < 128 && (chars[c]! & START) !== 0;
 
@@ -55,7 +54,8 @@ export const RBRACE = 125;
 export const TILDE = 126;
 
 export const isSpace = (c: number) => c === SPACE || c === NEWLINE || c === TAB || c === CR;
-export const isLineSpace = (c: number) => c === SPACE || c === TAB || c === CR;
+/** Whether `c` stands between two lines: a line break, or what `peek` gives outside the input. */
+const isLineBreak = (c: number) => c === NEWLINE || c === -1;
 /** Whether `c` opens a literal or template (`'`, backquote, `|`). */
 export const isQuote = (c: number) => c === QUOTE || c === BACKQUOTE || c === PIPE;
 
@@ -73,10 +73,7 @@ export function operandEndsAt(input: Chars, offset: number): boolean {
 /** Whether a comment starts at `offset`: `"` anywhere, `*` in column 1. */
 export function commentAt(input: Chars, offset: number) {
   const c = input.peek(offset);
-  if (c === DQUOTE) return true;
-  if (c !== STAR) return false;
-  const before = input.peek(offset - 1);
-  return before === NEWLINE || before === -1;
+  return c === DQUOTE || (c === STAR && isLineBreak(input.peek(offset - 1)));
 }
 
 /** Offset of the next character after spaces and comments, from `offset`. */
@@ -97,7 +94,7 @@ export function lineText(input: Chars, offset: number) {
   let text = '';
   for (let i = offset; i < offset + LINE_LENGTH; i++) {
     const c = input.peek(i);
-    if (c === NEWLINE || c === -1) break;
+    if (isLineBreak(c)) break;
     text += String.fromCharCode(c);
   }
   return text;
@@ -106,24 +103,21 @@ export function lineText(input: Chars, offset: number) {
 const PRAGMA = /^##\w+(?:\[[^\]]*\])*/u;
 
 /** Offset after the pragma at `offset` (`##NAME`, `##NAME[argument]`), or `offset` without one. */
-export function pragmaEnd(input: Chars, offset: number) {
-  if (input.peek(offset) !== HASH) return offset;
-  return offset + (PRAGMA.exec(lineText(input, offset))?.[0].length ?? 0);
-}
+export const pragmaEnd = (input: Chars, offset: number) =>
+  offset + (PRAGMA.exec(lineText(input, offset))?.[0].length ?? 0);
 
 /** Offset of the line break (or input end) from `offset`. */
 export function lineEnd(input: Chars, offset: number) {
   let i = offset;
-  while (input.peek(i) !== NEWLINE && input.peek(i) !== -1) i++;
+  while (!isLineBreak(input.peek(i))) i++;
   return i;
 }
 
 /** Whether only blanks come before the input position on its line. */
 export function atLineStart(input: Chars) {
   let i = -1;
-  while (isLineSpace(input.peek(i))) i--;
-  const c = input.peek(i);
-  return c === NEWLINE || c === -1;
+  while (isSpace(input.peek(i)) && input.peek(i) !== NEWLINE) i--;
+  return isLineBreak(input.peek(i));
 }
 
 /** The end of the word characters from `offset`. */

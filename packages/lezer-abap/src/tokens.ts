@@ -45,15 +45,15 @@ import {
 } from './entries.ts';
 import {
   GENERIC_TYPES,
-  TYPE_WORDS,
-  declaresType,
   isAssigned,
+  isDeclared,
+  isTypeName,
   readsAsName,
   startsOperand,
 } from './names.ts';
 import { readNativeSql } from './native-sql.ts';
 import * as terms from './parser.terms.ts';
-import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
+import { CONSTRUCTOR_OPERATOR_SET, PARAMETER_STATEMENTS, SQL_STATEMENTS } from './statement.ts';
 import { readSymbol, selectorAt } from './symbols.ts';
 
 // The external tokenizers. One reads every word and every symbol that depends on what is around it;
@@ -94,8 +94,6 @@ const KEYWORD_KINDS: ReadonlySet<number> = new Set([
   PREFIX_OPERATOR,
 ]);
 const LENGTH = /^\(\d+\)/u;
-// Statements that declare parameters (METHODS, CLASS-METHODS, ...), by their first word up to a hyphen.
-const PARAMETER_STATEMENTS = wordSet('methods class events form function');
 // The keywords written directly before `(`, with the statements that have them: `VALUE(rv)`,
 // `REFERENCE(p)`, `RAISING RESUMABLE(cx)`, `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
 // `FROM HIERARCHY( SOURCE ... )`.
@@ -159,11 +157,12 @@ function contextFreeTerm(input: InputStream, context: Context, word: Word) {
 
 /**
  * EQ, LT, MOD, ...: operators after an operand, as the last token says (`IF dref->* CS x`, `IF
- * value CS x` when names.ts made `value` a name), names otherwise; BIT-NOT before one.
+ * value CS x` when names.ts made `value` a name), names otherwise, also of parameters (`IMPORTING a
+ * TYPE i m TYPE i`); BIT-NOT before one.
  */
-function operatorWordTerm(input: InputStream, context: Context, { entry, end }: Word) {
-  if (isAssigned(input, end)) return terms.Identifier;
-  const operator = entry.kind === PREFIX_OPERATOR || context.last === 'operand';
+function operatorWordTerm(input: InputStream, context: Context, word: Word) {
+  if (isAssigned(input, word.end) || isDeclared(input, context, word)) return terms.Identifier;
+  const operator = word.entry.kind === PREFIX_OPERATOR || context.last === 'operand';
   return operator ? terms.OperatorWord : terms.Identifier;
 }
 
@@ -196,9 +195,7 @@ function keywordTerm(input: InputStream, context: Context, known: Word) {
   const { word } = known.entry;
   const isType = GENERIC_TYPES.has(word)
     ? typePosition(input, context, known.end)
-    : context.keyword?.word === 'type' &&
-      !TYPE_WORDS.has(word) &&
-      !declaresType(input, word, known.end);
+    : isTypeName(input, context, known);
   if (isType) return terms.TypeName;
   if (readsAsName(input, context, known)) return terms.Identifier;
   if (LOGICAL_OPERATORS.has(word)) return terms.LogicalOperator;
@@ -210,10 +207,10 @@ const FORMAT_OPTIONS = wordSet('align case sign zero xsd style number date time 
 
 /**
  * Whether the word is the value of a format option in a template's `{ }`: a keyword, also where it
- * spells a type or a constant (`RAW`, `SIMPLE`, `SPACE`). The `=` after a keyword is no operator.
+ * spells a type or a constant (`RAW`, `SIMPLE`, `SPACE`).
  */
-const isFormatValue = ({ last, before, group }: Context) =>
-  last === 'other' && group?.close === RBRACE && afterKeyword(before!, FORMAT_OPTIONS);
+const isFormatValue = ({ before, group }: Context) =>
+  group?.close === RBRACE && afterKeyword(before!, FORMAT_OPTIONS);
 
 /** The token of the known word at the input position. */
 function wordTerm(input: InputStream, stack: Stack, word: Word) {

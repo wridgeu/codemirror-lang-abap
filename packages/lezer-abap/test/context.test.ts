@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { TreeFragment } from '@lezer/common';
 import { ContextTracker } from '@lezer/lr';
 
-import { type Context, blockContext } from '../src/context.ts';
+import { type Context, MAX_BLOCK_DEPTH, blockContext } from '../src/context.ts';
 import { parser } from '../src/index.ts';
 import * as terms from '../src/parser.terms.ts';
 import { treeFiles } from './tree-tests.ts';
@@ -49,6 +49,18 @@ it('opens a block on each opener and closes it with its node', () => {
     blocks.filter((name) => !met.has(name)),
     [],
   );
+});
+
+it('opens blocks down to the depth limit and reads the words below it as plain ones', () => {
+  for (const [count, blocks] of [
+    [MAX_BLOCK_DEPTH, MAX_BLOCK_DEPTH],
+    [MAX_BLOCK_DEPTH + 1, MAX_BLOCK_DEPTH],
+  ] as const) {
+    const names: string[] = [];
+    parser.parse('DO. '.repeat(count)).iterate({ enter: ({ name }) => void names.push(name) });
+    assert.equal(names.filter((name) => name === 'DoBlock').length, blocks);
+    assert.equal(names.filter((name) => name === 'Statement').length, count - blocks);
+  }
 });
 
 /** The hash of the context at each statement start that a parse of `text` reads. */

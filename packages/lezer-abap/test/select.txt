@@ -596,3 +596,13 @@ WRITE lv4.
 ==>
 
 Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Keyword,Keyword,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Keyword,Keyword,OperatorWord,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Number,Keyword,Number,Keyword,Identifier,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,Identifier,InterfaceSelector,Identifier,Operator,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Number,Keyword,String,Keyword,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,"."))
+
+# All columns
+
+SELECT * INTO TABLE x FROM t.
+SELECT t~* INTO TABLE x FROM t.
+SELECT COUNT( * ) INTO x FROM t.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,"."))
