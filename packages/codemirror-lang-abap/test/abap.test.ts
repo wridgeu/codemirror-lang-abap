@@ -1738,7 +1738,7 @@ it('opens new lines in a macro as in other code', () => {
     ['DEFINE m.\n  &1 = 2|\nEND-OF-DEFINITION.', 4],
     ['DEFINE m.\n  x = f( a = &1|\nEND-OF-DEFINITION.', 9],
     // What follows the cursor moves to the new line.
-    ['DEFINE m.\n  CALL FUNCTION f\n    EXPORTING| a = 1.\nEND-OF-DEFINITION.', 6],
+    ['x = 1.\n  DEFINE m.\n    CALL FUNCTION f\n      EXPORTING| a = 1.\n  END-OF-DEFINITION.', 8],
     ['DEFINE m.\n  IF a = 1. |ENDIF.\nEND-OF-DEFINITION.', 2],
     ['DEFINE m.\n  x = f(|).\nEND-OF-DEFINITION.', 2],
     // What shares the line of DEFINE keeps its column.
