@@ -15,9 +15,16 @@ import {
   partsOf,
 } from './chains.ts';
 import { inDeclaration, openingName } from './declarations.ts';
-import { DEFINITIONS, KEYWORD, NAME_TOKENS, nameFrom, PROCEDURES, SELECTORS } from './nodes.ts';
+import {
+  DEFINITIONS,
+  KEYWORD,
+  NAME_TOKENS,
+  nameFrom,
+  PROCEDURES,
+  SELECTORS,
+  spanAt,
+} from './nodes.ts';
 import { bindersIn } from './resolve-binders.ts';
-import { isOpenSqlName } from './resolve-sql.ts';
 import {
   type Found,
   type Kind,
@@ -28,7 +35,8 @@ import {
   resolvePath,
 } from './resolve.ts';
 import { globalPart, type Place, placeAt, scopeOf } from './scope.ts';
-import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
+import { isWord, lowerText, nextOf, prevOf, unchained } from './siblings.ts';
+import { isOpenSqlName } from './sql-names.ts';
 
 /** A name token's name, lower-cased: `lv` of `@lv`. */
 const nameText = (node: SyntaxNode, doc: Text): string =>
@@ -181,19 +189,11 @@ const wordsOf = (statement: SyntaxNode, doc: Text): string => {
 };
 
 /**
- * The tokens of the statement `node` is in up to it, one of a chain written out: for `b` in
- * `CALL METHOD: a, b.` those of `CALL METHOD b`.
+ * The tokens of the statement `node` is in, one of a chain written out: for `b` in `CALL METHOD: a,
+ * b.` those of `CALL METHOD b`.
  */
-function statementTokens(node: SyntaxNode): SyntaxNode[] {
-  let shared: SyntaxNode[] = [];
-  let own: SyntaxNode[] = [];
-  for (let n = node.parent!.firstChild; n && n.from <= node.from; n = nextOf(n)) {
-    if (n.name === ':') shared = own;
-    if (n.name === ':' || n.name === ',') own = [];
-    else own.push(n);
-  }
-  return [...shared, ...own];
-}
+const statementTokens = (node: SyntaxNode): SyntaxNode[] =>
+  spanAt(unchained(node.parent!), node.from).tokens;
 
 /**
  * The call a statement makes whose formal parameters (`node` one) stand outside parentheses:

@@ -4,9 +4,9 @@ import type { Text } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
 import { isChainOperand, operandEnd, operandName, operandText } from './chains.ts';
-import { KEYWORD, SELECTORS } from './nodes.ts';
+import { SELECTORS, spanAt } from './nodes.ts';
 import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
-import { sqlSourceBranches } from './sql-context.ts';
+import { SQL_SET_OPS, sqlPlaces } from './sql-names.ts';
 
 /**
  * What a declaration says of a name's type, as far as the document tells. Names lower-cased; a
@@ -135,12 +135,9 @@ function assigned(first: SyntaxNode, declaration: SyntaxNode, doc: Text): Typing
   return operandTyping(nextOf(first), doc);
 }
 
-/** Whether a query selects all columns: `SELECT *`, `FIELDS *`. After an operand `*` multiplies. */
-const selectsAll = (query: SyntaxNode, doc: Text): boolean =>
-  query.getChildren('Operator').some((star) => {
-    const word = prevOf(star);
-    return lowerText(star, doc) === '*' && !!word && KEYWORD.test(word.name);
-  });
+/** Whether a statement combines queries: the rows of all of them have one type. */
+const combinesQueries = (statement: SyntaxNode, doc: Text): boolean =>
+  statement.getChildren('Keyword').some((word) => SQL_SET_OPS.has(lowerText(word, doc)));
 
 /** `SELECT * FROM tab INTO [TABLE] @DATA(x)`: a row of `tab`, where that is the only source. */
 function selectedRow(declaration: SyntaxNode, doc: Text): Typing | undefined {
@@ -148,12 +145,12 @@ function selectedRow(declaration: SyntaxNode, doc: Text): Typing | undefined {
   const target = parent.name === 'HostExpression' ? parent : declaration;
   const word = prevOf(target);
   const into = isWord(word, 'table', doc) ? prevOf(word!) : word;
-  const query = target.parent!;
-  if (!isWord(into, 'into', doc) || !selectsAll(query, doc)) return undefined;
-  const branches = sqlSourceBranches(query, doc);
-  const { summary, hasDynamic } = branches[0]!.sources;
-  if (branches.length > 1 || hasDynamic || summary.kind !== 'single') return undefined;
-  return { type: summary.table, externalType: true };
+  const statement = target.parent!;
+  if (!isWord(into, 'into', doc) || combinesQueries(statement, doc)) return undefined;
+  const query = spanAt(sqlPlaces(statement, doc), declaration.from)?.query;
+  if (!query?.all || query.sources.length > 1) return undefined;
+  const table = query.sources[0]?.table;
+  return table ? { type: table, externalType: true } : undefined;
 }
 
 /** What the statement an inline declaration stands in says of its type, `DATA(x)` at `declaration`. */

@@ -14,7 +14,7 @@ import {
   PROCEDURES,
   SELECTORS,
 } from '../src/nodes.ts';
-import { SQL_SET_OPS } from '../src/sql-context.ts';
+import { SQL_SET_OPS } from '../src/sql-names.ts';
 
 const types = new Set(parser.nodeSet.types.map((type) => type.name));
 

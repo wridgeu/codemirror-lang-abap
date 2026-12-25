@@ -5,23 +5,14 @@ import type {
   CompletionSource,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
-import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { chainStart, partsOf } from './chains.ts';
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
-import { isStatementNode } from './nodes.ts';
 import { hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
 import { type Place, placeAt } from './scope.ts';
-import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
-import {
-  isCteBody,
-  isOffsetAdjacent,
-  scopeFirstToken,
-  isSqlSetOperator,
-  scanSqlClauses,
-  sqlSources,
-} from './sql-context.ts';
+import { lowerText, prevOf } from './siblings.ts';
+import { type SqlPlace, sqlPlaceAt, visibleSources } from './sql-names.ts';
 
 /**
  * Static ABAP Dictionary metadata for completion: database tables, views or structures with their
@@ -128,169 +119,6 @@ function inEmbeddedSql(node: SyntaxNode): boolean {
   return false;
 }
 
-const isOpenCursor = (first: SyntaxNode, doc: Text): boolean =>
-  isWord(first, 'open', doc) && isWord(nextOf(first), 'cursor', doc);
-
-const canUnwrapQueryGroup = (first: SyntaxNode, doc: Text): boolean => {
-  const after = nextOf(first);
-  return after?.name === ')' || isSqlSetOperator(after, doc);
-};
-
-const isUnwrappable = (cur: SyntaxNode | null, first: SyntaxNode | null, doc: Text): boolean =>
-  cur?.name === 'ParenGroup' && first?.name === 'ParenGroup' && canUnwrapQueryGroup(first, doc);
-
-function recordUnwrapped(
-  memo: Map<number, SyntaxNode | null> | undefined,
-  visited: readonly number[],
-  cur: SyntaxNode | null,
-  first: SyntaxNode | null,
-): void {
-  if (!memo) return;
-  for (const from of visited) memo.set(from, first);
-  if (cur?.name === 'ParenGroup') memo.set(cur.from, first);
-}
-
-function unwrapSelectFirst(
-  scope: SyntaxNode | null,
-  doc: Text,
-  memo?: Map<number, SyntaxNode | null>,
-): SyntaxNode | null {
-  let cur = scope;
-  let first = cur && scopeFirstToken(cur);
-  const visited: number[] = [];
-  while (isUnwrappable(cur, first, doc)) {
-    const cached = memo?.get(cur!.from);
-    if (cached !== undefined) {
-      first = cached;
-      break;
-    }
-    visited.push(cur!.from);
-    cur = first;
-    first = scopeFirstToken(cur!);
-  }
-  recordUnwrapped(memo, visited, cur, first);
-  return first;
-}
-
-function isSelectScope(
-  scope: SyntaxNode | null,
-  doc: Text,
-  memo?: Map<number, SyntaxNode | null>,
-): boolean {
-  const first = unwrapSelectFirst(scope, doc, memo);
-  if (!first) return false;
-  if (first.name === 'SELECT' || isWord(first, 'select', doc)) return true;
-  return (
-    scope!.name !== 'ParenGroup' &&
-    (first.name === 'WITH' || isWord(first, 'with', doc) || isOpenCursor(first, doc))
-  );
-}
-
-/** The enclosing `Statement` or `BlockHeader` around `pos` (falling back to `prev`'s parent at EOF). */
-function enclosingStatement(
-  tree: Tree,
-  pos: number,
-  prev: SyntaxNode | null = null,
-): SyntaxNode | null {
-  for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
-    if (isStatementNode(cur)) return cur;
-  }
-  for (let cur: SyntaxNode | null = prev; cur; cur = cur.parent) {
-    if (isStatementNode(cur)) return cur;
-  }
-  return null;
-}
-
-/** Whether `scope` is a `Statement` or `BlockHeader` already terminated by a `.` at or before `pos`. */
-const isTerminatedBefore = (scope: SyntaxNode, pos: number): boolean =>
-  isStatementNode(scope) && scope.lastChild?.name === '.' && scope.lastChild.to <= pos;
-
-function isHostRooted(node: SyntaxNode | null): boolean {
-  if (!node) return false;
-  const root = chainStart(node);
-  return root.name === 'HostVariable' || root.name === 'HostExpression';
-}
-
-const TRAILING_OFFSET_OPS = new Set(['+', '+<', '+<>', '+/', '+!']);
-
-function isTrailingOffsetPlus(node: SyntaxNode, pos?: number, doc?: Text): boolean {
-  if (pos === undefined || doc === undefined || node.name !== 'Operator') return false;
-  const text = doc.sliceString(node.from, node.to);
-  if (!TRAILING_OFFSET_OPS.has(text)) return false;
-  if (node.to === pos) return true;
-  if (text.length > 1 && node.from + 1 === pos) return true;
-  return text === '+<>' && node.from + 2 === pos;
-}
-
-function isHostOffsetSelector(node: SyntaxNode | null, pos?: number, doc?: Text): boolean {
-  if (!node) return false;
-  const isOffset = node.name === 'OffsetSelector';
-  if (!isOffset && !isTrailingOffsetPlus(node, pos, doc)) return false;
-  if (isOffset && pos !== undefined && !isOffsetAdjacent(node, pos, doc)) return false;
-  const base = node.prevSibling;
-  return base !== null && base.to === node.from && isHostRooted(base);
-}
-
-function isHostChain(node: SyntaxNode | null, doc: Text): boolean {
-  if (!node) return false;
-  const root = chainStart(node);
-  if (root.name === 'HostVariable' || root.name === 'HostExpression') return true;
-  const sel = root.prevSibling;
-  return sel !== null && isOffsetAdjacent(sel, root.from, doc) && isHostOffsetSelector(sel);
-}
-
-function isHostScopeBoundary(node: SyntaxNode, doc: Text): boolean {
-  if (node.name === 'HostExpression') return true;
-  if (node.name !== 'ParenGroup' && node.name !== 'BracketGroup') return false;
-  const prev = node.prevSibling;
-  return prev !== null && prev.to === node.from && isHostChain(prev, doc);
-}
-
-function collectSelectScopes(start: SyntaxNode | null, pos: number, doc: Text): SyntaxNode[] {
-  const scopes: SyntaxNode[] = [];
-  const memo = new Map<number, SyntaxNode | null>();
-  for (let cur = start; cur; cur = cur.parent) {
-    if (isHostScopeBoundary(cur, doc)) break;
-    if (cur.name === 'ParenGroup') {
-      if (isSelectScope(cur, doc, memo)) scopes.push(cur);
-      if (isCteBody(cur, doc)) break;
-    }
-    if (isStatementNode(cur)) {
-      if (!isTerminatedBefore(cur, pos) && isSelectScope(cur, doc, memo)) scopes.push(cur);
-      break;
-    }
-  }
-  return scopes;
-}
-
-/** Enclosing `SELECT` scopes from innermost subquery `ParenGroup` out to the `SELECT` statement. */
-function enclosingSelectScopes(
-  tree: Tree,
-  pos: number,
-  prev: SyntaxNode | null,
-  doc: Text,
-): SyntaxNode[] {
-  const direct = collectSelectScopes(tree.resolveInner(pos, -1), pos, doc);
-  if (direct.length) return direct;
-  return prev?.name === '.' ? [] : collectSelectScopes(prev, pos, doc);
-}
-
-/** Whether `stmt` is an Open SQL statement where `FROM` introduces a database table. */
-function isSqlFromStatement(
-  stmt: SyntaxNode | null,
-  selectScopes: readonly SyntaxNode[],
-  prev: SyntaxNode,
-  doc: Text,
-): boolean {
-  if (selectScopes.length > 0) return true;
-  const first = stmt?.firstChild ?? null;
-  if (!first) return false;
-  if (first.name === 'WITH' || isWord(first, 'with', doc)) return true;
-  return (
-    isOpenCursor(first, doc) || (isWord(first, 'delete', doc) && prevOf(prev)?.from === first.from)
-  );
-}
-
 /** Descends to the rightmost child starting before `pos`. */
 function descendBefore(node: SyntaxNode, pos: number): SyntaxNode {
   let cur = node;
@@ -312,121 +140,35 @@ function tokenBefore(tree: Tree, pos: number): SyntaxNode | null {
   return node;
 }
 
-/** Whether `prev` is `FROM` or `JOIN` introducing a database table inside an Open SQL statement. */
-function isTableContext(
-  stmt: SyntaxNode | null,
-  selectScopes: readonly SyntaxNode[],
-  prev: SyntaxNode | null,
-  doc: Text,
-): boolean {
-  if (prev?.name !== 'Keyword') return false;
-  const word = lowerText(prev, doc);
-  if (word === 'join') return true;
-  return word === 'from' && isSqlFromStatement(stmt, selectScopes, prev, doc);
+/** Whether a column can be typed at `place`. */
+const takesColumn = ({ names }: SqlPlace): boolean => names === 'column' || names === 'either';
+
+/** The place of a word that starts at `from`, if it is in an ABAP SQL statement. */
+function sqlAt({ tree, doc }: Place, from: number): SqlPlace | undefined {
+  const before = tokenBefore(tree, from);
+  return before && before.name !== '.' ? sqlPlaceAt(tree, before, from, doc) : undefined;
 }
 
-const SQL_PREDICATE_HEADS = new Set(['select', 'with', 'update', 'delete']);
-
-/** Whether `stmt` or `selectScopes` is an SQL statement where `LIKE` is a comparison predicate. */
-function isSqlPredicateContext(
-  stmt: SyntaxNode | null,
-  selectScopes: readonly SyntaxNode[],
-  doc: Text,
-): boolean {
-  if (selectScopes.length > 0) return true;
-  const first = stmt?.firstChild ?? null;
-  if (!first) return false;
-  if (first.name === 'SELECT' || first.name === 'WITH' || isOpenCursor(first, doc)) return true;
-  return first.name === 'Keyword' && SQL_PREDICATE_HEADS.has(lowerText(first, doc));
+/** The tables or columns that fit at `sql`. */
+function sqlOptions(schema: NormalizedSchema, sql: SqlPlace): readonly Completion[] | undefined {
+  if (sql.names === 'table') return schema.tableOptions;
+  const [source, another] = sql.query?.sources ?? [];
+  return takesColumn(sql) && !another ? schema.tables.get(source?.table ?? '') : undefined;
 }
 
-/** Whether `prev` sits in a `TYPE` or `LIKE` declaration-type position (not an SQL `LIKE` predicate). */
-function isTypeContext(
-  prev: SyntaxNode | null,
-  stmt: SyntaxNode | null,
-  selectScopes: readonly SyntaxNode[],
-  doc: Text,
-): 'type' | 'like' | null {
-  for (let cur = prev; cur?.name === 'Keyword'; cur = prevOf(cur)) {
-    const word = lowerText(cur, doc);
+/**
+ * What a name that starts at `pos` is in a declaration: a type after TYPE, data after LIKE (which
+ * compares in ABAP SQL).
+ */
+function declaredAs(place: Place, pos: number): 'type' | 'data' | undefined {
+  if (sqlAt(place, pos)) return undefined;
+  for (let node = tokenBefore(place.tree, pos); node?.name === 'Keyword'; node = prevOf(node)) {
+    const word = lowerText(node, place.doc);
     if (word === 'type') return 'type';
-    if (word === 'like') return isSqlPredicateContext(stmt, selectScopes, doc) ? null : 'like';
-    if (!TYPE_MODIFIERS.has(word)) return null;
+    if (word === 'like') return 'data';
+    if (!TYPE_MODIFIERS.has(word)) return undefined;
   }
-  return null;
-}
-
-const blocksSqlField = (last: SyntaxNode | null, doc: Text): boolean =>
-  isWord(last, 'as', doc) ||
-  isWord(last, 'like', doc) ||
-  last?.name === 'HostMarker' ||
-  last?.name === 'HostExpression';
-
-/** Whether `group` is a table-index `BracketGroup` rooted in a `@` host variable or `@<fs>`. */
-function isHostBracket(group: SyntaxNode): boolean {
-  const prev = group.prevSibling;
-  if (!prev || prev.to !== group.from) return false;
-  return isHostRooted(prev);
-}
-
-const isHostContextNode = (node: SyntaxNode, from: number): boolean =>
-  node.name === 'HostExpression' ||
-  (node.name === 'BracketGroup' && isHostBracket(node)) ||
-  (node.name === 'ParenGroup' &&
-    node.firstChild?.to === from &&
-    node.prevSibling?.to !== node.from);
-
-/** Whether `from` lies inside a `HostExpression` (`@( ... )`), host table index (`@t[ ... ]`), or tight dynamic `(var)`. */
-function inHostExpression(tree: Tree, scope: SyntaxNode, from: number): boolean {
-  for (
-    let cur: SyntaxNode | null = tree.resolveInner(from, -1);
-    cur && cur.from >= scope.from;
-    cur = cur.parent
-  ) {
-    if (isHostContextNode(cur, from)) return true;
-    if (cur.from === scope.from && cur.to === scope.to) break;
-  }
-  return false;
-}
-
-/** Whether `from` inside a `SELECT` scope lies in a clause where unqualified columns are valid. */
-function isSqlFieldClause(
-  scope: SyntaxNode,
-  from: number,
-  prev: SyntaxNode | null,
-  place: Place,
-): boolean {
-  if (blocksSqlField(prev, place.doc) || inHostExpression(place.tree, scope, from)) return false;
-  let { columns, last } = scanSqlClauses(scope, place.doc, from);
-  while (!columns && last?.name === 'ParenGroup' && last.to >= from) {
-    ({ columns, last } = scanSqlClauses(last, place.doc, from));
-  }
-  return columns && !blocksSqlField(last, place.doc);
-}
-
-type SqlAliasMatch =
-  | { kind: 'resolved'; table: string }
-  | { kind: 'fallback'; table: string }
-  | null;
-
-/** Resolves a `SELECT` alias from innermost subquery scope outward, falling back to `head`. */
-function resolveSqlAlias(
-  scopes: readonly SyntaxNode[],
-  head: string,
-  from: number,
-  doc: Text,
-): SqlAliasMatch {
-  let sawDynamic = false;
-  for (const scope of scopes) {
-    const sources = sqlSources(scope, from, doc);
-    if (sources.aliases.has(head)) {
-      const table = sources.aliases.get(head);
-      return table ? { kind: 'resolved', table } : null;
-    }
-    if (sources.tables.has(head)) return { kind: 'resolved', table: head };
-    if (sources.hasDynamic) sawDynamic = true;
-  }
-  return sawDynamic ? null : { kind: 'fallback', table: head };
+  return undefined;
 }
 
 /** Start offset of the selector chain ending right before `from`, using the syntax tree. */
@@ -437,6 +179,12 @@ function chainOrigin(tree: Tree, from: number): number {
   return chainStart(anchor).from;
 }
 
+const resultOf = (
+  from: number,
+  options: readonly Completion[] | undefined,
+  validFor: RegExp,
+): CompletionResult | null => (options?.length ? { from, options, validFor } : null);
+
 /** Completes fields after `table~` / `alias~`, `table-` / `var-`, or `ref->` using the static schema. */
 function completeSelector(
   schema: NormalizedSchema,
@@ -445,60 +193,40 @@ function completeSelector(
   from: number,
 ): CompletionResult | null {
   const selector = path.at(-1);
-  if (selector === '~' && path.length === 2) {
-    return completeTilde(schema, place, path[0]!.toLowerCase(), from);
-  }
+  if (selector === '~' && path.length === 2)
+    return resultOf(from, columnsOf(schema, place, path[0]!.toLowerCase(), from), VALID_MEMBER);
   if (selector !== '-' && selector !== '->') return null;
-  const fields = selectorFields(schema, place, path, from);
-  return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
+  return resultOf(from, selectorFields(schema, place, path, from), VALID_MEMBER);
 }
 
-function inAnyHostBoundary(tree: Tree, pos: number, doc: Text): boolean {
-  for (let cur: SyntaxNode | null = tree.resolveInner(pos, -1); cur; cur = cur.parent) {
-    if (isHostScopeBoundary(cur, doc)) return true;
-  }
-  return false;
-}
-
-const isHostTildeOrigin = (place: Place, origin: number, from: number): boolean =>
-  place.doc.sliceString(origin, origin + 1) === '@' ||
-  inAnyHostBoundary(place.tree, from, place.doc) ||
-  isHostOffsetSelector(tokenBefore(place.tree, origin), origin, place.doc);
-
-function completeTilde(
+/** The columns after `head~`, an alias or a table. */
+function columnsOf(
   schema: NormalizedSchema,
   place: Place,
   head: string,
   from: number,
-): CompletionResult | null {
-  const origin = chainOrigin(place.tree, from);
-  if (isHostTildeOrigin(place, origin, from)) return null;
-  const before = tokenBefore(place.tree, from);
-  const scopes = enclosingSelectScopes(place.tree, from, before, place.doc);
-  const inner = scopes[0];
-  if (inner && !isSqlFieldClause(inner, origin, tokenBefore(place.tree, origin), place)) {
-    return null;
-  }
-  const match = resolveSqlAlias(scopes, head, from, place.doc);
-  if (!match) return null;
-  // Do not shadow a document-declared interface outside a resolved SQL source.
-  if (match.kind === 'fallback' && place.global.declared.class.has(head)) return null;
-  const fields = schema.tables.get(match.table);
-  return fields?.length ? { from, options: fields, validFor: VALID_MEMBER } : null;
+): readonly Completion[] | undefined {
+  const sql = sqlAt(place, from);
+  if (sql && !takesColumn(sql)) return undefined;
+  const sources = visibleSources(sql?.query);
+  const source = sources.find(({ name }) => name === head);
+  if (source) return schema.tables.get(source.table ?? '');
+  // It may be a source without a name (`(lv_tab)`, `@itab`), or an interface of the document.
+  if (sources.some(({ name }) => !name) || place.global.declared.class.has(head)) return undefined;
+  return schema.tables.get(head);
 }
 
 function typeDashFields(
   schema: NormalizedSchema,
   place: Place,
   path: readonly string[],
-  kind: 'type' | 'like',
+  namespace: 'type' | 'data',
 ): readonly Completion[] | undefined {
   if (membersAfter(place, path)?.length) return undefined;
-  const ns = kind === 'type' ? 'type' : 'data';
   const head = path[0]!.toLowerCase();
-  const target = terminalTypeName(place, path, ns);
+  const target = terminalTypeName(place, path, namespace);
   if (target) return schema.tables.get(target);
-  return path.length === 2 && !hasVisibleName(place, head, ns)
+  return path.length === 2 && !hasVisibleName(place, head, namespace)
     ? schema.tables.get(head)
     : undefined;
 }
@@ -510,12 +238,8 @@ function selectorFields(
   from: number,
 ): readonly Completion[] | undefined {
   if (path.at(-1) === '-') {
-    const startPos = chainOrigin(place.tree, from);
-    const prev = tokenBefore(place.tree, startPos);
-    const stmt = enclosingStatement(place.tree, startPos, prev);
-    const scopes = enclosingSelectScopes(place.tree, startPos, prev, place.doc);
-    const typeKind = isTypeContext(prev, stmt, scopes, place.doc);
-    if (typeKind) return typeDashFields(schema, place, path, typeKind);
+    const namespace = declaredAs(place, chainOrigin(place.tree, from));
+    if (namespace) return typeDashFields(schema, place, path, namespace);
   }
   // Document-declared structures and classes always win over schema tables.
   if (membersAfter(place, path)?.length) return undefined;
@@ -523,47 +247,20 @@ function selectorFields(
   return typeName ? schema.tables.get(typeName) : undefined;
 }
 
-const plainResult = (
-  from: number,
-  options: readonly Completion[] | undefined,
-): CompletionResult | null => (options?.length ? { from, options, validFor: VALID_PLAIN } : null);
-
-const hasHostPrefix = (doc: Text, from: number): boolean =>
-  doc.sliceString(Math.max(0, from - 1), from) === '@' ||
-  doc.sliceString(Math.max(0, from - 2), from) === '@!';
-
-const isHostPlainPrefix = (place: Place, prev: SyntaxNode | null, from: number): boolean =>
-  hasHostPrefix(place.doc, from) ||
-  isHostOffsetSelector(prev, from, place.doc) ||
-  isHostOffsetSelector(place.tree.resolveInner(from, 1), from, place.doc) ||
-  isHostOffsetSelector(place.tree.resolveInner(from, -1), from, place.doc);
-
 /** Completes plain words from the schema in `FROM`/`JOIN`, `TYPE`/`LIKE`, or single-table `SELECT`. */
 function completePlain(
   schema: NormalizedSchema,
   place: Place,
   from: number,
 ): CompletionResult | null {
-  const prev = tokenBefore(place.tree, from);
-  if (isHostPlainPrefix(place, prev, from)) return null;
-  const stmt = enclosingStatement(place.tree, from, prev);
-  const selectScopes = enclosingSelectScopes(place.tree, from, prev, place.doc);
-  if (isTableContext(stmt, selectScopes, prev, place.doc))
-    return plainResult(from, schema.tableOptions);
-  const typeKind = isTypeContext(prev, stmt, selectScopes, place.doc);
-  if (typeKind) {
-    const ns = typeKind === 'type' ? 'type' : 'data';
-    return plainResult(
-      from,
-      schema.typeOptions.filter((option) => !hasVisibleName(place, option.label.toLowerCase(), ns)),
-    );
-  }
-  const inner = selectScopes[0];
-  if (!inner || !isSqlFieldClause(inner, from, prev, place)) return null;
-  const { summary, hasDynamic } = sqlSources(inner, from, place.doc);
-  return !hasDynamic && summary.kind === 'single'
-    ? plainResult(from, schema.tables.get(summary.table))
-    : null;
+  const sql = sqlAt(place, from);
+  if (sql) return resultOf(from, sqlOptions(schema, sql), VALID_PLAIN);
+  const namespace = declaredAs(place, from);
+  if (!namespace) return null;
+  const options = schema.typeOptions.filter(
+    ({ label }) => !hasVisibleName(place, label.toLowerCase(), namespace),
+  );
+  return resultOf(from, options, VALID_PLAIN);
 }
 
 /**

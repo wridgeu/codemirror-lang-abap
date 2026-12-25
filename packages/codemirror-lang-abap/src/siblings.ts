@@ -21,6 +21,31 @@ export const prevOf = (node: SyntaxNode): SyntaxNode | null => meaningful(node.p
 export const lowerText = (node: SyntaxNode, doc: Text): string =>
   doc.sliceString(node.from, node.to).toLowerCase();
 
+/** One of the statements a chain stands for, see unchained. */
+interface Unchained {
+  /** Where its own text starts, after a comma; the text before the colon belongs to all of them. */
+  from: number;
+  /** Its tokens, without the period that ends the statement. */
+  tokens: SyntaxNode[];
+}
+
+/**
+ * The statements a chained statement stands for, written out: `INSERT a` and `INSERT b` for
+ * `INSERT: a, b.` One for a statement without a colon.
+ */
+export function unchained(statement: SyntaxNode): Unchained[] {
+  let last: Unchained = { from: statement.from, tokens: [] };
+  const statements = [last];
+  let shared: SyntaxNode[] | undefined;
+  for (let node = statement.firstChild; node; node = nextOf(node)) {
+    if (node.name === ':') shared ??= [...last.tokens];
+    else if (node.name === ',' && shared)
+      statements.push((last = { from: node.to, tokens: [...shared] }));
+    else if (node.name !== '.' && !node.type.isError) last.tokens.push(node);
+  }
+  return statements;
+}
+
 /** Whether `node` is a keyword spelled `word` (lower case). */
 export const isWord = (node: SyntaxNode | null | undefined, word: string, doc: Text): boolean =>
   node?.name === 'Keyword' && lowerText(node, doc) === word;

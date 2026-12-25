@@ -35,6 +35,8 @@ function schemaOnly(marked: string, schema: AbapSchema = SCHEMA, explicit = true
   return res?.options ?? null;
 }
 
+const offered = (marked: string) => schemaOnly(marked)?.map((option) => option.label);
+
 describe('abapSchemaCompletionSource', () => {
   it('completes tables after FROM and JOIN even when a local variable has the same name', () => {
     const doc = 'DATA mara TYPE i.\nSELECT * FROM §';
@@ -427,6 +429,41 @@ describe('abapSchemaCompletionSource', () => {
       'ORDER BY PRIMARY KEY BYPASSING',
     ]) {
       assert.equal(schemaOnly(`SELECT matnr FROM mara ${tail} §`), null, tail);
+    }
+  });
+
+  it('completes columns and tables in the middle of a statement', () => {
+    for (const source of [
+      'SELECT matnr, § FROM mara.',
+      'SELECT meins + § FROM mara.',
+      'SELECT CASE WHEN § FROM mara.',
+      'SELECT coalesce( § FROM mara.',
+      'SELECT MAX( § ) FROM mara.',
+      'SELECT m~§* FROM mara AS m.',
+      'SELECT * FROM mara WHERE ( § = 1 ) INTO TABLE @lt.',
+      'DELETE FROM mara WHERE §.',
+      'DELETE FROM mara WHERE matnr = 1 AND §.',
+    ]) {
+      assert.deepEqual(offered(source), ['MATNR', 'MTART', 'MEINS'], source);
+    }
+    for (const source of [
+      'DELETE FROM § WHERE matnr = 1.',
+      'SELECT * FROM ( § ) INTO TABLE lt.',
+      'SELECT * FROM ( mara AS m INNER JOIN § ON a = b ) INTO TABLE lt.',
+      String.raw`SELECT * FROM zv§\_text INTO TABLE lt.`,
+    ]) {
+      assert.deepEqual(offered(source), ['MARA', 'MAKT'], source);
+    }
+    for (const source of [
+      'SELECT (§) FROM mara.',
+      'SELECT * FROM (§).',
+      'SELECT * FROM mara UNION § SELECT * FROM makt.',
+      'SELECT CAST( matnr AS § ) FROM mara.',
+      'SELECT * FROM mara AS § INTO TABLE lt.',
+      'SELECT * FROM mara WHERE matnr LIKE § INTO TABLE lt.',
+      String.raw`SELECT * FROM zview\§ INTO TABLE lt.`,
+    ]) {
+      assert.equal(offered(source), undefined, source);
     }
   });
 

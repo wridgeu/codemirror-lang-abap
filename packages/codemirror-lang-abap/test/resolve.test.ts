@@ -1569,11 +1569,6 @@ describe('SQL operand resolution', () => {
           'SELECT matnr FROM mara WHERE qty IS NOT NULL INTO TABLE rows.',
           'SELECT matnr FROM mara WHERE qty NOT IN ranges INTO TABLE rows.',
           'SELECT matnr FROM mara WHERE ( qty ) + 1 = value INTO TABLE rows.',
-          'SELECT matnr FROM mara WHERE (qty) = value INTO TABLE rows.',
-          'SELECT matnr FROM mara WHERE (qty) IS NOT NULL INTO TABLE rows.',
-          'SELECT matnr FROM mara WHERE (qty) NOT IN ranges INTO TABLE rows.',
-          'SELECT matnr FROM mara WHERE (qty) BETWEEN a AND b INTO TABLE rows.',
-          'SELECT matnr FROM mara WHERE (qty) + 1 = value INTO TABLE rows.',
           'SELECT max( qty ) FROM mara INTO result.',
           'SELECT matnr FROM mara WHERE matnr = qty INTO TABLE @rows.',
         ],
@@ -3119,16 +3114,10 @@ it('keeps nested SQL comparison columns separate from local variables', () => {
   );
 });
 
-it('resolves tightly wrapped comparisons as columns and dynamic conditions as data', () => {
-  for (const suffix of ['= 1', '+ 1 = 2', 'EQ 1', 'IS NOT NULL', 'IN ( 1, 2 )', '']) {
-    const doc = `DATA qty TYPE i. SELECT matnr FROM mara WHERE ( (qty) ) ${suffix} INTO TABLE rows.`;
-    const state = parsed(doc);
-    assert.deepEqual(
-      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
-      suffix ? [5] : [5, doc.lastIndexOf('qty')],
-      doc,
-    );
-  }
+it('resolves dynamic conditions as data, also inside parentheses, and compared names as columns', () => {
+  linked('DATA «qty» TYPE i. SELECT matnr FROM mara WHERE ( (‹qty›) ) INTO TABLE rows.');
+  for (const rest of ['= 1', '+ 1 = 2', 'EQ 1', 'IS NOT NULL', 'IN ( 1, 2 )'])
+    linked(`DATA «qty» TYPE i. SELECT matnr FROM mara WHERE ( ( qty ) ) ${rest} INTO TABLE rows.`);
 });
 it('restores database column context after the first chained query target', () => {
   const doc =

@@ -67,7 +67,7 @@
   },
   "overrides": [
     {
-      "files": ["packages/codemirror-lang-abap/src/{commands,language,sql-context}.ts"],
+      "files": ["packages/codemirror-lang-abap/src/{commands,language}.ts"],
       "rules": { "curly": ["error", "all"] }
     },
     {
