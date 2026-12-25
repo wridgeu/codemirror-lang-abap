@@ -32,7 +32,8 @@ function withKinds(source: string, kindOf: (from: number, kind: string) => strin
   tree.iterate({
     enter({ node, name, from, to }) {
       if (isStatementNode(node)) assertOrdered(node, state.doc);
-      if (!NAME_TOKENS.has(name)) return;
+      // `CAST( column AS CHAR( 3 ) )`: a built-in type.
+      if (!NAME_TOKENS.has(name) || name === 'TypeName') return;
       const start = nameFrom(node);
       const kind = sqlPlaceAt(tree, node, from, state.doc)?.names ?? 'none';
       text += source.slice(end, start) + kindOf(start, kind);

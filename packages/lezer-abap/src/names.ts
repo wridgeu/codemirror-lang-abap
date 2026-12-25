@@ -32,12 +32,12 @@ import {
   KEYWORD,
   OPERATOR_WORD,
   TYPE,
-  WEAK_TYPE,
   type Word,
   entryAt,
   findEntry,
   wordSet,
 } from './entries.ts';
+import { KEYWORD_TYPES } from './keywords.ts';
 import { CONSTRUCTOR_OPERATOR_SET, PARAMETER_STATEMENTS, SQL_STATEMENTS } from './statement.ts';
 import { selectorAt } from './symbols.ts';
 
@@ -179,8 +179,6 @@ const BEFORE_OPERAND: ReadonlySet<Context['last']> = new Set([
 
 // The keywords that go on after TYPE: `TYPE REF TO`, `TYPE STANDARD TABLE OF`, `CASE TYPE OF`.
 const TYPE_WORDS = findEntry('type')!.followers!;
-// Keywords that are also the generic types `TYPE data`, `TYPE REF TO object`.
-export const GENERIC_TYPES: ReadonlySet<string> = new Set(['data', 'object']);
 
 const isTypeKeyword = (word: string) => word === 'type' || word === 'like';
 
@@ -197,9 +195,8 @@ function typeFollows(input: InputStream, i: number, word: string, named: boolean
   const { entry } = next;
   return (
     entry.kind === TYPE ||
-    entry.kind === WEAK_TYPE ||
     TYPE_WORDS.has(entry.word) ||
-    GENERIC_TYPES.has(entry.word) ||
+    KEYWORD_TYPES.has(entry.word) ||
     (named && entry.name && !isTypeKeyword(entry.word))
   );
 }

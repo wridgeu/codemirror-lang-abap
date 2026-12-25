@@ -10,8 +10,8 @@ import type { LRParser } from '@lezer/lr';
  */
 export const KEYWORD = /(?:Keyword|OperatorWord|[A-Z])$/u;
 
-/** Nodes that hold a declared name (`PARAMETERS p(10)` reads `p` as a TypeName). */
-export const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);
+/** Nodes that hold a declared name. */
+export const NAMES = new Set(['Identifier', 'FieldSymbol']);
 
 /** Whether `node` is a top-level statement container (`Statement` or `BlockHeader`). */
 export const isStatementNode = (node: { name: string }): boolean =>
@@ -30,11 +30,15 @@ export const SELECTORS = new Set([
  * The tokens of a chain of names and selectors: `lo->ms-c1`, `lcl=>ty`, `me->mv`, `lr->*-comp`,
  * `@ls-comp` in ABAP SQL.
  */
-export const CHAIN = new Set([...NAMES, 'Self', 'HostVariable', ...SELECTORS]);
+export const CHAIN = new Set([...NAMES, 'TypeName', 'Self', 'HostVariable', ...SELECTORS]);
 
-/** Tokens that name what a document declares, where it is declared or used: `@lv` in ABAP SQL too. */
+/**
+ * Tokens that can name what a document declares, where it is declared or used: `@lv` in ABAP SQL
+ * too, and a type of the document that is called like a built-in one.
+ */
 export const NAME_TOKENS = new Set([
   'Identifier',
+  'TypeName',
   'VariableDefinition',
   'FieldSymbol',
   'HostVariable',

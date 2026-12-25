@@ -61,6 +61,8 @@ export function nameAt(state: EditorState, pos: number): SyntaxNode | null {
  */
 function isName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
   if (!NAME_TOKENS.has(node.name)) return false;
+  // A built-in type, unless the document declares one that is called so: `TYPES s TYPE string`.
+  if (node.name === 'TypeName') return typeof identityOf(tree, node, doc) === 'number';
   if (node.parent!.name === 'ExecSqlBlock') return chainStart(node).prevSibling!.name === ':';
   return !isOpenSqlName(tree, node, doc);
 }
@@ -175,7 +177,7 @@ function groupCall(group: SyntaxNode, doc: Text): Call | null {
     return outer && COMPONENT_OPERATORS.has(outer.operator) ? outer : null;
   }
   // `#` stands for a type the context gives. Not a built-in function: `xsdbool( a = b )`.
-  if (name.name !== 'Identifier' && lowerText(name, doc) !== '#') return null;
+  if (!NAME_TOKENS.has(name.name) && lowerText(name, doc) !== '#') return null;
   const callee = chainAt(name, doc);
   const operator = constructorOf(chainStart(name), callee, doc);
   return !operator || COMPONENT_OPERATORS.has(operator) ? { callee, operator } : null;

@@ -2,7 +2,7 @@ import type { InputStream } from '@lezer/lr';
 
 import { MINUS, fold, isWord } from './chars.ts';
 import { KEYWORD_FOLLOWERS } from './followers.ts';
-import { BLOCK_TERMS, NAME_KEYWORDS } from './keywords.ts';
+import { BLOCK_TERMS, KEYWORD_TYPES, NAME_KEYWORDS } from './keywords.ts';
 import * as terms from './parser.terms.ts';
 import {
   CONSTANTS,
@@ -49,13 +49,12 @@ const BLOCK_CONDS: Readonly<Record<string, Cond>> = {
 // Word kinds.
 export const KEYWORD = 1;
 export const TYPE = 2;
-export const WEAK_TYPE = 3;
-export const CONSTANT = 4;
-export const SELF_KIND = 5;
-export const SYSVAR = 6;
-export const OPERATOR_WORD = 7;
-export const BLOCK = 8;
-export const PREFIX_OPERATOR = 9;
+export const CONSTANT = 3;
+export const SELF_KIND = 4;
+export const SYSVAR = 5;
+export const OPERATOR_WORD = 6;
+export const BLOCK = 7;
+export const PREFIX_OPERATOR = 8;
 
 /** The words of a whitespace-separated `list`, as a set. */
 export const wordSet = (list: string): ReadonlySet<string> => new Set(list.trim().split(/\s+/u));
@@ -136,8 +135,8 @@ function define(list: readonly string[], props: Partial<Entry>) {
 }
 
 define(KEYWORDS, { kind: KEYWORD });
-define(TYPES, { kind: TYPE });
-define(TYPE_POSITION_TYPES, { kind: WEAK_TYPE });
+define([...TYPES, ...TYPE_POSITION_TYPES], { kind: TYPE });
+for (const word of KEYWORD_TYPES) entryFor(word).kind = KEYWORD;
 define(CONSTANTS, { kind: CONSTANT });
 define(SELF, { kind: SELF_KIND });
 define(SYSTEM_VARIABLES, { kind: SYSVAR });

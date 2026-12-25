@@ -203,7 +203,37 @@ i = c.
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,"."))
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,"."))
+
+# Built-in types are types where a type stands and before their literal, elsewhere names
+
+DATA: string TYPE string, any TYPE REF TO data, xstring(10) TYPE x, clike LIKE string.
+string = CONV string( any ) && string( ).
+IF xstring IS INITIAL OR clike-a = numeric->b. ENDIF.
+METHODS int8 IMPORTING VALUE(simple) TYPE any any TYPE any TABLE.
+SELECT char`a` AS string, CAST( b AS char( 4 ) ) AS decfloat34 FROM t INTO TABLE @DATA(xsequence).
+CALL TRANSFORMATION id SOURCE XML string RESULT XML xstring.
+PERFORM csequence USING decfloat16 abap_bool.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,Keyword,TypeName,",",Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,",",Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",")"),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,StructureSelector,Identifier,Operator,Identifier,InstanceSelector,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,TypeName,String,Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."))
+
+# UTCLONG and UNIT are keywords, types and names
+
+CONVERT UTCLONG utclong INTO DATE date.
+CONVERT DATE date INTO UTCLONG utclong.
+utclong = utclong`2024-01-01 12:00:00`.
+WRITE: / unit, unit UNIT unit NO-GAP.
+CALL FUNCTION f IN BACKGROUND UNIT unit.
+SELECT unit, CAST( a AS unit ) AS unit FROM t WHERE unit = unit`MI` INTO TABLE @DATA(unit).
+DATA: unit TYPE utclong, utclong LIKE unit.
+PERFORM f USING unit a.
+ls-unit = unit( utclong ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,TypeName,String,"."),Statement(Keyword,":",Operator,Identifier,",",Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,TypeName,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,ParenGroup("(",Identifier,")"),"."))
 
 # Hyphenated keywords
 
@@ -565,7 +595,7 @@ object ?= in.
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,"."))
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,"."))
 
 # A chain item before TYPE is a name whatever its type is called
 
@@ -738,7 +768,7 @@ CONVERT UTCLONG lv_u INTO DATE lv_d TIME lv_t FRACTIONAL SECONDS lv_s TIME ZONE 
 
 ==>
 
-Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,TypeName,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
 
 # A hyphenated keyword in operand position selects a component
 

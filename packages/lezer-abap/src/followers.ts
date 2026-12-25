@@ -31,7 +31,7 @@ export const KEYWORD_FOLLOWERS = `
   @call,class-methods,get,methods,modify,read result @select-options,submit sign @print-control size
   @call source @delete,insert,read state @convert,write time @editor-call,selection-screen title
   @assign,class-data,class-events,class-methods,constant,constants,controls,create,data,describe,events,field-symbols,form,get,message,methods,nodes,open,parameter,parameters,raise,static,statics,types
-  type @submit user
+  type @write unit @submit user
   @class-data,class-events,class-methods,constant,constants,data,events,field-symbols,get,methods,parameter,parameters,static,statics,types
   value @insert version
 (+ index message number type @delete,insert,merge,modify,open,select,update,with child order root.
@@ -225,7 +225,7 @@ for action all authorization change columns. create delete determination event f
   @authority-check user
 form
 format @write as centered. currency ddmmyy. decimals exponent index left-justified. mmddyy. no-gap.
-  no-grouping. no-sign. no-zero. quickinfo right-justified. style time to under using yymmdd.
+  no-grouping. no-sign. no-zero. quickinfo right-justified. style time to under unit using yymmdd.
   @format,modify,write color. input. intensified. inverse. reset. @format,write frames hotspot.
 forward @scroll index left. line right. to
 free @free memory. object @submit selections
@@ -279,7 +279,7 @@ inner case exact exists join many. not one. where
 insert @merge all. @insert initial into lines report table textpool
 interface
 interfaces
-into corresponding new table @convert date inverted-date sortable time
+into corresponding new table @convert date inverted-date sortable time utclong
 inverted-date
 job
 join @with exact hierarchy inner. left many. one. right to
@@ -300,7 +300,7 @@ like hashed index line range ref sorted standard table @form table.
 line index initial of value with @append,insert assigning reference @class-data,data,types boxed.
   @append casting. from sorted step @write centered. currency ddmmyy. decimals environment exponent
   frames hotspot. input. inverse. left-justified. mmddyy. no-gap. no-grouping. no-sign. no-zero.
-  quickinfo reset. right-justified. style time under yymmdd. @modify,write color. intensified.
+  quickinfo reset. right-justified. style time under unit yymmdd. @modify,write color. intensified.
   @modify,read field line @modify format @insert,scan into @class-data,data read-only. @append,write
   to using
 line-count
@@ -317,7 +317,7 @@ mapping from
 margin
 mask @write as centered. color. currency ddmmyy. decimals environment exponent frames hotspot. index
   input. intensified. inverse. left-justified. mmddyy. no-gap. no-grouping. no-sign. no-zero.
-  quickinfo reset. right-justified. style time to under yymmdd.
+  quickinfo reset. right-justified. style time to under unit yymmdd.
 measures
 members for let next @loop assigning from into reference step to transporting using where
 memory id @import accepting endian ignoring in replacement @submit and archive copies cover dataset
@@ -365,7 +365,7 @@ on case exists generate input. load not @new-page archive copies cover departmen
   immediately keep layout line-count line-size list new new-section. no no-heading. no-title.
   no-topofpage. parameters receiver sap with-heading. with-title. @write as centered. currency
   ddmmyy. decimals environment exponent left-justified. mmddyy. no-gap. no-grouping. no-sign.
-  no-zero. quickinfo right-justified. style time to under using yymmdd. @at block exit-command.
+  no-zero. quickinfo right-justified. style time to under unit using yymmdd. @at block exit-command.
   radiobutton @field,module chain-input. chain-request. @on change @export code @format,modify,write
   color. intensified. inverse. off. on. reset. @perform commit. rollback. @at,call end @modify field
   line of @format,write frames hotspot. @at,process help-request value-request @process
@@ -530,6 +530,8 @@ uline @uline at no-gap. @selection-screen modif
 unassign @read binary casting. comparing transporting with @loop,read from @loop group step to
   @insert,read index @loop,modify,read using @loop,modify where
 under
+unit @call calling changing destination exception-table exceptions exporting importing in keeping of
+  parameter-table performing starting tables
 unpack
 until not
 unwind
@@ -539,6 +541,7 @@ user
 user-command
 using all client clients control. key @report database @write edit no @raise message. @submit
   selection-screen selection-sets @call,submit selection-set
+utclong
 valid from @data between
 validation
 value is @parameter,parameters check. @modify from @read into

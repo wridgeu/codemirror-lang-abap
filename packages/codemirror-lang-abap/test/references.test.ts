@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { goToAbapDeclaration } from 'codemirror-lang-abap';
 
+import { nameAt } from '../src/references.ts';
 import { at, inMethod, linked } from './marked.ts';
 
 /** A class `name` that is created with one parameter. */
@@ -182,6 +183,29 @@ describe('names by the keyword before them', () => {
 
   it('start a chain that MOVE EXACT moves, EXACT is no constructor there', () =>
     linked('TYPES lo TYPE i.', 'DATA «lo» TYPE REF TO lcl.', 'MOVE EXACT ‹lo›->get( ) TO b.'));
+});
+
+describe('names called like a built-in type or a keyword', () => {
+  it('are data, methods and parameters where no type stands', () => {
+    linked('DATA «string» TYPE string.', '‹string› = |{ ‹string› }|.', 'DATA b TYPE string.');
+    linked(...inMethod('METHODS «string» RETURNING VALUE(r) TYPE string.', 'x = ‹string›( ).'));
+    linked(...inMethod('METHODS run IMPORTING VALUE(«any») TYPE any.', 'x = ‹any›.'));
+  });
+
+  it('are types where the document declares them', () => {
+    linked(
+      'TYPES «s» TYPE c LENGTH 3.',
+      'DATA a TYPE STANDARD TABLE OF ‹s›.',
+      'b = CONV ‹s›( a ).',
+    );
+    linked('TYPES «method» TYPE string.', 'DATA method TYPE ‹method›.');
+    linked('TYPES: BEGIN OF s, «a» TYPE i, END OF s.', 'x = VALUE s( ‹a› = 1 ).');
+  });
+
+  it('are no names where they are the built-in type', () => {
+    const { state, pos } = at('DATA string TYPE §string.');
+    assert.equal(nameAt(state, pos), null);
+  });
 });
 
 describe('members the document does not declare', () => {

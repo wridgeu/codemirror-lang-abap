@@ -2,6 +2,7 @@ import { ExternalTokenizer, type InputStream, type Stack } from '@lezer/lr';
 
 import { blockToken } from './blocks.ts';
 import {
+  BACKQUOTE,
   BACKSLASH,
   BANG,
   GT,
@@ -36,20 +37,13 @@ import {
   SELF_KIND,
   SYSVAR,
   TYPE,
-  WEAK_TYPE,
   type Word,
   readKnown,
   readName,
   wordSet,
 } from './entries.ts';
-import {
-  GENERIC_TYPES,
-  isAssigned,
-  isDeclared,
-  isTypeName,
-  readsAsName,
-  startsOperand,
-} from './names.ts';
+import { KEYWORD_TYPES } from './keywords.ts';
+import { isAssigned, isDeclared, isTypeName, readsAsName, startsOperand } from './names.ts';
 import { readNativeSql } from './native-sql.ts';
 import * as terms from './parser.terms.ts';
 import { CONSTRUCTOR_OPERATOR_SET, PARAMETER_STATEMENTS, SQL_STATEMENTS } from './statement.ts';
@@ -80,13 +74,14 @@ function inFunction({ group }: Context) {
 }
 
 /**
- * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
- * TO, a constructor operator's type before `(` (CONV i( y ); in AT NEW x, x is a name), or AS in an
- * ABAP SQL function (CAST( a AS i )); other AS name aliases (`AS b`).
+ * Whether a type name ending at `end` is in type position: TYPE i (LIKE takes a data object), TABLE
+ * OF, RANGE OF, REF TO, a constructor operator's type before `(` (CONV i( y ); in AT NEW x, x is a
+ * name), AS in an ABAP SQL function (CAST( a AS i )); other AS name aliases (`AS b`), or directly
+ * before its literal (char`a`).
  */
 function typePosition(input: InputStream, context: Context, end: number) {
-  if (afterKeyword(context, TYPE_KEYWORDS)) return true;
   const before = context.keyword?.word;
+  if (before === 'type' || input.peek(end) === BACKQUOTE) return true;
   if (before === 'of') return afterKeyword(context.before!, TABLE_KINDS);
   // `ref` is a keyword only in a type: `MOVE ref TO i` reads it as a name.
   if (before === 'to') return afterKeyword(context.before!, REF);
@@ -127,7 +122,7 @@ const KEYWORDS_BEFORE_PAREN: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 function termBeforeParen(input: InputStream, context: Context, { entry, end }: Word) {
   const { kind, word } = entry;
   // A method can have the same name as a type: string( ) vs CONV string( x ).
-  if (kind === TYPE || GENERIC_TYPES.has(word)) {
+  if (kind === TYPE || KEYWORD_TYPES.has(word)) {
     if (typePosition(input, context, end)) return terms.TypeName;
     if (kind === TYPE) return terms.Identifier;
   }
@@ -141,7 +136,6 @@ function termBeforeParen(input: InputStream, context: Context, { entry, end }: W
 
 // Terms of the kinds that do not depend on the context.
 const KIND_TERMS: ReadonlyMap<number, number> = new Map([
-  [TYPE, terms.TypeName],
   [CONSTANT, terms.BuiltinConstant],
   [SELF_KIND, terms.Self],
   [SYSVAR, terms.SystemVariable],
@@ -206,7 +200,7 @@ const LOGICAL_OPERATORS = wordSet('and or not equiv is between');
  */
 function keywordTerm(input: InputStream, context: Context, known: Word) {
   const { word } = known.entry;
-  const isType = GENERIC_TYPES.has(word)
+  const isType = KEYWORD_TYPES.has(word)
     ? typePosition(input, context, known.end)
     : isTypeName(input, context, known);
   if (isType) return terms.TypeName;
@@ -234,7 +228,7 @@ function wordTerm(input: InputStream, stack: Stack, word: Word) {
   const fixed = contextFreeTerm(input, context, word);
   if (fixed !== null) return fixed;
   switch (word.entry.kind) {
-    case WEAK_TYPE:
+    case TYPE:
       return typePosition(input, context, word.end) ? terms.TypeName : terms.Identifier;
     case OPERATOR_WORD:
     case PREFIX_OPERATOR:

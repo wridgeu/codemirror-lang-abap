@@ -22,12 +22,18 @@ type object data name version id file language package modifier time action valu
 number kind key keys count component user text test task state source sort position method class
 form function date timestamp timezone code index line column order length offset program read
 save create get run handle mode size title level message node parent child root result failed
-reported mapped entities entity sign option low high field ref common
+reported mapped entities entity sign option low high field ref common unit
 `
   .trim()
   .split(/\s+/u);
 
-const KEYWORD_SET: ReadonlySet<string> = new Set(KEYWORDS);
+/**
+ * Keywords that are built-in types in type position: the generic `TYPE data` and `TYPE REF TO
+ * object`, and those of `CONVERT UTCLONG u` and `WRITE a UNIT u`.
+ */
+export const KEYWORD_TYPES: ReadonlySet<string> = new Set(['data', 'object', 'utclong', 'unit']);
+
+const KEYWORD_SET: ReadonlySet<string> = new Set([...KEYWORDS, ...KEYWORD_TYPES]);
 
 /** Whether the tokenizer can read `word` as a keyword or block word. */
 export const readsAsKeyword = (word: string): boolean =>

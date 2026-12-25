@@ -99,16 +99,17 @@ depth did expose fill flag force forwarding informix objmgr orphan
 product queueonly relating required retain scalar simulation val workspace
 `);
 
-/** Lower-case built-in types that are never names in practice, frozen. */
+/**
+ * Lower-case built-in types, frozen: types only after TYPE / TABLE OF / REF TO, after AS in an ABAP
+ * SQL function, right after a constructor operator (`CONV string( ... )`) or directly before a
+ * literal, otherwise names.
+ */
 export const TYPES = words(`
 string xstring decfloat decfloat16 decfloat34 int8 utclong abap_bool any clike csequence numeric
 simple xsequence
 `);
 
-/**
- * Lower-case single-letter and dictionary types, frozen: types only after TYPE / LIKE / AS /
- * TABLE OF / REF TO or right after a constructor operator (`CONV i( ... )`), otherwise names.
- */
+/** Lower-case single-letter and dictionary types, frozen: types where those of `TYPES` are. */
 export const TYPE_POSITION_TYPES = words(`
 b c d f i n p s t x accp char clnt cuky curr datn dats d16d d16n d16r d34d d34n d34r dec df16_dec
 df16_raw df16_scl df34_dec df34_raw df34_scl fltp geom_ewkb int1 int2 int4 lang lchr lraw numc prec
