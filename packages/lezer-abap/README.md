@@ -155,17 +155,16 @@ The full list is in
   name in `EXCEPTIONS`), or in `FORM ... DEFINITION`.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
-- CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
-  (SELECT, WITH, OPEN CURSOR, UPDATE, MODIFY, INSERT, DELETE, MERGE) or after an unclosed `CASE`.
-  A block word followed by `=` is a name (`method = 'GET'.`).
+- At a line start, CASE, WHEN and ELSE go on an SQL statement (SELECT, WITH, OPEN CURSOR, UPDATE,
+  MODIFY, INSERT, DELETE, MERGE), and WHEN, ELSE and WHILE the open brackets of a constructor
+  operator (`COND #(`, `VALUE #( FOR`). A block word followed by `=` is a name (`method = 'GET'.`).
 - A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
   SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
   PACKAGE SIZE, or (without PACKAGE SIZE) has an aggregate function in its select list (not a
   window function with OVER) with no GROUP BY and no set operation (`UNION`, `INTERSECT`,
   `EXCEPT`). Only the statement's top
   level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
-  query. Statement classification stops at a 4000-character budget (finishing a word that crosses
-  the bound, up to 32 characters); a longer statement is not a loop.
+  query. A statement of more than 10,000 characters is not a loop.
 - An incremental parse gives the same tree as a fresh parse. It reuses the statements and blocks of
   the old tree before the changed statement and those behind it that have the same blocks around
   them.
