@@ -210,7 +210,8 @@ describe('the lint protocol', () => {
   });
 });
 
-describe('the lint client', () => {
+// With a time limit: a caller the client never settles would keep the run waiting for ever.
+describe('the lint client', { timeout: 10_000 }, () => {
   it('posts nothing before the first check, then the hello', () => {
     const { endpoint, client } = ready();
     assert.deepEqual(endpoint.posted, []);
@@ -381,19 +382,19 @@ describe('the lint client', () => {
   it('tells documents apart by text, file name and configuration', async () => {
     const { endpoint, client, serve } = ready();
     const slot = new Editor();
-    const [text, filename, config] = ['a', 'zother.prog.abap', '{"rules":{}}'];
-    const dropped = [
-      ask(client, slot, 'b'),
-      ask(client, slot, text),
-      ask(client, slot, { text, filename }),
-    ];
-    const latest = ask(client, slot, { text, filename, config });
-    assert.deepEqual(await Promise.all(dropped), ['dropped', 'dropped', 'dropped']);
+    const [text, filename, config] = ['b', 'zother.prog.abap', '{"rules":{}}'];
+    const documents = [{ text: 'a' }, { text }, { text, filename }, { text, filename, config }];
+    // Each takes the place of the one before it, for which the slot still waits.
+    const waiting = documents.map((document) => ask(client, slot, document));
+    const outcomes = await Promise.all(waiting.map(soFar));
+    assert.deepEqual(outcomes, ['dropped', 'dropped', 'dropped', 'pending']);
     serve();
-    endpoint.answer(endpoint.checks[0]);
-    assert.deepEqual(await latest, []);
-    void ask(client, slot, { text, filename });
-    assert.equal(endpoint.checks.length, 2);
+    // The issues of the one before it are not those of the next.
+    for (const document of documents) {
+      endpoint.answer(endpoint.checks.at(-1));
+      void ask(client, slot, document);
+    }
+    assert.equal(endpoint.checks.length, 1 + documents.length);
   });
 
   it('cancels a slot: its checks resolve dropped, and a queued one is not sent', async () => {
@@ -452,6 +453,19 @@ describe('the lint client', () => {
     endpoint.answer(endpoint.checks[2], { issues: [issue] });
     assert.deepEqual(await again, [issue]);
     assert.deepEqual(endpoint.texts, ['a', 'b', 'a']);
+  });
+
+  it('ignores an answer, readable or not, while no check is out', async () => {
+    const { endpoint, client, serve } = ready();
+    serve();
+    const first = ask(client, new Editor(), 'a');
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    endpoint.answer(endpoint.checks[0]);
+    endpoint.send(null, 'messageerror');
+    const second = ask(client, new Editor(), 'b');
+    endpoint.answer(endpoint.checks[0], { issues: [issue] });
+    endpoint.answer(endpoint.checks[1]);
+    assert.deepEqual(await Promise.all([first, second]), [[issue], []]);
   });
 
   it('rejects every check when the handshake cannot be read, and tries it again', async () => {
@@ -572,6 +586,18 @@ describe('the lint client', () => {
     assert.deepEqual(await outcomes(crash), ['oom', 'oom']);
     assert.deepEqual(await outcomes({ message: '' }), [failed, failed]);
     assert.deepEqual(await outcomes({}), [failed, failed]);
+  });
+
+  it('asks a worker that was ready before its error for no other handshake', async () => {
+    const { endpoint, client } = ready();
+    const failed = ask(client, new Editor(), 'a');
+    // It says so once, and answers no hello.
+    endpoint.send(announce('one'));
+    endpoint.fail({ message: 'crashed' });
+    assert.equal(await failed, 'crashed');
+    const next = ask(client, new Editor(), 'b');
+    endpoint.answer(endpoint.checks[1]);
+    assert.deepEqual(await next, []);
   });
 
   it('gives a check without a time limit the longest delay a timer takes', async (t) => {

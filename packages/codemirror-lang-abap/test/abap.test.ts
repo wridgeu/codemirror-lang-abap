@@ -6,6 +6,7 @@ import {
   CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
+import { insertNewlineAndIndent } from '@codemirror/commands';
 import {
   ensureSyntaxTree,
   foldable,
@@ -1131,6 +1132,10 @@ describe('codemirror-lang-abap', () => {
       'CONSTANTS:\n  BEGIN OF c_x,\n    a TYPE i VALUE 1,\n  END OF c_x.',
       'DATA: a TYPE i,\n      b TYPE i.',
       'IF a = 1\nOR b = 2.\n  x = 1.\nENDIF.',
+      'x = a +\nb.',
+      'DATA(\n  lv) = 1.',
+      'x = lt[\n      a = 1\n      b = 2 ].',
+      'x = |{ a\n      }b|.',
       'METHOD m.\n  TYPES BEGIN OF ty.\n  TYPES a TYPE i.\n  TYPES END OF ty.\nENDMETHOD.',
       'TYPES:\n  BEGIN OF ty.\n    INCLUDE TYPE ty_base.\nTYPES: b TYPE i,\n  END OF ty.',
       'x = |a{\n  b }c|.\ny = f(\n      a = 1\n    )->g( ).',
@@ -1680,6 +1685,8 @@ it('indents macro statements by complete headers and matching closers', () => {
     ['  IF &1 = 1. IF &2 = 2.', '    WRITE 2.', '  ENDIF. ENDIF.', '  WRITE 3.'],
     // The blocks these belong to are open where the macro is used.
     ['  ELSE.', '  WRITE 1.', '  ENDIF.', '  ENDLOOP.', '  WRITE 2.'],
+    // A parameter in place of a name.
+    ['  CLASS &1 DEFINITION.', '    PUBLIC SECTION.', '      METHODS &2.', '  ENDCLASS.'],
   ]) {
     const doc = ['DEFINE m.', ...body, 'END-OF-DEFINITION.'].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
@@ -1712,17 +1719,42 @@ it('indents each macro of a document by its own body, with the indentation unit 
   );
 });
 
+it('indents a macro however long its body takes to parse', (t) => {
+  const state = stateOf('DEFINE m.\nIF &1 = 1.\nx = 1.\nENDIF.\nEND-OF-DEFINITION.');
+  // The first parse of a new state stops once 20 ms have passed.
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 1000));
+  const changes = indentRange(state, 0, state.doc.length);
+  assert.equal(
+    state.update({ changes }).state.doc.toString(),
+    'DEFINE m.\n  IF &1 = 1.\n    x = 1.\n  ENDIF.\nEND-OF-DEFINITION.',
+  );
+});
+
 it('opens new lines in a macro as in other code', () => {
   const cases: [string, number][] = [
     ['DEFINE m.|', 2],
     ['DEFINE m.\n|', 2],
     ['DEFINE m.\n  &1 = 2|\nEND-OF-DEFINITION.', 4],
     ['DEFINE m.\n  x = f( a = &1|\nEND-OF-DEFINITION.', 9],
+    // What follows the cursor moves to the new line.
+    ['DEFINE m.\n  CALL FUNCTION f\n    EXPORTING| a = 1.\nEND-OF-DEFINITION.', 6],
+    ['DEFINE m.\n  IF a = 1. |ENDIF.\nEND-OF-DEFINITION.', 2],
+    ['DEFINE m.\n  x = f(|).\nEND-OF-DEFINITION.', 2],
     // What shares the line of DEFINE keeps its column.
     ['DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 17],
     ['METHOD m.\n\tx = 1. DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 28],
   ];
   for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
+});
+
+it('opens a line of its own between brackets in a macro', () => {
+  const doc = 'DEFINE m.\n  x = f(|).\nEND-OF-DEFINITION.';
+  const cursor = { anchor: doc.indexOf('|') };
+  const { state } = stateOf(doc.replace('|', '')).update({ selection: cursor });
+  const edits: Transaction[] = [];
+  insertNewlineAndIndent({ state, dispatch: (tr) => edits.push(tr) });
+  assert.equal(edits[0]?.newDoc.toString(), 'DEFINE m.\n  x = f(\n    \n  ).\nEND-OF-DEFINITION.');
 });
 
 it('comments a shared cursor line once and ignores whitespace-only lines', () => {

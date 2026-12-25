@@ -48,7 +48,8 @@ export const reindentOnInput = new RegExp(
 );
 
 /** Where the text of the line starts: at its first character that is no blank. */
-export const textStart = (cx: TreeIndentContext): number => cx.pos + cx.textAfter.search(/\S|$/u);
+export const textStart = ({ pos, textAfter }: TreeIndentContext): number =>
+  pos + textAfter.length - textAfter.trimStart().length;
 
 // A contextual keyword can also be the name on the left of an assignment, and CATCH
 // SYSTEM-EXCEPTIONS opens a block of its own.

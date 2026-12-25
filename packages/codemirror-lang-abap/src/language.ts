@@ -31,23 +31,28 @@ const openedBy: Record<string, string[]> = {
 type Fold = (node: SyntaxNode, state: EditorState) => { from: number; to: number } | null;
 
 /**
- * Folds a node from the end of its first line to the position `end` finds, if any. (foldable()
- * drops a range that ends on that line: what stands on one line does not fold.)
+ * The range from the end of the first line of `node` to `to`. (foldable() drops one that ends on
+ * that line: what stands on one line does not fold.)
  */
-const foldTo =
-  (end: (node: SyntaxNode) => number | undefined): Fold =>
-  (node, state) => {
-    const to = end(node);
-    return to === undefined ? null : { from: state.doc.lineAt(node.from).to, to };
-  };
+const foldTo = (node: SyntaxNode, state: EditorState, to: number) => ({
+  from: state.doc.lineAt(node.from).to,
+  to,
+});
 
-// Blocks fold to their closing keyword, and not while they have none.
-const foldBlock = foldTo((node) => closer(node)?.from);
-// Brackets fold to the `)`, or to the empty node in its place while they are unclosed.
-const foldGroup = foldTo((node) => node.lastChild?.from);
-// Branches, sections and report events have no closing keyword: they fold to the end of their
-// last statement.
-const foldOpen = foldTo((node) => node.to);
+/** Blocks fold to their closing keyword, and not while they have none. */
+const foldBlock: Fold = (node, state) => {
+  const end = closer(node);
+  return end && foldTo(node, state, end.from);
+};
+
+/** Brackets fold to the `)`, or to the empty node in its place while they are unclosed. */
+const foldGroup: Fold = (node, state) => foldTo(node, state, node.lastChild!.from);
+
+/**
+ * Branches, sections and report events have no closing keyword: they fold to the end of their last
+ * statement.
+ */
+const foldOpen: Fold = (node, state) => foldTo(node, state, node.to);
 
 /** The fold function of a node type, for the types that fold. */
 function foldFor(type: NodeType): Fold | undefined {
@@ -67,10 +72,10 @@ function foldFor(type: NodeType): Fold | undefined {
  */
 function asLoop(state: EditorState, macro: SyntaxNode): { code: EditorState; offset: number } {
   const { from: offset } = state.doc.lineAt(macro.from);
-  const from = macro.firstChild?.to ?? macro.from;
+  const from = macro.firstChild!.to;
   // As wide as the DEFINE statement, so what shares its line keeps its column.
   const loop = state.doc.sliceString(offset, macro.from) + 'LOOP.'.padEnd(from - macro.from);
-  const body = state.doc.sliceString(from, closer(macro)?.from ?? state.doc.length);
+  const body = state.doc.sliceString(from, closer(macro)?.from);
   // A parameter may stand for any part of the code. Read as part of a name it breaks no statement.
   const text = `${loop}${body.replaceAll(/&(?=\d)/gu, '_')}\nENDLOOP.`;
   const code = EditorState.create({
