@@ -1184,3 +1184,13 @@ ENDEXEC.
 ==>
 
 Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,Keyword,":",Identifier,Keyword,Identifier,ENDEXEC,"."))
+
+# A single pipe in native SQL
+
+EXEC SQL.
+  SELECT a|b FROM t
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,Keyword,Identifier,ENDEXEC,"."))

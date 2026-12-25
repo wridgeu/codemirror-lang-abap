@@ -245,11 +245,11 @@ const isBinaryOperator = (input: InputStream, { entry, end }: Word) =>
   entry.word.length > 1 &&
   operandStartsAt(input, skipBlank(input, end));
 
-// Keywords that an operand follows: a `+` or `-` after them is its sign, a `*` all columns. TO and
-// FROM are left out: they follow an operand, and elsewhere name data (`f( to - from )`).
+// Keywords that an operand follows: a `+` or `-` after them is its sign, a `*` all columns. Those that
+// always stand right behind an operand, like TO, ON and ELSE, are left out: nameBefore asks for none
+// there, and elsewhere they name data (`f( to - from )`).
 const OPERAND_FOLLOWS = wordSet(`
-  and or not equiv between when then else until where having on by select distinct single update
-  fields except
+  and or not equiv between when then where by select distinct single update fields except
 `);
 const ARITHMETIC = new Set([PLUS, MINUS, STAR, SLASH]);
 

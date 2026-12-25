@@ -922,3 +922,31 @@ GET spfli
 ==>
 
 Program(Statement(Keyword,Identifier,⚠))
+
+# CHAIN below a half typed statement of the flow logic
+
+PROCESS AFTER INPUT.
+  FIELD:
+  CHAIN.
+    FIELD a.
+  ENDCHAIN.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,":"),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,".")))
+
+# A procedure called like a block word without its period
+
+FORM case
+  CLEAR a.
+ENDFORM.
+FUNCTION case
+  CLEAR a.
+ENDFUNCTION.
+METHOD case
+  CLEAR a.
+ENDMETHOD.
+
+==>
+
+Program(FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,Keyword,Identifier,"."),ENDFUNCTION,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Identifier,"."),ENDMETHOD,"."))

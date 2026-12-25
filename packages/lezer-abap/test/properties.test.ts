@@ -36,10 +36,15 @@ it('parses any input into a tree that covers it exactly', () => {
 
 it('skips each character that starts no token', () => {
   const chars = Array.from({ length: 0x180 }, (_, code) => String.fromCharCode(code));
-  for (const char of chars.filter((c) => /[^\t\n\r -~]|[{;\\]/u.test(c))) {
+  const strays = new Set(chars.filter((c) => /[^\t\n\r -~]|[{;\\]/u.test(c)));
+  for (const char of strays) {
     const tree = parser.parse(`x ${char} = 1.`).toString();
     const statement = 'Statement(Identifier,Invalid,Operator,Number,".")';
     assert.equal(tree, `Program(${statement})`, JSON.stringify(char));
+  }
+  // Any other one ends a run of them.
+  for (const char of chars.filter((c) => !strays.has(c))) {
+    assert.equal(parser.parse(`x {${char}`).resolve(2, 1).to, 3, JSON.stringify(char));
   }
 });
 

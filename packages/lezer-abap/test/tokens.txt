@@ -1493,3 +1493,186 @@ SORT lt BY type /ns/.
 ==>
 
 Program(Statement(Identifier,Operator,Operator,Identifier,Operator,"."),Statement(Identifier,Operator,Identifier,Operator,Operator,Identifier,Operator,"."),Statement(Keyword,Keyword,Operator,Identifier,Operator,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Operator,"."))
+
+# Signs behind a keyword that goes on a condition
+
+IF a IS INITIAL AND - b < c OR d IS INITIAL EQUIV - e < f.
+ENDIF.
+IF a NOT BETWEEN - b AND c.
+ENDIF.
+x = COND #( WHEN a IS INITIAL THEN - b ).
+LOOP AT lt INTO ls GROUP BY - ls-a.
+ENDLOOP.
+SELECT a FROM t CLIENT SPECIFIED WHERE - a = 1 INTO TABLE @lt.
+x = CORRESPONDING #( lt DISCARDING DUPLICATES EXCEPT * ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,OperatorWord,Operator,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Keyword,Keyword,Operator,Identifier,")"),"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Operator,Identifier,StructureSelector,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Operator,Identifier,Operator,Number,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Keyword,Operator,")"),"."))
+
+# Names spelled like block words behind the words that declare or call them
+
+CLASS case DEFINITION.
+  PUBLIC SECTION.
+    METHODS case IMPORTING a TYPE i.
+    CLASS-METHODS case IMPORTING a TYPE i.
+    CLASS-DATA case TYPE i.
+ENDCLASS.
+INTERFACE case PUBLIC.
+  TYPES case TYPE i.
+  CONSTANTS case TYPE i VALUE 1.
+ENDINTERFACE.
+CLASS case IMPLEMENTATION.
+  METHOD case.
+    STATICS case TYPE i.
+  ENDMETHOD.
+  METHOD case BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  ENDMETHOD.
+ENDCLASS.
+FORM case.
+  DATA case TYPE i.
+  PERFORM case.
+ENDFORM.
+FORM case USING a.
+  PERFORM case USING a.
+ENDFORM.
+FUNCTION case.
+ENDFUNCTION.
+MODULE case INPUT.
+ENDMODULE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),ENDINTERFACE,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."),ENDCLASS,"."),FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,"."),ENDFORM,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."),ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."))
+
+# Block words that IS, BETWEEN and EQUIV follow or that they await
+
+IF case IS INITIAL OR case BETWEEN 1 AND 2.
+ENDIF.
+IF a =
+  loop EQUIV b = c.
+ENDIF.
+IF a BETWEEN
+  loop AND c.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Words that start statements, first on a line in a list of names
+
+SORT lt BY id
+  message.
+SELECT id
+  message FROM t INTO TABLE lt.
+SELECT SINGLE id
+  message FROM t INTO ls.
+SELECT DISTINCT id
+  message FROM t INTO TABLE lt.
+READ TABLE lt INTO ls COMPARING id
+  message.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY id
+  message.
+TYPES tt TYPE HASHED TABLE OF ty WITH UNIQUE HASHED KEY k COMPONENTS id
+  message.
+READ TABLE lt INTO ls TRANSPORTING NO FIELDS WITH KEY id = 1.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Operator,Number,"."))
+
+# Methods called like block words that can start in a class, first on a line
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    METHODS:
+      function CHANGING c TYPE i,
+      form RAISING cx,
+      module EXCEPTIONS e,
+      method REDEFINITION,
+      define FINAL REDEFINITION,
+      initialization FOR EVENT e OF c.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,",",Identifier,Keyword,Keyword,",",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,".")),ENDCLASS,"."))
+
+# VALUE( ) of the parameters of a class event
+
+CLASS-EVENTS e EXPORTING VALUE(p) TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
+# A parameter called in with a type spelled like a keyword
+
+METHODS m IMPORTING a TYPE i OPTIONAL CHANGING in TYPE timestamp.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,Identifier,Keyword,TypeName,"."))
+
+# IN behind each word that starts a condition
+
+IF NOT a IN r AND b IN r OR c IN r EQUIV d IN r.
+ELSEIF a IN r.
+ENDIF.
+WHILE a IN r.
+ENDWHILE.
+CHECK a IN r.
+ASSERT a IN r.
+WAIT UNTIL a IN r.
+x = COND #( WHEN a IN r THEN b ).
+SELECT a FROM t JOIN u ON a IN @r WHERE b IN @r GROUP BY a HAVING a IN @r INTO TABLE @lt.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,OperatorWord,Identifier,".")),ENDIF,"."),WhileBlock(BlockHeader(WHILE,Identifier,OperatorWord,Identifier,"."),ENDWHILE,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Identifier,Keyword,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Keyword,HostVariable,"."))
+
+# KEY as a parameter of a report
+
+SUBMIT zrep WITH key = lv AND RETURN.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Operator,Identifier,OperatorWord,Keyword,"."))
+
+# DESCRIBE with names spelled like operators
+
+DESCRIBE FIELD in TYPE t1.
+DESCRIBE FIELD like LENGTH l1 IN BYTE MODE.
+DESCRIBE FIELD is TYPE t1.
+DESCRIBE TABLE in LINES n1.
+DESCRIBE TABLE like LINES n1.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."))
+
+# Size and index of a group
+
+LOOP AT lt INTO ls GROUP BY ( a = ls-a b = GROUP SIZE c = GROUP INDEX ).
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Keyword,Identifier,Operator,Keyword,Keyword,")"),"."),ENDLOOP,"."))
+
+# Host variables with a length
+
+SELECT a FROM t WHERE b = @lv(3) AND c = @value(3) INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),OperatorWord,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostVariable,"."))
+
+# A type directly before its period and the next statement
+
+DATA a TYPE type.DATA b TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."))

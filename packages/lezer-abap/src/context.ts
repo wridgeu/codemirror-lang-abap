@@ -313,7 +313,7 @@ function lastOf(
   if (role === 'operand' || role === 'other' || role === 'symbol') {
     const ofType = context.last === 'type' || afterKeyword(context, CONSTRUCTOR_OPERATOR_SET);
     // `(` stands directly after a type: `VALUE ty( )`, not `DATA a VALUE b LIKE c`.
-    const isValue = role === 'operand' && isSpace(input.peek(end));
+    const isValue = isSpace(input.peek(end));
     if (ofType && !isValue) return 'type';
   }
   if (role !== 'symbol') return role;
