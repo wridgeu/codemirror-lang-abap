@@ -57,7 +57,12 @@ describe('the type of a declared name', () => {
     'SELECT-OPTIONS «foo»',
     'SELECT-OPTIONS «foo» FOR',
   ];
-  for (const text of unfinished) it(`may not be typed yet: ${text}`, () => linked(text));
+  for (const text of unfinished)
+    it(`may not be typed yet: ${text}`, () => {
+      linked(text);
+      // The end of the block ends the statement, too.
+      linked('IF a = 1.', text, 'ENDIF.');
+    });
 });
 
 describe('the type of an inline declaration', () => {
@@ -70,8 +75,11 @@ describe('the type of an inline declaration', () => {
   ].join('\n');
 
   for (const operand of ['ls-sub', 'lt[ 1 ]', 'VALUE ty( )', 'NEW ty( )->*'])
-    it(`is that of the one operand assigned: ${operand}`, () =>
-      assert.deepEqual(labels(`${doc}\nDATA(x) = ${operand}.\nx-§`), ['a']));
+    it(`is that of the one operand assigned: ${operand}`, () => {
+      assert.deepEqual(labels(`${doc}\nDATA(x) = ${operand}.\nx-§`), ['a']);
+      // The end of the block ends the statement, too.
+      assert.deepEqual(labels(`${doc}\nIF a = 1.\nDATA(x) = ${operand}\nENDIF.\nx-§`), ['a']);
+    });
 
   it('is a reference to what REF names', () => {
     assert.deepEqual(labels(`${doc}\nDATA(x) = REF #( ls ).\nx->§`), ['sub']);
@@ -136,7 +144,8 @@ describe('the row a SELECT gives an inline declaration', () => {
     'SELECT * FROM mara UNION SELECT * FROM marc INTO TABLE @DATA(x)',
     'SELECT * FROM (tab) INTO @DATA(x)',
     'SELECT * FROM (tab) INNER JOIN mara AS a ON a~matnr = 1 INTO @DATA(x)',
-    // Not finished: what stands before the star is missing.
+    // Not finished: the table or what stands before the star is missing.
+    'SELECT * INTO TABLE @DATA(x)',
     '* INTO DATA(x)',
   ];
   for (const query of others)

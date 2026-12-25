@@ -70,6 +70,70 @@ describe('abapSchemaCompletionSource', () => {
     );
   });
 
+  it('completes types after each kind of table, but not after what follows a type', () => {
+    for (const kind of [
+      'STANDARD TABLE OF',
+      'SORTED TABLE OF',
+      'HASHED TABLE OF',
+      'ANY TABLE OF',
+      'INDEX TABLE OF',
+      'TABLE OF REF TO',
+      'RANGE OF',
+      'LINE OF',
+      '##NEEDED',
+      '" of the dictionary\n',
+    ]) {
+      const labels = offered(`TYPES t TYPE ${kind} §`);
+      assert.deepEqual(labels, ['MARA', 'MAKT', 'MATNR', 'WERKS_D'], kind);
+    }
+    for (const source of [
+      'METHODS m IMPORTING t TYPE STANDARD TABLE OPTIONAL §',
+      'DATA type §',
+      'TABLE §',
+      '§',
+      '\n§\nWRITE x.',
+    ]) {
+      assert.equal(offered(source), undefined, source);
+    }
+    assert.deepEqual(offered('TYPES t TYPE ANY TABLE OF mara.\nDATA x TYPE LINE OF t-§.'), [
+      'MATNR',
+      'MTART',
+      'MEINS',
+    ]);
+  });
+
+  it('completes fields of what a selector follows, whatever stands before it', () => {
+    const fields = ['MATNR', 'MTART', 'MEINS'];
+    const lif = [
+      'INTERFACE lif.',
+      '  TYPES ty TYPE mara.',
+      '  DATA attr TYPE mara.',
+      '  METHODS get RETURNING VALUE(r) TYPE mara.',
+      'ENDINTERFACE.',
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    INTERFACES lif.',
+      'ENDCLASS.',
+      'DATA: lo TYPE REF TO lif, lc TYPE REF TO lcl.',
+      '',
+    ].join('\n');
+    assert.deepEqual(offered(`${lif}DATA x TYPE lif=>ty-§.`), fields);
+    assert.deepEqual(offered(`${lif}DATA x LIKE lo->attr-§.`), fields);
+    assert.deepEqual(offered(`${lif}x = lc->lif~attr-§.`), fields);
+    assert.deepEqual(offered(`${lif}x = lo->get( )-§.`), fields);
+    for (const source of [
+      `${lif}x = lo->get( )=>§.`,
+      `${lif}DATA mara TYPE REF TO lcl.\nx = mara->lif~§.`,
+      'DATA x TYPE mara-matnr-§.',
+      'DATA x LIKE mara->§.',
+      'SELECT * FROM makt INTO TABLE lt WHERE matnr LIKE mara-§.',
+      'mara-§',
+      "x = 'mara'->§",
+    ]) {
+      assert.equal(offered(source), undefined, source);
+    }
+  });
+
   it('completes fields after TYPE table-, typed variables, table expressions, and FOR binders', () => {
     assert.deepEqual(
       schemaOnly('DATA lv TYPE mara-§')?.map((o) => o.label),
@@ -268,6 +332,10 @@ describe('abapSchemaCompletionSource', () => {
       schemaOnly('DATA x TYPE mara-§', dup)?.map((o) => o.label),
       ['A'],
     );
+    assert.deepEqual(
+      schemaOnly('DATA x TYPE §', { tables: null as never, types: ['ty'] })?.map((o) => o.label),
+      ['ty'],
+    );
     assert.equal(schemaOnly('SELECT * FROM §', null as never), null);
     assert.equal(schemaOnly('SELECT * FROM §', 42 as never), null);
   });
@@ -441,6 +509,8 @@ describe('abapSchemaCompletionSource', () => {
       'SELECT MAX( § ) FROM mara.',
       'SELECT m~§* FROM mara AS m.',
       'SELECT * FROM mara WHERE ( § = 1 ) INTO TABLE @lt.',
+      'SELECT §(lv_columns) FROM mara.',
+      'SELECT mara~§',
       'DELETE FROM mara WHERE §.',
       'DELETE FROM mara WHERE matnr = 1 AND §.',
     ]) {
@@ -450,11 +520,16 @@ describe('abapSchemaCompletionSource', () => {
       'DELETE FROM § WHERE matnr = 1.',
       'SELECT * FROM ( § ) INTO TABLE lt.',
       'SELECT * FROM ( mara AS m INNER JOIN § ON a = b ) INTO TABLE lt.',
+      'SELECT * FROM ( mara AS m INNER JOIN §',
+      'SELECT * FROM " a comment\n  §',
+      'SELECT * FROM ##NEEDED §',
       String.raw`SELECT * FROM zv§\_text INTO TABLE lt.`,
     ]) {
       assert.deepEqual(offered(source), ['MARA', 'MAKT'], source);
     }
     for (const source of [
+      'SELECT §',
+      'SELECT * FROM mara AS m INNER JOIN (lv_tab) ON makt~§',
       'SELECT (§) FROM mara.',
       'SELECT * FROM (§).',
       'SELECT * FROM mara UNION § SELECT * FROM makt.',
@@ -605,8 +680,8 @@ describe('abapSchemaCompletionSource', () => {
       'ENDMETHOD.',
     ].join('\n');
     const mixedState = parsed(amdpDoc, abapWithSql(sql({ dialect: PLSQL }), { schema: SCHEMA }));
-    const amdpPos = amdpDoc.indexOf('FROM ') + 5;
-    assert.equal(src(new CompletionContext(mixedState, amdpPos, true)), null);
+    for (const amdpPos of [amdpDoc.indexOf('FROM ') + 5, amdpDoc.indexOf('ENDMETHOD')])
+      assert.equal(src(new CompletionContext(mixedState, amdpPos, true)), null);
 
     // Native SQL comments suppress ABAP keyword completions.
     assert.deepEqual(complete('EXEC SQL.\n  -- sel§\nENDEXEC.'), []);
@@ -1255,12 +1330,10 @@ it('refreshes schema completions at selector and statement boundaries', () => {
     assert.ok(plain.validFor.test(text), text);
     assert.ok(member.validFor.test(text), text);
   }
-  for (const text of ['matnr.', ' matnr', 'a-b', 'matnr,']) {
+  for (const text of ['matnr.', ' matnr', 'a-b', 'matnr,', 'm~matnr']) {
     assert.equal(plain.validFor.test(text), false, text);
     assert.equal(member.validFor.test(text), false, text);
   }
-  assert.equal(plain.validFor.test('m~matnr'), false);
-  assert.equal(member.validFor.test('m~matnr'), true);
 });
 
 it('offers a type-only schema once per name without requiring tables', () => {
@@ -1273,4 +1346,5 @@ it('offers a type-only schema once per name without requiring tables', () => {
 
 it('does not offer Open SQL schema names in an opaque native SQL body', () => {
   assert.equal(schemaOnly('EXEC SQL.\nSELECT matnr FROM ma§\nENDEXEC.'), null);
+  assert.equal(schemaOnly('EXEC SQL.\nSELECT x FROM t WHERE matnr LIKE §\nENDEXEC.'), null);
 });

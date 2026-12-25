@@ -59,6 +59,9 @@ const CLAUSES = new Map<string, SqlName>([
   ['fields', 'column'],
   ['group', 'column'],
   ['order', 'column'],
+  // `CLIENT SPECIFIED mandt`, `CREATING READER FOR COLUMNS col`.
+  ['specified', 'column'],
+  ['columns', 'column'],
   ['from', 'table'],
   ['join', 'table'],
   ['where', 'either'],
@@ -71,7 +74,6 @@ const CLAUSES = new Map<string, SqlName>([
   ['up', 'abap'],
   ['offset', 'abap'],
   ['package', 'abap'],
-  ['client', 'abap'],
   ['using', 'abap'],
   ['values', 'abap'],
   ['%_hints', 'abap'],
@@ -92,8 +94,10 @@ const BEFORE_STAR = new Set(['select', 'single', 'update', 'distinct', 'fields']
 // Words that compare the operand before them, as operators do.
 const COMPARISONS = new Set('eq ne lt le gt ge in like between is'.split(' '));
 
-// The first words of ABAP SQL. OPEN also opens datasets, the last three also change internal tables.
+// The first words of ABAP SQL. OPEN also opens datasets, which has only names of the program.
 const STATEMENTS = new Set(['select', 'with', 'update', 'open', 'insert', 'modify', 'delete']);
+// Those that also change internal tables.
+const CHANGES = new Set(['insert', 'modify', 'delete']);
 // What follows the target of INSERT, MODIFY and DELETE only where it is a database table.
 const DATABASE_ONLY = new Set([
   'client',
@@ -115,44 +119,33 @@ type Run = [SyntaxNode, ...SyntaxNode[]];
 /** Keywords and commas stand for themselves, whatever they are written next to. */
 const standsAlone = (token: SyntaxNode): boolean => token.name === ',' || KEYWORD.test(token.name);
 
-/** Whether nothing but the escape of a name (`+!off`) stands between two tokens. */
-function isAttached(left: SyntaxNode, right: SyntaxNode, doc: Text): boolean {
-  const gap = right.from - left.to;
-  return gap === 0 || (gap === 1 && doc.sliceString(left.to, right.from) === '!');
-}
+/** Whether `right` goes on the operand `left` is in. */
+const isAttached = (left: SyntaxNode, right: SyntaxNode, doc: Text): boolean =>
+  !standsAlone(left) &&
+  !standsAlone(right) &&
+  // The escape of a name may stand between them: `lv+!off`.
+  ['', '!'].includes(doc.sliceString(left.to, right.from));
 
 function runsOf(tokens: readonly SyntaxNode[], doc: Text): Run[] {
   const runs: Run[] = [];
   for (const token of tokens) {
     const run = runs.at(-1);
-    const before = run?.at(-1);
-    if (!run || !before || standsAlone(before) || standsAlone(token)) runs.push([token]);
-    else if (isAttached(before, token, doc)) run.push(token);
+    if (run && isAttached(run.at(-1)!, token, doc)) run.push(token);
     else runs.push([token]);
   }
   return runs;
 }
 
-const isGroup = (node: SyntaxNode): boolean =>
-  node.name === 'ParenGroup' || node.name === 'BracketGroup';
-
-/** The tokens inside the parentheses or brackets of `group`, which a token or an error ends. */
+/** The tokens inside the parentheses of `group`: a token or an error ends it. */
 function contentOf(group: SyntaxNode): SyntaxNode[] {
   const tokens: SyntaxNode[] = [];
-  for (let node = nextOf(group.firstChild!); node?.nextSibling; node = nextOf(node))
+  for (let node = nextOf(group.firstChild!)!; node.nextSibling; node = nextOf(node)!)
     tokens.push(node);
   return tokens;
 }
 
-/** Whether `node` ends with parentheses or brackets not closed yet: the text after it is in them. */
-function isOpen(node: SyntaxNode): boolean {
-  let last = node;
-  while (last.lastChild) last = last.lastChild;
-  return last.type.isError;
-}
-
 /** Whether `group` follows no name, then `(lv_where)` names data that holds a part of the statement. */
-const takesDynamic = (group: SyntaxNode): boolean => group.prevSibling?.to !== group.from;
+const takesDynamic = (group: SyntaxNode): boolean => group.prevSibling!.to !== group.from;
 
 /** Whether `group` holds such a name and not, after a blank, a part of the statement: `( col )`. */
 const isDynamic = (group: SyntaxNode): boolean =>
@@ -210,13 +203,10 @@ class SqlReader {
   /** Whether it is ABAP SQL: INSERT, MODIFY and DELETE also change internal tables. */
   isSql(escaped: boolean): boolean {
     const [verb, second, third] = [this.word(0), this.word(1), this.word(2)];
-    if (verb === 'open') return second === 'cursor';
     if (second === 'into' || second === 'from') return !CLUSTERS.has(third);
     if (third === 'from' && (escaped || verb === 'insert' || this.isQuery(3))) return true;
     return (
-      verb === 'select' ||
-      verb === 'with' ||
-      verb === 'update' ||
+      !CHANGES.has(verb) ||
       DATABASE_ONLY.has(third) ||
       DATABASE_ONLY.has(`${third} ${this.text(3)}`)
     );
@@ -225,8 +215,7 @@ class SqlReader {
   read(): void {
     for (let i = 0; i < this.runs.length; i++) {
       if (this.isNamed(i)) this.nameAfter(i++);
-      else if (this.names === 'table' && (!CLAUSES.has(this.word(i)) || this.text(i + 1) === 'as'))
-        this.source(i);
+      else if (this.names === 'table') this.source(i);
       else if (this.startsClause(i)) this.clause(i);
       else this.operand(i);
     }
@@ -275,57 +264,57 @@ class SqlReader {
 
   private clause(i: number): void {
     const word = this.word(i);
-    if (word === 'select' || (word === 'from' && this.word(i - 1) === 'delete'))
+    // The clause word after DELETE is FROM.
+    if (word === 'select' || this.word(i - 1) === 'delete')
       this.query = { sources: [], outer: this.outer, all: false };
     this.names = this.namesAfter(word);
     this.mark(this.runs[i]![0].to);
   }
 
   private namesAfter(word: string): SqlName {
-    const names = CLAUSES.get(word)!;
     // Outside queries FROM names what is written to the database: `UPDATE mara FROM wa`.
-    if (names === 'table' && !this.query) return 'abap';
+    if (word === 'from' && !this.query) return 'abap';
+    const names = CLAUSES.get(word)!;
     return names === 'either' && this.statement.escaped ? 'column' : names;
   }
 
   /** The source at `i`, after FROM or JOIN; parentheses may hold more joins. */
   private source(i: number): void {
-    const run = this.runs[i]!;
-    const [first, ...rest] = run;
+    const [first, ...rest] = this.runs[i]!;
     this.names = 'other';
     if (first.name === 'ParenGroup' && !isDynamic(first)) {
       this.inside(first, 'table');
-    } else {
-      const text = this.text(i);
-      // Not `@itab`, `+cte` or `(lv_tab)`.
-      const isTable = /^[\w/]/u.test(text);
-      // A view may have `( parameters )`, but `view\_assoc` leads to another one.
-      const isSource = isTable && rest.every((token) => token.name === 'ParenGroup');
-      const table = isSource ? text : undefined;
-      const alias = this.text(i + 1) === 'as' ? this.text(i + 2) : '';
-      this.query!.sources.push({ table, name: alias || table });
-      this.mark(isTable ? first.to : first.from);
-      this.operand(i);
+      this.resume(first);
+      return;
     }
-    this.resume(run.at(-1)!);
+    const text = this.text(i);
+    // Not `@itab`, `+cte` or `(lv_tab)`.
+    const isTable = /^[\w/]/u.test(text);
+    // A view may have `( parameters )`, but `view\_assoc` leads to another one.
+    const isSource = isTable && rest.every((token) => token.name === 'ParenGroup');
+    const table = isSource ? text : undefined;
+    const alias = this.text(i + 1) === 'as' ? this.text(i + 2) : '';
+    // `WITH ASSOCIATIONS ( JOIN tab ... )` joins outside a query.
+    this.query?.sources.push({ table, name: alias || table });
+    this.operand(i, isTable ? first.to : first.from);
   }
 
   /** The operand at `i`: `a~b`, `@lv`, `MAX( a )`, `( ... )`, an operator or a keyword. */
-  private operand(i: number): void {
-    const run = this.runs[i]!;
-    const [first] = run;
-    if (this.text(i).startsWith('@')) {
-      this.mark(first.from, 'abap');
-      this.resume(run.at(-1)!);
-      return;
-    }
+  private operand(i: number, from = this.runs[i]![0].from): void {
     if (this.text(i) === '*' && this.query && BEFORE_STAR.has(this.word(i - 1)))
       this.query.all = true;
+    const run = this.runs[i]!;
+    const names = this.namesOf(i, run);
+    this.mark(from, names);
+    for (const token of run) if (token.name === 'ParenGroup') this.inside(token, names);
+    this.resume(run.at(-1)!);
+  }
+
+  /** What the names of the operand at `i` are. */
+  private namesOf(i: number, run: Run): SqlName {
+    if (this.text(i).startsWith('@')) return 'abap';
     const isColumn = this.names === 'either' && (this.isCompared(i) || this.isQualified(run));
-    const names = isColumn ? 'column' : this.names;
-    if (isColumn) this.mark(first.from, names);
-    for (const token of run) if (isGroup(token)) this.inside(token, names);
-    if (isColumn) this.resume(run.at(-1)!);
+    return isColumn ? 'column' : this.names;
   }
 
   /** Whether the operand at `i` is compared or calculated with: `a = 1`, `a NOT IN r`, `a + 1`. */
@@ -355,13 +344,15 @@ class SqlReader {
 
   /** From `from` on, names are `names`. */
   private mark(from: number, names = this.names): void {
-    const { places, from: start } = this.statement;
-    places.push({ from: Math.max(from, start), names, query: this.query });
+    const { places } = this.statement;
+    const start = Math.max(from, this.statement.from);
+    while (places.at(-1)!.from > start) places.pop();
+    places.push({ from: start, names, query: this.query });
   }
 
-  /** After `node`, and a blank, names are `names`. */
+  /** After `node`, and the blank that may follow, names are `names`. */
   private resume(node: SyntaxNode, names = this.names): void {
-    if (!isOpen(node)) this.mark(node.to + 1, names);
+    this.mark(node.to + 1, names);
   }
 }
 

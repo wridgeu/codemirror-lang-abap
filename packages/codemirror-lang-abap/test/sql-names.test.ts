@@ -116,6 +116,15 @@ describe('the names in ABAP SQL', () => {
       SELECT matnr FROM mara USING CLIENT @lv APPENDING TABLE @lt.
       SELECT column FROM table USING CLIENT @abap APPENDING TABLE @abap.
 
+      SELECT matnr FROM mara APPENDING TABLE lt WHERE matnr = lv.
+      SELECT column FROM table APPENDING TABLE abap WHERE column = either.
+
+      SELECT * FROM mara AS m CLIENT SPECIFIED m~mandt INTO TABLE @lt.
+      SELECT * FROM table AS other CLIENT SPECIFIED column~column INTO TABLE @abap.
+
+      SELECT SINGLE * FROM mara INTO @ls CREATING READER FOR COLUMNS c1, c2 LOCATOR FOR ALL OTHER COLUMNS WHERE matnr = @lv.
+      SELECT SINGLE * FROM table INTO @abap CREATING READER FOR COLUMNS column, column LOCATOR FOR ALL OTHER COLUMNS WHERE column = @abap.
+
       SELECT SINGLE FOR UPDATE * FROM mara INTO wa WHERE matnr = lv.
       SELECT SINGLE FOR UPDATE * FROM table INTO abap WHERE column = either.
 
@@ -182,10 +191,19 @@ describe('the names in ABAP SQL', () => {
 
       SELECT matnr FROM @lt AS i WHERE i~matnr = 1 INTO TABLE @lt2.
       SELECT column FROM @abap AS other WHERE column~column = 1 INTO TABLE @abap.
+
+      SELECT matnr FROM mara WHERE brgew = @ls-brgew+2(3) INTO TABLE @lt.
+      SELECT column FROM table WHERE column = @abap-abap+2(3) INTO TABLE @abap.
     `);
-    // abaplint takes the right side of a comparison for data also where data is marked.
+    // abaplint takes the right side of a comparison for data also where data is marked. It does not
+    // know a comma without a blank, nor ASSOCIATIONS as a word of ABAP.
     check(
       `
+      SELECT matnr,@lv AS c1,mtart FROM mara INTO TABLE @lt.
+      SELECT column,@abap AS other,column FROM table INTO TABLE @abap.
+
+      WITH +cte AS ( SELECT matnr FROM mara ) WITH ASSOCIATIONS ( JOIN makt AS _text ON +cte~matnr = _text~matnr ) SELECT * FROM +cte INTO TABLE @lt.
+      WITH +other AS ( SELECT column FROM table ) WITH other ( JOIN table AS other ON +column~column = column~column ) SELECT * FROM +other INTO TABLE @abap.
       SELECT matnr FROM mara WHERE brgew * 2 > ntgew INTO TABLE @lt.
       SELECT column FROM table WHERE column * 2 > column INTO TABLE @abap.
       `,
@@ -200,6 +218,9 @@ describe('the names in ABAP SQL', () => {
 
       SELECT m~matnr FROM ( mara AS m LEFT OUTER JOIN makt ON makt~matnr = m~matnr ) INTO TABLE lt.
       SELECT column~column FROM ( table AS other LEFT OUTER JOIN table ON column~column = column~column ) INTO TABLE abap.
+
+      SELECT matnr FROM mara AS m INTO TABLE lt WHERE matnr = m AND mtart = mara.
+      SELECT column FROM table AS other INTO TABLE abap WHERE column = either AND column = either.
 
       SELECT matnr FROM mara AS m INTO TABLE lt WHERE EXISTS ( SELECT * FROM makt WHERE matnr = m~matnr AND spras = lv ).
       SELECT column FROM table AS other INTO TABLE abap WHERE EXISTS ( SELECT * FROM table WHERE column = column~column AND column = either ).
@@ -286,6 +307,14 @@ describe('the names in ABAP SQL', () => {
       DELETE FROM mara CONNECTION con WHERE matnr = lv.
       DELETE FROM table CONNECTION other WHERE column = either.
     `);
+    // For abaplint a component of the structure written, which is no name of the program either.
+    check(
+      `
+      UPDATE mara FROM @wa INDICATORS SET STRUCTURE ind.
+      UPDATE other FROM @abap INDICATORS SET STRUCTURE other.
+      `,
+      false,
+    );
   });
 
   it('are data in statements that change internal tables, data clusters or files', () => {
@@ -383,6 +412,9 @@ describe('the names in ABAP SQL', () => {
 
       SELECT matnr FROM mara INTO TABLE lt WHERE matnr = lv %_HINTS ORACLE hint
       SELECT column FROM table INTO TABLE abap WHERE column = either either ORACLE abap
+
+      SELECT matnr FROM mara WHERE ( matnr = lv )INTO TABLE lt BYPASSING buffr OFFSET lv
+      SELECT column FROM table WHERE ( column = either )INTO TABLE abap BYPASSING other OFFSET abap
 
       WITH +cte AS ( SELECT matnr FROM mara
       WITH +other AS ( SELECT column FROM table

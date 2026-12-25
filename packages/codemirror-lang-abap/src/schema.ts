@@ -5,13 +5,14 @@ import type {
   CompletionSource,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
+import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { chainStart, partsOf } from './chains.ts';
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
-import { hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
+import { distinct, hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
 import { type Place, placeAt } from './scope.ts';
-import { lowerText, prevOf } from './siblings.ts';
+import { lowerText, meaningful, prevOf } from './siblings.ts';
 import { type SqlPlace, sqlPlaceAt, visibleSources } from './sql-names.ts';
 
 /**
@@ -25,28 +26,16 @@ export interface AbapSchema {
   readonly types?: readonly (string | Completion)[];
 }
 
+/** A schema as completion asks it. */
 interface NormalizedSchema {
+  /** The fields of each table, by its name in lower case. */
   readonly tables: ReadonlyMap<string, readonly Completion[]>;
+  /** What fits where ABAP SQL names a table. */
   readonly tableOptions: readonly Completion[];
+  /** What fits where a declaration names a type: tables too. */
   readonly typeOptions: readonly Completion[];
 }
 
-// Plain words exclude `~` so typing `alias~` triggers a fresh query with `from` after `~`.
-const VALID_PLAIN = /^[\w%$/]*$/u;
-const VALID_MEMBER = /^[\w%$/~]*$/u;
-const TYPE_MODIFIERS = new Set([
-  'table',
-  'standard',
-  'sorted',
-  'hashed',
-  'any',
-  'index',
-  'line',
-  'range',
-  'ref',
-  'of',
-  'to',
-]);
 function toCompletion(item: string | Completion, defaultType: string): Completion | null {
   if (typeof item === 'string') return item ? { label: item, type: defaultType } : null;
   if (!item || typeof item.label !== 'string' || !item.label) return null;
@@ -66,202 +55,134 @@ function normalizeEntries(
   return result;
 }
 
-interface SchemaBuilder {
-  tables: Map<string, readonly Completion[]>;
-  tableOptions: Completion[];
-  typeOptions: Completion[];
-  seenTypes: Set<string>;
-}
-
-function normalizeTables(raw: AbapSchema['tables'], out: SchemaBuilder): void {
-  if (!raw || typeof raw !== 'object') return;
-  for (const [name, fields] of Object.entries(raw)) {
-    const key = name.toLowerCase();
-    if (!key || out.tables.has(key)) continue;
-    out.tables.set(key, normalizeEntries(fields, 'property'));
-    out.tableOptions.push({ label: name, type: 'type', boost: 1 });
-    if (!out.seenTypes.has(key)) {
-      out.seenTypes.add(key);
-      out.typeOptions.push({ label: name, type: 'type' });
-    }
-  }
-}
-
 function normalizeSchema(schema: AbapSchema): NormalizedSchema {
-  const out: SchemaBuilder = {
-    tables: new Map(),
-    tableOptions: [],
-    typeOptions: [],
-    seenTypes: new Set(),
-  };
-  normalizeTables(schema.tables, out);
-  for (const option of normalizeEntries(schema.types, 'type')) {
-    const key = option.label.toLowerCase();
-    if (!out.seenTypes.has(key)) {
-      out.seenTypes.add(key);
-      out.typeOptions.push(option);
-    }
+  const tables = new Map<string, readonly Completion[]>();
+  const tableOptions: Completion[] = [];
+  const typeOptions: Completion[] = [];
+  for (const [label, fields] of Object.entries(schema.tables ?? {})) {
+    const key = label.toLowerCase();
+    if (!key || tables.has(key)) continue;
+    tables.set(key, normalizeEntries(fields, 'property'));
+    tableOptions.push({ label, type: 'type', boost: 1 });
+    typeOptions.push({ label, type: 'type' });
   }
   return {
-    tables: out.tables,
-    tableOptions: out.tableOptions,
-    typeOptions: out.typeOptions,
+    tables,
+    tableOptions,
+    typeOptions: distinct([...typeOptions, ...normalizeEntries(schema.types, 'type')]),
   };
 }
 
-/** Whether `node` sits inside an embedded native SQL or AMDP SQLScript body. */
-function inEmbeddedSql(node: SyntaxNode): boolean {
-  if (node.name === 'SqlScript') return true;
-  for (let cur: SyntaxNode | null = node; cur; cur = cur.parent) {
-    if (cur.name === 'BlockHeader') return false;
-    if (cur.name === 'ExecSqlBlock') return true;
-  }
-  return false;
+/** Whether `pos` is in native SQL or an AMDP method's SQLScript, also where SQL is nested in it. */
+function inEmbeddedSql(tree: Tree, pos: number): boolean {
+  let node: SyntaxNode | null = tree.resolve(pos, -1);
+  while (node && node.name !== 'ExecSqlBlock' && node.name !== 'SqlScript') node = node.parent;
+  return node !== null;
 }
 
-/** Descends to the rightmost child starting before `pos`. */
-function descendBefore(node: SyntaxNode, pos: number): SyntaxNode {
-  let cur = node;
-  while (cur.firstChild) {
-    let child: SyntaxNode | null = cur.lastChild;
-    while (child && child.from >= pos) child = child.prevSibling;
-    if (!child) break;
-    cur = child;
+/** The last token before `pos` that is no comment or pragma, else the node around `pos`. */
+function tokenBefore(tree: Tree, pos: number): SyntaxNode {
+  let token = tree.resolveInner(pos, -1);
+  // After a blank it is the node the blank is in: the statement before may not be finished.
+  let last: SyntaxNode | null = token;
+  while (last) {
+    token = last;
+    last = meaningful(token.childBefore(pos), false);
   }
-  return cur;
+  return token;
 }
 
-/** The last meaningful token ending at or before `pos`. */
-function tokenBefore(tree: Tree, pos: number): SyntaxNode | null {
-  let node: SyntaxNode | null = descendBefore(tree.resolveInner(pos, -1), pos);
-  while (node && (node.to > pos || node.name === 'LineComment' || node.name === 'Pragma')) {
-    node = node.prevSibling ? descendBefore(node.prevSibling, pos) : null;
-  }
-  return node;
+/** Where completion is asked for. */
+interface Spot {
+  place: Place;
+  /** The token before the name typed so far. */
+  before: SyntaxNode;
+  /** What names are there in ABAP SQL. */
+  sql: SqlPlace | undefined;
 }
 
-/** Whether a column can be typed at `place`. */
+/** Whether a column can be typed at `sql`. */
 const takesColumn = ({ names }: SqlPlace): boolean => names === 'column' || names === 'either';
 
-/** The place of a word that starts at `from`, if it is in an ABAP SQL statement. */
-function sqlAt({ tree, doc }: Place, from: number): SqlPlace | undefined {
-  const before = tokenBefore(tree, from);
-  return before && before.name !== '.' ? sqlPlaceAt(tree, before, from, doc) : undefined;
-}
+// What stands between TYPE or LIKE and the name of a type.
+const TYPE_MODIFIERS = new Set(
+  'table standard sorted hashed any index line range ref of to'.split(' '),
+);
 
-/** The tables or columns that fit at `sql`. */
-function sqlOptions(schema: NormalizedSchema, sql: SqlPlace): readonly Completion[] | undefined {
-  if (sql.names === 'table') return schema.tableOptions;
-  const [source, another] = sql.query?.sources ?? [];
-  return takesColumn(sql) && !another ? schema.tables.get(source?.table ?? '') : undefined;
-}
-
-/**
- * What a name that starts at `pos` is in a declaration: a type after TYPE, data after LIKE (which
- * compares in ABAP SQL).
- */
-function declaredAs(place: Place, pos: number): 'type' | 'data' | undefined {
-  if (sqlAt(place, pos)) return undefined;
-  for (let node = tokenBefore(place.tree, pos); node?.name === 'Keyword'; node = prevOf(node)) {
-    const word = lowerText(node, place.doc);
-    if (word === 'type') return 'type';
-    if (word === 'like') return 'data';
-    if (!TYPE_MODIFIERS.has(word)) return undefined;
+/** What a name after `node` is in a declaration: a type after TYPE, data after LIKE. */
+function declaredAfter(node: SyntaxNode | null, doc: Text): 'type' | 'data' | undefined {
+  for (let word = node; word?.name === 'Keyword'; word = prevOf(word)) {
+    const text = lowerText(word, doc);
+    if (text === 'type') return 'type';
+    if (text === 'like') return 'data';
+    if (!TYPE_MODIFIERS.has(text)) return undefined;
   }
   return undefined;
 }
 
-/** Start offset of the selector chain ending right before `from`, using the syntax tree. */
-function chainOrigin(tree: Tree, from: number): number {
-  const before = tokenBefore(tree, from);
-  if (!before) return from;
-  const anchor = before.name === 'Operator' ? (before.prevSibling ?? before) : before;
-  return chainStart(anchor).from;
-}
-
-const resultOf = (
-  from: number,
-  options: readonly Completion[] | undefined,
-  validFor: RegExp,
-): CompletionResult | null => (options?.length ? { from, options, validFor } : null);
-
-/** Completes fields after `table~` / `alias~`, `table-` / `var-`, or `ref->` using the static schema. */
-function completeSelector(
-  schema: NormalizedSchema,
-  place: Place,
-  path: readonly string[],
-  from: number,
-): CompletionResult | null {
-  const selector = path.at(-1);
-  if (selector === '~' && path.length === 2)
-    return resultOf(from, columnsOf(schema, place, path[0]!.toLowerCase(), from), VALID_MEMBER);
-  if (selector !== '-' && selector !== '->') return null;
-  return resultOf(from, selectorFields(schema, place, path, from), VALID_MEMBER);
-}
-
-/** The columns after `head~`, an alias or a table. */
-function columnsOf(
-  schema: NormalizedSchema,
-  place: Place,
-  head: string,
-  from: number,
+/** What a name alone can be: a table or a column of the only source in ABAP SQL, else a type. */
+function plainOptions(
+  { tables, tableOptions, typeOptions }: NormalizedSchema,
+  { place, before, sql }: Spot,
 ): readonly Completion[] | undefined {
-  const sql = sqlAt(place, from);
+  if (sql?.names === 'table') return tableOptions;
+  if (sql) {
+    const sources = sql.query?.sources;
+    return takesColumn(sql) && sources?.length === 1 ? tables.get(sources[0]!.table!) : undefined;
+  }
+  const namespace = declaredAfter(before, place.doc);
+  return (
+    namespace &&
+    typeOptions.filter(({ label }) => !hasVisibleName(place, label.toLowerCase(), namespace))
+  );
+}
+
+/** The columns after `name~`, an alias or a table. */
+function columnsOf(
+  { tables }: NormalizedSchema,
+  { place, sql }: Spot,
+  name: string,
+): readonly Completion[] | undefined {
   if (sql && !takesColumn(sql)) return undefined;
   const sources = visibleSources(sql?.query);
-  const source = sources.find(({ name }) => name === head);
-  if (source) return schema.tables.get(source.table ?? '');
+  const source = sources.find((one) => one.name === name);
+  if (source) return tables.get(source.table!);
   // It may be a source without a name (`(lv_tab)`, `@itab`), or an interface of the document.
-  if (sources.some(({ name }) => !name) || place.global.declared.class.has(head)) return undefined;
-  return schema.tables.get(head);
+  if (sources.some((one) => !one.name) || place.global.declared.class.has(name)) return undefined;
+  return tables.get(name);
 }
 
-function typeDashFields(
-  schema: NormalizedSchema,
-  place: Place,
+/** The fields after `wa-`, `ref->` or, in a declaration, `mara-`. */
+function fieldsAfter(
+  { tables }: NormalizedSchema,
+  { place, before, sql }: Spot,
   path: readonly string[],
-  namespace: 'type' | 'data',
 ): readonly Completion[] | undefined {
-  if (membersAfter(place, path)?.length) return undefined;
-  const head = path[0]!.toLowerCase();
-  const target = terminalTypeName(place, path, namespace);
-  if (target) return schema.tables.get(target);
-  return path.length === 2 && !hasVisibleName(place, head, namespace)
-    ? schema.tables.get(head)
-    : undefined;
+  // `=>` selects from classes. Structures and classes of the document win over the schema's tables.
+  if (path.at(-1) === '=>' || membersAfter(place, path)?.length) return undefined;
+  // In ABAP SQL LIKE compares.
+  const namespace = sql ? undefined : declaredAfter(prevOf(chainStart(before)), place.doc);
+  const type = terminalTypeName(place, path, namespace);
+  if (type) return tables.get(type);
+  const [name, selector, more] = path;
+  const isTable =
+    namespace && selector === '-' && !more && !hasVisibleName(place, name!, namespace);
+  return isTable ? tables.get(name!) : undefined;
 }
 
-function selectorFields(
+/** What fits after `path`, the names and selectors before the name typed, in lower case. */
+function optionsAfter(
   schema: NormalizedSchema,
-  place: Place,
+  spot: Spot,
   path: readonly string[],
-  from: number,
 ): readonly Completion[] | undefined {
-  if (path.at(-1) === '-') {
-    const namespace = declaredAs(place, chainOrigin(place.tree, from));
-    if (namespace) return typeDashFields(schema, place, path, namespace);
-  }
-  // Document-declared structures and classes always win over schema tables.
-  if (membersAfter(place, path)?.length) return undefined;
-  const typeName = terminalTypeName(place, path);
-  return typeName ? schema.tables.get(typeName) : undefined;
+  if (!path.length) return plainOptions(schema, spot);
+  const isSource = path.length === 2 && path[1] === '~';
+  return isSource ? columnsOf(schema, spot, path[0]!) : fieldsAfter(schema, spot, path);
 }
 
-/** Completes plain words from the schema in `FROM`/`JOIN`, `TYPE`/`LIKE`, or single-table `SELECT`. */
-function completePlain(
-  schema: NormalizedSchema,
-  place: Place,
-  from: number,
-): CompletionResult | null {
-  const sql = sqlAt(place, from);
-  if (sql) return resultOf(from, sqlOptions(schema, sql), VALID_PLAIN);
-  const namespace = declaredAs(place, from);
-  if (!namespace) return null;
-  const options = schema.typeOptions.filter(
-    ({ label }) => !hasVisibleName(place, label.toLowerCase(), namespace),
-  );
-  return resultOf(from, options, VALID_PLAIN);
-}
+// The options fit until a selector is typed: what follows it is another question.
+const VALID = /^[\w%$/]*$/u;
 
 /**
  * A completion source that offers ABAP Dictionary tables, fields and types from a static
@@ -271,24 +192,23 @@ function completePlain(
  * `abapLanguage.data.of({ autocomplete: abapSchemaCompletionSource(schema) })`.
  */
 export function abapSchemaCompletionSource(schema: AbapSchema): CompletionSource {
-  if (!schema || typeof schema !== 'object') return () => null;
-  const normalized = normalizeSchema(schema);
+  const normalized = normalizeSchema(schema ?? {});
   return (context: CompletionContext): CompletionResult | null => {
-    const tree = syntaxTree(context.state);
-    if (isNoCompletion(context, tree) || inEmbeddedSql(tree.resolve(context.pos, -1))) return null;
-    const path = abapCompletionPath(context);
-    if (!path) return null;
-    const place = placeAt(tree, context.pos, context.state.doc);
-    if (path.path.length)
-      return completeSelector(normalized, place, path.path, context.pos - path.name.length);
-    // Names matching a keyword prefix (`line-`, `top-`) may still select fields of a DDIC structure.
-    if (path.name.includes('-')) {
-      const parts = partsOf(path.name);
-      const tail = parts.pop() ?? '';
-      const dash = completeSelector(normalized, place, parts, context.pos - tail.length);
-      if (dash) return dash;
-    }
-    if (!path.name && !context.explicit) return null;
-    return completePlain(normalized, place, context.pos - path.name.length);
+    const { state, pos } = context;
+    const tree = syntaxTree(state);
+    if (isNoCompletion(context, tree) || inEmbeddedSql(tree, pos)) return null;
+    const typed = abapCompletionPath(context);
+    if (!typed) return null;
+    // A dash that may go on a keyword (`line-` for LINE-COUNT) selects a component here.
+    const path = [...typed.path, ...partsOf(typed.name)].map((part) => part.toLowerCase());
+    const name = path.pop()!;
+    if (!name && !path.length && !context.explicit) return null;
+    const from = pos - name.length;
+    const before = tokenBefore(tree, from);
+    // After the period the statement is over.
+    const sql = before.name === '.' ? undefined : sqlPlaceAt(tree, before, from, state.doc);
+    const spot = { place: placeAt(tree, pos, state.doc), before, sql };
+    const options = optionsAfter(normalized, spot, path);
+    return options?.length ? { from, options, validFor: VALID } : null;
   };
 }
