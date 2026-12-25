@@ -20,6 +20,12 @@ export const nextOf = (node: SyntaxNode): SyntaxNode | null => meaningful(node.n
 /** The previous sibling that is no comment or pragma. */
 export const prevOf = (node: SyntaxNode): SyntaxNode | null => meaningful(node.prevSibling, false);
 
+/** `node`, or the nearest sibling before it that is code: also no error node, unlike `prevOf`. */
+export function lastCode(node: SyntaxNode | null): SyntaxNode | null {
+  while (node?.type.isSkipped) node = node.prevSibling;
+  return node;
+}
+
 /** A node's text, lower-cased. */
 export const lowerText = (node: SyntaxNode, doc: Text): string =>
   doc.sliceString(node.from, node.to).toLowerCase();

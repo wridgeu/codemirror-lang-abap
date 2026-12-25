@@ -62,7 +62,8 @@ The root is `Program`.
   `EnhancementSectionBlock`.
 - Procedure and control block bodies hold statements and control blocks only, so a missing
   ENDMETHOD ends at the next METHOD. Class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION`
-  and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
+  and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements. An
+  enhancement outside of a procedure also holds whole procedures, events and classes.
 - `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
   `AT USER-COMMAND`, `AT PFnn`, `GET node [LATE]` and the other report events, and the dynpro flow
   logic events (`PROCESS BEFORE OUTPUT`, ...). No closer; it ends at the next event, procedure,
@@ -101,8 +102,9 @@ The root is `Program`.
 - `Invalid`: text no statement can hold, skipped like a comment: a `)`, `]` or `}` that closes
   nothing, and characters that start no token (`{`, `;`, a lone `\`, control and non-ASCII
   characters). `MissingClose`: a zero-length node where a period ends a `ParenGroup`,
-  `BracketGroup`, `Interpolation` or `InlineDeclaration` that lacks its closing bracket. Other
-  syntax errors are Lezer's error nodes (`node.type.isError`).
+  `BracketGroup`, `Interpolation` or `InlineDeclaration` that lacks its closing bracket. A Lezer
+  error node (`node.type.isError`) stands only at the end of the text, for a statement without its
+  period and a block without its END keyword there.
 
 ## Highlighting
 
@@ -132,15 +134,17 @@ The full list is in
 
 ## Parsing rules
 
-- Block keywords count only where the parser can use them. A block word first on its line ends a
-  half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
-  FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
-  class that lacks its END keyword ends with the error, and the next one starts cleanly. A METHOD
-  also ends the method before it, without an error: the class goes on with the next method.
+- A block keyword counts only where it opens, branches or closes a block. Elsewhere it is a
+  `Keyword`: an `ENDIF.` or `WHEN 1.` without its block is a statement like others.
+- Half-typed code ends where the code behind it starts. A block word first on its line ends a
+  statement or structure without its period above it, and other text ends an END keyword without
+  one. A block without its END keyword ends before a word of a block around it (ENDMETHOD, or a
+  CATCH of the TRY around) and before the next procedure, event or class.
 - A period ends its statement whatever is open: brackets, embedded expressions and their string
   template end before it (`MissingClose`), so a missing `)` never reaches the next statement. Text
-  that fits nowhere is skipped as `Invalid`. Neither starts Lezer's error recovery, which costs
-  far more than a token, so text that is no ABAP parses about as fast as ABAP.
+  that fits nowhere is skipped as `Invalid`. Nothing before the end of the text starts Lezer's error
+  recovery, which can drop words and blocks that are right and costs far more than a token, so
+  text that is no ABAP parses about as fast as ABAP.
 - WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
   not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
   PROCESS), where it calls a module. There these words are keywords.
@@ -162,9 +166,9 @@ The full list is in
   level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
   query. Statement classification stops at a 4000-character budget (finishing a word that crosses
   the bound, up to 32 characters); a longer statement is not a loop.
-- An incremental parse gives the same tree as a fresh parse. Reuse of the old tree stops at the
-  code before a change, restarts after the last qualifying period on the first line after the
-  changed line that contains one, and skips nodes that hold syntax errors.
+- An incremental parse gives the same tree as a fresh parse. It reuses the statements and blocks of
+  the old tree before the changed statement and those behind it that have the same blocks around
+  them.
 
 ## Limitations
 

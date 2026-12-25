@@ -1432,12 +1432,13 @@ Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Id
 
 x = CORRESPONDING #( DEEP a DISCARDING DUPLICATES EXCEPT * ).
 x = CORRESPONDING #( a MAPPING b = c EXCEPT * ).
+x = CORRESPONDING #( a MAPPING FROM ENTITY EXCEPT * ).
 x = CORRESPONDING #( a EXCEPT * ).
 x = except * 2.
 
 ==>
 
-Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Identifier,Operator,Number,"."))
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Keyword,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Identifier,Operator,Number,"."))
 
 # Options with a value
 
@@ -1706,3 +1707,21 @@ DATA a TYPE type.DATA b TYPE i.
 ==>
 
 Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."))
+
+# Parameters of a macro outside of its definition
+
+x = &1 + 1.
+IF &1 = 2.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,MacroParameter,Operator,Number,"."),IfBlock(BlockHeader(IF,MacroParameter,Operator,Number,"."),ENDIF,"."))
+
+# A host variable called data with a length declares nothing
+
+SELECT a FROM t WHERE b = @data(12) INTO TABLE @DATA(d).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))

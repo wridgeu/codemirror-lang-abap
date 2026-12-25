@@ -236,7 +236,7 @@ x = y CASE a
 
 ==>
 
-Program(Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,"."))
+Program(Statement(Identifier,Operator,Identifier,Keyword,Identifier),Statement(Keyword,Number,Keyword,Number,Keyword,"."))
 
 # Periods in literals and templates do not end the SELECT
 
@@ -686,6 +686,14 @@ SELECT MAX( s ) FROM HIERARCHY_DESCENDANTS_AGGREGATE( SOURCE h MEASURES SUM( a )
 ==>
 
 Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,InterfaceSelector,Identifier,")"),Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Number,Keyword,Keyword,")"),Keyword,HostVariable,"."),ENDSELECT,"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,HostVariable,"."),ENDSELECT,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,Identifier,")"),Keyword,HostVariable,"."))
+
+# AS in the brackets of a data source names an alias, not a type
+
+SELECT * FROM t JOIN hierarchy_siblings( SOURCE h AS x ) AS d ON t~a = d~a INTO TABLE lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,Identifier,"."))
 
 # PACKAGE SIZE before FROM makes a loop
 

@@ -6,7 +6,7 @@ ENDMETHOD.
 
 ==>
 
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),⚠),ENDMETHOD,"."))
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,".")),ENDMETHOD,"."))
 
 # Missing period before a block
 
@@ -79,7 +79,7 @@ ENDFORM.
 
 ==>
 
-Program(FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Identifier,Operator,Number,"."),⚠),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
+Program(FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Identifier,Operator,Number,".")),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
 
 # Missing period after EXEC SQL
 
@@ -163,7 +163,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."))),⚠),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,".")))),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."))
 
 # Open IF ends at the next FUNCTION
 
@@ -174,7 +174,78 @@ ENDFUNCTION.
 
 ==>
 
-Program(FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),DoBlock(BlockHeader(DO,".")),⚠),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."))
+Program(FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),DoBlock(BlockHeader(DO,"."))),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."))
+
+# Open blocks of an event end at the next procedure
+
+START-OF-SELECTION.
+  IF a = 1.
+    LOOP AT lt INTO ls.
+      x = 1.
+FORM f.
+ENDFORM.
+CASE a.
+  WHEN 1.
+    x = 1.
+MODULE m INPUT.
+ENDMODULE.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")))),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Number,"."))),ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."))
+
+# Open blocks end at the next event
+
+METHOD a.
+  IF x = 1.
+    y = 1.
+START-OF-SELECTION
+  DO.
+    y = 1.
+AT SELECTION-SCREEN.
+  y = 1.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."))),EventBlock(BlockHeader(EventKeyword),DoBlock(BlockHeader(DO,"."),Statement(Identifier,Operator,Number,"."))),EventBlock(BlockHeader(EventKeyword,Keyword,"."),Statement(Identifier,Operator,Number,".")))
+
+# A definition without its END ends at the next class or interface
+
+CLASS a DEFINITION.
+  PUBLIC SECTION.
+INTERFACE b.
+CLASS c DEFINITION.
+CLASS a IMPLEMENTATION.
+  METHOD m.
+  ENDMETHOD.
+FUNCTION f.
+ENDFUNCTION.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."))),InterfaceBlock(BlockHeader(INTERFACE,Identifier,".")),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,".")),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,".")),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."))
+
+# METHODS, INTERFACES and FORMAT end no block while they are typed
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    INTERFACE
+ENDCLASS.
+INTERFACE i.
+  METHOD m.
+  METHOD
+ENDINTERFACE.
+CLASS c IMPLEMENTATION.
+  METHOD m.
+    IF x = 1.
+      FORM
+    ENDIF.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword)),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword),ENDINTERFACE,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword),ENDIF,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # ENDMETHOD ends the method around an open LOOP
 
@@ -186,7 +257,7 @@ ENDMETHOD.
 
 ==>
 
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),⚠),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,".")),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
 
 # CASE without its operand yet keeps its branches
 
@@ -212,7 +283,7 @@ ENDMETHOD.
 
 ==>
 
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Identifier,"."),Statement(Keyword,Number,"."),Statement(Keyword,Number,"."),⚠(ENDCASE),⚠("."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Identifier,"."),Statement(Keyword,Number,"."),Statement(Keyword,Number,"."),Statement(Keyword,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."))
 
 # Stray CATCH and ELSE
 
@@ -234,9 +305,7 @@ ENDFORM.
 
 ==>
 
-Program(
-  FormBlock(BlockHeader(FORM, Identifier, "."), ⚠),
-  FormBlock(BlockHeader(FORM, Identifier, "."), ⚠(ENDIF), Statement("."), ENDFORM, "."))
+Program(FormBlock(BlockHeader(FORM,Identifier,".")),FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Keyword,"."),ENDFORM,"."))
 
 # IF in a class definition
 
@@ -249,7 +318,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),⚠(ENDIF),Statement("."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,"."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))
 
 # Period missing before the next METHOD
 
@@ -274,7 +343,7 @@ ENDMETHOD.
 
 ==>
 
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),IfBlock(BlockHeader(IF),⚠),ENDMETHOD,"."))
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),IfBlock(BlockHeader(IF)),ENDMETHOD,"."))
 
 # IF with a half-typed condition before ENDMETHOD
 
@@ -284,7 +353,7 @@ ENDMETHOD.
 
 ==>
 
-Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier),⚠),ENDMETHOD,"."))
+Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier)),ENDMETHOD,"."))
 
 # IF alone on its line takes the next line as its condition
 
@@ -316,7 +385,7 @@ ENDIF ) .
 
 ==>
 
-Program(Invalid,Statement(Identifier,Operator,Number,Invalid,Invalid,"."),Statement(Identifier,Operator,ParenGroup("(",Identifier,Invalid,Invalid,Identifier,")"),"."),⚠(ENDIF),Invalid,Statement("."))
+Program(Invalid,Statement(Identifier,Operator,Number,Invalid,Invalid,"."),Statement(Identifier,Operator,ParenGroup("(",Identifier,Invalid,Invalid,Identifier,")"),"."),Statement(Keyword,Invalid,"."))
 
 # Characters that start no token are skipped
 
@@ -549,6 +618,18 @@ ENDCLASS.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,OperatorWord,"."),Statement(Identifier,Operator,Number,"."))),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# An unfinished enhancement in a procedure ends before the next procedure
+
+FORM a.
+  ENHANCEMENT 1 e.
+    x = 1.
+FORM b.
+ENDFORM.
+
+==>
+
+Program(FormBlock(BlockHeader(FORM,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Identifier,Operator,Number,"."))),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."))
 
 # A closing word on its own line ends the unfinished statement before it
 
@@ -828,7 +909,7 @@ ENDFORM.
 
 ==>
 
-Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier),⚠),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDFORM,"."))
+Program(SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier)),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,"."),ENDFORM,"."))
 
 # Keywords before a word that is not typed yet stay keywords
 
@@ -950,3 +1031,35 @@ ENDMETHOD.
 ==>
 
 Program(FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,Keyword,Identifier,"."),ENDFUNCTION,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Identifier,"."),ENDMETHOD,"."))
+
+# An END keyword without its period ends before other text
+
+IF a = 1.
+ENDIF
+x = 1.
+DEFINE m.
+END-OF-DEFINITION
+( b ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF),Statement(Identifier,Operator,Number,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION),Statement(ParenGroup("(",Identifier,")"),"."))
+
+# SQLScript without ENDMETHOD ends at an ENDCLASS without its class
+
+METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  SELECT 1;
+ENDCLASS.
+x = 1.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."))
+
+# A format option without its = takes no value
+
+x = |{ a CASE @DATA(b) }|.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),InterpolationEnd)),"."))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { TreeFragment } from '@lezer/common';
+import { type SyntaxNode, type Tree, TreeFragment } from '@lezer/common';
 import type { ContextTracker, InputStream, Stack } from '@lezer/lr';
 
 import {
@@ -37,36 +37,40 @@ const watching = (steps: { shift?: Step; reduce?: Step }) =>
 const isBlock = (name: string) =>
   /^[A-Z]\w*(?:Block|Branch)$/u.test(name) && name !== 'StructBlock';
 
-it('opens a block on each opener and closes it with its node', () => {
-  // Statements read by the blocks around them: a block the context does not open and close would
-  // let an incremental parse reuse one from outside the block inside it.
-  const starts = new WeakMap<Block, number>();
-  const closed = new Set<string>();
-  const checking = watching({
-    shift(context, term, ...at) {
-      const next = tracker.shift(context, term, ...at);
-      if (next.block !== context.block) starts.set(next.block, at[2]);
-      return next;
-    },
-    reduce(context, term, ...at) {
-      const next = tracker.reduce(context, term, ...at);
-      if (next.block === context.block) return next;
-      assert.equal(next.block, context.block.parent);
-      closed.add(`${parser.nodeSet.types[term]!.name} at ${starts.get(context.block)}`);
-      return next;
-    },
-  });
+/** Where the blocks around a statement start, from the innermost one out. */
+const startsOf = ({ from, parent }: Block): number[] => (parent ? [from, ...startsOf(parent)] : []);
+
+/** Where the blocks around `pos` start in the tree, from the innermost one out, with their names. */
+function blocksAt(tree: Tree, pos: number) {
+  const blocks: [from: number, name: string][] = [];
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, 1); node; node = node.parent) {
+    if (isBlock(node.name) && node.from < pos) blocks.push([node.from, node.name]);
+  }
+  return blocks;
+}
+
+it('knows the blocks around each statement', () => {
+  // Statements read by the blocks around them: with a block the context does not open and close,
+  // an incremental parse could reuse one from outside the block inside it.
   const met = new Set<string>();
   for (const { text } of treeFiles.flatMap(({ tests }) => tests)) {
-    closed.clear();
-    const tree = checking.parse(text);
-    tree.iterate({
-      enter({ name, from }) {
-        if (!isBlock(name)) return;
-        assert.ok(closed.has(`${name} at ${from}`), `${name} at ${from} of ${text}`);
-        met.add(name);
+    const around = new Map<number, number[]>();
+    const tree = watching({
+      shift(context, term, ...at) {
+        const next = tracker.shift(context, term, ...at);
+        // Blanks and comments leave the context as it is; error recovery adds tokens at the end.
+        if (context.last === 'start' && next !== context && at[2] < text.length) {
+          around.set(at[2], startsOf(context.block));
+        }
+        return next;
       },
-    });
+    }).parse(text);
+    for (const [pos, starts] of around) {
+      const blocks = blocksAt(tree, pos);
+      const expected = blocks.map(([from]) => from);
+      assert.deepEqual(starts, expected, `${pos} of ${text}`);
+      for (const [, name] of blocks) met.add(name);
+    }
   }
   const blocks = Object.keys(terms).filter(isBlock);
   assert.ok(blocks.length >= 30, `${blocks.length} blocks and branches`);
@@ -111,17 +115,19 @@ it('tells apart the blocks a statement reads by', () => {
   const all = hashes.map((headers) => inside(...headers));
   assert.equal(new Set(all).size, all.length);
   assert.ok(!all.includes(0), '0 stands for no hash');
-  // The innermost loop decides whether AT starts a control level.
-  const withLoop = 'WITH +c AS ( SELECT a FROM t ) SELECT * FROM +c INTO s.';
-  assert.equal(inside(withLoop), inside(select));
-  assert.equal(inside(select, loop, 'DO.'), inside(loop, loop, 'DO.'));
-  assert.equal(inside(loop, select, 'DO.'), inside(select, select, 'DO.'));
+  // The order of the blocks around does not count, except for the innermost loop, which takes AT or
+  // does not.
+  const [a, b] = ['IF a.', 'TRY.'];
+  assert.equal(inside(loop, a, b, 'DO.'), inside(b, a, loop, 'DO.'));
+  assert.notEqual(inside(select, loop, 'DO.'), inside(loop, select, 'DO.'));
 });
 
-it('has one hash for each opener, innermost loop and set of blocks around', () => {
-  // A token without a length, as error recovery inserts it: no text is read.
-  const input = { pos: 0, reset: () => input } as unknown as InputStream;
-  const stack = { pos: 0, parser } as unknown as Stack;
+it('has one hash for each opener, depth, innermost loop and set of blocks around', () => {
+  // The tracker reads the word for its table entry: any keyword will do.
+  const word = 'if.';
+  const peek = (offset: number) => word.codePointAt(offset) ?? -1;
+  const input = { pos: 0, peek, reset: () => input } as unknown as InputStream;
+  const stack = { pos: 2, parser } as unknown as Stack;
   const openers = Object.values(terms).filter((term) => opensBlock(term));
   // The tokens of a macro body or native SQL read by the ones before them: their hash fits no node.
   const opaque = new Set<number>([terms.DEFINE, terms.EXEC]);
@@ -129,13 +135,15 @@ it('has one hash for each opener, innermost loop and set of blocks around', () =
   const nests = [tracker.start];
   for (const nest of nests) {
     for (const opener of openers) {
-      const inner = tracker.shift(nest, opener, stack, input, 0);
+      const header = tracker.shift(nest, opener, stack, input, 0);
+      const inner = tracker.shift(header, terms.implicitPeriod, stack, input, 0);
       const hash = tracker.hash(inner);
       assert.equal(Number.isNaN(hash), opaque.has(opener));
       if (opaque.has(opener)) continue;
-      const key = `${opener} ${inner.block.loop} ${inner.block.mask}`;
+      const { loop, mask, depth } = inner.block;
+      const key = `${opener} ${depth} ${loop} ${mask}`;
       if (hashes.has(key)) assert.equal(hash, hashes.get(key));
-      else nests.push(inner);
+      else if (depth < 3) nests.push(inner);
       hashes.set(key, hash);
     }
   }

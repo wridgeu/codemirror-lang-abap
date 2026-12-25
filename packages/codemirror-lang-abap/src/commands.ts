@@ -17,28 +17,26 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { closer, closerOf, openEnded } from './blocks.ts';
 import { abapLanguage } from './language.ts';
+import { isWord } from './siblings.ts';
 
-/**
- * Whether a closer of the given name follows the block as an error node of the parse: a closer
- * that a broken statement between kept from closing it (and that errors sit beside the block or
- * one of its ancestors).
- */
-function strayCloser(block: SyntaxNode, name: string): boolean {
+/** A block's opening statement: the block, its opening keyword and its closer (END-OF-DEFINITION). */
+interface Opener {
+  block: SyntaxNode;
+  keyword: SyntaxNode;
+  close: string;
+}
+
+/** Whether a closer for the opener's block stands outside of the block around: the two cross. */
+function strayCloser(state: EditorState, { block, close }: Opener): boolean {
+  const word = close.toLowerCase();
   for (let node: SyntaxNode | null = block; node; node = node.parent) {
     for (let next = node.nextSibling; next; next = next.nextSibling) {
-      if (next.type.isError && next.getChild(name)) {
+      if (next.name === 'Statement' && isWord(next.firstChild, word, state.doc)) {
         return true;
       }
     }
   }
   return false;
-}
-
-/** A block's opening statement: the block, its opening keyword and the name of its closer. */
-interface Opener {
-  block: SyntaxNode;
-  keyword: SyntaxNode;
-  close: string;
 }
 
 /** The opening statement whose period is right before `pos`, or null. */
@@ -47,7 +45,7 @@ function openerAt(tree: Tree, pos: number): Opener | null {
   const header = period.name === '.' ? period.parent : null;
   const block = header?.parent;
   const keyword = header?.firstChild;
-  const close = keyword && closerOf.get(keyword.name);
+  const close = keyword && closerOf.get(keyword.name)?.replaceAll('_', '-');
   // A branch (CATCH, WHEN, ELSE) ends with its block's closer, not one of its own.
   return block && close && !openEnded(block.name) ? { block, keyword, close } : null;
 }
@@ -70,7 +68,7 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   const end = codeEndBefore(state, tree, line, pos);
   const opener = abapLanguage.isActiveAt(state, end) ? openerAt(tree, end) : null;
-  if (!opener || closer(opener.block) || strayCloser(opener.block, opener.close)) {
+  if (!opener || closer(opener.block) || strayCloser(state, opener)) {
     return null;
   }
   const close = closingLine(state, opener);
@@ -86,10 +84,9 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
 /** Preserve the header's literal indentation and match an all-lowercase opener. */
 function closingLine(state: EditorState, { keyword, close }: Opener) {
   const opener = state.sliceDoc(keyword.from, keyword.to);
-  const word = close.replaceAll('_', '-');
   const head = state.doc.lineAt(keyword.from).text;
   const outer = head.slice(0, head.search(/\S/u));
-  return `${outer}${opener === opener.toLowerCase() ? word.toLowerCase() : word}.`;
+  return `${outer}${opener === opener.toLowerCase() ? close.toLowerCase() : close}.`;
 }
 
 // Milliseconds an editor command may spend waiting for a parse.

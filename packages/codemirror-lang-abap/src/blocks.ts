@@ -1,9 +1,9 @@
 // The blocks of lezer-abap's syntax tree: which keyword closes each, which have no closer, and which
 // hold native SQL.
-import type { Input, SyntaxNode, SyntaxNodeRef } from '@lezer/common';
+import type { Input, NodeType, SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 import { parser } from 'lezer-abap';
 
-import { prevOf } from './siblings.ts';
+import { lastCode } from './siblings.ts';
 
 /**
  * The node names of the closing keywords: the grammar's END... terms (ENDIF, END_OF_DEFINITION, END
@@ -28,10 +28,23 @@ export const closerOf: ReadonlyMap<string, string> = new Map([
 
 /** The block's closing keyword node, or null while the block is still unclosed. */
 export function closer(block: SyntaxNode): SyntaxNode | null {
-  const end = block.lastChild;
+  const end = lastCode(block.lastChild);
   // `ENDIF ##NEEDED.`: a pragma or comment may stand before the period.
-  const last = end?.name === '.' ? prevOf(end) : end;
+  const last = end?.name === '.' ? lastCode(end.prevSibling) : end;
   return last && CLOSERS.has(last.name) ? last : null;
+}
+
+/** Whether the node type is that of a block, a branch or the whole program. */
+export const isBlock = ({ name, isTop }: NodeType): boolean =>
+  isTop || /(?:Block|Branch)$/u.test(name);
+
+/**
+ * The innermost block still open at `pos`, a place between the statements of `block`: the parser
+ * ends a block without its END, a branch, a section and an event at their last statement.
+ */
+export function openBlock(block: SyntaxNode, pos: number): SyntaxNode {
+  const last = lastCode(block.childBefore(pos));
+  return last && isBlock(last.type) && !closer(last) ? openBlock(last, pos) : block;
 }
 
 /** Whether a node has no closing keyword of its own: a branch, a report event or a section. */
@@ -58,8 +71,8 @@ export function lineStart(node: SyntaxNode, source: Source): number {
 
 /**
  * The body of an EXEC SQL block or an AMDP method, which is native SQL but for the ABAP comments in
- * it. It ends at the line of the closing keyword, or of what stands there instead (ENDCLASS), and
- * without either at the end of the block. Null for any other node.
+ * it. It ends at the line of the closing keyword, or without one at the end of the block. Null for
+ * any other node.
  */
 export function sqlBody(ref: SyntaxNodeRef, source: Source): Span | null {
   if (ref.name !== 'ExecSqlBlock' && ref.name !== 'MethodBlock') {
@@ -70,9 +83,6 @@ export function sqlBody(ref: SyntaxNodeRef, source: Source): Span | null {
   if (ref.name === 'MethodBlock' && !header.getChild('AmdpMethod')) {
     return null;
   }
-  const last = block.lastChild!;
-  const end = closer(block) ?? (last.type.isError ? last : null);
-  // While the body is typed at the end of the text, its last line is still SQL, even if blank.
-  const to = end && end.from < source.length ? lineStart(end, source) : block.to;
-  return { from: header.to, to };
+  const end = closer(block);
+  return { from: header.to, to: end ? lineStart(end, source) : block.to };
 }

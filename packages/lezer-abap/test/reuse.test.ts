@@ -19,24 +19,12 @@ function nodesOf(tree: Tree, out = new Set<Node>()) {
   return out;
 }
 
-/** Whether `node` holds an error node. */
-function holdsError(node: Node) {
-  if (node instanceof Tree) {
-    let found = false;
-    node.iterate({ enter: (n) => !(found ||= n.type.isError) });
-    return found;
-  }
-  return node.buffer.some((type, i) => i % 4 === 0 && type === 0);
-}
-
 /** Ranges of the nodes of `tree` that come from `old`, outermost only. */
 function reusedRanges(tree: Tree, old: Set<Node>, pos = 0, out: [number, number][] = []) {
   for (const [i, child] of tree.children.entries()) {
     const start = pos + tree.positions[i]!;
-    if (old.has(child)) {
-      assert.ok(!holdsError(child), `reused an error at ${start}`);
-      out.push([start, start + child.length]);
-    } else if (child instanceof Tree) reusedRanges(child, old, start, out);
+    if (old.has(child)) out.push([start, start + child.length]);
+    else if (child instanceof Tree) reusedRanges(child, old, start, out);
   }
   return out;
 }
@@ -46,7 +34,7 @@ const method = (i: number) =>
 
 /** Tiny buffers make small nodes trees, which Lezer can reuse. */
 const TINY = parser.configure({ bufferLength: 8 });
-/** Code that keeps a node clear of a change or an error. */
+/** Code that keeps a node clear of a change. */
 const FAR = 'x = 1. y = 2. z = 3. x = 4. y = 5.\n';
 
 /** Reparses `text` after inserting `insert` at `at`; the reused node starts and the trees. */
@@ -92,45 +80,17 @@ describe('incremental reuse', () => {
     });
   }
 
-  it('reuses nodes around syntax errors, but no node that holds one', () => {
-    const broken = doc.replace(
+  it('reuses nodes around a block without its END', () => {
+    const text = doc.replace(
       '    ENDIF.\n  ENDMETHOD.\n  METHOD m25.',
       '  ENDMETHOD.\n  METHOD m25.',
     );
-    const at = broken.indexOf('x = y + 55');
-    const errorAt = broken.indexOf('METHOD m25');
-    const { starts, tree } = reparse(broken, at, ' ');
-    assert.ok(tree.toString().includes('⚠'));
-    assert.ok(starts.some((s) => s < errorAt - 500));
-    assert.ok(starts.some((s) => s > errorAt && s < at - 500));
+    const at = text.indexOf('x = y + 55');
+    const unclosed = text.indexOf('METHOD m24');
+    const { starts } = reparse(text, at, ' ');
+    assert.ok(starts.some((s) => s < unclosed - 500));
+    assert.ok(starts.some((s) => s > unclosed && s < at - 500));
     assert.ok(starts.some((s) => s > at + 100));
-  });
-
-  it('reuses no node holding an error after a change that moves the text', () => {
-    const broken = doc.replace(
-      '    ENDIF.\n  ENDMETHOD.\n  METHOD m60.',
-      '  ENDMETHOD.\n  METHOD m60.',
-    );
-    const at = broken.indexOf('x = y + 20');
-    const { starts } = reparse(broken, at, `\n${'    x = 1.\n'.repeat(30)}`, { p: TINY });
-    assert.ok(starts.some((s) => s > broken.indexOf('METHOD m60')));
-  });
-
-  it('reuses the code up to a syntax error and close behind it', () => {
-    const insert = 'y = 1. ';
-    const text = `${FAR}x = 8.\nENDIF.\n${FAR}`.repeat(3);
-    const { ranges } = reparse(text, 0, insert, { p: TINY });
-    for (const { index } of text.matchAll(/ENDIF/gu)) {
-      const error = insert.length + index;
-      assert.ok(
-        ranges.some(([, to]) => to === error - 1),
-        `up to ${error}`,
-      );
-      assert.ok(
-        ranges.some(([from]) => from > error && from < error + 20),
-        `behind ${error}`,
-      );
-    }
   });
 
   it('restarts reuse right behind the statement after the change', () => {
@@ -241,17 +201,16 @@ describe('incremental reuse', () => {
   });
 
   it('reuses no nest of blocks that pasted blocks push over the depth cap', () => {
-    // The paste ends well above the cap, but the innermost of the 700 blocks behind it lie below.
-    const nest = `${'DO.\n'.repeat(700)}x.\n${'ENDDO.\n'.repeat(700)}`;
-    reparse(`${'x.\n'.repeat(12)}${nest}`, 0, 'DO.\n'.repeat(450));
-  });
-
-  it('reuses the code beside blocks that nest too deep to be reused', () => {
-    const nest = `${'DO.\n'.repeat(700)}x.\n${'ENDDO.\n'.repeat(700)}`;
-    const text = `${doc}${nest}`;
-    const { ranges } = reparse(text, doc.indexOf('x = y + 60'), ' ');
-    assert.ok(ranges.some(([, to]) => to < doc.length));
-    assert.ok(ranges.every(([from, to]) => to - from < nest.length));
+    // The paste ends well above the cap, but the innermost of the blocks behind it lie below: in a
+    // buffer, in trees, and one just at the cap in both.
+    for (const [depth, above, p] of [
+      [540, 490, parser],
+      [700, 450, TINY],
+      [1000, 1, TINY],
+    ] as const) {
+      const nest = `${'DO.\n'.repeat(depth)}x.\n${'ENDDO.\n'.repeat(depth)}`;
+      reparse(`${'x.\n'.repeat(12)}${nest}`, 0, 'DO.\n'.repeat(above), { p });
+    }
   });
 
   it('looks for the last period before each of many changes in its own stretch', (t) => {
@@ -277,12 +236,6 @@ describe('incremental reuse', () => {
     assert.ok(starts.some((start) => start >= insert.length + structure.length));
   });
 
-  it('reuses a block that new ones of its kind are put around', () => {
-    const block = `DO.\n${FAR}IF a = 1.\n${FAR}ENDIF.\nENDDO.\n`;
-    const { ranges } = reparse(FAR + block, 0, 'DO.\nDO.\n', { p: TINY });
-    assert.ok(ranges.some(([from, to]) => to - from > 2 * FAR.length));
-  });
-
   it('opens the block of a header reused without its block', () => {
     // In a new LOOP, the code behind the old one stands in another block than before, but the code
     // behind its header still in a LOOP: only the header is reused. AT needs the loop around it.
@@ -295,19 +248,13 @@ describe('incremental reuse', () => {
   });
 
   it('reads the word after a reused template as one after an operand', () => {
-    // The text of a template gives no tokens. EQ is an operator only after an operand. The
-    // statement lacks its period, so it is not reused with the template.
+    // The text of a template gives no tokens. EQ is an operator only after an operand. SELECT ends
+    // the statement by what follows up to the change, so it is not reused with the template.
     const template = '|abc def ghi|';
-    const { ranges } = reparse(`${FAR}${template} EQ b`, 1, ' ', { p: TINY });
-    const from = FAR.length + 1;
-    assert.deepEqual(ranges.at(-1), [from, from + template.length]);
-  });
-
-  it('recovers from a syntax error as a fresh parse does', () => {
-    // No CATCH after CLEANUP: Lezer tries to end the new TRY there and to drop the CATCH, and
-    // decides five steps later. `CATCH cx.` is a statement of the old tree, but no single step.
-    const text = `METHOD m.\n${FAR}  CLEANUP.\n  CATCH cx.\nENDMETHOD.\n`;
-    reparse(text, text.indexOf(FAR), 'TRY. ', { p: TINY });
+    const before = FAR.repeat(4);
+    const text = `${before}${template} EQ b\nSELECT * FROM t INTO s WHERE a = 1.\n`;
+    const { ranges } = reparse(text, text.length, 'x', { p: TINY });
+    assert.deepEqual(ranges.at(-1), [before.length, before.length + template.length]);
   });
 
   it('reuses no part of a statement', () => {

@@ -79,6 +79,13 @@ describe('declared names', () => {
     assert.deepEqual(names(form), ['lv_a', 'f']);
     assert.deepEqual(names(form.replace('lv§.', 'lv_a. CLEAR lv§.')), ['lv_a', 'lv_b', 'f']);
   });
+
+  it('are offered below the last statement of a block without its END, up to the next block', () => {
+    const open = 'CLASS c IMPLEMENTATION.\n  METHOD m.\n    DATA lv TYPE i.\n';
+    assert.deepEqual(names(`${open}    §\n  METHOD n.\n  ENDMETHOD.`), ['lv']);
+    assert.deepEqual(names(`${open}    IF a.\n      §\nFORM f.\nENDFORM.`), ['lv', 'f']);
+    assert.deepEqual(names(`${open}  ENDMETHOD.\n  §\n  METHOD n.\n  ENDMETHOD.`), []);
+  });
 });
 
 describe('the name of an inline declaration past what the editor has parsed', () => {

@@ -12,15 +12,12 @@ import {
 import {
   type Block,
   type Context,
-  IN_CASE,
-  IN_FLOW_LOGIC,
-  IN_IF,
-  IN_PROCEDURE,
-  IN_TRY,
   MAX_BLOCK_DEPTH,
   afterKeyword,
   contextOf,
+  goesOnBlock,
   opensBlock,
+  takes,
 } from './context.ts';
 import { type Cond, type Entry, type Word, findEntry, wordSet } from './entries.ts';
 import { isAssigned, isSqlAlias, usedAsName } from './names.ts';
@@ -90,9 +87,6 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
 function plainBlockTerm(input: InputStream, { entry, end }: Word) {
   const { term } = entry;
   switch (term) {
-    case terms.ENDEXEC:
-      // `endexec.col` is a column.
-      return closesHere(input, end, atLineStart(input)) ? term : null;
     case terms.METHOD:
       return byDatabase(input, end) ? terms.AmdpMethod : term;
     case terms.FORM:
@@ -103,14 +97,6 @@ function plainBlockTerm(input: InputStream, { entry, end }: Word) {
   }
 }
 
-// Branches start only inside their block: elsewhere (`CAS y.` mistyped) WHEN is a plain word.
-const BRANCH_NEEDS: ReadonlyMap<number, number> = new Map([
-  [terms.WHEN, IN_CASE],
-  [terms.ELSEIF, IN_IF],
-  [terms.ELSE, IN_IF],
-  [terms.CATCH, IN_TRY],
-  [terms.CLEANUP, IN_TRY],
-]);
 const CLASS_PARTS: ReadonlySet<number> = new Set([
   terms.CLASS,
   terms.INTERFACE,
@@ -131,17 +117,19 @@ const CONTROL_OPENERS: ReadonlySet<number> = new Set([
   terms.CHAIN,
   terms.TEST_SEAM,
   terms.TEST_INJECTION,
+  terms.EXEC,
 ]);
 
 /**
- * Whether the block term is out of place in `block` and its word a plain one: a branch outside its
- * block, a control block directly in a class or interface (it would end the class), or MODULE in
- * dynpro flow logic, where it calls a module.
+ * Whether the block term is out of place in `block` and its word a plain one: a control block
+ * directly in a class or interface, a section outside of a class, METHOD in a definition (METHODS,
+ * still being typed), or MODULE in dynpro flow logic, where it calls a module.
  */
-function misplaced({ mask, opener }: Block, term: number) {
-  const needs = BRANCH_NEEDS.get(term);
-  if (needs !== undefined) return (mask & needs) === 0;
-  if (term === terms.MODULE) return (mask & IN_FLOW_LOGIC) !== 0;
+function misplaced(block: Block, term: number) {
+  const { opener } = block;
+  if (term === terms.MODULE) return takes(block, term);
+  if (term === terms.METHOD) return opener === terms.SectionKeyword || opener === terms.INTERFACE;
+  if (term === terms.SectionKeyword) return opener !== terms.CLASS && opener !== term;
   return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(opener);
 }
 
@@ -163,28 +151,6 @@ const OPAQUE: ReadonlyMap<number, number> = new Map([
   [terms.DEFINE, terms.END_OF_DEFINITION],
   [terms.EXEC, terms.ENDEXEC],
 ]);
-
-// None of these declarations may start inside a procedure.
-const PROCEDURE_WORDS: ReadonlySet<number> = new Set([
-  terms.METHOD,
-  terms.AmdpMethod,
-  terms.FORM,
-  terms.FUNCTION,
-  terms.MODULE,
-  terms.CLASS,
-  terms.INTERFACE,
-]);
-
-/**
- * Whether a declaration starts in a block of an open procedure, which lacks its END keyword: it
- * ends the control blocks and the method (blockEnd, one each). Error recovery would rather drop the
- * word than end two or more blocks, and costs a simulated parse per stack. It ends only what holds
- * no blockEnd: another procedure or a class.
- */
-const endsBlocks = (stack: Stack, term: number) =>
-  (contextOf(stack).block.mask & IN_PROCEDURE) !== 0 &&
-  PROCEDURE_WORDS.has(term) &&
-  stack.canShift(terms.blockEnd);
 
 // The look aheads of block words that also go on many statements: first on a line, they do not end
 // a statement without its period. `JOIN t⏎ ON`, `SPLIT a⏎ AT`, `UNION⏎ SELECT`.
@@ -270,17 +236,51 @@ function goesOn(input: InputStream, context: Context, word: Word) {
 // What a half-typed statement leaves open before a block word: tokens without a length end it.
 const ENDINGS = [terms.MissingClose, terms.structBreak, terms.implicitPeriod];
 
+// What no control block holds and no procedure either: procedures, events and classes.
+const PROCESSING_BLOCKS: ReadonlySet<number> = new Set([
+  terms.METHOD,
+  terms.AmdpMethod,
+  terms.FORM,
+  terms.FUNCTION,
+  terms.MODULE,
+  terms.CLASS,
+  terms.INTERFACE,
+  terms.EventKeyword,
+  terms.FlowEvent,
+]);
+const PROCEDURE_ENDS = [terms.ENDMETHOD, terms.ENDFORM, terms.ENDFUNCTION, terms.ENDMODULE];
+
+/**
+ * What a block word that starts a statement does there: its term where it fits, blockEnd where the
+ * block it stands in lacks its END keyword (one for each of them), or null for a plain word, as an
+ * END or a branch of no open block is (`ENDIF.` while its IF is typed anew). Lezer's error recovery
+ * would drop the word or end blocks that go on.
+ */
+function placed(input: InputStream, stack: Stack, word: Word, term: number) {
+  const { block } = contextOf(stack);
+  if (goesOnBlock(term) && !takes(block, term)) return null;
+  const isProcessing = PROCESSING_BLOCKS.has(term);
+  // An enhancement holds processing blocks, but not in a procedure.
+  const leaves = isProcessing && PROCEDURE_ENDS.some((end) => takes(block, end));
+  if (stack.canShift(term) && !leaves) return term;
+  // Without its name it ends nothing yet: FORM may become FORMAT, and INTERFACE INTERFACES.
+  const isNameless = isProcessing && !standsAlone(word.entry) && aloneOnLine(input, word);
+  return isNameless ? null : terms.blockEnd;
+}
+
 /**
  * Token for a block or event word: its term where it opens, branches or closes a block, a token
  * that ends what is unfinished before it, or null for a plain word.
  */
 export function blockToken(input: InputStream, stack: Stack, word: Word): number | null {
-  const { entry } = word;
+  const { entry, end } = word;
   const context = contextOf(stack);
   const closer = OPAQUE.get(context.block.opener);
   // In the header of such a block its closer does not fit yet.
   if (closer !== undefined && stack.canShift(closer)) {
-    return entry.term === closer ? blockTerm(input, stack, word) : null;
+    // `endexec.col` is a column.
+    const isColumn = closer === terms.ENDEXEC && !closesHere(input, end, atLineStart(input));
+    return entry.term === closer && !isColumn ? closer : null;
   }
   // BEGIN OF / END OF stand inside a statement.
   if (entry.cond === 'of') return stack.canShift(entry.term) ? blockTerm(input, stack, word) : null;
@@ -290,9 +290,5 @@ export function blockToken(input: InputStream, stack: Stack, word: Word): number
   }
   const term = blockTerm(input, stack, word);
   if (term === null) return null;
-  // Before METHOD: an enhancement holds methods, but none in a method.
-  if (endsBlocks(stack, term)) return terms.blockEnd;
-  // Where the term fits, none of them does. Where neither fits, the parser's error recovery closes
-  // what is open (ENDIF without its IF).
-  return ENDINGS.find((ending) => stack.canShift(ending)) ?? term;
+  return ENDINGS.find((ending) => stack.canShift(ending)) ?? placed(input, stack, word, term);
 }

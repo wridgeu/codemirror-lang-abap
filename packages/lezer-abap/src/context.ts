@@ -15,11 +15,12 @@ type Loop = 'loop' | 'sql' | null;
 
 /** An open block or branch. The outermost one stands for the program itself. */
 export interface Block {
-  /** The term of the keyword that opened it. */
+  /** The term of the keyword that opened it, and where that starts. */
   opener: number;
+  from: number;
   /** The innermost loop, this block included. */
   loop: Loop;
-  /** The IN_* bits of this block and of those around it. */
+  /** The words that this block or one around it takes (BLOCKS), one bit each. */
   mask: number;
   /** Open blocks and branches, this one included. */
   depth: number;
@@ -69,7 +70,7 @@ interface Group {
   outer: Context;
 }
 
-/** The code before a word. Immutable: the parse stacks of error recovery share contexts. */
+/** The code before a word. Immutable: Lezer's parse stacks share contexts. */
 export interface Context {
   /** The innermost open block. */
   block: Block;
@@ -330,74 +331,67 @@ function lastOf(
 export const MAX_BLOCK_DEPTH = 1000;
 
 /**
- * What the depth adds to the context hash: nothing, except where blocks in a reused node could
- * reach MAX_BLOCK_DEPTH. index.ts reuses no node that nests blocks MAX_BLOCK_DEPTH / 2 deep, so a
- * node reused no deeper than that stays under the cap, as it did where it was built.
- * Deeper, only a node built at that same depth is reused, not one that blocks pasted above it
- * pushed down.
+ * The blocks and branches: the term that opens each (shifted once), its node (reduced once), and
+ * the block words that belong to it further on: its branches, its END keyword, and MODULE in flow
+ * logic, where it calls a module.
  */
-const hashOfDepth = (depth: number) => (depth > MAX_BLOCK_DEPTH / 2 ? depth : 0);
-
-// Openers whose block decides how a word inside reads, however deep: the block's mask.
-export const IN_PROCEDURE = 1;
-export const IN_CASE = 2;
-export const IN_IF = 4;
-export const IN_TRY = 8;
-export const IN_FLOW_LOGIC = 16;
-const MASK_OF: ReadonlyMap<number, number> = new Map([
-  [terms.METHOD, IN_PROCEDURE],
-  [terms.AmdpMethod, IN_PROCEDURE],
-  [terms.FORM, IN_PROCEDURE],
-  [terms.FUNCTION, IN_PROCEDURE],
-  [terms.MODULE, IN_PROCEDURE],
-  [terms.CASE, IN_CASE],
-  [terms.IF, IN_IF],
-  [terms.ON, IN_IF],
-  [terms.TRY, IN_TRY],
-  [terms.FlowEvent, IN_FLOW_LOGIC],
-]);
-
-// Block and branch nodes by the term that opens them (shifted once, reduced once).
-const NODE_OF: ReadonlyMap<number, number> = new Map([
-  [terms.CLASS, terms.ClassBlock],
-  [terms.INTERFACE, terms.InterfaceBlock],
+const BLOCKS: readonly (readonly [opener: number, node: number, ...words: number[]])[] = [
+  [terms.CLASS, terms.ClassBlock, terms.ENDCLASS],
+  [terms.INTERFACE, terms.InterfaceBlock, terms.ENDINTERFACE],
   [terms.SectionKeyword, terms.SectionBlock],
-  [terms.METHOD, terms.MethodBlock],
-  [terms.AmdpMethod, terms.MethodBlock],
-  [terms.FORM, terms.FormBlock],
-  [terms.FUNCTION, terms.FunctionBlock],
-  [terms.MODULE, terms.ModuleBlock],
+  [terms.METHOD, terms.MethodBlock, terms.ENDMETHOD],
+  [terms.AmdpMethod, terms.MethodBlock, terms.ENDMETHOD],
+  [terms.FORM, terms.FormBlock, terms.ENDFORM],
+  [terms.FUNCTION, terms.FunctionBlock, terms.ENDFUNCTION],
+  [terms.MODULE, terms.ModuleBlock, terms.ENDMODULE],
   [terms.EventKeyword, terms.EventBlock],
-  [terms.FlowEvent, terms.EventBlock],
-  [terms.IF, terms.IfBlock],
+  [terms.FlowEvent, terms.EventBlock, terms.MODULE],
+  [terms.IF, terms.IfBlock, terms.ELSEIF, terms.ELSE, terms.ENDIF],
   [terms.ELSEIF, terms.ElseIfBranch],
   [terms.ELSE, terms.ElseBranch],
-  [terms.CASE, terms.CaseBlock],
+  [terms.CASE, terms.CaseBlock, terms.WHEN, terms.ENDCASE],
   [terms.WHEN, terms.WhenBranch],
-  [terms.LOOP, terms.LoopBlock],
-  [terms.AT, terms.AtBlock],
-  [terms.DO, terms.DoBlock],
-  [terms.WHILE, terms.WhileBlock],
-  [terms.TRY, terms.TryBlock],
+  [terms.LOOP, terms.LoopBlock, terms.ENDLOOP],
+  [terms.AT, terms.AtBlock, terms.ENDAT],
+  [terms.DO, terms.DoBlock, terms.ENDDO],
+  [terms.WHILE, terms.WhileBlock, terms.ENDWHILE],
+  [terms.TRY, terms.TryBlock, terms.CATCH, terms.CLEANUP, terms.ENDTRY],
   [terms.CATCH, terms.CatchBranch],
   [terms.CLEANUP, terms.CleanupBranch],
-  [terms.SELECT, terms.SelectBlock],
-  [terms.WITH, terms.WithBlock],
-  [terms.CATCH_SYSTEM_EXCEPTIONS, terms.CatchSystemExceptionsBlock],
-  [terms.PROVIDE, terms.ProvideBlock],
-  [terms.ON, terms.OnChangeBlock],
-  [terms.CHAIN, terms.ChainBlock],
-  [terms.TEST_SEAM, terms.TestSeamBlock],
-  [terms.TEST_INJECTION, terms.TestInjectionBlock],
-  [terms.ENHANCEMENT, terms.EnhancementBlock],
-  [terms.ENHANCEMENT_SECTION, terms.EnhancementSectionBlock],
-  [terms.DEFINE, terms.DefineBlock],
-  [terms.EXEC, terms.ExecSqlBlock],
-]);
-const NODES: ReadonlySet<number> = new Set(NODE_OF.values());
+  [terms.SELECT, terms.SelectBlock, terms.ENDSELECT],
+  [terms.WITH, terms.WithBlock, terms.ENDWITH],
+  [terms.CATCH_SYSTEM_EXCEPTIONS, terms.CatchSystemExceptionsBlock, terms.ENDCATCH],
+  [terms.PROVIDE, terms.ProvideBlock, terms.ENDPROVIDE],
+  [terms.ON, terms.OnChangeBlock, terms.ELSE, terms.ENDON],
+  [terms.CHAIN, terms.ChainBlock, terms.ENDCHAIN],
+  [terms.TEST_SEAM, terms.TestSeamBlock, terms.END_TEST_SEAM],
+  [terms.TEST_INJECTION, terms.TestInjectionBlock, terms.END_TEST_INJECTION],
+  [terms.ENHANCEMENT, terms.EnhancementBlock, terms.ENDENHANCEMENT],
+  [terms.ENHANCEMENT_SECTION, terms.EnhancementSectionBlock, terms.END_ENHANCEMENT_SECTION],
+  [terms.DEFINE, terms.DefineBlock, terms.END_OF_DEFINITION],
+  [terms.EXEC, terms.ExecSqlBlock, terms.ENDEXEC],
+];
+const NODES: ReadonlySet<number> = new Set(BLOCKS.map(([, node]) => node));
+
+// A bit for each word (31 of them, as many as a number has room for), and those of each opener.
+const BIT_OF: ReadonlyMap<number, number> = new Map(
+  [...new Set(BLOCKS.flatMap(([, , ...words]) => words))].map((word, i) => [word, 1 << i]),
+);
+const MASK_OF: ReadonlyMap<number, number> = new Map(
+  BLOCKS.map(([opener, , ...words]) => [
+    opener,
+    words.reduce((mask, word) => mask | BIT_OF.get(word)!, 0),
+  ]),
+);
 
 /** Whether the token `term` opens a block or branch. */
-export const opensBlock = (term: number) => NODE_OF.has(term);
+export const opensBlock = (term: number) => MASK_OF.has(term);
+
+/** Whether `term` belongs to a block opened before it: a branch or an END keyword. */
+export const goesOnBlock = (term: number) => BIT_OF.has(term) && term !== terms.MODULE;
+
+/** Whether `block` or one around it takes the word `term`, however deep: ENDIF and ELSE in an IF. */
+export const takes = ({ mask }: Block, term: number) => (mask & (BIT_OF.get(term) ?? 0)) !== 0;
 
 const LOOP_CODE = { loop: 1, sql: 2 } as const;
 
@@ -408,27 +402,38 @@ function loopIn(parent: Block, opener: number): Loop {
   return parent.loop;
 }
 
-/** The block `opener` opens in `parent`. */
-function openBlock(parent: Block, opener: number): Block {
+/** The block that the keyword `opener` at the position `from` opens in `parent`. */
+function openBlock(parent: Block, opener: number, from: number): Block {
   const loop = loopIn(parent, opener);
-  const mask = parent.mask | (MASK_OF.get(opener) ?? 0);
+  const mask = parent.mask | MASK_OF.get(opener)!;
   const depth = parent.depth + 1;
   const loopCode = loop ? LOOP_CODE[loop] : 0;
-  const code = ((opener * 3 + loopCode) * 64 + mask) * 1024 + hashOfDepth(depth);
-  // The parser reads a macro body or native SQL as one run of tokens, periods too.
-  const opaque = opener === terms.DEFINE || opener === terms.EXEC;
-  return { opener, loop, mask, depth, parent, hash: opaque ? Number.NaN : code };
+  // With the depth: a node reused in deeper blocks could reach MAX_BLOCK_DEPTH.
+  const code = ((opener * 3 + loopCode) * 1024 + depth) * 2 ** 32 + mask;
+  // The parser reads a macro body or native SQL as one run of tokens, periods too. The deepest
+  // block has the hash of its own header, which opens none in it (see `reuse`).
+  const isOpaque = opener === terms.DEFINE || opener === terms.EXEC;
+  const hash = isOpaque || depth === MAX_BLOCK_DEPTH ? Number.NaN : code;
+  return { opener, from, loop, mask, depth, parent, hash };
 }
 
 // Its hash is not 0, which stands for "none" on a node.
-const ROOT: Block = { opener: -1, loop: null, mask: 0, depth: 0, parent: null, hash: -1 };
+const ROOT: Block = {
+  opener: -1,
+  from: -1,
+  loop: null,
+  mask: 0,
+  depth: 0,
+  parent: null,
+  hash: -1,
+};
 
 /** The context at `stack`. */
 export const contextOf = (stack: Stack) => stack.context as Context;
 
 /**
- * Keeps the context up to date. Every block opens with its first keyword and closes when its node
- * is reduced.
+ * Keeps the context up to date. Every block opens with its first keyword and closes with its END
+ * keyword; one without it (a branch, a section, an event, a half-typed block) when its node ends.
  *
  * An incremental parse reuses a node where the context's hash is the one Lezer keeps on the node:
  * where it ends, or, on a part of a long run of tokens, where it starts. Between the parser's
@@ -444,32 +449,30 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     roles ??= rolesOf(stack.parser);
     const role = roles[term];
     if (!role) return context;
+    if (term === terms.blockEnd) return startIn(context.block.parent!);
     if (role === 'end') return startIn(context.block, context.structures);
     if (role === 'close') return closed(context);
-    // Error recovery inserts tokens that the text does not have, without a length. They open their
-    // block or group, but the next word reads by the token before them.
-    const inserted = stack.pos === input.pos;
-    const next = inserted
-      ? { ...context }
-      : afterToken(context, role, input, stack.pos - input.pos);
+    // Error recovery tries tokens that the text does not have, but only at its end.
+    if (stack.pos === input.pos) return context;
+    const next = afterToken(context, role, input, stack.pos - input.pos);
     const close = CLOSE_OF.get(role);
     if (close) next.group = openGroup(context, close);
     if (term === terms.BEGIN) next.structures++;
     if (opensBlock(term)) {
-      next.block = openBlock(context.block, term);
+      next.block = openBlock(context.block, term, input.pos);
       next.structures = 0;
-    }
+    } else if (BIT_OF.has(term)) next.block = context.block.parent!; // an END keyword
     return next;
   },
-  reduce(context, term) {
+  reduce(context, term, _stack, input) {
     // The text of a template gives no tokens.
     if (term === terms.StringTemplate) return after(context, 'operand');
     if (term === terms.StructBlock) return { ...context, structures: context.structures - 1 };
-    if (!NODES.has(term)) return context;
-    // Error recovery ends blocks from the inside out too: this is the innermost one.
-    return { ...context, block: context.block.parent!, structures: 0 };
+    // Where the block still is the innermost one, no END keyword closed it.
+    const isOpen = NODES.has(term) && context.block.from === input.pos;
+    return isOpen ? startIn(context.block.parent!) : context;
   },
-  reuse(context, node) {
+  reuse(context, node, _stack, input) {
     // A template a statement starts with: its text gives no tokens, so it has the hash there.
     if (node.type.id === terms.StringTemplate) return after(context, 'operand');
     // By name: each opener has its own term for its header, none exported.
@@ -478,7 +481,7 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     // same kind is around it. Its first token opens the block.
     const cursor = node.cursor();
     cursor.firstChild();
-    return startIn(openBlock(context.block, cursor.type.id));
+    return startIn(openBlock(context.block, cursor.type.id, input.pos));
   },
   hash: ({ last, block, structures }) =>
     last === 'start' && structures === 0 ? block.hash : Number.NaN,

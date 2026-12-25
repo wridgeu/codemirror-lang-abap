@@ -4,9 +4,9 @@ import { delimitedIndent, indentService, type TreeIndentContext } from '@codemir
 import type { NodeType, SyntaxNode } from '@lezer/common';
 import { EVENTS } from 'lezer-abap/words';
 
-import { CLOSERS, openEnded } from './blocks.ts';
+import { CLOSERS, isBlock, openBlock } from './blocks.ts';
 import { isStatementNode } from './nodes.ts';
-import { meaningful, nextOf } from './siblings.ts';
+import { lastCode, nextOf } from './siblings.ts';
 
 /** An indentation function, as indentNodeProp takes it. */
 export type IndentRule = (cx: TreeIndentContext) => number | null;
@@ -23,21 +23,6 @@ const EVENT = String.raw`${EVENTS.join('|')}|at\s+(?:selection-screen|line-selec
 const TOP_BLOCK = String.raw`form|class|interface|function|module|define|test-seam|test-injection|enhancement(?:-section)?`;
 
 /**
- * Matches the text of a line that starts with one of `words`. A keyword ends at a blank, a period
- * or the line end: `cleanup( )`, `endif-x` and `when_x` are names, and FORMAT is no FORM.
- */
-const startingWith = (words: string): RegExp =>
-  new RegExp(String.raw`^\s*(?:${words})(?=[\s.]|$)`, 'iu');
-
-const blockEnd = startingWith(`${CLOSING}|${BRANCH}`);
-const branchEnd = startingWith(`${CLOSING}|${BRANCH}|when`);
-const sectionEnd = startingWith(`${SECTION}|endclass`);
-const eventEnd = startingWith(`${EVENT}|${TOP_BLOCK}`);
-const tryEnd = startingWith('endtry');
-const handler = startingWith('catch|cleanup');
-const include = startingWith('include');
-
-/**
  * The lines to reindent as they are typed: a closer, branch, section or event keyword alone on its
  * line once the blank or period after it is typed (so a name such as `endif_flag` is never
  * reindented), or `)` / `]`. Anchored at the end, so typing on after it does not reindent again.
@@ -51,81 +36,52 @@ export const reindentOnInput = new RegExp(
 export const textStart = ({ pos, textAfter }: TreeIndentContext): number =>
   pos + textAfter.length - textAfter.trimStart().length;
 
-// A contextual keyword can also be the name on the left of an assignment, and CATCH
-// SYSTEM-EXCEPTIONS opens a block of its own.
-function startsBoundary(cx: TreeIndentContext, end: RegExp): boolean {
-  if (!end.test(cx.textAfter)) {
-    return false;
-  }
-  const { name } = cx.node.resolve(textStart(cx), 1);
-  return name !== 'Identifier' && name !== 'CATCH_SYSTEM_EXCEPTIONS';
-}
-
-const blockIndent: IndentRule = (cx) =>
-  cx.baseIndent + (startsBoundary(cx, blockEnd) ? 0 : cx.unit);
-
-/** CATCH and CLEANUP one level in, the protected body and theirs two. */
-function tryIndent(cx: TreeIndentContext): number {
-  if (startsBoundary(cx, tryEnd)) {
-    return cx.baseIndent;
-  }
-  return cx.baseIndent + (startsBoundary(cx, handler) ? 1 : 2) * cx.unit;
-}
-
-/** The text that ends an open-ended node: the next branch, section or event, or a closer. */
-function endOf(name: string): RegExp {
-  if (name === 'EventBlock') {
-    return eventEnd;
-  }
-  return name === 'SectionBlock' ? sectionEnd : branchEnd;
+/** Where the code of the line starts, or null if the line is blank or a comment. */
+function codeStart(cx: TreeIndentContext): number | null {
+  const start = textStart(cx);
+  const isCode = /\S/u.test(cx.textAfter) && !cx.node.resolve(start, 1).type.isSkipped;
+  return isCode ? start : null;
 }
 
 /**
- * Indentation of a line after an open-ended child (WHEN branch, class section, report event)
- * that the line does not end: the child's body goes on there, though the child's node stops at
- * its last statement. Null when no such child comes before the line.
+ * Indentation of a line in `block` that `first`, a child of the block, starts (null: a line without
+ * code): the closer, ELSE and ELSEIF below the block's first line, anything else one level in. The
+ * body of a TRY goes two levels in, as CATCH and CLEANUP go one.
  */
-function openChildIndent(cx: TreeIndentContext): number | null {
-  const child = meaningful(cx.node.childBefore(cx.pos), false);
-  if (!child || !openEnded(child.name) || startsBoundary(cx, endOf(child.name))) {
-    return null;
+function indentIn(cx: TreeIndentContext, block: SyntaxNode, first: SyntaxNode | null): number {
+  if (block.type.isTop) {
+    return 0;
   }
-  return cx.lineIndent(child.from) + cx.unit;
+  const outer = cx.baseIndentFor(block);
+  if (first && (CLOSERS.has(first.name) || first.name.startsWith('Else'))) {
+    return outer;
+  }
+  const isTryBody = block.name === 'TryBlock' && !first?.name.endsWith('Branch');
+  return outer + (isTryBody ? 2 : 1) * cx.unit;
 }
 
 /**
- * Indentation of a new line after a statement still missing its period: a continuation line.
- * (The statement node ends at its last token, so the line is not inside it.)
+ * Indentation of a blank line or a comment, which goes on with the block still open before it. A
+ * blank line continues a statement that lacks its period.
  */
-function unfinishedIndent(cx: TreeIndentContext): number | null {
-  if (/\S/u.test(cx.textAfter)) {
-    return null;
-  }
-  // A comment or pragma may end the line after the statement.
-  let child = meaningful(cx.node.childBefore(cx.pos), false);
-  // The statement may be the last one of a branch, section or event before the line.
-  while (child && openEnded(child.name)) {
-    child = child.lastChild;
-  }
-  if (child?.name !== 'Statement' || child.lastChild?.name === '.') {
-    return null;
-  }
-  return continuationIndent(cx, child);
+function openLineIndent(cx: TreeIndentContext): number {
+  const block = openBlock(cx.node, cx.pos);
+  const last = lastCode(block.childBefore(cx.pos));
+  const continues =
+    last?.name === 'Statement' && last.lastChild?.name !== '.' && !/\S/u.test(cx.textAfter);
+  return continues ? continuationIndent(cx, last!) : indentIn(cx, block, null);
 }
 
-/**
- * `rule`, unless the line goes on with what comes before it in the block, or belongs to a block
- * around it: while `cx.node` is unclosed, the closer of an outer block may come next (`IF a.` |
- * `LOOP AT t.` | `ENDIF.`).
- */
-const continuingChild =
-  (rule: IndentRule): IndentRule =>
-  (cx) => {
-    if (cx.node.to <= textStart(cx) && startsBoundary(cx, branchEnd)) {
-      return cx.continue();
-    }
-    return unfinishedIndent(cx) ?? openChildIndent(cx) ?? rule(cx);
-  };
+/** Indentation of a line between the statements of a block. */
+function blockIndent(cx: TreeIndentContext): number | null {
+  const start = codeStart(cx);
+  if (start === null) {
+    return openLineIndent(cx);
+  }
+  // Without a node here the block ended unclosed before the line, which is in a block around it.
+  const first = cx.node.childAfter(start);
+  return first ? indentIn(cx, cx.node, first) : cx.continue();
+}
 
 // A parameter keyword alone on its line: the parameters below it go one level deeper.
 const parameterKeyword =
@@ -156,12 +112,7 @@ function statementOf(node: SyntaxNode): SyntaxNode {
 
 /** Whether the line starts a part of its own in a structure: `TYPES BEGIN OF s.` | `TYPES a ...`. */
 function afterPeriod(cx: TreeIndentContext): boolean {
-  let last = cx.node.childBefore(cx.pos);
-  // Past comments and pragmas, and the error node an unfinished structure ends with.
-  while (last?.type.isSkipped) {
-    last = last.prevSibling;
-  }
-  return last?.name === '.';
+  return lastCode(cx.node.childBefore(cx.pos))?.name === '.';
 }
 
 /**
@@ -170,10 +121,12 @@ function afterPeriod(cx: TreeIndentContext): boolean {
  * starts where the first one does, but an INCLUDE TYPE is a component.
  */
 function structIndent(cx: TreeIndentContext): number {
-  if (afterPeriod(cx) && !include.test(cx.textAfter)) {
+  if (afterPeriod(cx) && !/^\s*include\s/iu.test(cx.textAfter)) {
     return cx.lineIndent(statementOf(cx.node).from);
   }
-  return cx.column(cx.node.from) + (startsBoundary(cx, blockEnd) ? 0 : cx.unit);
+  const start = codeStart(cx);
+  const first = start === null ? null : cx.node.childAfter(start);
+  return cx.column(cx.node.from) + (first && CLOSERS.has(first.name) ? 0 : cx.unit);
 }
 
 /** Columns of the blanks before the first character of a line's text. */
@@ -223,13 +176,7 @@ function ruleFor(type: NodeType): IndentRule | undefined {
   if (group) {
     return keepingOffset(group);
   }
-  if (type.isTop) {
-    return continuingChild(() => 0);
-  }
-  if (type.name === 'TryBlock') {
-    return continuingChild(tryIndent);
-  }
-  return /(?:Block|Branch)$/u.test(type.name) ? continuingChild(blockIndent) : undefined;
+  return isBlock(type) ? blockIndent : undefined;
 }
 
 /** The indentation rule of a node type, for the types that have one. */

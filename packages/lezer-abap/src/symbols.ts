@@ -17,6 +17,7 @@ import {
   TILDE,
   commentAt,
   isWord,
+  lengthAt,
   lineEnd,
   nameStartsAt,
   namespaceLength,
@@ -90,9 +91,10 @@ function readHost(input: InputStream) {
     input.acceptToken(terms.HostMarker, 1);
   } else if (nameStartsAt(input, start)) {
     const { hash, end } = readName(input, start, namespaceLength(input, start));
-    const word = start === 1 && input.peek(end) === LPAREN && lookup(input, hash, start, end);
-    if (word && word.declaration) input.acceptToken(terms.HostMarker, 1);
-    else input.acceptToken(terms.HostVariable, end);
+    const declares = start === 1 && input.peek(end) === LPAREN && !lengthAt(input, end);
+    if (declares && lookup(input, hash, start, end)?.declaration) {
+      input.acceptToken(terms.HostMarker, 1);
+    } else input.acceptToken(terms.HostVariable, end);
   } else input.acceptToken(terms.OperandEnd, start);
 }
 

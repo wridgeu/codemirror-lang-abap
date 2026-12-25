@@ -7,8 +7,8 @@ import { parser } from '../src/index.ts';
 import { lineInput, shape } from './shape.ts';
 
 // Chained random edits on documents where line-start CASE / WHEN / ELSE depend on text far before
-// them (an SQL statement, an open CASE expression) and where edits break block structure, so
-// error recovery runs. Each incremental reparse must equal a fresh parse.
+// them (an SQL statement, an open CASE expression) and where edits break the block structure. Each
+// incremental reparse must equal a fresh parse.
 
 const method = (i: number) => `  METHOD m${i}.
     " note. with 'quote
@@ -249,8 +249,7 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const header = `TYPES: BEGIN OF s,\n${'  a TYPE i,\n'.repeat(300)}.\n" ${'c'.repeat(40)}\nCLASS zcl_a_rather_long_class_name DEFINITION.\nENDCLASS.\n`;
   const t = header.indexOf('DEFINITION') + 6;
   assertEditMatches(small, header, { from: t, to: t + 1, insert: '' });
-  // An unclosed bracket typed before statements: their periods are errors inside it, and a node
-  // reused before one ends where recovery reads the period otherwise.
+  // An unclosed bracket typed before statements: the period of its own statement ends it.
   const open = `METHOD m.\n  x = 1.\n  DATA a TYPE string.\n  DATA b TYPE string.\n  y = 'abc'.\nENDMETHOD.\n`;
   const typed = open.indexOf('x = 1');
   assertEditMatches(TINY, open, {
@@ -258,9 +257,7 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
     to: typed,
     insert: 'f( g(\n',
   });
-  // An unclosed `[` typed before periods (a fuzz find, and what is left of it minimized): error
-  // recovery read the periods one way with a statement reused behind them, another way without.
-  // A period now ends the bracket, and no recovery runs.
+  // An unclosed `[` typed before periods (a fuzz find, and what is left of it minimized).
   const found =
     'ENDEXEC.\n  S a,\n  CASE WHEN b = 1 THEN 2\n  ELSE 3 END AS c FROM t INTO TABLE @r.\n  !nals-comp = lo->m( )->n( zcl=>c ).O 3 TIMES. TYPES: BEGIN OF ty,\ty = COND #(\n  \n* star commentENDDO.AT NEW f(F ty.\t';
   assertEditMatches(TINY, found, { from: 28, to: 30, insert: 'M-[' });
@@ -296,7 +293,7 @@ it('parses blocks nested beyond the parse stack, also incrementally, into trees 
   }
 });
 
-it('recovers outer delimiters consistently when an inner closer is deleted', () => {
+it('ends outer brackets consistently when an inner closer is deleted', () => {
   for (const expression of ['|{ foo( a ) }|', 'fn( a[ 1 ] )', '|{ a[ 1 ] }| + |{ b }|']) {
     const doc = `METHOD m.\n${'WRITE x.\n'.repeat(10)}x = ${expression}.\ny = 1.\nENDMETHOD.`;
     const from = doc.indexOf(expression.includes('[') ? ']' : ')');

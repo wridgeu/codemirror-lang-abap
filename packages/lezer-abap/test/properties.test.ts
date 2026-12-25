@@ -34,6 +34,19 @@ it('parses any input into a tree that covers it exactly', () => {
   );
 });
 
+it('leaves no error node before the end of the text', () => {
+  // Lezer's error recovery may drop words, or end blocks that go on, so that later code reads
+  // otherwise: every token fits where it stands.
+  fc.assert(
+    fc.property(anyText, (src) => {
+      parser.parse(src).iterate({
+        enter: ({ type, from }) => assert.ok(!type.isError || from === src.length),
+      });
+    }),
+    { numRuns: 500 },
+  );
+});
+
 it('skips each character that starts no token', () => {
   const chars = Array.from({ length: 0x180 }, (_, code) => String.fromCharCode(code));
   const strays = new Set(chars.filter((c) => /[^\t\n\r -~]|[{;\\]/u.test(c)));
@@ -216,7 +229,7 @@ it('parses pathological input in time comparable to ordinary code', () => {
     `x = ${Array.from({ length: 20000 }, () => 'a').join(' + ')}.`,
     `x = ${'( '.repeat(5000)}1${' )'.repeat(5000)}.`,
     'IF a = 1.\n'.repeat(2000),
-    // Methods without their period or ENDMETHOD: error recovery for each one measured 30x.
+    // Methods without their period or ENDMETHOD: Lezer's error recovery for each measured 30x.
     'METHOD m\n'.repeat(2000),
     // Keyword pairs limited to some statements on one line: each read its statement's first word.
     'TYPES t TYPE TABLE OF line WITH EMPTY KEY '.repeat(2000),

@@ -100,6 +100,10 @@ export function lineText(input: Chars, offset: number) {
   return text;
 }
 
+/** Whether the length of an operand stands at `offset`: `data(72)`. */
+export const lengthAt = (input: InputStream, offset: number): boolean =>
+  /^\(\d+\)/u.test(lineText(input, offset));
+
 const PRAGMA = /^##\w+(?:\[[^\]]*\])*/u;
 
 /** Offset after the pragma at `offset` (`##NAME`, `##NAME[argument]`), or `offset` without one. */

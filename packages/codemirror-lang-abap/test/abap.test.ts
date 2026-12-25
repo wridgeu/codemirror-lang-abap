@@ -492,6 +492,10 @@ describe('codemirror-lang-abap', () => {
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS a.\nENDCLASS.', 'METHODS a.', 4],
       ['CLASS c IMPLEMENTATION.\n  METHOD m.\n  ENDMETHOD.\nENDCLASS.', 'ENDMETHOD.', 2],
       ['x = 1.\ny = 2.', 'x = 1.', 0],
+      // In a block without its END, also before the next one.
+      ['CASE a.\n  WHEN 1.', 'WHEN 1.', 4],
+      ['TRY.\n  CATCH cx.\n    x = 1.', 'x = 1.', 4],
+      ['CLASS c IMPLEMENTATION.\n  METHOD m.\n    IF a.\n      x = 1.\n  METHOD n.', 'x = 1.', 6],
     ];
     for (const [doc, after, expected] of cases) {
       const state = stateOf(doc);
@@ -1155,8 +1159,12 @@ describe('codemirror-lang-abap', () => {
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
   });
 
-  it('lines the words of a block up while a block in it is unclosed', () => {
+  it('lines the words of a block up while a block in it or before it is unclosed', () => {
     for (const lines of [
+      ['FORM a.', '  x = 1.', 'FORM b.', '  x = 1.', 'ENDFORM.'],
+      ['INTERFACE i.', '  METHODS m.', 'INTERFACE j.', '  METHODS m.', 'ENDINTERFACE.'],
+      ['CLASS c DEFINITION.', '  PUBLIC SECTION.', '    METHODS m.', 'CLASS c IMPLEMENTATION.'],
+      ['CLASS c IMPLEMENTATION.', '  METHOD m.', '    IF a.', '      x = 1.', '  METHOD n.'],
       ['CLASS c IMPLEMENTATION.', '  METHOD m.', '    x = 1.', 'ENDCLASS.'],
       ['IF a.', '  LOOP AT t.', '    x = 1.', 'ELSE.', '  y = 1.', 'ENDIF.'],
       ['TRY.', '    IF a.', '      x = 1.', '  CATCH cx.', '    y = 1.', 'ENDTRY.'],
@@ -1380,6 +1388,9 @@ describe('codemirror-lang-abap', () => {
   it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
     const docs = [
       'IF x.|\nENDIF.',
+      // The closer may still lack its period.
+      'IF x.|\nENDIF',
+      'IF x.|\nENDIF\ny = 1.',
       // Neither a comment nor text that is no ABAP hides the closer.
       'IF x.|\nENDIF " c\n.',
       'IF x.|\nENDIF \u00a7.',

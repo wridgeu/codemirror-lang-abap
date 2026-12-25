@@ -3,12 +3,13 @@
 IF a = 1.
   b = 2.
 ELSEIF a = 2.
+  b = 3.
 ELSE.
 ENDIF.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
 
 # Keywords are case-insensitive
 
@@ -79,11 +80,12 @@ Program(Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostExpres
 TRY.
   CATCH cx_root INTO DATA(e).
   CLEANUP.
+    a = 1.
 ENDTRY.
 
 ==>
 
-Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),CleanupBranch(BlockHeader(CLEANUP,".")),ENDTRY,"."))
+Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),CleanupBranch(BlockHeader(CLEANUP,"."),Statement(Identifier,Operator,Number,".")),ENDTRY,"."))
 
 # Comments, templates, field symbols, host variables, pragmas
 
@@ -226,6 +228,25 @@ END-ENHANCEMENT-SECTION.
 ==>
 
 Program(EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),END_ENHANCEMENT_SECTION,"."))
+
+# An enhancement at the end of a program holds procedures, events and classes
+
+ENHANCEMENT 1 e.
+FORM f.
+ENDFORM.
+CLASS c DEFINITION.
+ENDCLASS.
+AT SELECTION-SCREEN.
+  x = 1.
+ENDENHANCEMENT.
+ENHANCEMENT-SECTION e SPOTS s.
+MODULE m OUTPUT.
+ENDMODULE.
+END-ENHANCEMENT-SECTION.
+
+==>
+
+Program(EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),EventBlock(BlockHeader(EventKeyword,Keyword,"."),Statement(Identifier,Operator,Number,".")),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),END_ENHANCEMENT_SECTION,"."))
 
 # CATCH SYSTEM-EXCEPTIONS, ON CHANGE OF, DO, WHILE
 
@@ -402,6 +423,19 @@ ENDMODULE.
 ==>
 
 Program(Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ModuleBlock(BlockHeader(MODULE,Identifier,"."),ENDMODULE,"."))
+
+# PROCESS and PRIVATE without the word that follows them open no block
+
+PROCESS.
+a = 1.
+CLASS c DEFINITION.
+  PRIVATE.
+  DATA b TYPE i.
+ENDCLASS.
+
+==>
+
+Program(Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ENDCLASS,"."))
 
 # FORM ... DEFINITION declares a subroutine
 

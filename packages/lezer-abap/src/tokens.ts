@@ -21,7 +21,7 @@ import {
   TILDE,
   isSpace,
   isStart,
-  lineText,
+  lengthAt,
   nameStartsAt,
   namespaceLength,
   nextWord,
@@ -101,7 +101,6 @@ const KEYWORD_KINDS: ReadonlySet<number> = new Set([
   OPERATOR_WORD,
   PREFIX_OPERATOR,
 ]);
-const LENGTH = /^\(\d+\)/u;
 // The keywords written directly before `(`, with the statements that have them: `VALUE(rv)`,
 // `REFERENCE(p)`, `RAISING RESUMABLE(cx)`, `CAST( a AS i )`, `SUM( b ) OVER( PARTITION BY a )`,
 // `FROM HIERARCHY( SOURCE ... )`.
@@ -127,7 +126,7 @@ function termBeforeParen(input: InputStream, context: Context, { entry, end }: W
     if (kind === TYPE) return terms.Identifier;
   }
   if (!KEYWORD_KINDS.has(kind) && !entry.func) return null;
-  if (LENGTH.test(lineText(input, end))) return terms.Identifier;
+  if (lengthAt(input, end)) return terms.Identifier;
   if (entry.declaration) return terms.DeclarationKeyword;
   if (entry.func) return terms.BuiltinFunction;
   const isKeyword = KEYWORDS_BEFORE_PAREN.get(word)?.has(context.first);
@@ -216,8 +215,8 @@ const FORMAT_OPTIONS = wordSet('align case sign zero xsd style number date time 
  * Whether the word is the value of a format option in a template's `{ }`: a keyword, also where it
  * spells a type or a constant (`RAW`, `SIMPLE`, `SPACE`).
  */
-const isFormatValue = ({ before, group }: Context) =>
-  group?.close === RBRACE && afterKeyword(before!, FORMAT_OPTIONS);
+const isFormatValue = ({ last, before, group }: Context) =>
+  last === 'operator' && group?.close === RBRACE && afterKeyword(before!, FORMAT_OPTIONS);
 
 /** The token of the known word at the input position. */
 function wordTerm(input: InputStream, stack: Stack, word: Word) {
@@ -299,16 +298,19 @@ function startsNoToken(input: InputStream, offset: number) {
   return c === LBRACE || c === SEMICOLON || c > TILDE || (c >= 0 && c < SPACE && !isSpace(c));
 }
 
+// What is missing where no token fits: the period of an END keyword (`ENDIF⏎ x = 1.`), and the
+// ENDMETHOD of an AMDP method, whose body holds no statement.
+const MISSING = [terms.implicitPeriod, terms.blockEnd];
+
 /**
- * Text no statement can hold, read where Lezer would otherwise start its error recovery, which
- * tries dozens of parses for every such token and stays undecided for many more. A fallback
- * tokenizer: it runs only where the others gave no token the parser can use. A period inside
- * brackets ends them (zero-length MissingClose, one each), and so does a closing bracket the ones
- * inside its own group; one that closes nothing and a run of characters that start no token are
- * Invalid, which the grammar skips. Words and the other tokens out of place (a stray ENDIF) are
- * left to error recovery.
+ * Text no statement can hold and tokens missing before other text, read where Lezer would otherwise
+ * start its error recovery, which tries dozens of parses for every such token and may drop words or
+ * blocks that are right: it is left only for the end of the text. A fallback tokenizer: it runs only
+ * where the others gave no token the parser can use. A period inside brackets ends them (zero-length
+ * MissingClose, one each), and so does a closing bracket the ones inside its own group; one that
+ * closes nothing and a run of characters that start no token are Invalid, which the grammar skips.
  */
-export const strayTokens: ExternalTokenizer = new ExternalTokenizer(
+export const fallbackTokens: ExternalTokenizer = new ExternalTokenizer(
   (input, stack) => {
     const ch = input.next;
     const closer = ch === RPAREN || ch === RBRACKET || ch === RBRACE;
@@ -320,7 +322,9 @@ export const strayTokens: ExternalTokenizer = new ExternalTokenizer(
     let end = 0;
     if (closer) end = 1;
     else while (startsNoToken(input, end)) end++;
+    const missing = ch < 0 ? undefined : MISSING.find((term) => stack.canShift(term));
     if (end > 0) input.acceptToken(terms.Invalid, end);
+    else if (missing) input.acceptToken(missing, 0);
   },
   { contextual: true, fallback: true },
 );

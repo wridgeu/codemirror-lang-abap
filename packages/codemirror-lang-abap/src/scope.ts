@@ -3,6 +3,7 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
+import { openBlock } from './blocks.ts';
 import {
   blockName,
   type ClassInfo,
@@ -100,7 +101,8 @@ export interface Place {
 /** The scopes and class around `pos`. */
 export function placeAt(tree: Tree, pos: number, doc: Text): Place {
   const place: Place = { tree, doc, global: globalScope(tree, doc), pos };
-  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
+  const innermost = openBlock(tree.resolveInner(pos, -1), pos);
+  for (let node: SyntaxNode | null = innermost; node; node = node.parent) {
     if (PROCEDURES.has(node.name))
       place.local ??= {
         scope: scopeOf(tree, node, doc),
