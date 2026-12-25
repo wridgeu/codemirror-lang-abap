@@ -147,7 +147,7 @@ token {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | AllColumns | ":" | "," | ParenGroup |
+  HostVariable | Number | String | Operator | OperandEnd | ":" | "," | ParenGroup |
   OpenParenGroup | BracketGroup | OpenBracketGroup | StructBlock | InlineDeclaration |
   HostExpression | StringTemplate
 }
@@ -156,7 +156,7 @@ opaqueToken {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | AllColumns | ":" | "," | MacroParameter |
+  HostVariable | Number | String | Operator | OperandEnd | ":" | "," | MacroParameter |
   StringTemplate | DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
 }
 
@@ -192,7 +192,7 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
   implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
   SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord],
-  AllColumns[@name=Operator]
+  OperandEnd[@name=Operator]
 }
 
 @external propSource abapHighlighting from "./highlight.ts"

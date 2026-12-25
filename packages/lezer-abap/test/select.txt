@@ -26,6 +26,34 @@ SELECT a~*, b~* FROM t AS a CROSS JOIN u AS b INTO TABLE @lt.
 
 Program(Statement(Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Operator,",",Identifier,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
 
+# A clause after a column, a table alias or a host variable that is not typed yet
+
+SELECT a, FROM t INTO TABLE @x.
+SELECT a + FROM +cte INTO TABLE @x.
+SELECT CASE WHEN a = FROM @x AS y INTO TABLE @z.
+SELECT a, FROM (x) INTO TABLE @z.
+SELECT a, FROM ( t CROSS JOIN u ) INTO TABLE @z.
+SELECT a, FROM /ns/t INTO TABLE @z.
+SELECT b~ FROM t AS b INTO TABLE @x.
+SELECT a FROM t WHERE a = @ INTO TABLE @x.
+SELECT a FROM t WHERE a = @! INTO TABLE @x.
+OPEN CURSOR c FOR SELECT a, FROM t.
+
+==>
+
+Program(Statement(Keyword,Identifier,",",Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Operator,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Operator,Keyword,HostVariable,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,")"),Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,")"),Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,",",Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Operator,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Operator,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,",",Keyword,Identifier,"."))
+
+# Names called FROM: a comma, an operator or a keyword follows them
+
+SELECT a, from, from + 1 AS b, from AS c, from FROM t INTO TABLE @x.
+SELECT a AS from b AS to FROM t INTO TABLE x.
+SELECT a FROM t INTO TABLE x WHERE a = from AND b IN ( 1, from ).
+UPDATE t SET a = from b = to.
+
+==>
+
+Program(Statement(Keyword,Identifier,",",Identifier,",",Identifier,Operator,Number,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,OperatorWord,Identifier,OperatorWord,ParenGroup("(",Number,",",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Identifier,Operator,Identifier,"."))
+
 # Aggregates without GROUP BY are single rows
 
 SELECT COUNT(*) FROM t INTO lv.

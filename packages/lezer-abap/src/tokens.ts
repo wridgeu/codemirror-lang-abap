@@ -507,6 +507,26 @@ function usedAsName(input: InputStream, stack: Stack, entry: Entry, end: number)
   } else if (i > end && nameBefore(input, stack, i, entry.word)) return true;
   return nameAfterOpener(input, stack) || inNameList(input, entry, i);
 }
+
+// The first words of statements that hold a query.
+const QUERY_STATEMENTS = wordSet('select with open');
+
+/**
+ * Whether FROM, ending at `end`, starts the sources of a query though a column is still missing
+ * before it, `SELECT a, FROM t`: a source follows it. After a column called `from` there is a
+ * comma, an operator or a keyword.
+ */
+function startsSources(input: InputStream, entry: Entry, end: number) {
+  if (entry.word !== 'from' || !QUERY_STATEMENTS.has(statementWord(input) ?? '')) return false;
+  if (previousEntry(input)?.word === 'as') return false;
+  const start = skipBlank(input, end, end + HEADER_LIMIT);
+  const c = input.peek(start);
+  if (c === AT_SIGN || c === LPAREN) return true;
+  // `FROM +cte`, not `from + 1`.
+  const name = c === PLUS ? start + 1 : start;
+  return nameStartsAt(input, name) && operandStartsAt(input, name);
+}
+
 const isSqlCommaOperand = (input: InputStream, stack: Stack, entry: Entry, end: number) =>
   lastOf(stack) === LAST_OPEN &&
   precedingChar(input).c === COMMA &&
@@ -521,6 +541,7 @@ const isSqlCommaOperand = (input: InputStream, stack: Stack, entry: Entry, end: 
  * keyword before it (isAddition): there it rather ends a statement typed without its period.
  */
 function readAsName(input: InputStream, stack: Stack, entry: Entry, end: number) {
+  if (startsSources(input, entry, end)) return false;
   return (
     usedAsName(input, stack, entry, end) ||
     nameAfterKeyword(input, stack, entry, end) ||
@@ -1942,8 +1963,8 @@ ENDING_TERMS[terms.MissingClose] = 1;
 const SELECTOR_STARTS = new Set([MINUS, EQUALS, TILDE, PLUS]);
 
 /**
- * `-`, `->`, `->*`, `=>`, `~` and `+` directly after an operand select a component or offset, `~*`
- * all columns of a table.
+ * `-`, `->`, `->*`, `=>`, `~` and `+` directly after an operand select a component or offset. `~*`,
+ * all columns of a table, ends the operand, and so does `~` while no name follows it yet.
  */
 function readSelector(input: InputStream, ch: number) {
   const afterOperand = operandEndsAt(input, -1);
@@ -1952,8 +1973,8 @@ function readSelector(input: InputStream, ch: number) {
   else if (ch === EQUALS) {
     if (afterOperand && selectorAt(input, 0)) input.acceptToken(terms.StaticSelector, 2);
   } else if (afterOperand) {
-    if (input.peek(1) === STAR) input.acceptToken(terms.AllColumns, 2);
-    else if (selectorAt(input, 0)) input.acceptToken(terms.InterfaceSelector, 1);
+    if (selectorAt(input, 0)) input.acceptToken(terms.InterfaceSelector, 1);
+    else input.acceptToken(terms.OperandEnd, input.peek(1) === STAR ? 2 : 1);
   }
 }
 
@@ -1991,14 +2012,14 @@ const isHostMarkerStart = (input: InputStream, next: number) =>
 const isHostDecl = (input: InputStream, start: number, h: number) =>
   start === 1 && input.peek(nameEnd) === LPAREN && lookup(h, bufLen)?.declaration === true;
 
-/** Host expressions: `@lv`, `@!lv`, `@( ... )`, `@DATA( ... )`, `@<fs>`. */
+/** Host expressions: `@lv`, `@!lv`, `@( ... )`, `@DATA( ... )`, `@<fs>`; `@` without a name yet. */
 function readHost(input: InputStream) {
   const next = input.peek(1);
   if (isHostMarkerStart(input, next)) return input.acceptToken(terms.HostMarker, 1);
   const start = next === BANG ? 2 : 1;
   const ch = input.peek(start);
   const prefix = ch === SLASH ? namespaceLength(input, start) : 0;
-  if (!prefix && !isStart(ch)) return;
+  if (!prefix && !isStart(ch)) return input.acceptToken(terms.OperandEnd, start);
   const h = readName(input, start, prefix);
   if (isHostDecl(input, start, h)) input.acceptToken(terms.HostMarker, 1);
   else input.acceptToken(terms.HostVariable, nameEnd);
@@ -2265,7 +2286,7 @@ const OPERAND_TERMS = [
   terms.String,
   terms.SqlString,
   terms.Dereference,
-  terms.AllColumns,
+  terms.OperandEnd,
   terms.InterpolationEnd,
 ];
 const OTHER_TERMS = [
