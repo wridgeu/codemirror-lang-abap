@@ -230,6 +230,11 @@ describe('names in unfinished code', () => {
     }
   });
 
+  it('are data in an assignment below a statement that names nothing yet', () => {
+    for (const start of ['CREATE OBJECT', 'RAISE EVENT'])
+      linked('DATA «x» TYPE i.', start, '‹x› = 1.');
+  });
+
   it('are those of inline declarations below a SELECT without its period, no columns', () =>
     linked('SELECT', 'DATA(«ls») = lt[ 1 ].', 'WRITE ‹ls›-a.'));
 });
