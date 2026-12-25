@@ -1900,6 +1900,13 @@ function termBeforeParen(input: InputStream, stack: Stack, entry: Entry, end: nu
   return callsName(input, entry, end) ? terms.Identifier : -1;
 }
 
+/** Whether ANY ending at `end` is the kind of a table: `TYPE ANY TABLE`, not `a TYPE any table TYPE i`. */
+function isTableKind(input: InputStream, end: number) {
+  const next = nextWord(input, end);
+  const after = nextWord(input, next.end).word;
+  return next.word === 'table' && after !== 'type' && after !== 'like';
+}
+
 /** The term of a word before `(`, before a selector or of a fixed kind, else -1. */
 function contextFreeTerm(input: InputStream, stack: Stack, entry: Entry, end: number) {
   const kind = entry.kind;
@@ -1907,9 +1914,13 @@ function contextFreeTerm(input: InputStream, stack: Stack, entry: Entry, end: nu
     const term = termBeforeParen(input, stack, entry, end);
     if (term >= 0) return term;
   }
-  // ANY is a built-in type, but after a comparison it can quantify a subquery.
-  if (entry.word === 'any' && lastOf(stack) === LAST_OPERATOR) {
-    return startsOperand(input, entry, end) ? terms.Keyword : terms.Identifier;
+  // ANY is a built-in type, but also a kind of table, and after a comparison it can quantify a
+  // subquery.
+  if (entry.word === 'any') {
+    if (isTableKind(input, end)) return terms.Keyword;
+    if (lastOf(stack) === LAST_OPERATOR) {
+      return startsOperand(input, entry, end) ? terms.Keyword : terms.Identifier;
+    }
   }
   // No keyword comes before a selector or a table expression `[`.
   if (selectorAt(input, end) || input.peek(end) === LBRACKET) {

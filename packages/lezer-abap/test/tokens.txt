@@ -372,6 +372,16 @@ d = CAST data( r ).
 
 Program(Statement(Identifier,Operator,Keyword,LineComment,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."))
 
+# ANY is the kind of a table before TABLE, else a type, also before a parameter called table
+
+TYPES: a TYPE ANY TABLE OF ty, b TYPE any.
+METHODS m IMPORTING line TYPE any table TYPE ANY TABLE.
+METHODS m IMPORTING line TYPE any table LIKE lt.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."))
+
 # An escaped name is the word without its !
 
 METHODS m IMPORTING !type TYPE i !data( x ) TYPE string.
