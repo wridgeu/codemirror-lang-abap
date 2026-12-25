@@ -8,11 +8,12 @@ import { syntaxTree } from '@codemirror/language';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
+import { chainStart, partsOf } from './chains.ts';
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
 import { isStatementNode } from './nodes.ts';
 import { hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
-import { chainStart, isWord, lowerText, partsOf, type Place, placeAt } from './scope.ts';
-import { nextOf, prevOf } from './siblings.ts';
+import { type Place, placeAt } from './scope.ts';
+import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
 import {
   isCteBody,
   isOffsetAdjacent,

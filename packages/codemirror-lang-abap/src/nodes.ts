@@ -1,14 +1,14 @@
 // The categories of lezer-abap's syntax nodes the editor features read, by node name, defined
-// once: scope.ts, resolve.ts and pretty.ts read the tree through them, and a test checks each
-// name against the parser's node types, so a renamed node fails there and not silently here.
+// once. A test checks each name against the parser's node types, so a renamed node fails there and
+// not silently here.
 import type { LRParser } from '@lezer/lr';
 
 /**
- * Keyword nodes: plain and operator keywords, event, section and declaration keywords, and the
- * block keywords, which are named after their word (IF, ENDIF, END_OF_DEFINITION).
+ * Keyword nodes: plain and operator keywords, event, section and declaration keywords
+ * (`EventKeyword`), and the block keywords, which are named after their word (IF, ENDIF,
+ * END_OF_DEFINITION): no other name ends in a capital letter.
  */
-export const KEYWORD =
-  /^(?:Keyword|OperatorWord|EventKeyword|SectionKeyword|DeclarationKeyword|[A-Z][A-Z_]*)$/u;
+export const KEYWORD = /(?:Keyword|OperatorWord|[A-Z])$/u;
 
 /** Nodes that hold a declared name (`PARAMETERS p(10)` reads `p` as a TypeName). */
 export const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);

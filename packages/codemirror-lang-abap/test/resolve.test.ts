@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { syntaxTree } from '@codemirror/language';
-import type { EditorState } from '@codemirror/state';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { goToAbapDeclaration } from 'codemirror-lang-abap';
 
 import { abapCompletion } from '../src/complete.ts';
@@ -11,34 +10,9 @@ import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
 import { declarationOf, nameAt, occurrences } from '../src/references.ts';
 import { membersAfter } from '../src/resolve.ts';
-import { placeAt, scopeKept } from '../src/scope.ts';
+import { globalPart, placeAt, scopeKept, scopeOf } from '../src/scope.ts';
+import { at, complete, inMethod, labels, linked, names, options } from './marked.ts';
 import { parsed } from './parsed.ts';
-
-/** The state of `source` without its cursor mark `§`, and where the mark was. */
-function at(source: string): { state: EditorState; pos: number } {
-  const pos = source.indexOf('§');
-  assert.ok(pos >= 0, 'a cursor mark');
-  return { state: parsed(source.replace('§', '')), pos };
-}
-
-/** What completion offers at the mark. */
-function complete(source: string): CompletionResult | null {
-  const { state, pos } = at(source);
-  return abapCompletion(new CompletionContext(state, pos, true)) as CompletionResult | null;
-}
-
-/** The labels completion offers at the mark. */
-const labels = (source: string) => complete(source)?.options.map((o) => o.label) ?? null;
-
-/** The labels of the declared names completion offers at the mark (not keywords or types). */
-const names = (source: string) =>
-  complete(source)
-    ?.options.filter((o) => o.boost === 1)
-    .map((o) => o.label) ?? [];
-
-/** The labels and types completion offers at the mark, as `label:type`. */
-const options = (source: string) =>
-  complete(source)?.options.map((o) => `${o.label}:${o.type}`) ?? null;
 
 /** The occurrences of the name at the mark, as `line:column` (lines from 1). */
 function marks(source: string): string[] {
@@ -139,10 +113,12 @@ describe('method parameters', () => {
       const { state, pos } = at(mark(source, word));
       const node = nameAt(state, pos);
       assert.ok(node);
-      occurrences(state, node);
       const tree = syntaxTree(state);
-      const blocks = [tree.topNode.firstChild, tree.topNode.lastChild];
-      return blocks.map((block) => block !== null && scopeKept(tree, block));
+      const isRead = () =>
+        [tree.topNode.firstChild!, tree.topNode.lastChild!].map((block) => scopeKept(tree, block));
+      assert.deepEqual(isRead(), [false, false]);
+      occurrences(state, node);
+      return isRead();
     };
     // For a parameter the definition's scope is read, for a local name neither the definition's
     // nor the implementation's, whose scope would index all its methods.
@@ -297,12 +273,16 @@ describe('namespaces', () => {
       'ASSIGN a TO <f> CASTING TYPE HANDLE lv§.',
       'MESSAGE text TYPE lv§.',
       'DESCRIBE FIELD a TYPE lv§.',
-      'CASE TYPE OF lv§.',
     ];
     for (const use of uses) {
       assert.equal(declared(`DATA lv TYPE c.\n${use}`), '1: lv TYPE c.', use);
       assert.equal(declared(`DATA lv TYPE c.\nTYPES lv TYPE i.\n${use}`), '2: lv TYPE i.', use);
     }
+  });
+
+  it('read what follows CASE TYPE OF as data, also where a type has the name', () => {
+    const source = 'DATA lo TYPE REF TO object.\nTYPES lo TYPE i.\nCASE TYPE OF lo§.\nENDCASE.';
+    assert.equal(declared(source), '1: lo TYPE REF TO object.');
   });
 });
 
@@ -669,12 +649,12 @@ describe('declarations', () => {
     ].join('\n');
     const offered = complete(source)?.options.filter((o) => o.boost === 1);
     const shown = offered?.map((o) => `${o.label}:${o.type}`);
-    assert.deepEqual(shown, [
-      'ty_e:type',
-      'red:constant',
-      'green:constant',
-      'ty_f:type',
+    assert.deepEqual(shown?.toSorted(), [
       'c_f:constant',
+      'green:constant',
+      'red:constant',
+      'ty_e:type',
+      'ty_f:type',
     ]);
     assert.deepEqual(labels(source.replace('§', 'c_f-§')), ['on', 'off']);
     assert.equal(declared(source.replace('§', 'DATA(x) = green§.')), '1: green,');
@@ -1189,12 +1169,14 @@ describe('composed interfaces', () => {
     const place = placeAt(syntaxTree(state), state.doc.length, state.doc);
     // Count the lookups of the interface every level includes.
     let reads = 0;
-    const classes = new Map(place.global.classes);
+    const { global } = place;
+    const classes = new Map(global.declared.class);
     classes.get = (key) => {
       if (key === 'lif0') reads++;
       return Map.prototype.get.call(classes, key);
     };
-    const counted = { ...place, global: { ...place.global, classes } };
+    const counting = { ...global, declared: { ...global.declared, class: classes } };
+    const counted = { ...place, global: counting };
     const members = membersAfter(counted, ['obj', '->'])?.map((o) => o.label);
     assert.ok(members?.includes('lif0~m0'), members?.join());
     assert.ok(reads > 0 && reads <= 3, `${reads}`);
@@ -1498,10 +1480,8 @@ describe('FORM parameters and METHOD headers', () => {
       '  lo->§',
     ].join('\n');
     assert.deepEqual(options(source), ['own:method', 'lif_a~run:method']);
-    assert.ok(!names(source.replace('lo->§', '§')).includes('lif_a~run'));
-    const { state } = at(source);
-    const globalNames = placeAt(syntaxTree(state), state.doc.length, state.doc).global;
-    assert.ok(!globalNames.methods.has('lif_a'));
+    const plain = names(source.replace('lo->§', '§').replace('INTERFACE lif_a.', 'INTERFACE lif.'));
+    assert.ok(plain.includes('own') && !plain.includes('lif_a~run') && !plain.includes('lif_a'));
   });
 
   it('resolves METHOD m. to the method declaration even when m has a parameter named m', () => {
@@ -3180,4 +3160,225 @@ it('separates dynamic projection names from SQL expressions and named operands',
       assert.equal(declarationOf(state, node)?.from, doc.indexOf('qty'), query);
     } else assert.equal(node?.name, undefined, query);
   }
+});
+
+/** A method `m` of a class and of an interface it implements: parameters and where they are used. */
+const sameMethod = (own: string, theirs: string, useOwn: string, useTheirs: string): string[] => [
+  'INTERFACE lif.',
+  `  METHODS m IMPORTING ${theirs} TYPE i.`,
+  'ENDINTERFACE.',
+  'CLASS lcl DEFINITION.',
+  '  PUBLIC SECTION.',
+  '    INTERFACES lif.',
+  `    METHODS m IMPORTING ${own} TYPE string.`,
+  'ENDCLASS.',
+  'CLASS lcl IMPLEMENTATION.',
+  `  METHOD m. WRITE ${useOwn}. ENDMETHOD.`,
+  `  METHOD lif~m. WRITE ${useTheirs}. ENDMETHOD.`,
+  'ENDCLASS.',
+];
+
+describe('a name that several declarations have', () => {
+  it('means the first one in a namespace', () => {
+    linked('DATA «foo» TYPE i.', 'DATA foo TYPE string.', 'WRITE ‹foo›.');
+    linked(
+      'CLASS «lcl» DEFINITION. ENDCLASS.',
+      'CLASS ‹lcl› DEFINITION. ENDCLASS.',
+      'DATA lo TYPE REF TO ‹lcl›.',
+    );
+  });
+
+  it('means no parameter, attribute or FOR variable where a type stands', () => {
+    const run = 'METHODS run IMPORTING foo TYPE i. DATA foo TYPE i.';
+    linked('TYPES «foo» TYPE i.', ...inMethod(run, 'DATA bar TYPE ‹foo›.'));
+    linked('TYPES «foo» TYPE i.', 'x = VALUE tt( FOR foo IN lt ( CONV ‹foo›( foo ) ) ).');
+  });
+
+  it('means no type of the class where data stands, and no attribute where a class does', () => {
+    linked('DATA «foo» TYPE i.', ...inMethod('TYPES foo TYPE i.', '‹foo› = 1.'));
+    linked(
+      'CLASS «foo» DEFINITION. ENDCLASS.',
+      ...inMethod('DATA foo TYPE i.', 'TRY. CATCH ‹foo›. ENDTRY.'),
+    );
+  });
+
+  it('means the parameter of the method it is in, not of one that an interface names alike', () => {
+    linked(...sameMethod('«p»', 'p', '‹p›', 'p'));
+    linked(...sameMethod('p', '«p»', 'p', '‹p›'));
+  });
+});
+
+describe('events by their name alone', () => {
+  it('are raised in a static method only if they are static', () => {
+    const raise = 'RAISE EVENT e EXPORTING';
+    linked(
+      ...inMethod('CLASS-METHODS run. EVENTS e EXPORTING VALUE(«p») TYPE i.', `${raise} p = 1.`),
+    );
+    linked(...inMethod('METHODS run. EVENTS e EXPORTING VALUE(«p») TYPE i.', `${raise} ‹p› = 1.`));
+    linked(
+      ...inMethod(
+        'CLASS-METHODS run. CLASS-EVENTS e EXPORTING VALUE(«p») TYPE i.',
+        `${raise} ‹p› = 1.`,
+      ),
+    );
+  });
+});
+
+describe('aliases of what the document does not declare', () => {
+  const cls = inMethod(
+    'INTERFACES zif. ALIASES «a» FOR zif~a. CLASS-METHODS s.',
+    'DATA x TYPE ‹a›.',
+  );
+
+  it('may be types, and are offered after a reference but not as static members', () => {
+    linked(...cls);
+    const doc = cls.join('\n').replaceAll(/[«»‹›]/gu, '');
+    assert.deepEqual(labels(`${doc}\nlcl=>§`), ['s']);
+    assert.deepEqual(labels(`${doc}\nDATA lo TYPE REF TO lcl.\nlo->§`), ['a', 's']);
+  });
+});
+
+describe('aliases of data and types', () => {
+  it('have the components of what they stand for', () => {
+    linked(
+      'INTERFACE lif.',
+      '  TYPES: BEGIN OF ty, «comp» TYPE i, END OF ty.',
+      '  DATA ms TYPE ty.',
+      'ENDINTERFACE.',
+      ...inMethod(
+        'INTERFACES lif. ALIASES: ms FOR lif~ms, ty FOR lif~ty.',
+        'DATA ls TYPE ty. ls-‹comp› = ms-‹comp›.',
+      ),
+    );
+  });
+});
+
+/** Completion of an interface's members after an object whose class has the definition given. */
+const implementing = (definition: string): string =>
+  [
+    'INTERFACE lif. METHODS m. ENDINTERFACE.',
+    `CLASS lcl DEFINITION ${definition} ENDCLASS.`,
+    'DATA lo TYPE REF TO lcl.',
+    'lo->lif~§',
+  ].join('\n');
+
+describe('an interface a class may implement', () => {
+  it('is one it lists, or any if it names something the document does not declare', () => {
+    assert.equal(labels(implementing('. PUBLIC SECTION. METHODS run.')), null);
+    assert.deepEqual(labels(implementing('. PUBLIC SECTION. INTERFACES lif.')), ['m']);
+    assert.deepEqual(labels(implementing('. PUBLIC SECTION. INTERFACES zif.')), ['m']);
+    assert.deepEqual(labels(implementing('INHERITING FROM zcl.')), ['m']);
+  });
+
+  it('is any after an object of unknown type', () => {
+    linked('INTERFACE lif. METHODS «m». ENDINTERFACE.', '<fs>->lif~‹m›( ).');
+  });
+});
+
+describe('what a block declares', () => {
+  it('is not read again after an edit in another', () => {
+    // Enough blocks for the parser to keep the trees of those after the edit.
+    const forms = Array.from({ length: 40 }, (_, i) => `FORM f${i}.\n  DATA x.\nENDFORM.\n`);
+    const before = parsed(forms.join(''));
+    const after = before.update({ changes: { from: 9, insert: 'DATA w. ' } }).state;
+    const [old, now] = [before, after].map((state) => {
+      const tree = ensureSyntaxTree(state, state.doc.length, 1e4)!;
+      const block = tree.topNode.lastChild!.prevSibling!;
+      return [scopeOf(tree, block, state.doc), globalPart(block, state.doc)];
+    });
+    assert.ok(now![0] === old![0] && now![1] === old![1]);
+  });
+});
+
+describe('components', () => {
+  it('are none after a selector for members', () =>
+    assert.equal(
+      labels('DATA: BEGIN OF ls, BEGIN OF sub, a TYPE i, END OF sub, END OF ls.\nls-sub=>§'),
+      null,
+    ));
+
+  it('are found in each INCLUDE of a structure, none in one of no structure', () => {
+    const lines = [
+      'TYPES: BEGIN OF ta, a TYPE i, END OF ta, BEGIN OF tb, «b» TYPE i, END OF tb.',
+      'TYPES tr TYPE REF TO lcl.',
+      'DATA BEGIN OF ls.',
+      'INCLUDE TYPE tr.',
+      'INCLUDE TYPE ta.',
+      'INCLUDE TYPE tb.',
+      'DATA END OF ls.',
+      'ls-‹b› = 1.',
+    ];
+    linked(...lines);
+    const doc = lines.join('\n').replaceAll(/[«»‹›]/gu, '');
+    assert.deepEqual(labels(`${doc}\nls-§`), ['a', 'b']);
+  });
+
+  it('are those of data after TYPE too, in obsolete code', () => {
+    linked('DATA: BEGIN OF ls, «comp» TYPE i, END OF ls.', 'DATA x TYPE ls-‹comp›.');
+    linked('DATA: BEGIN OF «ls», comp TYPE i, END OF ‹ls›.', 'DATA x TYPE ‹ls›-comp.');
+  });
+
+  it('follow a chain of names after LIKE, HANDLE and CAST', () => {
+    linked(
+      ...inMethod(
+        'DATA: BEGIN OF ms, «comp» TYPE i, END OF ms.',
+        'DATA x LIKE me->ms. x-‹comp› = 1.',
+      ),
+    );
+    linked(
+      ...inMethod('CLASS-DATA «h» TYPE REF TO cl_abap_datadescr.', ''),
+      'CREATE DATA r TYPE HANDLE lcl=>‹h›.',
+    );
+    linked(...inMethod('DATA «mv» TYPE i.', ''), 'CAST lcl( x )->‹mv› = 1.');
+  });
+
+  it('follow a -, not a =>', () => {
+    const ls = 'DATA: BEGIN OF ls, a TYPE i, END OF ls.';
+    assert.deepEqual(labels(`${ls}\nls-§`), ['a']);
+    assert.equal(labels(`${ls}\nls=>§`), null);
+  });
+});
+
+describe('friends', () => {
+  it('are also the classes that inherit from a friend', () => {
+    linked(
+      'CLASS lcl DEFINITION FRIENDS lfriend.',
+      '  PRIVATE SECTION.',
+      '    DATA «secret» TYPE i.',
+      'ENDCLASS.',
+      'CLASS lfriend DEFINITION. ENDCLASS.',
+      'CLASS lsub DEFINITION INHERITING FROM lfriend. ENDCLASS.',
+      'CLASS lsub IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl.',
+      '    lo->‹secret› = 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'CLASS lother IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl.',
+      '    lo->secret = 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    );
+  });
+});
+
+/** Completion after the last of `count` variables that a call on the one before each types. */
+const chained = (count: number): string =>
+  [
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS next RETURNING VALUE(ro) TYPE REF TO lcl.',
+    'ENDCLASS.',
+    'DATA v0 TYPE REF TO lcl.',
+    ...Array.from({ length: count }, (_, i) => `DATA(v${i + 1}) = v${i}->next( ).`),
+    `v${count}->§`,
+  ].join('\n');
+
+describe('lookups that nest', () => {
+  it('end before the call stack does', () => {
+    assert.deepEqual(labels(chained(20)), ['next']);
+    assert.equal(labels(chained(3000)), null);
+  });
 });

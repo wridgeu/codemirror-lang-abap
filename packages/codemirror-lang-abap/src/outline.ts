@@ -2,9 +2,10 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
+import { chainEnd } from './chains.ts';
+import { blockName } from './declarations.ts';
 import { NAMES } from './nodes.ts';
-import { blockName, chainEnd } from './scope.ts';
-import { meaningful, nextOf } from './siblings.ts';
+import { lowerText, nextOf } from './siblings.ts';
 
 /** An entry of abapOutline: a class, interface, procedure or report event. */
 export interface AbapOutlineEntry {
@@ -39,21 +40,19 @@ const KINDS: Record<string, AbapOutlineEntry['kind']> = {
 /** The name of an outline block: the name after its keyword, or an event's whole header. */
 function nameOf(state: EditorState, block: SyntaxNode): string {
   if (block.name !== 'EventBlock') return blockName(block, state.doc);
-  const header = block.firstChild;
-  // Stryker disable next-line ConditionalExpression: blocks always start with their header.
-  if (!header) return '';
-  const parts: string[] = [];
-  for (let node = meaningful(header.firstChild); node; node = nextOf(node)) {
-    if (node.name === '.') break;
-    parts.push(state.doc.sliceString(node.from, node.to).replaceAll(/\s+/gu, ' '));
+  const first = block.firstChild!.firstChild!;
+  let name = state.doc.sliceString(first.from, first.to);
+  for (let last = first, node = nextOf(first); node && node.name !== '.'; node = nextOf(node)) {
+    // No gap where the source has none: `AT SELECTION-SCREEN ON s-low`.
+    if (node.from > last.to) name += ' ';
+    name += state.doc.sliceString(node.from, node.to);
+    last = node;
   }
-  return parts.join(' ');
+  return name;
 }
 
 // The statements that declare methods in a class definition.
-const DECLARES_METHODS = /^(?:class-)?methods$/iu;
-// A method name, which the parser reads as a keyword where it may start a statement (`, stop`).
-const NAME_NODES = new Set([...NAMES, 'Keyword']);
+const DECLARES_METHODS = new Set(['methods', 'class-methods']);
 
 /** The end of the declaration that starts at `node`: the `,` or `.` after it. */
 function declarationEnd(node: SyntaxNode): number {
@@ -62,28 +61,18 @@ function declarationEnd(node: SyntaxNode): number {
   return end?.to ?? node.to;
 }
 
-/** The last node of a method's name in a METHODS declaration (`lif~stop` included). */
-function methodNameEnd(node: SyntaxNode): SyntaxNode {
-  const end = chainEnd(node);
-  if (end.name !== 'InterfaceSelector') return end;
-  const after = nextOf(end);
-  return after && NAME_NODES.has(after.name) ? after : end;
-}
-
 /**
  * The methods a METHODS or CLASS-METHODS statement declares: the name after the keyword, and in a
  * chain (`METHODS: run, go.`) each name after `:` and `,`.
  */
 function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutlineEntry[] {
-  const keyword = meaningful(statement.firstChild);
-  if (!keyword || !DECLARES_METHODS.test(state.doc.sliceString(keyword.from, keyword.to))) {
-    return [];
-  }
+  const keyword = statement.firstChild!;
+  if (!DECLARES_METHODS.has(lowerText(keyword, state.doc))) return [];
   const out: AbapOutlineEntry[] = [];
   for (let prev = keyword, node = nextOf(keyword); node; prev = node, node = nextOf(node)) {
     const heads = prev === keyword || prev.name === ':' || prev.name === ',';
-    if (!heads || !NAME_NODES.has(node.name)) continue;
-    const name = state.doc.sliceString(node.from, methodNameEnd(node).to);
+    if (!heads || !NAMES.has(node.name)) continue;
+    const name = state.doc.sliceString(node.from, chainEnd(node).to);
     out.push({ kind: 'method', name, from: node.from, to: declarationEnd(node), children: [] });
   }
   return out;

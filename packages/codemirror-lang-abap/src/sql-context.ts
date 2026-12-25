@@ -1,9 +1,9 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
+import { chainEnd } from './chains.ts';
 import { NAME_TOKENS } from './nodes.ts';
-import { chainEnd, isWord, lowerText } from './scope.ts';
-import { nextOf, prevOf } from './siblings.ts';
+import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
 
 export type SqlClause = 'db' | 'abap' | 'cond';
 

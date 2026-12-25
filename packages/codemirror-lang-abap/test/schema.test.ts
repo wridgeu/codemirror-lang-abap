@@ -4,8 +4,9 @@ import { describe, it } from 'node:test';
 import { CompletionContext, type CompletionSource } from '@codemirror/autocomplete';
 import { PLSQL, sql } from '@codemirror/lang-sql';
 
-import { abap, abapLanguage, type AbapSchema, abapSchemaCompletionSource } from '../src/index.ts';
+import { abapLanguage, type AbapSchema, abapSchemaCompletionSource } from '../src/index.ts';
 import { abapWithSql } from '../src/sql.ts';
+import { completeWith } from './marked.ts';
 import { parsed } from './parsed.ts';
 
 const SCHEMA: AbapSchema = {
@@ -16,21 +17,8 @@ const SCHEMA: AbapSchema = {
   types: ['MATNR', { label: 'WERKS_D', detail: 'Plant', info: '4-char plant key' }],
 };
 
-function complete(marked: string, schema: AbapSchema = SCHEMA, explicit = true) {
-  const pos = marked.indexOf('§');
-  assert.ok(pos >= 0, 'missing cursor mark §');
-  const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-  const state = parsed(doc, abap({ schema }));
-  const sources = state.languageDataAt<CompletionSource>('autocomplete', pos);
-  const context = new CompletionContext(state, pos, explicit);
-  const options = [];
-  for (const source of sources) {
-    const res = source(context);
-    assert.ok(!res || !('then' in res), 'the test must await asynchronous completions');
-    if (res) options.push(...res.options);
-  }
-  return options;
-}
+const complete = (marked: string, schema: AbapSchema = SCHEMA, explicit = true) =>
+  completeWith(schema, marked, explicit);
 
 function schemaResult(marked: string, schema: AbapSchema = SCHEMA, explicit = true) {
   const pos = marked.indexOf('§');

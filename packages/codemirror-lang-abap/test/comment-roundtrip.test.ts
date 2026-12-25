@@ -103,7 +103,7 @@ function checkFirstEdit(before: EditorState, after: EditorState, openComment = f
 }
 
 /** A key gives up on a parse that takes too long: on a busy machine none does here. */
-const stopClock = (t: TestContext) => t.mock.method(Date, 'now', () => 0);
+const stopClock = (t: TestContext) => t.mock.timers.enable({ apis: ['Date'] });
 
 it('restores every SQL line range after two Mod-/ presses with the mapped selection', (t) => {
   stopClock(t);
@@ -195,7 +195,8 @@ it('restores every SQL closer without stripping unprefixed body text', () => {
   }
 });
 
-it('comments embedded SQL as SQL where the editor has not parsed that far', () => {
+it('comments embedded SQL as SQL where the editor has not parsed that far', (t) => {
+  stopClock(t);
   const lines = 'WRITE x.\n'.repeat(400);
   const state = EditorState.create({
     doc: `${lines}EXEC SQL.\nSELECT 1\nENDEXEC.`,

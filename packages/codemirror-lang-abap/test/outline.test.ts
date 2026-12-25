@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
 import { EditorState } from '@codemirror/state';
+import { CONTEXT_KEYWORDS, KEYWORDS, OPERATOR_WORDS } from 'lezer-abap/words';
 
 import { abap, abapOutline, type AbapOutlineEntry } from '../src/index.ts';
 import { parsed } from './parsed.ts';
@@ -201,4 +202,42 @@ it('keeps keyword method names and the last unfinished declaration in the outlin
     methods?.map((entry) => source.slice(entry.from, entry.to)),
     ['run,', 'stop,', 'lif~stop REDEFINITION.', 'pending'],
   );
+});
+
+it('names a method spelled like any keyword or operator word', () => {
+  const words = [...KEYWORDS, ...CONTEXT_KEYWORDS, ...OPERATOR_WORDS];
+  // A name in a class has no dash.
+  for (const word of words.filter((w) => !w.includes('-'))) {
+    const methods = `METHODS ${word} IMPORTING a TYPE i. METHODS: b, ${word} REDEFINITION, c.`;
+    const source = `CLASS lcl DEFINITION. PUBLIC SECTION. ${methods} ENDCLASS.`;
+    assert.deepEqual(
+      abapOutline(parsed(source))[0]?.children.map((entry) => entry.name),
+      [word, 'b', word, 'c'],
+      word,
+    );
+  }
+});
+
+it('lists the methods in an enhancement section of a class, and none outside classes', () => {
+  const section =
+    'ENHANCEMENT-SECTION s SPOTS spot. METHOD in_section. ENDMETHOD. END-ENHANCEMENT-SECTION.';
+  const cls = abapOutline(parsed(`CLASS c IMPLEMENTATION. ${section} ENDCLASS.`))[0];
+  assert.deepEqual(
+    cls?.children.map((entry) => entry.name),
+    ['in_section'],
+  );
+  assert.deepEqual(abapOutline(parsed('FORM f. METHODS m. ENDFORM.'))[0]?.children, []);
+});
+
+it('names an event as its header does, and a block without a name yet as nothing', () => {
+  const event = 'AT  SELECTION-SCREEN ON " note\n  VALUE-REQUEST FOR s-low.';
+  const names = [event, 'FORM.\nENDFORM.', 'METHOD.\nENDMETHOD.', 'METHOD lif~.\nENDMETHOD.'].map(
+    (source) => abapOutline(parsed(source)).map((entry) => entry.name),
+  );
+  assert.deepEqual(names, [
+    ['AT SELECTION-SCREEN ON VALUE-REQUEST FOR s-low'],
+    [''],
+    [''],
+    ['lif'],
+  ]);
 });

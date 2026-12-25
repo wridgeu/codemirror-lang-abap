@@ -1,9 +1,9 @@
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
+import { chainEnd, chainStart } from './chains.ts';
 import { isStatementNode, spanAt } from './nodes.ts';
-import { chainEnd, chainStart, isWord, lowerText } from './scope.ts';
-import { nextOf, prevOf } from './siblings.ts';
+import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
 import {
   sqlSourceBranches,
   type SqlClause,

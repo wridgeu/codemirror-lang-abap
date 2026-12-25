@@ -554,11 +554,11 @@ describe('codemirror-lang-abap', () => {
     // The word being typed is no declared name.
     assert.ok(!result.labels.includes('lv:variable'));
     assert.ok(result.options.some((o) => o.label === 'try' && o.apply));
-    assert.equal(complete("x = 'ab"), null);
-    assert.equal(complete('" note'), null);
-    assert.equal(complete('x = |te'), null);
+    assert.ok(complete("x = 'ab") === null);
+    assert.ok(complete('" note') === null);
+    assert.ok(complete('x = |te') === null);
     assert.ok(complete('x = |{ lv'));
-    assert.equal(complete('x = 1. '), null);
+    assert.ok(complete('x = 1. ') === null);
     assert.ok(complete('x = 1. ', true));
   });
 
@@ -586,7 +586,7 @@ describe('codemirror-lang-abap', () => {
     const shadowPos = shadowing.indexOf('x = lv') + 'x = lv'.length;
     const shadowed = completeAt(stateOf(shadowing), shadowPos, false);
     assert.equal(shadowed?.options.filter((o) => o.label === 'gv_count').length, 1);
-    assert.equal(completeAt(stateOf(String.raw`x = |a\n`), 8, true), null);
+    assert.ok(completeAt(stateOf(String.raw`x = |a\n`), 8, true) === null);
   });
 
   it('offers each snippet as code that parses into its block, statement or expression', () => {
@@ -692,9 +692,9 @@ describe('codemirror-lang-abap', () => {
     assert.ok(!valid('a b'));
     assert.ok(!valid('a('));
     assert.ok(!valid('a<'));
-    assert.equal(complete('x = 1 ##NEED'), null);
+    assert.ok(complete('x = 1 ##NEED') === null);
     // A component of a structure the document does not type: nothing to offer.
-    assert.equal(complete('x = ls-com', true), null);
+    assert.ok(complete('x = ls-com', true) === null);
   });
 
   it('keeps the names of forms, function modules and dialog modules local', () => {
@@ -1062,7 +1062,7 @@ describe('codemirror-lang-abap', () => {
       'SELECT * FROM t INTO TABLE @DATA(lt',
       'READ TABLE lt INTO data(ls',
     ]) {
-      assert.equal(complete(doc, true), null, doc);
+      assert.ok(complete(doc, true) === null, doc);
     }
     assert.ok(labelsAt('x = zdata(').has('DATA'));
     assert.ok(labelsAt('DATA(lv) = 1.\nx = l').has('lv'));
@@ -1075,7 +1075,7 @@ describe('codemirror-lang-abap', () => {
       'x = 1.\nFINAL( lv',
       'SELECT * FROM t INTO @DATA( lt',
     ]) {
-      assert.equal(complete(doc, true), null, doc);
+      assert.ok(complete(doc, true) === null, doc);
     }
     const method = 'DATA lv_name TYPE i.\nx = lo->data( lv';
     assert.ok(labelsAt(method).has('lv_name'));
@@ -1085,7 +1085,7 @@ describe('codemirror-lang-abap', () => {
     const doc = `${'x = 1.\n'.repeat(50_000)}DATA( na`;
     const state = EditorState.create({ doc, extensions: abap() });
     assert.ok(syntaxTree(state).length < doc.length);
-    assert.equal(abapCompletion(new CompletionContext(state, doc.length, true)), null);
+    assert.ok(abapCompletion(new CompletionContext(state, doc.length, true)) === null);
   });
 
   it('matches END OF back to its BEGIN OF', () => {
@@ -1681,7 +1681,7 @@ it('suppresses explicit completion only inside the inline name', () => {
   const state = stateOf(doc);
   const open = doc.indexOf('(');
   const close = doc.indexOf(')');
-  for (const pos of [open + 1, open + 3, close]) assert.equal(completeAt(state, pos, true), null);
+  for (const pos of [open + 1, open + 3, close]) assert.ok(completeAt(state, pos, true) === null);
   for (const pos of [open, close + 1])
     assert.ok(completeAt(state, pos, true)?.options.some((o) => o.label === 'WRITE'));
 });

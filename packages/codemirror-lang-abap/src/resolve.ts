@@ -6,27 +6,18 @@
 // gives its method's RETURNING parameter. Completion and references.ts read names through it.
 import type { Completion } from '@codemirror/autocomplete';
 
-import { findExpressionBinder } from './resolve-binders.ts';
-import {
-  type Block,
-  CALL,
-  type ClassInfo,
-  classScope,
-  lineage,
-  localDeclared,
-  type Member,
-  type MethodAt,
-  methodAt,
-  methodIn,
-  methodName,
-  type Namespace,
-  partsOf,
-  type Place,
-  placeAt,
-  ROW,
-  type Typing,
-  visibleFrom,
-} from './scope.ts';
+import { CALL, partsOf, ROW } from './chains.ts';
+import type {
+  ClassInfo,
+  Declaration,
+  Member,
+  Namespace,
+  Parameters,
+  Visibility,
+} from './declarations.ts';
+import { findBinder } from './resolve-binders.ts';
+import { classScope, definitionOf, lineage, outside, type Place, placeAt } from './scope.ts';
+import type { Typing } from './typing.ts';
 
 /** The names a name is looked up among: those of a namespace, or the methods of a class. */
 type Among = Namespace | 'call';
@@ -36,12 +27,12 @@ type Among = Namespace | 'call';
  * f`), a method that is called, or what follows TYPE in a statement that declares nothing: a type
  * (`CREATE DATA r TYPE t`) or a data object (`TYPE HANDLE h`, `MESSAGE m TYPE c`).
  */
-export type Kind = Among | 'typeOrData';
+export type Kind = Exclude<Among, 'macro'> | 'typeOrData';
 
 // What a name is looked up among, by kind, in order: what it names where it stands, then what it
-// may stand for there too (`CATCH cx` and `INHERITING FROM c` name a class where data may stand).
+// may stand for there too (`IS INSTANCE OF c`, `STRUCTURE t`, a macro at a statement's start).
 const LOOKUP: Record<Kind, readonly Among[]> = {
-  data: ['data', 'class', 'type'],
+  data: ['data', 'class', 'type', 'macro'],
   type: ['type', 'class'],
   typeOrData: ['type', 'class', 'data'],
   call: ['call'],
@@ -49,26 +40,32 @@ const LOOKUP: Record<Kind, readonly Among[]> = {
   procedure: ['procedure'],
 };
 
-/** A typing a lookup finds, with where its names are looked up and where it is declared. */
+/** What a name or chain gives. */
 export interface Found {
-  typing: Typing | undefined;
-  /** Where the names in the typing are looked up: the place, a class's scope or the global one. */
+  typing?: Typing | undefined;
+  /** Where the names in the typing are looked up from. */
   site: Place;
-  /** Where the positions in the typing (its components') count from. */
-  base: number;
   /** The start of the declaring name, if the document has it. */
-  at: number | undefined;
+  at?: number | undefined;
+  /** The method or event, where a name is called. */
+  method?: MethodAt | undefined;
 }
 
 /** A lookup whose typing is known. */
 type Typed = Found & { typing: Typing };
+
+/** A method or event with the class or interface that declares it. */
+export interface MethodAt {
+  info: ClassInfo;
+  parameters: Parameters;
+}
 
 /** A name in a chain after a selector, and the selector after it, if any. */
 interface Link {
   selector: string | undefined;
   name: string;
   after: string | undefined;
-  /** Whether only static members follow: after `=>`, also `lcl=>lif~`. */
+  /** See staticsOnly. */
   statics: boolean;
 }
 
@@ -93,87 +90,92 @@ function nested<T>(f: () => T | undefined): T | undefined {
   }
 }
 
-/** What a typing no declaration has gives: what a constructor or `me` does. */
-const given = (site: Place, typing: Typing): Typed => ({ typing, site, base: 0, at: undefined });
+/** A declaration whose positions count from `base`, the names in its typing looked up there. */
+function declared(place: Place, base: number, { at, typing }: Declaration): Found {
+  const pos = base + at;
+  // Its typing's names are read where it is declared: a later declaration does not retype it.
+  return { typing, site: { ...place, pos }, at: pos };
+}
 
-/** The name of the class or interface around the place, lower-cased. */
-const ownerKey = (place: Place) => place.owner?.label.toLowerCase();
+/** What a class or interface declares. */
+const declaredIn = (place: Place, info: ClassInfo, declaration: Declaration): Found =>
+  declared(outside(place, info), info.from, declaration);
 
-/** The place at `at` of a class's declarations: its scope, those it inherits from, the global one. */
-const classSite = (place: Place, info: ClassInfo, at: number): Place => ({
-  tree: place.tree,
-  doc: place.doc,
-  global: place.global,
-  owner: info,
-  pos: info.from + at,
-});
+/**
+ * A member, an alias (`ALIASES a FOR lif~m`) with the kind of what it stands for: a static
+ * method, an attribute, a type. One the document does not tell stays an alias.
+ */
+function unaliased(place: Place, member: Member): Member {
+  if (member.alias === undefined) return member;
+  const [owner, key] = member.alias.split('~');
+  const target = nested(() => membersNamed(place, owner, key!)[0]?.member);
+  if (!target) return member;
+  const { isStatic, alias } = target;
+  const option = { ...target.option, label: member.option.label };
+  return { ...member, option, isStatic, alias };
+}
 
-const classBlock = (place: Place, info: ClassInfo): Block => ({
-  scope: classScope(place, info),
-  from: info.from,
-});
+/** The members `key` (lower case) of a class or interface and those it inherits from, nearest first. */
+const membersNamed = (place: Place, owner: string | undefined, key: string) =>
+  lineage(place, owner).flatMap((info) => {
+    const member = classScope(place, info).members.get(key);
+    return member ? [{ info, member: unaliased(place, member) }] : [];
+  });
 
-/** The typing of `key` in a scope: a data object's or a type's, for a class a reference to it. */
-function typingIn({ types, data }: Block['scope'], key: string, kind: Among): Typing | undefined {
-  if (kind === 'class') return { ref: key };
-  return (kind === 'type' ? types : data).get(key);
+/**
+ * The method or event `key` of a class or interface or of those it inherits from, an alias as the
+ * interface's method, a redefinition (which has no parameters of its own) as the superclass's.
+ */
+export function methodIn(
+  place: Place,
+  owner: string | undefined,
+  key: string,
+): MethodAt | undefined {
+  for (const info of lineage(place, owner)) {
+    const { alias, parameters } = classScope(place, info).members.get(key) ?? {};
+    if (parameters?.names.size) return { info, parameters };
+    if (alias === undefined) continue;
+    const [target, name] = alias.split('~');
+    return nested(() => methodIn(place, target, name!));
+  }
+  return undefined;
 }
 
 /**
- * What `key` is in a block around the place that declares it. An alias (`ALIASES a FOR lif~m`) is
- * a name of its own, typed as what it stands for, and a method as what it returns.
+ * What the procedure around the place is called as a method, lower case: its name, and the class
+ * or interface that declares it (`METHOD zif~m` gives `m` and `zif`, `METHOD m` the class around
+ * it).
  */
-function foundIn(place: Place, block: Block, key: string, kind: Among): Found | undefined {
-  const { scope, from } = block;
-  const declared = scope.declared[kind === 'call' ? 'data' : kind].get(key);
-  if (declared === undefined) return undefined;
-  const at = from + declared;
-  // Its typing's names are read where it is declared: a later declaration does not retype it.
-  const site = { ...place, pos: at };
-  const own = { typing: typingIn(scope, key, kind), site, base: from };
-  return { ...(standsFor(site, scope, key, kind) ?? own), at };
+function methodName({ local, owner }: Place): { name: string; of: string | undefined } | undefined {
+  if (!local) return undefined;
+  const [first, second] = local.name.split('~');
+  return second === undefined ? { name: first!, of: owner?.key } : { name: second, of: first };
 }
 
-/** What a declared name stands for: a method for what it returns, an alias for its target. */
-function standsFor(
-  place: Place,
-  { aliases }: Block['scope'],
-  key: string,
-  kind: Among,
-): Found | undefined {
-  if (kind === 'call') return returned(place, key);
-  const target = aliases.get(key);
-  return target === undefined ? undefined : resolveText(place, target, kind);
+/** The method around the place, as the class or interface that declares it gives it. */
+export function methodAt(place: Place): MethodAt | undefined {
+  const method = methodName(place);
+  return method && methodIn(place, method.of, method.name);
 }
 
-/** The RETURNING parameter of the method `key` of the class around the place. */
-function returned(place: Place, key: string): Found | undefined {
-  const method = methodIn(place, ownerKey(place), key);
-  const returning = method?.parameters.returning;
-  return returning === undefined ? undefined : parameterIn(place, method, returning);
-}
-
-/** The parameter `key` of a method, as the class or interface that declares it gives it. */
+/** The parameter `key` (lower case) of a method. */
 export function parameterIn(
   place: Place,
-  method: MethodAt | null | undefined,
+  method: MethodAt | undefined,
   key: string,
 ): Found | undefined {
-  const at = method?.parameters.declared.get(key);
-  if (!method || at === undefined) return undefined;
-  const { info, parameters } = method;
-  const site = classSite(place, info, at);
-  return { typing: parameters.data.get(key), site, base: info.from, at: site.pos };
+  const parameter = method?.parameters.names.get(key);
+  return method && parameter && declaredIn(place, method.info, parameter);
 }
 
-/** The global name `key`. */
-function globalName(place: Place, key: string, kind: Namespace): Found | undefined {
-  const { tree, doc, global } = place;
-  const at = global.declared[kind].get(key);
-  if (at === undefined) return undefined;
-  const typing = typingIn(global, key, kind);
-  const base = (typing && global.bases.get(typing)) ?? 0;
-  return { typing, site: { tree, doc, global, pos: at }, base, at };
+/** What a member of a class or interface gives, a method that is called its RETURNING parameter. */
+function memberFound(place: Place, info: ClassInfo, member: Member, isCalled: boolean): Found {
+  const found = declaredIn(place, info, member);
+  if (!isCalled) return found;
+  const method = methodIn(place, info.key, member.option.label.toLowerCase());
+  const returned =
+    method?.parameters.returning && declaredIn(place, method.info, method.parameters.returning);
+  return { site: found.site, ...returned, at: found.at, method };
 }
 
 /** Whether `key` (lower case) is visibly declared in `namespace` at `place` (local, class, global). */
@@ -182,12 +184,11 @@ export const hasVisibleName = (place: Place, key: string, namespace: 'type' | 'd
 
 /** The name `key` as code at the place sees it, in the namespaces of its kind: see lookupIn. */
 function lookup(place: Place, key: string, kind: Kind): Found | undefined {
-  const binder =
-    kind === 'data' ? findExpressionBinder(place.tree, place.pos, key, place.doc) : null;
+  const { tree, doc, pos } = place;
+  const binder = kind === 'data' ? findBinder(tree, pos, key, doc) : undefined;
   if (binder) {
-    const { at, source } = binder;
-    const site = placeAt(place.tree, source?.resolveAt ?? at, place.doc);
-    return { typing: source?.typing, site, base: 0, at };
+    const { typing, site, at } = binder;
+    return { typing, site: placeAt(tree, site, doc), at };
   }
   for (const among of LOOKUP[kind]) {
     const found = lookupIn(place, key, among);
@@ -201,54 +202,48 @@ function lookup(place: Place, key: string, kind: Kind): Found | undefined {
  * parameters, the class's members and those of the classes it inherits from, the global names. A
  * nearer name hides a farther one. A call names a method of the class: no other name hides it.
  */
-function lookupIn(place: Place, key: string, kind: Among): Found | undefined {
-  if (kind === 'call') return ownMember(place, key, kind);
-  const { local } = place;
-  if (local && localDeclared(place, key, kind) !== undefined)
-    return foundIn(place, local, key, kind);
-  const parameter = kind === 'data' ? parameterIn(place, methodAt(place), key) : undefined;
-  return parameter ?? ownMember(place, key, kind) ?? globalName(place, key, kind);
+function lookupIn(place: Place, key: string, among: Among): Found | undefined {
+  if (among === 'call') return ownMember(place, key, among);
+  const { local, global } = place;
+  const own = local?.scope.declared[among].get(key);
+  // ABAP reads a procedure from the top: before its declaration a farther name counts.
+  if (local && own && local.from + own.from < place.pos) return declared(place, local.from, own);
+  const parameter = among === 'data' ? parameterIn(place, methodAt(place), key) : undefined;
+  const nearer = parameter ?? ownMember(place, key, among);
+  if (nearer) return nearer;
+  const farthest = global.declared[among].get(key);
+  return farthest && declared(outside(place), 0, farthest);
 }
 
-/** The class or interface `key` itself: before `=>` or `~`. */
-const classNamed = (place: Place, key: string): Found => ({
-  ...given(place, { ref: key }),
-  at: place.global.declared.class.get(key),
-});
+/** Whether a name alone, looked up among `among`, may name a member: types have their own names. */
+function isAmong({ option, alias }: Member, among: Among): boolean {
+  if (among === 'type') return option.type === 'type' || alias !== undefined;
+  return (among === 'data' || among === 'call') && option.type !== 'type';
+}
 
 /**
  * A member `key` of the class around the place or of one it inherits from, that code there sees
  * by its name alone (`sees`): one it does not see hides no farther name.
  */
-function ownMember(place: Place, key: string, kind: Among): Found | undefined {
-  for (const info of lineage(place, ownerKey(place))) {
-    const member = memberNamed(place, info, key);
-    if (member && !sees(place, info, member)) continue;
-    const site = classSite(place, info, 0);
-    const found = foundIn(site, classBlock(place, info), key, kind);
-    if (found) return found;
-  }
-  return undefined;
+function ownMember(place: Place, key: string, among: Among): Found | undefined {
+  const own = membersNamed(place, place.owner?.key, key).find(
+    ({ info, member }) => isAmong(member, among) && sees(place, info, member),
+  );
+  return own && memberFound(place, own.info, own.member, among === 'call');
 }
 
 /**
- * A member of a class or interface `ref` or the classes it inherits from, in its kind's
- * namespaces, if code at `viewer` may access it (`visible`): through a reference also an
- * instance member from a static method.
+ * The member `name` of a class or interface or of the classes it inherits from, if code at
+ * `viewer` may access it (`visible`): through a reference also an instance member from a static
+ * method.
  */
-function classMember(viewer: Place, ref: string, link: Link, kind: Kind): Found | undefined {
-  const [key, how] = called(link.name, kind);
-  for (const info of lineage(viewer, ref)) {
-    const member = memberNamed(viewer, info, key);
-    if (!member) continue;
-    if (!visible(viewer, info, member) || (link.statics && !member.isStatic)) return undefined;
-    const site = classSite(viewer, info, 0);
-    for (const among of LOOKUP[how]) {
-      const found = foundIn(site, classBlock(viewer, info), key, among);
-      if (found) return found;
-    }
-  }
-  return undefined;
+function classMember(viewer: Place, { key }: ClassInfo, link: Link, kind: Kind): Found | undefined {
+  const [name, how] = called(link.name, kind);
+  const [nearest] = membersNamed(viewer, key, name);
+  if (!nearest) return undefined;
+  const { info, member } = nearest;
+  if (!visible(viewer, info, member) || (link.statics && !member.isStatic)) return undefined;
+  return memberFound(viewer, info, member, how === 'call');
 }
 
 /** A name in a chain without its row and call markers (`get` of `get( )[ ]`), and its kind. */
@@ -257,6 +252,13 @@ function called(part: string, kind: Kind): [string, Kind] {
   while (name.endsWith(ROW)) name = name.slice(0, -ROW.length);
   return name.endsWith(CALL) ? [name.slice(0, -CALL.length), 'call'] : [name, kind];
 }
+
+/** The class or interface `key` itself: before `=>` or `~`. */
+const classNamed = (place: Place, key: string): Found => ({
+  typing: { ref: key },
+  site: place,
+  at: place.global.declared.class.get(key)?.at,
+});
 
 // Constructor operators that give a reference to their type, the others a value of it.
 const REFERRING = new Set(['new', 'cast', 'ref']);
@@ -273,112 +275,111 @@ function start(
 ): Found | undefined {
   if (after === '=>' || after === '~') return classNamed(place, part);
   const [name, how] = called(part, kind);
-  const [operator = '', type] = name.split(' ');
-  if (type !== undefined) return given(place, REFERRING.has(operator) ? { ref: type } : { type });
-  if (name !== 'me' && name !== 'super') {
-    const found = lookup(place, name, how);
-    // The obsolete `TYPE s-comp` names a data object's component.
-    return found ?? (how === 'type' && after === '-' ? lookup(place, name, 'data') : undefined);
+  const [operator, type] = name.split(' ');
+  if (type !== undefined)
+    return { typing: REFERRING.has(operator!) ? { ref: type } : { type }, site: place };
+  if (name === 'me' || name === 'super') {
+    const ref = name === 'me' ? place.owner?.key : place.owner?.parent;
+    // A static method runs without an instance.
+    return inStaticMethod(place) ? undefined : { typing: { ref }, site: place };
   }
-  const ref = name === 'me' ? ownerKey(place) : place.owner?.parent;
-  // A static method runs without an instance.
-  return ref === undefined || inStaticMethod(place) ? undefined : given(place, { ref });
+  // The obsolete `TYPE s-comp` names a data object's component.
+  return lookup(place, name, how === 'type' && after === '-' ? 'typeOrData' : how);
 }
 
 /** The class or interface a typing refers to, if the document defines it. */
-function classOf({ typing, site }: Typed): string | undefined {
-  const { ref, refData } = typing;
-  return ref !== undefined && !refData && site.global.classes.has(ref) ? ref : undefined;
-}
+const classOf = ({ typing: { ref, refData }, site }: Typed): ClassInfo | undefined =>
+  refData ? undefined : definitionOf(site, ref);
 
-/** The data a data reference points to: `lr->*`. */
-function dereference({ typing, site }: Typed): Typed | undefined {
-  const { ref, refData } = typing;
-  return ref === undefined ? undefined : given(site, refData ? { like: ref } : { type: ref });
-}
+/** The data a data reference points to: `lr->*`. Nothing is known of what others would point to. */
+const dereference = ({ typing: { ref, refData }, site }: Typed): Found => ({
+  typing: refData ? { like: ref } : { type: ref },
+  site,
+});
 
 /** A component of a structure, its own or one an INCLUDE takes over (`RENAMING WITH SUFFIX`). */
-function component({ typing, site, base }: Typed, name: string): Found | undefined {
-  const own = typing.components?.get(name);
-  if (own) return { typing: own, site, base, at: own.at === undefined ? undefined : base + own.at };
-  for (const include of typing.includes ?? []) {
-    if (!name.endsWith(include.suffix.toLowerCase())) continue;
-    const bare = name.slice(0, name.length - include.suffix.length);
-    const found = nested(() => {
-      const included = resolve(given(site, include.typing));
-      return included && component(included, bare);
-    });
+function component(structure: Typed | undefined, name: string): Found | undefined {
+  if (!structure) return undefined;
+  const { typing, site, at } = structure;
+  const parts = typing.components ?? [];
+  for (const part of parts) {
+    if ('include' in part || part.label.toLowerCase() !== name) continue;
+    // Those of a range table are declared nowhere.
+    return { typing: part.typing, site, at: part.at && at! + part.at };
+  }
+  for (const part of parts) {
+    if (!('include' in part) || !name.endsWith(part.suffix.toLowerCase())) continue;
+    const bare = name.slice(0, name.length - part.suffix.length);
+    const found = nested(() => component(resolve({ typing: part.include, site }), bare));
     if (found) return found;
   }
   return undefined;
 }
 
-/**
- * The interface `key` before `~` after what the chain before it gives (`obj->lif~m`): only one
- * that the class or interface it gives implements where the viewer sees it, if the document
- * tells.
- */
-function interfaceOf(viewer: Place, left: Found, key: string): Found | undefined {
-  const resolved = resolve(left);
-  const ref = resolved && classOf(resolved);
-  return ref === undefined || implementsInterface(viewer, ref, key)
-    ? classNamed(left.site, key)
-    : undefined;
-}
-
 /** What a link gives after what the chain before it gives (`left`), to code at `viewer`. */
-function step(viewer: Place, left: Found, link: Link, kind: Kind): Found | undefined {
-  if (link.after === '~') return interfaceOf(viewer, left, link.name);
+function step(viewer: Place, left: Found | undefined, link: Link, kind: Kind): Found | undefined {
   const resolved = resolve(left);
+  if (link.after === '~') {
+    // The interface of `obj->lif~m`, unless the document tells that `obj` does not implement it.
+    const info = resolved && classOf(resolved);
+    if (info && !implementsInterface(viewer, info, link.name)) return undefined;
+    return classNamed(viewer, link.name);
+  }
   if (!resolved) return undefined;
   const [name] = called(link.name, kind);
   if (link.selector === '-') return component(resolved, name);
-  const ref = classOf(resolved);
-  if (ref !== undefined) return classMember(viewer, ref, link, kind);
+  const info = classOf(resolved);
+  if (info) return classMember(viewer, info, link, kind);
   // A data reference: `lr->*` is what it points to, `lr->comp` a component of that.
   const target = dereference(resolved);
-  if (name === '*') return target;
-  const line = resolve(target);
-  return line && component(line, name);
+  return name === '*' ? target : component(resolve(target), name);
 }
 
+/** Whether the selector at `i` of a path reaches only static members: `=>`, also in `lcl=>lif~`. */
+const staticsOnly = (path: readonly string[], i: number): boolean =>
+  path[path[i] === '~' ? i - 2 : i] === '=>';
+
 /**
- * What a chain of names and selectors gives at the place, as partsOf splits its text, lower case
- * (a selector last: what the chain before it gives).
+ * What a chain of one or more names and the selectors between them gives at the place, as partsOf
+ * splits its text, lower case (a selector last: what the chain before it gives).
  */
 export function resolvePath(place: Place, path: readonly string[], kind: Kind): Found | undefined {
   return nested(() => {
-    let found = start(place, path[0] ?? '', path[1], kind);
-    let statics = false;
-    for (let i = 2; found && i < path.length; i += 2) {
-      const selector = path[i - 1];
-      if (selector !== '~') statics = selector === '=>';
-      const link = { selector, name: path[i] ?? '', after: path[i + 1], statics };
+    const [first, next] = path;
+    let found = start(place, first!, next, kind);
+    for (let i = 1; i + 1 < path.length; i += 2) {
+      const link = {
+        selector: path[i],
+        name: path[i + 1]!,
+        after: path[i + 2],
+        statics: staticsOnly(path, i),
+      };
       found = step(place, found, link, kind);
     }
     return found;
   });
 }
 
-const resolveText = (place: Place, text: string, kind: Kind): Found | undefined =>
-  resolvePath(place, partsOf(text), kind);
+const isTyped = (found: Found | undefined): found is Typed => found?.typing !== undefined;
 
 /**
  * Follows `type` and `like` to the last typing the document tells: a class or components, or a
- * name it does not declare, which a type outside it may have.
+ * name it does not declare, which a type outside it may have. Undefined for declarations that name
+ * each other in a circle.
  */
 function follow(found: Found | undefined): Typed | undefined {
   return nested(() => {
     const seen = new Set<Typing>();
-    for (let next = found; next?.typing && !seen.has(next.typing);) {
-      const last = next as Typed;
-      const { like, type, externalType } = last.typing;
-      seen.add(last.typing);
-      const path = like ?? type;
-      if (path === undefined || externalType) return last;
-      next = resolveText(last.site, path, like === undefined ? 'type' : 'data');
+    for (let last = found; isTyped(last) && !seen.has(last.typing);) {
+      const { typing, site } = last;
+      const { like, type, externalType } = typing;
+      seen.add(typing);
+      const name = like ?? type;
+      if (name === undefined || externalType) return last;
+      const next = resolvePath(site, partsOf(name), like === undefined ? 'type' : 'data');
       // Not its own declaration: `TYPES mara TYPE mara` names a type outside the document.
-      if (!next || next.typing === last.typing) return last;
+      if (!next || next.typing === typing) return last;
+      last = next;
     }
     return undefined;
   });
@@ -396,7 +397,7 @@ export function resolve(found: Found | undefined): Typed | undefined {
  */
 function beforeSelector(place: Place, path: readonly string[], kind: Kind): Typed | undefined {
   const left = follow(resolvePath(place, path, kind));
-  if (!left || path.at(-1) !== '->' || classOf(left) !== undefined) return left;
+  if (!left || path.at(-1) !== '->' || classOf(left)) return left;
   return follow(dereference(left));
 }
 
@@ -412,83 +413,75 @@ export function terminalTypeName(
 ): string | undefined {
   const parts = path.map((part) => part.toLowerCase());
   // A bare type name is no data object, though `TYPE s-comp` may name one's component.
-  if (kind === 'type' && parts.length === 2 && !hasVisibleName(place, parts[0] ?? '', kind))
+  if (kind === 'type' && parts.length === 2 && !hasVisibleName(place, parts[0]!, kind))
     return undefined;
   const typing = beforeSelector(place, parts, kind)?.typing;
   return typing?.type ?? typing?.like;
 }
 
 /** The labels of a structure's components, those INCLUDE takes over in its place. */
-function componentLabels({ typing, site }: Typed): string[] {
-  const own = [...(typing.components?.values() ?? [])].map(({ label }) => label);
-  const labels: string[] = [];
-  let taken = 0;
-  for (const include of typing.includes ?? []) {
-    labels.push(...own.slice(taken, include.index));
-    taken = include.index;
-    const included = nested(() => {
-      const target = resolve(given(site, include.typing));
-      return target && componentLabels(target);
+const componentLabels = ({ typing, site }: Typed): string[] =>
+  (typing.components ?? []).flatMap((part) => {
+    if ('label' in part) return [part.label];
+    const labels = nested(() => {
+      const included = resolve({ typing: part.include, site });
+      return included && componentLabels(included);
     });
-    for (const label of included ?? []) labels.push(label + include.suffix);
-  }
-  return [...labels, ...own.slice(taken)];
-}
+    return (labels ?? []).map((label) => label + part.suffix);
+  });
+
+/** The names of a class and of the classes it inherits from, also one the document does not define. */
+const ancestry = (place: Place, key: string): string[] => [
+  key,
+  ...lineage(place, key).flatMap(({ parent }) => parent ?? []),
+];
 
 /**
- * A class or interface and the interfaces it implements, itself, by a class it inherits from or
- * by an interface that composes them: each with the classes it inherits from. Unless `all`, only
- * interfaces listed in a section that code at the place sees.
+ * The names of the interfaces a class or interface implements, itself, by a class it inherits
+ * from or by an interface that composes them. Unless `all`, only interfaces listed in a section
+ * that code at the place sees.
  */
-function composed(place: Place, root: string, all = false): [string, ClassInfo[]][] {
-  const found: [string, ClassInfo[]][] = [];
-  const names = new Set([root]);
+function interfacesOf(place: Place, key: string, all = false): string[] {
+  const names = new Set([key]);
   // Iterating a set also visits the names added meanwhile, each once.
-  for (const name of names) {
-    const chain = lineage(place, name);
-    found.push([name, chain]);
-    const interfaces = chain.flatMap((info) =>
-      classScope(place, info).interfaces.filter((listed) => all || visible(place, info, listed)),
+  for (const composing of names) {
+    const listed = lineage(place, composing).flatMap((info) =>
+      classScope(place, info).interfaces.filter((one) => all || visible(place, info, one)),
     );
-    for (const listed of interfaces) names.add(listed.name);
+    for (const { name } of listed) names.add(name);
   }
-  return found;
+  // Not itself, also where interfaces compose each other.
+  return [...names].slice(1);
 }
 
 /**
- * Whether a class or interface implements the interface `key` where the viewer sees it, itself or
- * by one it inherits from or composes. One the document does not define, or whose superclass it
- * does not, may.
+ * Whether a class or interface implements the interface `key` where the viewer sees it. One that
+ * inherits from or implements something the document does not define may.
  */
-function implementsInterface(viewer: Place, ref: string, key: string): boolean {
-  for (const [name, chain] of composed(viewer, ref)) {
-    const parent = chain.at(-1)?.parent;
-    if (!chain.length || (parent !== undefined && !viewer.global.classes.has(parent))) return true;
-    if (name === key && name !== ref) return true;
-  }
-  return false;
+function implementsInterface(viewer: Place, info: ClassInfo, key: string): boolean {
+  const interfaces = interfacesOf(viewer, info.key);
+  return (
+    interfaces.includes(key) ||
+    [...ancestry(viewer, info.key), ...interfaces].some((name) => !definitionOf(viewer, name))
+  );
 }
 
 /**
  * Whether code at the place sees a member `info` declares: a public one anywhere, a protected one
  * in the class and its subclasses, a private one in the class; any in friends and their subclasses.
  */
-function visible(place: Place, info: ClassInfo, member: Pick<Member, 'visibility'>): boolean {
-  if (member.visibility === 'public') return true;
-  const own = lineage(place, ownerKey(place));
-  if (own[0] === info || (member.visibility === 'protected' && own.includes(info))) return true;
-  return befriended(place, info);
-}
-
-/** Whether `info` names as a friend a class around the place, one it inherits from or an interface. */
-function befriended(place: Place, { friends }: ClassInfo): boolean {
-  const root = ownerKey(place);
-  if (!friends.length || root === undefined) return false;
-  for (const [name, chain] of composed(place, root, true)) {
-    if ([name, ...chain.map(({ label }) => label.toLowerCase())].some((n) => friends.includes(n)))
-      return true;
-  }
-  return false;
+function visible(
+  place: Place,
+  info: ClassInfo,
+  { visibility }: { visibility: Visibility },
+): boolean {
+  const { owner } = place;
+  if (visibility === 'public' || owner === info) return true;
+  if (!owner) return false;
+  if (visibility === 'protected' && lineage(place, owner.key).includes(info)) return true;
+  // A friend is a class, or an interface that friends implement.
+  const kin = new Set([...ancestry(place, owner.key), ...interfacesOf(place, owner.key, true)]);
+  return info.friends.some((name) => kin.has(name));
 }
 
 /**
@@ -500,42 +493,18 @@ function befriended(place: Place, { friends }: ClassInfo): boolean {
 export function sees(place: Place, info: ClassInfo, member: Member): boolean {
   if (!visible(place, info, member) || (!member.isStatic && inStaticMethod(place))) return false;
   // Implementations follow their definition: they see all of it.
-  return info.from + visibleFrom(classScope(place, info), member.at) < place.pos;
+  return info.from + member.from < place.pos;
 }
 
 /** Whether the method around the place is declared with CLASS-METHODS. */
 export function inStaticMethod(place: Place): boolean {
-  const name = methodName(place);
-  return name !== null && memberOf(place, ...name)?.isStatic === true;
+  const method = methodName(place);
+  return !!method && membersNamed(place, method.of, method.name)[0]?.member.isStatic === true;
 }
 
-/** The member `key` of a class or interface or of the nearest class it inherits from. */
-function memberOf(place: Place, owner: string | undefined, key: string): Member | undefined {
-  for (const info of lineage(place, owner)) {
-    const member = memberNamed(place, info, key);
-    if (member) return member;
-  }
-  return undefined;
-}
-
-/** The member `key` (lower case) a class or interface declares, see declaredMembers. */
-function memberNamed(place: Place, info: ClassInfo, key: string): Member | undefined {
-  const { members, aliases } = classScope(place, info);
-  const member = members.get(key);
-  const [owner, name] = aliases.get(key)?.split('~') ?? [];
-  if (!member || name === undefined) return member;
-  const target = nested(() => memberOf(place, owner, name));
-  if (!target) return member;
-  const option = { ...target.option, label: member.option.label };
-  return { ...member, option, isStatic: target.isStatic };
-}
-
-/**
- * The members a class or interface declares, an alias with the kind of what it stands for (a
- * static method, an attribute, a constant) and its own name and section.
- */
+/** The members a class or interface declares, an alias with the kind of what it stands for. */
 export const declaredMembers = (place: Place, info: ClassInfo): Member[] =>
-  [...classScope(place, info).members.keys()].flatMap((key) => memberNamed(place, info, key) ?? []);
+  [...classScope(place, info).members.values()].map((member) => unaliased(place, member));
 
 /**
  * Whether a member can follow a selector: none reaches an event (RAISE EVENT and SET HANDLER name
@@ -544,23 +513,26 @@ export const declaredMembers = (place: Place, info: ClassInfo): Member[] =>
 const selectable = ({ option, isStatic }: Member, statics: boolean): boolean =>
   option.type !== 'event' && (statics ? isStatic : option.type !== 'type');
 
+const prefixed = (option: Completion, prefix: string): Completion => ({
+  ...option,
+  label: prefix + option.label,
+});
+
 /** The members of a class or interface the place sees and those it inherits; interfaces' as `zif~name`. */
-function classMembers(place: Place, root: string, statics: boolean): Completion[] {
-  const options: Completion[] = [];
-  for (const [name, chain] of composed(place, root)) {
-    const members = chain.flatMap((info) =>
-      declaredMembers(place, info).filter(
-        (member) => selectable(member, statics) && visible(place, info, member),
-      ),
-    );
-    const prefix = name === root ? '' : `${chain[0]?.label}~`;
-    for (const { option } of members) options.push({ ...option, label: prefix + option.label });
-  }
-  return options;
+function classMembers(place: Place, { key }: ClassInfo, statics: boolean): Completion[] {
+  const offered = (info: ClassInfo, prefix = '') =>
+    declaredMembers(place, info)
+      .filter((member) => selectable(member, statics) && visible(place, info, member))
+      .map(({ option }) => prefixed(option, prefix));
+  const interfaces = interfacesOf(place, key).flatMap((name) => lineage(place, name));
+  return [
+    ...lineage(place, key).flatMap((info) => offered(info)),
+    ...interfaces.flatMap((info) => offered(info, `${info.label}~`)),
+  ];
 }
 
 /** Leaves out options named like an earlier one, in any case. */
-function distinct(options: Completion[]): Completion[] {
+export function distinct(options: readonly Completion[]): Completion[] {
   const seen = new Set<string>();
   return options.filter(({ label }) => {
     const { size } = seen;
@@ -577,11 +549,9 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   const parts = path.map((part) => part.toLowerCase());
   const selector = parts.at(-1);
   const left = beforeSelector(place, parts, 'data');
-  const ref = left && classOf(left);
-  if (ref !== undefined && selector !== '-') {
-    const statics = parts.findLast((part) => /^(?:->|=>|-)$/u.test(part)) === '=>';
-    return distinct(classMembers(place, ref, statics));
-  }
-  if (!left?.typing.components || (selector !== '-' && selector !== '->')) return null;
+  const info = left && classOf(left);
+  if (info && selector !== '-')
+    return distinct(classMembers(place, info, staticsOnly(parts, parts.length - 1)));
+  if (!left?.typing.components || selector === '=>') return null;
   return distinct(componentLabels(left).map((label) => ({ label, type: 'property' })));
 }

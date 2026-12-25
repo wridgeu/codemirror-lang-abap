@@ -5,10 +5,10 @@ import { CompletionContext, type CompletionResult } from '@codemirror/autocomple
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 
+import { chainEnd, chainOf, chainStart, isChainOperand, isTableIndex } from '../src/chains.ts';
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { declarationOf, nameAt, occurrences } from '../src/references.ts';
-import { chainEnd, chainOf, chainStart, isChainOperand, isTableIndex } from '../src/scope.ts';
 import { parsed } from './parsed.ts';
 
 const doc = [

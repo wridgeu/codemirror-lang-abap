@@ -456,15 +456,15 @@ Completion offers:
   fields in typing order; a name that repeats (the class name of a definition and implementation)
   is typed once;
 - names the document declares, typed by their declaration: classes and interfaces, methods
-  (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
-  `CONSTANTS` (`constant`), and as variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`,
-  `DATA(name)`), parameters (event handlers' too), select-options, ranges, field symbols, events,
-  aliases, enumerations (`BEGIN OF ENUM`: its values as constants) and macros (`DEFINE`, as
-  `function`). Offered are the global ones and those of the enclosing method, form, function
-  module or module. In a method, also its parameters (from the METHODS declaration) and the
-  members of its class and of the superclasses the document defines that it sees. Attributes,
-  parameters and types of a class stay in its definition and methods; its method names are
-  global. A nearer name hides a farther one of the same name in any case;
+  (`METHODS`, `CLASS-METHODS`), events, forms, function modules, modules and macros (`function`),
+  `TYPES` and enumerations (`type`), `CONSTANTS` and the values of enumerations (`constant`), and as
+  variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`, `DATA(name)`), parameters (event
+  handlers' too), select-options, ranges and field symbols; aliases as what they stand for. Offered
+  are the global ones and those of the enclosing method, form, function module or module. In a
+  method, also its parameters (from the METHODS declaration) and the members of its class and of the
+  superclasses the document defines that it sees. Attributes, parameters and types of a class stay in
+  its definition and methods; its method names are global. A nearer name hides a farther one of the
+  same name in any case;
 - after `me->`, `super->`, `lcl=>`, `lif~` or `ref->` (`ref` declared `TYPE REF TO lcl`,
   `NEW lcl( )`, `CAST lcl( )` or from a method's RETURNING parameter, `DATA(ref) = lcl=>create(
   )`), and after a call (`lcl=>create( )->`, `lo->get( )-`, `NEW lcl( )->`): the members of a
