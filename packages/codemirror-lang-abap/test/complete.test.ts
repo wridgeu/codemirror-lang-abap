@@ -85,6 +85,7 @@ describe('declared names', () => {
     assert.deepEqual(names(`${open}    §\n  METHOD n.\n  ENDMETHOD.`), ['lv']);
     assert.deepEqual(names(`${open}    IF a.\n      §\nFORM f.\nENDFORM.`), ['lv', 'f']);
     assert.deepEqual(names(`${open}  ENDMETHOD.\n  §\n  METHOD n.\n  ENDMETHOD.`), []);
+    assert.deepEqual(names(`${open}  ENDMETHOD.§`), []);
   });
 });
 

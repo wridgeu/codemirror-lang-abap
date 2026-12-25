@@ -101,7 +101,7 @@ export interface Place {
 /** The scopes and class around `pos`. */
 export function placeAt(tree: Tree, pos: number, doc: Text): Place {
   const place: Place = { tree, doc, global: globalScope(tree, doc), pos };
-  const innermost = openBlock(tree.resolveInner(pos, -1), pos);
+  const innermost = openBlock(tree.resolveInner(pos), pos);
   for (let node: SyntaxNode | null = innermost; node; node = node.parent) {
     if (PROCEDURES.has(node.name))
       place.local ??= {
