@@ -845,3 +845,80 @@ x = 1.
 ==>
 
 Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."))
+
+# Keywords behind a statement that starts with a name and lacks its period
+
+x = a
+METHODS m FOR TESTING.
+x = a
+METHODS m FOR EVENT e OF c IMPORTING sender.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))
+
+# A procedure called load behind a statement without its period
+
+x = a
+FORM load.
+ENDFORM.
+x = a
+FUNCTION load.
+ENDFUNCTION.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."),Statement(Identifier,Operator,Identifier),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."))
+
+# A procedure header and an IF below a statement without its period
+
+x = a
+FORM f USING VALUE(b) TYPE i.
+ENDFORM.
+SELECT a FROM t INTO TABLE lt
+IF cast( a ) = 1.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier),FormBlock(BlockHeader(FORM,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDFORM,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier),IfBlock(BlockHeader(IF,Identifier,ParenGroup("(",Identifier,")"),Operator,Number,"."),ENDIF,"."))
+
+# A statement that starts with a hyphenated keyword below one without its period
+
+SORT lt BY type
+MOVE-CORRESPONDING a TO b.
+SORT lt BY name
+SELECTION-SCREEN SKIP.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."))
+
+# A keyword as a name behind a bracket that is not closed yet
+
+IF a = b.
+  x = lt[ line
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,MissingClose)),ENDIF,"."))
+
+# Statements below an open bracket
+
+x = f( a
+DATA: type TYPE i, name TYPE string, BEGIN OF s, id TYPE i, END OF s.
+lo->m( EXPORTING a = b
+RAISE EXCEPTION TYPE cx.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,MissingClose),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Keyword,Identifier,MissingClose),"."))
+
+# A report event at the end of the text without its period
+
+GET spfli
+
+==>
+
+Program(Statement(Keyword,Identifier,⚠))

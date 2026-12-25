@@ -1,6 +1,6 @@
 import { ContextTracker, type InputStream, type LRParser, type Stack } from '@lezer/lr';
 
-import { RBRACE, RBRACKET, RPAREN, STAR } from './chars.ts';
+import { RBRACE, RBRACKET, RPAREN, STAR, isSpace } from './chars.ts';
 import { type Entry, readKnown, readName, wordSet } from './entries.ts';
 import * as terms from './parser.terms.ts';
 import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
@@ -31,7 +31,8 @@ export interface Block {
 /**
  * What the last token is to the word after it:
  * - `start`: there is none, a statement starts here
- * - `operand`: one ends (a name, a literal, a closed bracket group or a template)
+ * - `operand`: one ends (a name, a literal, a closed bracket group, a template or the `*` that
+ *   stands for all columns)
  * - `operator`: one awaits an operand (`=`, a `+` between operands or as a sign, the `/` of WRITE,
  *   EQ, BIT-NOT, the `{` of a template)
  * - `type`: the type of a constructor operator or a part of it (`VALUE ty`, `NEW zcl=>ty`, `CONV #`)
@@ -40,7 +41,7 @@ export interface Block {
  * - `chain`: the colon or a comma of a chained statement. What is before the colon goes on: `WRITE:
  *   a, b` is `WRITE a. WRITE b.`, so the rest of the context is the one there
  * - `comma`: another one; `paren` for `(` and `bracket` for `[`
- * - `other`: a selector, or the `*` that stands for all columns
+ * - `other`: a selector
  */
 type Last =
   | 'start'
@@ -105,18 +106,14 @@ const LIST_HEADS = wordSet('by key components comparing fields select single dis
 export const afterKeyword = ({ keyword }: Pick<Context, 'keyword'>, words: ReadonlySet<string>) =>
   keyword !== null && words.has(keyword.word);
 
-// `WITH EMPTY KEY`, `WITH DEFAULT KEY` and `ORDER BY PRIMARY KEY` have no components.
-const KEYS_WITHOUT_NAMES = wordSet('empty default primary');
+// Before a head without names: `WITH EMPTY KEY`, `ORDER BY PRIMARY KEY`, `TRANSPORTING NO FIELDS`.
+const WITHOUT_NAMES = wordSet('empty default primary no all');
 
-/** The keyword whose list of names goes on after a token: `last` and `keyword` as in `after`. */
-function namesAfter(context: Context, last: Last, keyword: Entry | null) {
-  if (keyword) {
-    return LIST_HEADS.has(keyword.word) && !afterKeyword(context, KEYS_WITHOUT_NAMES)
-      ? keyword
-      : null;
-  }
-  const goesOn = last === 'operand' || last === 'other';
-  return goesOn ? context.names : null;
+/** The keyword whose list of names goes on after a token, `keyword` if it is one: up to the next. */
+function namesAfter(context: Context, keyword: Entry | null) {
+  if (!keyword) return context.names;
+  const isHead = LIST_HEADS.has(keyword.word) && !afterKeyword(context, WITHOUT_NAMES);
+  return isHead ? keyword : null;
 }
 
 /** The context at the start of a statement in `block`, in a structure if `structures` are open. */
@@ -151,7 +148,7 @@ function after(context: Context, last: Last, keyword: Entry | null = null): Cont
     group,
     first,
     chain,
-    names: namesAfter(context, last, keyword),
+    names: namesAfter(context, keyword),
   };
 }
 
@@ -167,8 +164,8 @@ function openGroup(outer: Context, close: number): Group {
  */
 const closed = (context: Context) => after(context.group?.outer ?? context, 'operand');
 
-/** The table entry of the keyword at the input position, as the tokenizer read it. */
-const keywordHere = (input: InputStream) => readKnown(input, readName(input, 0))?.entry ?? null;
+/** The table entry of the keyword at the input position: the tokenizer reads known words as such. */
+const keywordHere = (input: InputStream) => readKnown(input, readName(input, 0))!.entry;
 
 /** What a token does to the context, apart from being the last one. */
 type Role =
@@ -234,15 +231,7 @@ const TERMS_OF_ROLE: readonly (readonly [Role | undefined, readonly number[]])[]
   // Not part of the statement, or no token of it: the last one stays.
   [
     undefined,
-    [
-      terms.LineComment,
-      terms.SqlComment,
-      terms.Pragma,
-      terms.nameEscape,
-      terms.Invalid,
-      terms.TemplateEscape,
-      terms.structBreak,
-    ],
+    [terms.LineComment, terms.SqlComment, terms.Pragma, terms.Invalid, terms.TemplateEscape],
   ],
 ];
 
@@ -252,12 +241,11 @@ let roles: (Role | undefined)[] | null = null;
 
 /**
  * The role of each term. The remaining named terms are keywords; unnamed ones (spaces, template
- * text) have none.
+ * text, the `!` before a name, the end of a structure without its END) have none.
  */
 function rolesOf(parser: LRParser) {
   const byTerm = parser.nodeSet.types.map(
-    ({ name }): Role | undefined =>
-      ROLE_OF_SYMBOL.get(name) ?? (/^[A-Z]/u.test(name) ? 'keyword' : undefined),
+    ({ name }): Role | undefined => ROLE_OF_SYMBOL.get(name) ?? (name ? 'keyword' : undefined),
   );
   for (const [role, list] of TERMS_OF_ROLE) for (const term of list) byTerm[term] = role;
   return byTerm;
@@ -284,45 +272,53 @@ export function firstBefore({ first, keyword, before }: Context, word: string) {
   return isAnother ? keyword!.word : first;
 }
 
-/** The context before the colon if an item of a chained statement starts after a token, else null. */
-function headOfItem(context: Context, role: Role) {
-  if (context.group) return null;
-  if (role === 'colon') return context.chain ?? context;
-  return role === 'comma' ? context.chain : null;
-}
+/** The context where an item of a chained statement starts: it goes on after `head`. */
+const startOfItem = ({ block, structures }: Context, head: Context): Context => ({
+  ...head,
+  block,
+  structures,
+  last: 'chain',
+  chain: head,
+});
 
-/** The context after the token with the role `role` at the input position. */
+/** The context after the token with the role `role` from the input position to the offset `end`. */
 function afterToken(
   context: Context,
   role: Exclude<Role, 'close' | 'end'>,
   input: InputStream,
+  end: number,
 ): Context {
-  const head = headOfItem(context, role);
-  if (head) {
-    const { block, structures } = context;
-    return { ...head, block, structures, last: 'chain', chain: head };
-  }
+  const { chain, group } = context;
+  if (role === 'colon') return startOfItem(context, chain ?? context);
+  // Not a comma in brackets that the item opened: `WRITE: f( a, b ), c`.
+  if (role === 'comma' && chain && chain.group === group) return startOfItem(context, chain);
   const keyword = role === 'keyword' ? keywordHere(input) : null;
   const isOperand = afterKeyword({ keyword }, SQL_OPERANDS) && SQL_STATEMENTS.has(context.first);
   const next = isOperand
     ? after(context, 'operand')
-    : after(context, lastOf(context, role, input), keyword);
+    : after(context, lastOf(context, role, input, end), keyword);
   if (context.last === 'start') next.first = keyword?.word ?? '';
   else if (keyword) next.first = firstBefore(context, keyword.word);
   return next;
 }
 
-/** What the token with the role `role` at the input position is to the word after it. */
-function lastOf(context: Context, role: Exclude<Role, 'close' | 'end'>, input: InputStream): Last {
+/** What the token of afterToken is to the word after it. */
+function lastOf(
+  context: Context,
+  role: Exclude<Role, 'colon' | 'close' | 'end'>,
+  input: InputStream,
+  end: number,
+): Last {
   if (role === 'expression') return 'operator';
   if (role === 'operand' || role === 'other' || role === 'symbol') {
     const ofType = context.last === 'type' || afterKeyword(context, CONSTRUCTOR_OPERATOR_SET);
-    if (ofType) return 'type';
+    // `(` stands directly after a type: `VALUE ty( )`, not `DATA a VALUE b LIKE c`.
+    const isValue = role === 'operand' && isSpace(input.peek(end));
+    if (ofType && !isValue) return 'type';
   }
-  if (role === 'colon') return 'other';
   if (role !== 'symbol') return role;
   const isAllColumns = input.next === STAR && context.last !== 'operand'; // `SELECT *`
-  return isAllColumns ? 'other' : 'operator';
+  return isAllColumns ? 'operand' : 'operator';
 }
 
 /**
@@ -342,31 +338,27 @@ export const MAX_BLOCK_DEPTH = 1000;
  */
 const hashOfDepth = (depth: number) => (depth > MAX_BLOCK_DEPTH / 2 ? depth : 0);
 
-// Term-indexed lookup tables, sized to hold every exported parser term.
-const TERM_TABLE_SIZE = Math.max(...Object.values(terms)) + 1;
-
 // Openers whose block decides how a word inside reads, however deep: the block's mask.
 export const IN_PROCEDURE = 1;
 export const IN_CASE = 2;
 export const IN_IF = 4;
 export const IN_TRY = 8;
 export const IN_FLOW_LOGIC = 16;
-const MASK_OF = new Uint8Array(TERM_TABLE_SIZE);
-MASK_OF[terms.METHOD] = IN_PROCEDURE;
-MASK_OF[terms.AmdpMethod] = IN_PROCEDURE;
-MASK_OF[terms.FORM] = IN_PROCEDURE;
-MASK_OF[terms.FUNCTION] = IN_PROCEDURE;
-MASK_OF[terms.MODULE] = IN_PROCEDURE;
-MASK_OF[terms.CASE] = IN_CASE;
-MASK_OF[terms.IF] = IN_IF;
-MASK_OF[terms.ON] = IN_IF;
-MASK_OF[terms.TRY] = IN_TRY;
-MASK_OF[terms.FlowEvent] = IN_FLOW_LOGIC;
+const MASK_OF: ReadonlyMap<number, number> = new Map([
+  [terms.METHOD, IN_PROCEDURE],
+  [terms.AmdpMethod, IN_PROCEDURE],
+  [terms.FORM, IN_PROCEDURE],
+  [terms.FUNCTION, IN_PROCEDURE],
+  [terms.MODULE, IN_PROCEDURE],
+  [terms.CASE, IN_CASE],
+  [terms.IF, IN_IF],
+  [terms.ON, IN_IF],
+  [terms.TRY, IN_TRY],
+  [terms.FlowEvent, IN_FLOW_LOGIC],
+]);
 
 // Block and branch nodes by the term that opens them (shifted once, reduced once).
-const NODE_OF = new Uint16Array(TERM_TABLE_SIZE);
-const NODES = new Uint8Array(TERM_TABLE_SIZE);
-for (const [opener, node] of [
+const NODE_OF: ReadonlyMap<number, number> = new Map([
   [terms.CLASS, terms.ClassBlock],
   [terms.INTERFACE, terms.InterfaceBlock],
   [terms.SectionKeyword, terms.SectionBlock],
@@ -401,13 +393,11 @@ for (const [opener, node] of [
   [terms.ENHANCEMENT_SECTION, terms.EnhancementSectionBlock],
   [terms.DEFINE, terms.DefineBlock],
   [terms.EXEC, terms.ExecSqlBlock],
-] as const) {
-  NODE_OF[opener] = node;
-  NODES[node] = 1;
-}
+]);
+const NODES: ReadonlySet<number> = new Set(NODE_OF.values());
 
 /** Whether the token `term` opens a block or branch. */
-export const opensBlock = (term: number) => (NODE_OF[term] ?? 0) > 0;
+export const opensBlock = (term: number) => NODE_OF.has(term);
 
 const LOOP_CODE = { loop: 1, sql: 2 } as const;
 
@@ -421,7 +411,7 @@ function loopIn(parent: Block, opener: number): Loop {
 /** The block `opener` opens in `parent`. */
 function openBlock(parent: Block, opener: number): Block {
   const loop = loopIn(parent, opener);
-  const mask = parent.mask | (MASK_OF[opener] ?? 0);
+  const mask = parent.mask | (MASK_OF.get(opener) ?? 0);
   const depth = parent.depth + 1;
   const loopCode = loop ? LOOP_CODE[loop] : 0;
   const code = ((opener * 3 + loopCode) * 64 + mask) * 1024 + hashOfDepth(depth);
@@ -459,7 +449,9 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     // Error recovery inserts tokens that the text does not have, without a length. They open their
     // block or group, but the next word reads by the token before them.
     const inserted = stack.pos === input.pos;
-    const next = inserted ? { ...context } : afterToken(context, role, input);
+    const next = inserted
+      ? { ...context }
+      : afterToken(context, role, input, stack.pos - input.pos);
     const close = CLOSE_OF.get(role);
     if (close) next.group = openGroup(context, close);
     if (term === terms.BEGIN) next.structures++;
@@ -473,12 +465,9 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     // The text of a template gives no tokens.
     if (term === terms.StringTemplate) return after(context, 'operand');
     if (term === terms.StructBlock) return { ...context, structures: context.structures - 1 };
-    if (!NODES[term]) return context;
-    // Error recovery can leave inner blocks open: close up to the block that ends.
-    for (let { block } = context; block.parent; block = block.parent) {
-      if (NODE_OF[block.opener] === term) return { ...context, block: block.parent, structures: 0 };
-    }
-    return context;
+    if (!NODES.has(term)) return context;
+    // Error recovery ends blocks from the inside out too: this is the innermost one.
+    return { ...context, block: context.block.parent!, structures: 0 };
   },
   reuse(context, node) {
     // A template a statement starts with: its text gives no tokens, so it has the hash there.

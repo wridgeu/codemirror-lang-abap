@@ -34,6 +34,15 @@ it('parses any input into a tree that covers it exactly', () => {
   );
 });
 
+it('skips each character that starts no token', () => {
+  const chars = Array.from({ length: 0x180 }, (_, code) => String.fromCharCode(code));
+  for (const char of chars.filter((c) => /[^\t\n\r -~]|[{;\\]/u.test(c))) {
+    const tree = parser.parse(`x ${char} = 1.`).toString();
+    const statement = 'Statement(Identifier,Invalid,Operator,Number,".")';
+    assert.equal(tree, `Program(${statement})`, JSON.stringify(char));
+  }
+});
+
 it('reparses an edit incrementally into the same tree as a fresh parse', () => {
   // The tokenizer looks behind the token start, which Lezer does not track for node reuse.
   const docAndEdits = abapSource().chain((doc) =>

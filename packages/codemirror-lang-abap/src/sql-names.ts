@@ -84,6 +84,8 @@ const CLAUSES = new Map<string, SqlName>([
 ]);
 // Pairs in which such a word starts no clause.
 const NO_CLAUSE = new Set(['insert into', 'corresponding fields', 'for update', 'set structure']);
+// Words between JOIN and the table: `WITH ASSOCIATIONS ( JOIN TO ONE tab AS _b ON ... )`.
+const CARDINALITY = new Set(['to', 'one', 'many']);
 // What the one name after these words is, whatever it is spelled like: an alias, a pattern.
 const NAME_AFTER = new Map<string, SqlName>([
   ['as', 'other'],
@@ -215,7 +217,7 @@ class SqlReader {
   read(): void {
     for (let i = 0; i < this.runs.length; i++) {
       if (this.isNamed(i)) this.nameAfter(i++);
-      else if (this.names === 'table') this.source(i);
+      else if (this.names === 'table' && !CARDINALITY.has(this.word(i))) this.source(i);
       else if (this.startsClause(i)) this.clause(i);
       else this.operand(i);
     }

@@ -3,7 +3,7 @@ import { it } from 'node:test';
 
 import type { InputStream } from '@lezer/lr';
 
-import { readName } from '../src/entries.ts';
+import { readName, wordSet } from '../src/entries.ts';
 import { parser } from '../src/index.ts';
 
 const hashOf = (word: string) => {
@@ -13,6 +13,10 @@ const hashOf = (word: string) => {
 
 /** The node of the last word of `source`, which ends in a period. */
 const lastWord = (source: string) => parser.parse(source).resolve(source.length - 1, -1).name;
+
+it('takes the words of a list with any blanks around them', () => {
+  assert.deepEqual([...wordSet('\n  if  else\n  do\n')], ['if', 'else', 'do']);
+});
 
 it('reads a name that has the hash of a keyword as a name', () => {
   for (const [name, keyword] of Object.entries({

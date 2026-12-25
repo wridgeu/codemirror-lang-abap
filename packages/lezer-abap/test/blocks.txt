@@ -1163,3 +1163,24 @@ ENDCASE.
 ==>
 
 Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Keyword,Identifier,StaticSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Identifier,StructureSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),ENDIF,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Keyword,Identifier,StaticSelector,Identifier,ParenGroup("(",Identifier,Keyword,Number,Keyword,Number,")"),".")),ENDCASE,"."))
+
+# EXEC without SQL opens no block
+
+EXEC.
+x = 1.
+exec 'a' b.
+x = 1.
+
+==>
+
+Program(Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,String,Identifier,"."),Statement(Identifier,Operator,Number,"."))
+
+# Pipes between names in native SQL
+
+EXEC SQL.
+  SELECT a | b, c || d INTO :e FROM t
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,Keyword,":",Identifier,Keyword,Identifier,ENDEXEC,"."))

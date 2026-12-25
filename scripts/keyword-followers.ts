@@ -7,8 +7,9 @@ import { END, NAME, type Place, wordPlaces } from './abaplint-grammar.ts';
 
 export const FOLLOWERS_FILE = new URL('../packages/lezer-abap/src/followers.ts', import.meta.url);
 
-// A keyword right before `(` or `=` is read by that: a function, DATA( ), a template's option.
-const READ_BY = /^(?:=|\(W?ParenLeftW?\))$/u;
+// A keyword directly before `(` or before `=` is read by that: a function, DATA( ), a template's
+// option.
+const READ_BY = /^(?:=|\(ParenLeftW?\))$/u;
 const CLOSER = /^(?:[)\]]|\((?:W?(?:Paren|Bracket)RightW?|StringTemplateEnd)\))$/u;
 const PLAIN_WORD = /^[a-z][\w-]*$/u;
 
@@ -27,16 +28,16 @@ const NAMES = new Set(NAME_KEYWORDS);
 /** What can follow a word or sign: the words, with the first words of the statements that have it. */
 type Followers = Map<string, Map<string, Set<string>>>;
 
-/** Adds `word` to the followers of `before`, with the statement's first words. */
-function addFollower(followers: Followers, before: string, word: string, first: string[]) {
-  let words = followers.get(before);
-  if (!words) followers.set(before, (words = new Map()));
-  let statements = words.get(word);
-  if (!statements) words.set(word, (statements = new Set()));
-  for (const w of first) statements.add(w);
+/** Adds `words` to the followers of `before`, with the statement's first words. */
+function addFollowers(followers: Followers, before: string, words: string[], first: string[]) {
+  let known = followers.get(before);
+  if (!known) followers.set(before, (known = new Map()));
+  for (const word of words) known.set(word, new Set([...(known.get(word) ?? []), ...first]));
 }
 
-const endsOperand = (word: string) => word === NAME || CLOSER.test(word);
+/** Whether `word` before another is an operand there: it reads as a name if it is no keyword. */
+const endsOperand = (word: string) =>
+  word === NAME || CLOSER.test(word) || (PLAIN_WORD.test(word) && !readsAsKeyword(word));
 
 /** The word at a place as a follower: `boxed.` too if an operand or the statement can end there. */
 const formsOf = ({ word, after }: Place) => [
@@ -44,31 +45,26 @@ const formsOf = ({ word, after }: Place) => [
   ...(after.some((w) => w === END || w === ',' || CLOSER.test(w)) ? [`${word}.`] : []),
 ];
 
-/** The signs before a place; `outside` holds the words that follow an operand outside of brackets. */
-function signsBefore({ before }: Place, word: string, outside: ReadonlySet<string>) {
+/** The signs for what comes before a place, apart from keywords. */
+function signsBefore({ before, inBrackets }: Place) {
   const signs: string[] = [];
-  if (before.some(endsOperand)) signs.push(outside.has(word) ? OPERAND : OPERAND_IN_BRACKETS);
+  if (before.some(endsOperand)) signs.push(inBrackets ? OPERAND_IN_BRACKETS : OPERAND);
   if (before.some((w) => /^\((?:W?ParenLeft.*)?$/u.test(w))) signs.push('(');
   if (before.some((w) => /^(?:\[|\(W?BracketLeft.*)$/u.test(w))) signs.push('[');
   return signs;
 }
 
-const behindOperand = (places: Place[]) =>
-  new Set(places.filter(({ before }) => before.some(endsOperand)).flatMap(formsOf));
-
 /** The words that can follow each keyword and sign in abaplint's statements. */
 function followersIn(statements: ReturnType<typeof wordPlaces>) {
   const followers: Followers = new Map();
-  const outer = wordPlaces({ brackets: false, operands: true });
-  for (const [i, { first, places }] of statements.entries()) {
-    const outside = behindOperand(outer[i]!.places);
-    const forms = places.flatMap((place) => formsOf(place).map((word) => ({ place, word })));
-    for (const { place, word } of forms) {
-      const signs = NAMES.has(place.word) ? signsBefore(place, word, outside) : [];
+  for (const { first, places } of statements) {
+    for (const place of places) {
+      const signs = NAMES.has(place.word) ? signsBefore(place) : [];
       const before = [...signs, ...place.before.filter(readsAsKeyword)];
-      for (const w of before) addFollower(followers, w, word, first);
+      for (const w of before) addFollowers(followers, w, formsOf(place), first);
     }
-    for (const w of first) if (NAMES.has(w)) addFollower(followers, STATEMENT_START, w, ['']);
+    const names = first.filter((w) => NAMES.has(w));
+    addFollowers(followers, STATEMENT_START, names, ['']);
   }
   return followers;
 }
@@ -81,9 +77,11 @@ function keywordFollowers(): Map<string, Map<string, string>> {
   const statements = wordPlaces({ brackets: true, operands: true });
   const followers = followersIn(statements);
   // abaplint omits these additions after ORDER BY PRIMARY KEY in a standalone SELECT.
-  for (const word of ['up', 'offset', 'bypassing']) addFollower(followers, 'key', word, ['select']);
+  addFollowers(followers, 'key', ['up', 'offset', 'bypassing'], ['select']);
   // abaplint has no common table expressions there: OPEN CURSOR c FOR WITH +cte AS ( ... ) SELECT.
-  addFollower(followers, 'for', 'with', ['open']);
+  addFollowers(followers, 'for', ['with'], ['open']);
+  // Nor the cardinality in WITH +cte AS ( ... ) WITH ASSOCIATIONS ( JOIN TO ONE t AS _b ON ... ).
+  addFollowers(followers, 'join', ['to'], ['with']);
   const beforeName = statements
     .flatMap(({ places }) => places)
     .filter(({ word, after }) => after.includes(NAME) && readsAsKeyword(word));
@@ -93,7 +91,8 @@ function keywordFollowers(): Map<string, Map<string, string>> {
 
 /**
  * The keywords in `words` that can follow `before`, with their statements: '' for any, where it is
- * in more than MAX_STATEMENTS or one that starts with a name.
+ * in one that starts with a name or behind a keyword in more than MAX_STATEMENTS. Behind an operand
+ * most keywords are in many statements, outside of brackets also in those that start with a name.
  */
 function statementsOf(before: string, words: ReadonlyMap<string, ReadonlySet<string>>) {
   const statements = new Map<string, string>();
@@ -101,8 +100,8 @@ function statementsOf(before: string, words: ReadonlyMap<string, ReadonlySet<str
     if (!readsAsKeyword(word.replace('.', ''))) continue;
     const first = [...words.get(word)!].toSorted();
     const plain = first.filter((w) => PLAIN_WORD.test(w));
-    const limited =
-      before === OPERAND || (first.length <= MAX_STATEMENTS && first.length === plain.length);
+    const few = before === OPERAND_IN_BRACKETS || first.length <= MAX_STATEMENTS;
+    const limited = before === OPERAND || (few && first.length === plain.length);
     statements.set(word, limited ? plain.join(',') : '');
   }
   for (const [w, first] of statements) if (statements.get(`${w}.`) === first) statements.delete(w);

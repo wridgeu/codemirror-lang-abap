@@ -25,7 +25,6 @@ import {
   namespaceLength,
   nextWord,
   operandEndsAt,
-  skipBlank,
 } from './chars.ts';
 import { type Context, afterKeyword, contextOf } from './context.ts';
 import {
@@ -64,11 +63,16 @@ import { readSymbol, selectorAt } from './symbols.ts';
 const TYPE_KEYWORDS = new Set(['type', 'like']);
 const TABLE_KINDS = new Set(['table', 'range']);
 const REF = new Set(['ref']);
+const CAST = new Set(['cast']);
+
+/** Whether the word is in the brackets of a function or CAST: `AVG( a AS dec( 1, 1 ) )`. */
+const inFunction = ({ group }: Context) =>
+  group !== null && (group.outer.last === 'operand' || afterKeyword(group.outer, CAST));
 
 /**
  * Whether a type name ending at `end` is in type position: TYPE i, LIKE, TABLE OF, RANGE OF, REF
- * TO, a constructor operator's type before `(` (CONV i( y ); in AT NEW x, x is a name), or AS
- * directly before `)` (CAST( a AS i )); other AS name aliases (`AS b`).
+ * TO, a constructor operator's type before `(` (CONV i( y ); in AT NEW x, x is a name), or AS in an
+ * ABAP SQL function (CAST( a AS i )); other AS name aliases (`AS b`).
  */
 function typePosition(input: InputStream, context: Context, end: number) {
   if (afterKeyword(context, TYPE_KEYWORDS)) return true;
@@ -76,9 +80,8 @@ function typePosition(input: InputStream, context: Context, end: number) {
   if (before === 'of') return afterKeyword(context.before!, TABLE_KINDS);
   // `ref` is a keyword only in a type: `MOVE ref TO i` reads it as a name.
   if (before === 'to') return afterKeyword(context.before!, REF);
-  if (input.peek(end) === LPAREN)
-    return before === 'as' || afterKeyword(context, CONSTRUCTOR_OPERATOR_SET);
-  return before === 'as' && input.peek(skipBlank(input, end)) === RPAREN;
+  if (before === 'as') return inFunction(context);
+  return input.peek(end) === LPAREN && afterKeyword(context, CONSTRUCTOR_OPERATOR_SET);
 }
 
 /** Whether ANY ending at `end` is the kind of a table: `TYPE ANY TABLE`, not `a TYPE any table TYPE i`. */

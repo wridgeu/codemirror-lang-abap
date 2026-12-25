@@ -277,9 +277,9 @@ describe('incremental reuse', () => {
     assert.ok(starts.some((start) => start >= insert.length + structure.length));
   });
 
-  it('reuses a block that a new one of the kind around it is put around', () => {
+  it('reuses a block that new ones of its kind are put around', () => {
     const block = `DO.\n${FAR}IF a = 1.\n${FAR}ENDIF.\nENDDO.\n`;
-    const { ranges } = reparse(FAR + block, 0, 'DO.\n', { p: TINY });
+    const { ranges } = reparse(FAR + block, 0, 'DO.\nDO.\n', { p: TINY });
     assert.ok(ranges.some(([from, to]) => to - from > 2 * FAR.length));
   });
 
@@ -295,9 +295,12 @@ describe('incremental reuse', () => {
   });
 
   it('reads the word after a reused template as one after an operand', () => {
-    // The text of a template gives no tokens. EQ is an operator only after an operand.
-    const { starts } = reparse(`${FAR}|abc| EQ ${'b'.repeat(30)}.\nENDDO.\n`, 1, ' ', { p: TINY });
-    assert.ok(starts.includes(FAR.length + 1), 'template');
+    // The text of a template gives no tokens. EQ is an operator only after an operand. The
+    // statement lacks its period, so it is not reused with the template.
+    const template = '|abc def ghi|';
+    const { ranges } = reparse(`${FAR}${template} EQ b`, 1, ' ', { p: TINY });
+    const from = FAR.length + 1;
+    assert.deepEqual(ranges.at(-1), [from, from + template.length]);
   });
 
   it('recovers from a syntax error as a fresh parse does', () => {

@@ -606,3 +606,55 @@ SELECT COUNT( * ) INTO x FROM t.
 ==>
 
 Program(Statement(Keyword,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,"."))
+
+# ORDER BY in the brackets of a window function and of STRING_AGG
+
+SELECT SUM( a ) OVER( PARTITION BY a, b ORDER BY c DESCENDING ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW ) AS d FROM t INTO TABLE @lt.
+SELECT STRING_AGG( a ORDER BY b ) AS c, STRING_AGG( a, ',' ORDER BY b DESCENDING ) AS d FROM t INTO @ls.
+
+==>
+
+Program(Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,OperatorWord,Keyword,Keyword,OperatorWord,Keyword,Keyword,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,")"),Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Identifier,",",String,Keyword,Keyword,Identifier,Keyword,")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."))
+
+# A comma in the nested brackets of a chained SELECT
+
+SELECT: SINGLE a FROM t WHERE ( b IN ( 1, 2 ) AND type = 3 ) INTO @x, SINGLE b FROM u INTO @y.
+SELECT: SUM( CASE WHEN a IN ( 1, 2 ) THEN b ELSE c END ) FROM t INTO @x.
+SELECT: row_number( ) OVER( PARTITION BY a, b ORDER BY c ) AS n FROM t INTO TABLE @lt.
+OPEN CURSOR: c FOR SELECT SUM( CASE WHEN a IN ( 1, 2 ) THEN b ELSE c END ) FROM t.
+WITH: +a AS ( SELECT b, type FROM t WHERE c IN ( 1, 2 ) ) SELECT SINGLE b FROM +a INTO @x.
+
+==>
+
+Program(Statement(Keyword,":",Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,OperatorWord,ParenGroup("(",Number,",",Number,")"),OperatorWord,Identifier,Operator,Number,")"),Keyword,HostVariable,",",Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,":",BuiltinFunction,ParenGroup("(",Keyword,Keyword,Identifier,OperatorWord,ParenGroup("(",Number,",",Number,")"),Keyword,Identifier,Keyword,Identifier,Keyword,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,":",BuiltinFunction,ParenGroup("(",")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,",",Identifier,Keyword,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,":",Identifier,Keyword,Keyword,BuiltinFunction,ParenGroup("(",Keyword,Keyword,Identifier,OperatorWord,ParenGroup("(",Number,",",Number,")"),Keyword,Identifier,Keyword,Identifier,Keyword,")"),Keyword,Identifier,"."),Statement(Keyword,":",Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Keyword,Identifier,Keyword,Operator,Identifier,Keyword,HostVariable,"."))
+
+# All columns before a clause, a comma and a set operator
+
+SELECT * FROM t INTO TABLE @lt.
+SELECT t~* FROM t INTO TABLE @lt.
+SELECT COUNT( * ) FROM t INTO @x.
+SELECT t~*, type FROM t INTO TABLE @lt.
+SELECT a FROM t EXCEPT SELECT * FROM u INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Operator,",",Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Operator,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# A type stands behind the AS of a function, an alias behind any other
+
+WITH +a AS ( SELECT b~c FROM @t AS b ), +i AS ( SELECT d FROM u AS i ) SELECT c FROM +a INTO TABLE @lt.
+SELECT a FROM t WHERE EXISTS ( SELECT * FROM u AS d ) INTO TABLE @lt.
+SELECT AVG( a AS DEC( 14, 4 ) ) AS f, CAST( b AS i ) AS c, CAST( CASE WHEN d = 1 THEN e END AS CHAR( 3 ) ) AS x FROM t INTO @ls.
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,InterfaceSelector,Identifier,Keyword,HostVariable,Keyword,Identifier,")"),",",Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,HostVariable,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,",",Keyword,ParenGroup("(",Keyword,Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."))
+
+# Associations defined in a common table expression
+
+WITH +a AS ( SELECT b FROM t ) WITH ASSOCIATIONS ( JOIN TO ONE u AS _u ON +a~b = _u~b, JOIN TO MANY v AS _v ON +a~b = _v~b, JOIN w AS _w ON +a~b = _w~b ) SELECT * FROM +a INTO TABLE @lt.
+SELECT a, join FROM t JOIN to ON to~x = t~y INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,ParenGroup("(",Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,",",Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,",",Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."))

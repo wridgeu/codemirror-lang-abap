@@ -85,7 +85,9 @@ const isDatabase = (kind: string): boolean => ['column', 'table', 'other'].inclu
 /** Checks the statements in `text`, each with its names replaced by their kinds below it. */
 function check(text: string, isKnown = true): void {
   for (const pair of text.trim().split(/\n\s*\n/u)) {
-    const [source, expected] = pair.split('\n').map((line) => line.trim()) as [string, string];
+    const lines = pair.split('\n').map((line) => line.trim());
+    assert.equal(lines.length, 2, `a statement and what is left of it: ${pair}`);
+    const [source, expected] = lines as [string, string];
     assert.equal(kinds(source), expected);
     if (!isKnown) continue;
     const found = databaseNames(source);
@@ -208,14 +210,15 @@ describe('the names in ABAP SQL', () => {
       SELECT column FROM table WHERE column = @abap-abap+2(3) INTO TABLE @abap.
     `);
     // abaplint takes the right side of a comparison for data also where data is marked. It does not
-    // know a comma without a blank, nor ASSOCIATIONS as a word of ABAP.
+    // know a comma without a blank, nor TO ONE after JOIN.
     check(
       `
       SELECT matnr,@lv AS c1,mtart FROM mara INTO TABLE @lt.
       SELECT column,@abap AS other,column FROM table INTO TABLE @abap.
 
-      WITH +cte AS ( SELECT matnr FROM mara ) WITH ASSOCIATIONS ( JOIN makt AS _text ON +cte~matnr = _text~matnr ) SELECT * FROM +cte INTO TABLE @lt.
-      WITH +other AS ( SELECT column FROM table ) WITH other ( JOIN table AS other ON +column~column = column~column ) SELECT * FROM +other INTO TABLE @abap.
+      WITH +cte AS ( SELECT matnr FROM mara ) WITH ASSOCIATIONS ( JOIN TO ONE makt AS _text ON +cte~matnr = _text~matnr, JOIN marc AS _plant ON +cte~matnr = _plant~matnr ) SELECT * FROM +cte INTO TABLE @lt.
+      WITH +other AS ( SELECT column FROM table ) WITH ASSOCIATIONS ( JOIN TO ONE table AS other ON +column~column = column~column, JOIN table AS other ON +column~column = column~column ) SELECT * FROM +other INTO TABLE @abap.
+
       SELECT matnr FROM mara WHERE brgew * 2 > ntgew INTO TABLE @lt.
       SELECT column FROM table WHERE column * 2 > column INTO TABLE @abap.
       `,

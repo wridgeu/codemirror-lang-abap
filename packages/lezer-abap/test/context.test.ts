@@ -2,23 +2,34 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
 import { TreeFragment } from '@lezer/common';
-import { ContextTracker } from '@lezer/lr';
+import type { ContextTracker, InputStream, Stack } from '@lezer/lr';
 
-import { type Context, MAX_BLOCK_DEPTH, blockContext } from '../src/context.ts';
+import {
+  type Block,
+  type Context,
+  MAX_BLOCK_DEPTH,
+  blockContext,
+  opensBlock,
+} from '../src/context.ts';
 import { parser } from '../src/index.ts';
 import * as terms from '../src/parser.terms.ts';
 import { treeFiles } from './tree-tests.ts';
 
-// The declarations of ContextTracker hide the spec it keeps.
-const tracker = blockContext as unknown as Required<
-  ConstructorParameters<typeof ContextTracker<Context>>[0]
->;
-type Step = typeof tracker.shift;
+/** What a ContextTracker keeps, but does not declare: its steps also take the token's position. */
+type Step = (context: Context, term: number, ...at: [Stack, InputStream, number]) => Context;
+interface Tracker {
+  start: Context;
+  shift: Step;
+  reduce: Step;
+  hash: (context: Context) => number;
+}
+const tracker = blockContext as unknown as Tracker;
 
 /** The parser with `shift` and `reduce` in place of the block context's own; tiny nodes are trees. */
 const watching = (steps: { shift?: Step; reduce?: Step }) =>
   parser.configure({
-    contextTracker: new ContextTracker({ ...tracker, ...steps }),
+    // Not a new ContextTracker, which would wrap the steps once more and lose the position.
+    contextTracker: { ...tracker, ...steps } as unknown as ContextTracker<Context>,
     bufferLength: 8,
   });
 
@@ -29,19 +40,33 @@ const isBlock = (name: string) =>
 it('opens a block on each opener and closes it with its node', () => {
   // Statements read by the blocks around them: a block the context does not open and close would
   // let an incremental parse reuse one from outside the block inside it.
-  const met = new Set<string>();
+  const starts = new WeakMap<Block, number>();
+  const closed = new Set<string>();
   const checking = watching({
-    reduce(context, term, stack, input) {
-      const next = tracker.reduce(context, term, stack, input);
-      const name = parser.nodeSet.types[term]?.name ?? '';
-      assert.equal(next.block, isBlock(name) ? context.block.parent : context.block, name);
-      met.add(name);
+    shift(context, term, ...at) {
+      const next = tracker.shift(context, term, ...at);
+      if (next.block !== context.block) starts.set(next.block, at[2]);
+      return next;
+    },
+    reduce(context, term, ...at) {
+      const next = tracker.reduce(context, term, ...at);
+      if (next.block === context.block) return next;
+      assert.equal(next.block, context.block.parent);
+      closed.add(`${parser.nodeSet.types[term]!.name} at ${starts.get(context.block)}`);
       return next;
     },
   });
-  // Error recovery may leave blocks open: only trees without errors are checked.
-  for (const { text, expected } of treeFiles.flatMap(({ tests }) => tests)) {
-    if (!expected.includes('⚠')) checking.parse(text);
+  const met = new Set<string>();
+  for (const { text } of treeFiles.flatMap(({ tests }) => tests)) {
+    closed.clear();
+    const tree = checking.parse(text);
+    tree.iterate({
+      enter({ name, from }) {
+        if (!isBlock(name)) return;
+        assert.ok(closed.has(`${name} at ${from}`), `${name} at ${from} of ${text}`);
+        met.add(name);
+      },
+    });
   }
   const blocks = Object.keys(terms).filter(isBlock);
   assert.ok(blocks.length >= 30, `${blocks.length} blocks and branches`);
@@ -67,9 +92,9 @@ it('opens blocks down to the depth limit and reads the words below it as plain o
 function statementHashes(text: string, fragments: readonly TreeFragment[] = []) {
   const hashes = new Map<number, number>();
   const tree = watching({
-    shift(context, term, stack, input) {
-      if (context.last === 'start') hashes.set(input.pos, tracker.hash(context));
-      return tracker.shift(context, term, stack, input);
+    shift(context, term, ...at) {
+      if (context.last === 'start') hashes.set(at[2], tracker.hash(context));
+      return tracker.shift(context, term, ...at);
     },
   }).parse(text, fragments);
   return { tree, hashes };
@@ -91,6 +116,30 @@ it('tells apart the blocks a statement reads by', () => {
   assert.equal(inside(withLoop), inside(select));
   assert.equal(inside(select, loop, 'DO.'), inside(loop, loop, 'DO.'));
   assert.equal(inside(loop, select, 'DO.'), inside(select, select, 'DO.'));
+});
+
+it('has one hash for each opener, innermost loop and set of blocks around', () => {
+  // A token without a length, as error recovery inserts it: no text is read.
+  const input = { pos: 0, reset: () => input } as unknown as InputStream;
+  const stack = { pos: 0, parser } as unknown as Stack;
+  const openers = Object.values(terms).filter((term) => opensBlock(term));
+  // The tokens of a macro body or native SQL read by the ones before them: their hash fits no node.
+  const opaque = new Set<number>([terms.DEFINE, terms.EXEC]);
+  const hashes = new Map<string, number>();
+  const nests = [tracker.start];
+  for (const nest of nests) {
+    for (const opener of openers) {
+      const inner = tracker.shift(nest, opener, stack, input, 0);
+      const hash = tracker.hash(inner);
+      assert.equal(Number.isNaN(hash), opaque.has(opener));
+      if (opaque.has(opener)) continue;
+      const key = `${opener} ${inner.block.loop} ${inner.block.mask}`;
+      if (hashes.has(key)) assert.equal(hash, hashes.get(key));
+      else nests.push(inner);
+      hashes.set(key, hash);
+    }
+  }
+  assert.equal(new Set(hashes.values()).size, hashes.size);
 });
 
 /** A method with every kind of block a statement in it reads by. */
