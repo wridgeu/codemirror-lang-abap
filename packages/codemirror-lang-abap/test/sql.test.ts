@@ -54,6 +54,15 @@ function words(state: EditorState, from: number, to: number): string[] {
   return out;
 }
 
+/** The line comment of the language each line of `doc` starts in: `--` in SQL, `"` in ABAP. */
+function lineComments(doc: string): string {
+  const state = stateOf(doc);
+  const starts = Array.from({ length: state.doc.lines }, (_, i) => state.doc.line(i + 1).from);
+  return starts
+    .map((from) => state.languageDataAt<{ line: string }>('commentTokens', from, 1)[0]?.line)
+    .join(' ');
+}
+
 const exec = 'EXEC SQL.\n  " note\n  SELECT name INTO :lv FROM users\nENDEXEC.\nIF a = 1. ENDIF.';
 const amdpHeader = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
 const amdp = [amdpHeader, '  lt = select id from "T" where x = 1;', 'ENDMETHOD.'].join('\n');
@@ -353,6 +362,36 @@ describe('abapWithSql', () => {
       const declaration = nameAt(state, 6);
       const found = declaration ? occurrences(state, declaration).map((n) => n.from) : [];
       assert.deepEqual(found, [5, doc.indexOf(':foo') + 1]);
+    }
+  });
+
+  it('reads lines as SQL from the opener to the closer, but for ABAP comments', () => {
+    assert.equal(
+      lineComments('EXEC SQL. " c\n\n  SELECT a\n\n  " c\n\n  FROM t\n\n  ENDEXEC " c\n.'),
+      '" -- -- -- " -- -- -- " "',
+    );
+    assert.equal(lineComments(`${amdpHeader} " c\n\n  SELECT 1;\n\n  ENDMETHOD.`), '" -- -- -- "');
+    assert.equal(lineComments(`${amdpHeader}\n\n  ENDMETHOD.`), '" -- "');
+    for (const doc of [
+      'EXEC SQL.ENDEXEC.',
+      `${amdpHeader} ENDMETHOD.`,
+      'METHOD m.\n\nENDMETHOD.',
+    ]) {
+      assert.match(lineComments(doc), /^"[ "]*$/u, doc);
+    }
+  });
+
+  it('ends an AMDP body without its closer before the statement that cannot be in it', () => {
+    for (const next of ['ENDCLASS.', 'METHOD n.']) {
+      const doc = `${amdpHeader}\n  SELECT 1;\n\n  ${next}`;
+      assert.equal(lineComments(doc), '" -- -- "', next);
+      assert.equal(lineComments(`CLASS c IMPLEMENTATION.\n${doc}`), '" " -- -- "', next);
+    }
+  });
+
+  it('reads the last blank line of a body as SQL while it has no closer', () => {
+    for (const doc of ['EXEC SQL.\n  SELECT a\n  ', `${amdpHeader}\n  SELECT 1;\n  `]) {
+      assert.equal(lineComments(doc), '" -- --', doc);
     }
   });
 

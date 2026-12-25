@@ -132,6 +132,12 @@ describe('prettyPrint', () => {
       assert.equal(pretty(doc), doc, doc);
       assert.equal(pretty(doc, {}, abapWithSql(sql({ dialect: PLSQL }))), doc, doc);
     }
+    // SQL may start right behind the header, and the text may end with a keyword.
+    assert.equal(
+      pretty('exec sql.select a from t\n  endexec.'),
+      'EXEC SQL.select a from t\nENDEXEC.',
+    );
+    assert.equal(pretty('exec sql.\n  select'), 'EXEC SQL.\n  select');
     // ENDEXEC on a line of its own is ABAP and gets the block's indentation.
     assert.equal(
       pretty('IF a.\nEXEC SQL.\n   SELECT x FROM t\n      ENDEXEC.\nENDIF.'),
@@ -159,6 +165,15 @@ describe('prettyPrint', () => {
         'ENDCLASS.',
       ].join('\n'),
     );
+  });
+
+  it('declines when the document takes too long to parse', (t) => {
+    let now = 0;
+    t.mock.method(Date, 'now', () => (now += 100));
+    const state = EditorState.create({ doc: 'if a = 1.\n'.repeat(2000), extensions: abap() });
+    const edits: Transaction[] = [];
+    assert.equal(prettyPrint()({ state, dispatch: (tr) => edits.push(tr) }), false);
+    assert.equal(edits.length, 0);
   });
 
   it('formats past the part of a long document the editor had parsed', (t) => {
