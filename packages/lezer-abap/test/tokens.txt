@@ -522,6 +522,48 @@ SELECTION-SCREEN END OF LINE.
 
 Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Keyword,".",Keyword,END),Keyword,Keyword,"."))
 
+# REF and COMMON after a keyword are names unless TO and PART follow
+
+TYPES: BEGIN OF ref, a TYPE REF TO lif, c LIKE ref, END OF ref.
+DATA: BEGIN OF common, a TYPE TABLE OF REF TO ref, END OF common.
+DATA: BEGIN OF COMMON PART p, a TYPE i, END OF COMMON PART.
+GET REFERENCE OF ref INTO x.
+RETURN REF #( ref ).
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),"."))
+
+# The first word of a statement is a keyword also before a name spelled like an operator
+
+METHODS in IMPORTING in TYPE any between LIKE x.
+CLASS-METHODS mod RETURNING VALUE(is) TYPE i.
+METHODS is REDEFINITION.
+CHECK in IS INITIAL.
+INCLUDE TYPE id.
+object ?= in.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# A chain item before TYPE is a name whatever its type is called
+
+TYPES: BEGIN OF s, id TYPE id, type LIKE type, END OF s.
+SELECT a, id FROM t WHERE id IN r INTO TABLE @x.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# FOR UPDATE before the star of a field list
+
+SELECT SINGLE FOR UPDATE * FROM t INTO x.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,"."))
+
 # Offsets, dynamic components, format option values, SUBSTRING and comparison IN
 
 ASSIGN date+0(4) TO <year>.

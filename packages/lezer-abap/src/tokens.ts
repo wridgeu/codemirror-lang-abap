@@ -439,8 +439,8 @@ function assignmentAt(input: InputStream, i: number) {
 
 // Keywords an operand follows, so a `+` / `-` after them is a sign.
 const SIGN_BEFORE = wordSet('then else when to by from in into of return with');
-// Keywords a standalone `*` can follow (`SELECT *`, `SELECT DISTINCT *`, `FIELDS *`).
-const STAR_BEFORE = wordSet('select distinct single fields like type from');
+// Keywords a standalone `*` can follow (`SELECT *`, `SELECT SINGLE FOR UPDATE *`, `FIELDS *`).
+const STAR_BEFORE = wordSet('select distinct single update fields like type from');
 
 const arithOperatorAt = (c: number, next: number, word: string) =>
   isSpace(next) &&
@@ -449,14 +449,14 @@ const arithOperatorAt = (c: number, next: number, word: string) =>
 
 /**
  * Whether the binary operator at `i` (after spaces) follows `word`: `+` / `-` / `*` before a
- * space, `>`, `<` (not a field symbol), `&&` and `?=` (`total + 1`, `value * 2`, `count > 0`).
+ * space, `>`, `<` (not a field symbol) and `&&` (`total + 1`, `value * 2`, `count > 0`).
  */
 function operatorAt(input: InputStream, i: number, word: string) {
   const c = input.peek(i);
   const next = input.peek(i + 1);
   if (arithOperatorAt(c, next, word) || c === GT) return true;
   if (c === LT) return !isWord(next) && next !== SLASH;
-  return (c === AMPERSAND && next === AMPERSAND) || (c === QUESTION && next === EQUALS);
+  return c === AMPERSAND && next === AMPERSAND;
 }
 
 /**
@@ -540,9 +540,9 @@ const isSqlAlias = (input: InputStream, prev: Entry | null | undefined) =>
 /**
  * Whether a keyword right after a keyword is a name: no abaplint statement has it after that
  * keyword (KEYWORD_FOLLOWERS), as in `INTO error.` or `LOOP AT keys INTO`, or none that starts like
- * the open statement (`TYPES BEGIN OF line`, not `SELECTION-SCREEN BEGIN OF LINE`). A keyword that
- * starts an operand (`VALUE #(`, `lines(`) is one whatever comes before it, except an SQL alias
- * directly after `AS`.
+ * the open statement (`TYPES BEGIN OF line`, not `SELECTION-SCREEN BEGIN OF LINE`), or its second
+ * word does not follow (CONTINUED). A keyword that starts an operand (`VALUE #(`, `lines(`) is one
+ * whatever comes before it, except an SQL alias directly after `AS`.
  */
 function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: number) {
   if (lastOf(stack) !== LAST_KEYWORD) return false;
@@ -550,9 +550,18 @@ function nameAfterKeyword(input: InputStream, stack: Stack, entry: Entry, end: n
   const followers = prev?.followers;
   if (!followers) return false;
   if (isSqlAlias(input, prev)) return input.peek(end) !== LPAREN;
-  if (followsHere(input, followers.get(entry.word))) return false;
-  return input.peek(end) !== LPAREN && !startsOperand(input, entry, end);
+  if (startsOperand(input, entry, end)) return false;
+  if (!followsHere(input, followers.get(entry.word))) return input.peek(end) !== LPAREN;
+  const second = CONTINUED.get(entry.word);
+  return second !== undefined && nextWord(input, end).word !== second;
 }
+
+// Keywords after a keyword that are names unless a second word follows them: `LIKE REF TO x` and
+// `BEGIN OF COMMON PART`, but `LIKE ref` and `BEGIN OF common`.
+const CONTINUED: ReadonlyMap<string, string> = new Map([
+  ['ref', 'to'],
+  ['common', 'part'],
+]);
 
 /** Whether a keyword pair holds in the open statement, by its KEYWORD_FOLLOWERS statements. */
 function followsHere(input: InputStream, statements: readonly string[] | null | undefined) {
@@ -663,6 +672,9 @@ const METHOD_ADDITIONS = wordSet(
  */
 function nameBefore(input: InputStream, stack: Stack, i: number, word: string) {
   if (isSqlAsKeyword(input, stack, word)) return false;
+  const { c } = precedingChar(input);
+  // No statement starts with a name and one of these: `INCLUDE TYPE`, `METHODS in IMPORTING`.
+  if (c === PERIOD || c === -1) return false;
   const first = input.peek(i);
   if (!isStart(first)) return operatorAt(input, i, word);
   const next = nextNameKeyword(input, i, first);
@@ -672,9 +684,7 @@ function nameBefore(input: InputStream, stack: Stack, i: number, word: string) {
   if (!entry) return false;
   if (binaryOperatorAt(input, i, entry)) return true;
   // A method name first in a chain item: `METHODS: create IMPORTING ...`.
-  if (!METHOD_ADDITIONS.has(entry.word)) return false;
-  const { c } = precedingChar(input);
-  return c === COMMA || c === COLON;
+  return METHOD_ADDITIONS.has(entry.word) && (c === COMMA || c === COLON);
 }
 
 /** The keyword at `i` (first char `first`) that nameBeforeWord checks, read without a table lookup. */
@@ -708,12 +718,18 @@ function nameBeforeWord(
   const after = skipBlank(input, end, i + HEADER_LIMIT);
   if (after === end) return false;
   if (next === 'type' || next === 'like') {
+    // A chain item starts with the name it declares, whatever its type is called: `id TYPE id,`.
+    const { c } = precedingChar(input);
+    if (c === COMMA || c === COLON) return true;
     return typeFollows(input, after, next) && !keptBeforeType(input, word, next);
   }
+  const second = nextWord(input, end);
   return (
     !KEYWORDS_BEFORE_IN.has(word) &&
     !followsAsKeyword(input, word, next) &&
-    (next !== 'in' || !IN_ADDITIONS.has(entryAt(input, after)?.word ?? ''))
+    // `IMPORTING in TYPE any` declares a parameter `in`.
+    !typeKeyword(input, second.word, second.end) &&
+    (next !== 'in' || !IN_ADDITIONS.has(second.word))
   );
 }
 
@@ -738,15 +754,10 @@ function typeFollows(input: InputStream, i: number, word: string) {
 }
 
 /**
- * Whether the keyword `word` before TYPE / LIKE is one: `INCLUDE TYPE` (at a statement start),
- * `RAISE EXCEPTION TYPE`, `PROGRAM TYPE` (INSERT REPORT); not as the first word of a chain item
- * (`DATA: program TYPE`).
+ * Whether the keyword `word` before TYPE / LIKE is one inside a statement: `RAISE EXCEPTION TYPE`,
+ * `PROGRAM TYPE` (INSERT REPORT).
  */
 function keptBeforeType(input: InputStream, word: string, next: string) {
-  const { c } = precedingChar(input);
-  if (c === COMMA || c === COLON) return false;
-  // No statement starts with a name: `INCLUDE TYPE`, `SELECT type tadir INTO`.
-  if (c === PERIOD || c === -1) return true;
   if (word === 'exception') {
     const prev = previousEntry(input)?.word;
     return prev === 'raise' || prev === 'resumable';
