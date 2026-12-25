@@ -24,8 +24,7 @@ type Among = Namespace | 'call';
 
 /**
  * What a name is looked up as: a data object, a type, a class or interface, a procedure (`PERFORM
- * f`), a method that is called, or what follows TYPE in a statement that declares nothing: a type
- * (`CREATE DATA r TYPE t`) or a data object (`TYPE HANDLE h`, `MESSAGE m TYPE c`).
+ * f`), a method that is called, or a type or data object (`TYPE s-comp`, see start).
  */
 export type Kind = Exclude<Among, 'macro'> | 'typeOrData';
 

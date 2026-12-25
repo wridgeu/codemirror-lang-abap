@@ -14,7 +14,7 @@ import {
   operandEnd,
   partsOf,
 } from './chains.ts';
-import { inDeclaration, openingName } from './declarations.ts';
+import { openingName } from './declarations.ts';
 import {
   DEFINITIONS,
   KEYWORD,
@@ -265,6 +265,21 @@ const LISTED = new Set(['Identifier', 'ParenGroup']);
 // Elsewhere FROM and OF name data or types (`SELECT FROM`, `TABLE OF`).
 const CLASS_AFTER = new Set(['inheriting from', 'event * of']);
 
+// Statements whose TYPE takes data that holds a kind, by their first word: `MESSAGE m TYPE c`,
+// `RAISE EXCEPTION TYPE cx MESSAGE ID i TYPE c`, `DESCRIBE FIELD f TYPE c`, `CASE TYPE OF o`.
+const KIND_STATEMENTS = new Set([
+  'message',
+  'raise',
+  'describe',
+  'open',
+  'insert',
+  'assign',
+  'case',
+]);
+// The words after which their TYPE takes a type: `RAISE EXCEPTION TYPE cx`, `ASSIGN a TO <f>
+// CASTING TYPE t`.
+const BEFORE_TYPE = new Set(['exception', 'shortdump', 'casting']);
+
 /**
  * What a name and the chain it ends refer to, as they stand: the chain (see chainAt), a method a
  * chain ends calling as `name( )`, the selector right after the name, and what the chain's start
@@ -312,8 +327,7 @@ function tokenBefore(node: SyntaxNode): SyntaxNode | null {
 /**
  * What the name that starts a chain at `node` is looked up as, by where it stands: after a keyword
  * of KIND_AFTER as it tells, where only a class stands (`classAt`) a class, after `TYPE` (`TYPE REF
- * TO`, `TYPE TABLE OF`) a type (outside declarations it may be data), elsewhere data. A
- * constructor's operand: see constructedKind.
+ * TO`, `TYPE TABLE OF`) a type, elsewhere data. A constructor's operand: see constructedKind.
  */
 function kindAt(node: SyntaxNode, doc: Text): Kind {
   const prev = tokenBefore(node);
@@ -321,8 +335,7 @@ function kindAt(node: SyntaxNode, doc: Text): Kind {
   const kind = KIND_AFTER.get(prev.name) ?? KIND_AFTER.get(lowerText(prev, doc));
   if (kind) return kind;
   if (classAt(node, doc)) return 'class';
-  if (!followsType(prev, doc)) return 'data';
-  return inDeclaration(node, doc) ? 'type' : 'typeOrData';
+  return followsType(prev, doc) ? 'type' : 'data';
 }
 
 /**
@@ -371,13 +384,19 @@ function callsMethod(node: SyntaxNode, doc: Text): boolean {
 }
 
 /**
- * Whether the keywords that end at `last` name a type: `TYPE`, `TYPE STANDARD TABLE OF`. Not
- * `CASE TYPE OF`, which asks for the type of a data object.
+ * Whether the keywords that end at `last` ask for a type: `TYPE`, `TYPE STANDARD TABLE OF`. Not
+ * `TYPE HANDLE`, `CASE TYPE OF` and the TYPE of a message, field, file or program, which ask for
+ * data.
  */
 function followsType(last: SyntaxNode, doc: Text): boolean {
   let word: SyntaxNode | null = last;
   while (word?.name === 'Keyword' && !isWord(word, 'type', doc)) word = prevOf(word);
-  return isWord(word, 'type', doc) && prevOf(word!)?.name !== 'CASE';
+  if (!isWord(word, 'type', doc) || isWord(last, 'handle', doc)) return false;
+  const before = prevOf(word!);
+  if (before && BEFORE_TYPE.has(lowerText(before, doc))) return true;
+  // In the parentheses of a constructor its MESSAGE comes first: `THROW c( MESSAGE ID a TYPE b )`.
+  const first = word!.parent!.firstChild!;
+  return !KIND_STATEMENTS.has(lowerText(first.name === '(' ? nextOf(first)! : first, doc));
 }
 
 /** A stretch of the document: the editor's visible ranges, say. */

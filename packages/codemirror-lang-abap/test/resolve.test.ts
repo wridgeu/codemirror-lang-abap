@@ -267,22 +267,40 @@ describe('namespaces', () => {
     assert.deepEqual(marks(mark(source, 'matnr')), ['1:5', '9:6']);
   });
 
-  it('read what follows TYPE elsewhere as a type, or as data where no type has the name', () => {
+  it('read what follows TYPE as data where it takes data, also where a type has the name', () => {
     const uses = [
-      'CREATE DATA lr TYPE HANDLE lv§.',
-      'ASSIGN a TO <f> CASTING TYPE HANDLE lv§.',
-      'MESSAGE text TYPE lv§.',
-      'DESCRIBE FIELD a TYPE lv§.',
+      'CREATE DATA lr TYPE HANDLE t§.',
+      'ASSIGN a TO <f> CASTING TYPE HANDLE t§.',
+      'ASSIGN a TO <f> TYPE t§.',
+      'MESSAGE text TYPE t§.',
+      'MESSAGE ID a TYPE t§ NUMBER 1.',
+      'RAISE EXCEPTION TYPE lcx MESSAGE ID a TYPE t§ NUMBER 1.',
+      'x = COND #( WHEN a = 1 THEN 1 ELSE THROW lcx( MESSAGE ID a TYPE t§ NUMBER 1 ) ).',
+      'DESCRIBE FIELD a TYPE t§.',
+      'OPEN DATASET a FOR INPUT IN BINARY MODE TYPE t§.',
+      'INSERT REPORT a FROM lt PROGRAM TYPE t§.',
+      'CASE TYPE OF t§.\nENDCASE.',
     ];
-    for (const use of uses) {
-      assert.equal(declared(`DATA lv TYPE c.\n${use}`), '1: lv TYPE c.', use);
-      assert.equal(declared(`DATA lv TYPE c.\nTYPES lv TYPE i.\n${use}`), '2: lv TYPE i.', use);
-    }
+    for (const use of uses)
+      assert.equal(declared(`DATA t TYPE c.\nTYPES t TYPE i.\n${use}`), '1: t TYPE c.', use);
   });
 
-  it('read what follows CASE TYPE OF as data, also where a type has the name', () => {
-    const source = 'DATA lo TYPE REF TO object.\nTYPES lo TYPE i.\nCASE TYPE OF lo§.\nENDCASE.';
-    assert.equal(declared(source), '1: lo TYPE REF TO object.');
+  it('read what follows TYPE as a type elsewhere, never as data of its name', () => {
+    const uses = [
+      'CREATE DATA lr TYPE t§.',
+      'CREATE DATA lr TYPE STANDARD TABLE OF t§.',
+      'CREATE OBJECT lo TYPE t§.',
+      'ASSIGN a TO <f> CASTING TYPE t§.',
+      'RAISE EXCEPTION TYPE t§.',
+      'RAISE SHORTDUMP TYPE t§.',
+      'x = REDUCE #( INIT n TYPE t§ FOR wa IN lt NEXT n = wa ).',
+      'CASE TYPE OF a.\n  WHEN TYPE t§.\nENDCASE.',
+      'SELECTION-SCREEN BEGIN OF LINE.\nPARAMETERS p TYPE t§.\nSELECTION-SCREEN END OF LINE.',
+    ];
+    for (const use of uses) {
+      assert.equal(declared(`DATA t TYPE c.\n${use}`), null, use);
+      assert.equal(declared(`DATA t TYPE c.\nTYPES t TYPE i.\n${use}`), '2: t TYPE i.', use);
+    }
   });
 });
 

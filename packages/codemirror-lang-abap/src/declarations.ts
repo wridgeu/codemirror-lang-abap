@@ -175,13 +175,6 @@ export function blockName(block: SyntaxNode, doc: Text): string {
   return name ? doc.sliceString(name.from, chainEnd(name).to) : '';
 }
 
-/** The statement or block header a node is in. */
-function statementAround(node: SyntaxNode): SyntaxNode | null {
-  let around = node.parent;
-  while (around && !isStatementNode(around)) around = around.parent;
-  return around;
-}
-
 /** Where the statement `node` is in ends, also one that a structure without an END holds. */
 function statementEnd(node: SyntaxNode): number {
   let part = node;
@@ -189,12 +182,6 @@ function statementEnd(node: SyntaxNode): number {
   let end: SyntaxNode | null = part;
   while (end && end.name !== '.') end = nextOf(end);
   return (end ?? part.parent!).to;
-}
-
-/** Whether `node` is in a statement or block header that declares names: `DATA`, `FORM f USING`. */
-export function inDeclaration(node: SyntaxNode, doc: Text): boolean {
-  const first = statementAround(node)?.firstChild;
-  return !!first && (HEADERS.has(first.name) || DECLARING.has(lowerText(first, doc)));
 }
 
 /** One of the declarations a statement chains: `a TYPE i` of `DATA: a TYPE i, b.` */
