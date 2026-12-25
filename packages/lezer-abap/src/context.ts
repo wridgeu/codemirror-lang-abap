@@ -348,8 +348,8 @@ export const MAX_BLOCK_DEPTH = 1000;
 
 /**
  * What the depth adds to the context hash: nothing, except where blocks in a reused node could
- * reach MAX_BLOCK_DEPTH. index.ts reuses no node of a tree that nests blocks MAX_BLOCK_DEPTH / 2
- * deep, so a node reused no deeper than that stays under the cap, as it did where it was built.
+ * reach MAX_BLOCK_DEPTH. index.ts reuses no node that nests blocks MAX_BLOCK_DEPTH / 2 deep, so a
+ * node reused no deeper than that stays under the cap, as it did where it was built.
  * Deeper, only a node built at that same depth is reused, not one that blocks pasted above it
  * pushed down.
  */
