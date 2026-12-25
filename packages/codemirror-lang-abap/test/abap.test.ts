@@ -1170,9 +1170,11 @@ describe('codemirror-lang-abap', () => {
       ['TRY.', '    IF a.', '      x = 1.', '  CATCH cx.', '    y = 1.', 'ENDTRY.'],
       ['CASE a.', '  WHEN 1.', '    IF b.', '      x = 1.', '  WHEN 2.', 'ENDCASE.'],
       ['IF a.', '  LOOP AT t.', '    DO.', '      x = 1.', 'ENDIF.', 'y = 1.'],
+      ['FORM a.', '  IF a.', '    x = 1.', '    " c', 'FORM b.'],
     ]) {
       const doc = lines.join('\n');
       assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+      assert.equal(reindent(doc.replaceAll(/^/gmu, '     ')), doc);
     }
   });
 
@@ -1183,6 +1185,10 @@ describe('codemirror-lang-abap', () => {
       ['x = f(\na = 1\n).', 'x = f(\n    a = 1\n  ).'],
       ['x = lt[ a = 1\nb = 2\n].', 'x = lt[ a = 1\n          b = 2\n        ].'],
       ['x = |a{ b\n+ 1\n}c|.', 'x = |a{ b\n          + 1\n        }c|.'],
+      [
+        'DATA: BEGIN OF s,\na TYPE i,\nEND OF s.',
+        'DATA: BEGIN OF s,\n          a TYPE i,\n        END OF s.',
+      ],
     ];
     for (const [doc, expected] of cases) {
       assert.equal(
@@ -1195,9 +1201,9 @@ describe('codemirror-lang-abap', () => {
   it('starts each part of a structure with periods in between where the first one starts', () => {
     assert.equal(
       reindent(
-        'METHOD m.\n  TYPES BEGIN OF s.\n    TYPES a TYPE i.\nINCLUDE TYPE t.\n TYPES END OF s.\nENDMETHOD.',
+        'METHOD m.\n  TYPES BEGIN OF s.\n    TYPES include TYPE i.\nINCLUDE TYPE t.\n TYPES END OF s.\nENDMETHOD.',
       ),
-      'METHOD m.\n  TYPES BEGIN OF s.\n  TYPES a TYPE i.\n          INCLUDE TYPE t.\n  TYPES END OF s.\nENDMETHOD.',
+      'METHOD m.\n  TYPES BEGIN OF s.\n  TYPES include TYPE i.\n          INCLUDE TYPE t.\n  TYPES END OF s.\nENDMETHOD.',
     );
     for (const doc of [
       'TYPES BEGIN OF s.|\nTYPES END OF s.',

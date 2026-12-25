@@ -31,7 +31,7 @@ function strayCloser(state: EditorState, { block, close }: Opener): boolean {
   const word = close.toLowerCase();
   for (let node: SyntaxNode | null = block; node; node = node.parent) {
     for (let next = node.nextSibling; next; next = next.nextSibling) {
-      if (next.name === 'Statement' && isWord(next.firstChild, word, state.doc)) {
+      if (isWord(next.firstChild, word, state.doc)) {
         return true;
       }
     }

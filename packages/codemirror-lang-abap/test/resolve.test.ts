@@ -400,6 +400,17 @@ describe('procedure names', () => {
     assert.deepEqual(labels(`${lt}\nFORM foo.\nLOOP AT lt INTO DATA(ls) GROUP BY ls-§`), ['aa']);
   });
 
+  it('count from the end of a SELECT on, not from its GROUP BY', () => {
+    linked(
+      'DATA «n» TYPE i.',
+      'FORM foo.',
+      '  SELECT a INTO @DATA(n) FROM t GROUP BY a HAVING a > @‹n›.',
+      '    WRITE n.',
+      '  ENDSELECT.',
+      'ENDFORM.',
+    );
+  });
+
   it('count from the end of their item, so their own typing reads a farther name', () => {
     const own = [
       `DATA: ${struct('foo', 'aa')}`,

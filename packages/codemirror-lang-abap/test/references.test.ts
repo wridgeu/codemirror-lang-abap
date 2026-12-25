@@ -205,7 +205,7 @@ describe('names called like a built-in type or a keyword', () => {
 
   it('are no names where they are the built-in type', () => {
     const { state, pos } = at('DATA string TYPE §string.');
-    assert.equal(nameAt(state, pos), null);
+    assert.ok(nameAt(state, pos) === null);
   });
 });
 
