@@ -140,8 +140,8 @@ it('has one hash for each opener, depth, innermost loop and set of blocks around
       const hash = tracker.hash(inner);
       assert.equal(Number.isNaN(hash), opaque.has(opener));
       if (opaque.has(opener)) continue;
-      const { loop, mask, depth } = inner.block;
-      const key = `${opener} ${depth} ${loop} ${mask}`;
+      const { takesAt, mask, depth } = inner.block;
+      const key = `${opener} ${depth} ${takesAt} ${mask}`;
       if (hashes.has(key)) assert.equal(hash, hashes.get(key));
       else if (depth < 3) nests.push(inner);
       hashes.set(key, hash);

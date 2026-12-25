@@ -229,6 +229,8 @@ Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockH
 
 CLASS c DEFINITION.
   PUBLIC SECTION.
+    METHOD m.
+    METHODS n.
     INTERFACE
 ENDCLASS.
 INTERFACE i.
@@ -245,7 +247,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword)),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword),ENDINTERFACE,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword),ENDIF,"."),ENDMETHOD,"."),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword)),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),Statement(Keyword),ENDINTERFACE,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Keyword),ENDIF,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # ENDMETHOD ends the method around an open LOOP
 

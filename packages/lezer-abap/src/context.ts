@@ -10,16 +10,13 @@ import { CONSTRUCTOR_OPERATOR_SET, SQL_STATEMENTS } from './statement.ts';
 // word reads by the tokens before it, never by their text read a second time. What a word needs of
 // tokens further back, each context carries on: a walk back for each word would take quadratic time.
 
-/** The innermost loop: LOOP (AT control levels allowed directly in it) or a SELECT / WITH loop. */
-type Loop = 'loop' | 'sql' | null;
-
 /** An open block or branch. The outermost one stands for the program itself. */
 export interface Block {
   /** The term of the keyword that opened it, and where that starts. */
   opener: number;
   from: number;
-  /** The innermost loop, this block included. */
-  loop: Loop;
+  /** Whether AT opens a control level in it (TAKES_AT). */
+  takesAt: boolean;
   /** The words that this block or one around it takes (BLOCKS), one bit each. */
   mask: number;
   /** Open blocks and branches, this one included. */
@@ -393,35 +390,32 @@ export const goesOnBlock = (term: number) => BIT_OF.has(term) && term !== terms.
 /** Whether `block` or one around it takes the word `term`, however deep: ENDIF and ELSE in an IF. */
 export const takes = ({ mask }: Block, term: number) => (mask & (BIT_OF.get(term) ?? 0)) !== 0;
 
-const LOOP_CODE = { loop: 1, sql: 2 } as const;
-
-/** The innermost loop inside a block opened by `opener`. */
-function loopIn(parent: Block, opener: number): Loop {
-  if (opener === terms.LOOP) return 'loop';
-  if (opener === terms.SELECT || opener === terms.WITH) return 'sql';
-  return parent.loop;
-}
+// Whether a loop takes AT control levels. In other blocks, the innermost loop around them decides.
+const TAKES_AT: ReadonlyMap<number, boolean> = new Map([
+  [terms.LOOP, true],
+  [terms.SELECT, false],
+  [terms.WITH, false],
+]);
 
 /** The block that the keyword `opener` at the position `from` opens in `parent`. */
 function openBlock(parent: Block, opener: number, from: number): Block {
-  const loop = loopIn(parent, opener);
+  const takesAt = TAKES_AT.get(opener) ?? parent.takesAt;
   const mask = parent.mask | MASK_OF.get(opener)!;
   const depth = parent.depth + 1;
-  const loopCode = loop ? LOOP_CODE[loop] : 0;
   // With the depth: a node reused in deeper blocks could reach MAX_BLOCK_DEPTH.
-  const code = ((opener * 3 + loopCode) * 1024 + depth) * 2 ** 32 + mask;
+  const code = ((opener * 2 + Number(takesAt)) * 1024 + depth) * 2 ** 32 + mask;
   // The parser reads a macro body or native SQL as one run of tokens, periods too. The deepest
   // block has the hash of its own header, which opens none in it (see `reuse`).
   const isOpaque = opener === terms.DEFINE || opener === terms.EXEC;
   const hash = isOpaque || depth === MAX_BLOCK_DEPTH ? Number.NaN : code;
-  return { opener, from, loop, mask, depth, parent, hash };
+  return { opener, from, takesAt, mask, depth, parent, hash };
 }
 
 // Its hash is not 0, which stands for "none" on a node.
 const ROOT: Block = {
   opener: -1,
   from: -1,
-  loop: null,
+  takesAt: false,
   mask: 0,
   depth: 0,
   parent: null,
@@ -432,8 +426,9 @@ const ROOT: Block = {
 export const contextOf = (stack: Stack) => stack.context as Context;
 
 /**
- * Keeps the context up to date. Every block opens with its first keyword and closes with its END
- * keyword; one without it (a branch, a section, an event, a half-typed block) when its node ends.
+ * Keeps the context up to date. A block opens with its first keyword and closes with its END keyword
+ * or the blockEnd in its place: its node ends in the code around it, where an incremental parse can
+ * reuse it. A branch, a section or an event closes when its node ends.
  *
  * An incremental parse reuses a node where the context's hash is the one Lezer keeps on the node:
  * where it ends, or, on a part of a long run of tokens, where it starts. Between the parser's
@@ -477,11 +472,10 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
     if (node.type.id === terms.StringTemplate) return after(context, 'operand');
     // By name: each opener has its own term for its header, none exported.
     if (node.type.name !== 'BlockHeader') return context;
-    // A header has the hash inside its block, which is also the one before it where a block of the
-    // same kind is around it. Its first token opens the block.
-    const cursor = node.cursor();
-    cursor.firstChild();
-    return startIn(openBlock(context.block, cursor.type.id, input.pos));
+    // A header has the hash inside its block. Where that is the one before it, a block of the same
+    // kind is around it, and it opens another one.
+    const { block } = context;
+    return startIn(openBlock(block, block.opener, input.pos));
   },
   hash: ({ last, block, structures }) =>
     last === 'start' && structures === 0 ? block.hash : Number.NaN,

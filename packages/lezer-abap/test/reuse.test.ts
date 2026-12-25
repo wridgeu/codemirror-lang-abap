@@ -93,6 +93,18 @@ describe('incremental reuse', () => {
     assert.ok(starts.some((s) => s > at + 100));
   });
 
+  it('reuses a block as a whole, with its END or without', () => {
+    // It is the only statement of its method: no nameless node around it is reused instead.
+    const before = `METHOD m.\n* ${'c'.repeat(60)}\n`;
+    for (const end of ['', '\nENDIF.']) {
+      const block = `IF a = b.\n${FAR.trimEnd()}${end}`;
+      const text = `${before}${block}\nENDMETHOD.\n`;
+      const { ranges } = reparse(text, before.indexOf('.'), 'x', { p: TINY });
+      const start = before.length + 1;
+      assert.deepEqual(ranges, [[start, start + block.length]], JSON.stringify(end));
+    }
+  });
+
   it('restarts reuse right behind the statement after the change', () => {
     const at = doc.indexOf('x = y + 40');
     const { starts } = reparse(doc, at, ' ', { p: TINY });
@@ -208,8 +220,10 @@ describe('incremental reuse', () => {
       [700, 450, TINY],
       [1000, 1, TINY],
     ] as const) {
-      const nest = `${'DO.\n'.repeat(depth)}x.\n${'ENDDO.\n'.repeat(depth)}`;
-      reparse(`${'x.\n'.repeat(12)}${nest}`, 0, 'DO.\n'.repeat(above), { p });
+      // A header of several tokens: Lezer reuses it without its block too.
+      const open = 'DO 3 TIMES.\n';
+      const nest = `${open.repeat(depth)}x.\n${'ENDDO.\n'.repeat(depth)}`;
+      reparse(`${'x.\n'.repeat(12)}${nest}`, 0, open.repeat(above), { p });
     }
   });
 

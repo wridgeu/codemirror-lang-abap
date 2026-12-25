@@ -133,15 +133,22 @@ END-OF-SELECTION.
 
 Program(EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),LoopBlock(BlockHeader(LOOP,Keyword,SystemVariable,"."),ENDLOOP,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,".")))
 
-# AT is a plain word inside a SELECT loop
+# AT is a plain word in a SELECT or WITH loop, also inside a LOOP
 
-SELECT * FROM t INTO @DATA(w).
-  AT NEW x.
-ENDSELECT.
+LOOP AT lt INTO ls.
+  SELECT * FROM t INTO @DATA(w).
+    AT NEW x.
+  ENDSELECT.
+  WITH +c AS ( SELECT a FROM t ) SELECT a FROM +c INTO @x.
+    AT NEW a.
+  ENDWITH.
+  AT NEW a.
+  ENDAT.
+ENDLOOP.
 
 ==>
 
-Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,"."),ENDSELECT,"."))
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,"."),ENDSELECT,"."),WithBlock(BlockHeader(WITH,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,"."),ENDWITH,"."),AtBlock(BlockHeader(AT,Keyword,Identifier,"."),ENDAT,"."),ENDLOOP,"."))
 
 # CLASS headers: DEFERRED, LOAD, LOCAL FRIENDS, class named load
 

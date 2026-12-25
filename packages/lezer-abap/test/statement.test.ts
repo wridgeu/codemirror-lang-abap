@@ -50,8 +50,9 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'package size weight FROM t INTO TABLE rows.',
         '* FROM t GROUP BY package size INTO TABLE rows.',
         '* FROM t INTO TABLE rows ORDER BY package size.',
-        // The number is not typed yet.
+        // The number or the columns are not typed yet.
         '* FROM t INTO TABLE rows PACKAGE SIZE.',
+        'INTO TABLE rows FROM t.',
       ],
     ],
     [

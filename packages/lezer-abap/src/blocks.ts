@@ -64,7 +64,7 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     DECLARATIONS.has(nextWord(input, nameEnd(input, end)).word) ? null : entry.term,
   at(input, stack, { entry, end }) {
     if (SCREEN_EVENT.test(nextWord(input, end).word)) return terms.EventKeyword;
-    return contextOf(stack).block.loop === 'loop' ? entry.term : null;
+    return contextOf(stack).block.takesAt ? entry.term : null;
   },
   catch: (input, _stack, { entry, end }) =>
     nextWord(input, end).word === 'system-exceptions' ? terms.CATCH_SYSTEM_EXCEPTIONS : entry.term,

@@ -1079,11 +1079,11 @@ Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statem
 # Host variables spelled like declarations
 
 SELECT SINGLE a FROM t WHERE a = @data AND b = @!data INTO @DATA(x).
-SELECT SINGLE a FROM t INTO @!data(5).
+SELECT SINGLE a FROM t WHERE a = @!data( b ) INTO @!data(5).
 
 ==>
 
-Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OperatorWord,Identifier,Operator,HostVariable,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,ParenGroup("(",Number,")"),"."))
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OperatorWord,Identifier,Operator,HostVariable,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Identifier,")"),Keyword,HostVariable,ParenGroup("(",Number,")"),"."))
 
 # Functions and lengths
 
