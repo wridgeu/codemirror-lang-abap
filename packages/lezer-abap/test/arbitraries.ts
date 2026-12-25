@@ -81,6 +81,19 @@ const PIECES = [
   '!name',
   'a~b',
   String.raw`\_assoc`,
+  // Statements that break off where a name or an operand has to follow.
+  'CALL METHOD',
+  'CALL METHOD lo->m EXPORTING',
+  'CREATE OBJECT lo TYPE c EXPORTING',
+  'RAISE EVENT',
+  'RAISE EXCEPTION TYPE',
+  'PERFORM',
+  'METHODS m IMPORTING a TYPE',
+  'STRUCTURE',
+  'END OF ENUM ty STRUCTURE',
+  'x = REDUCE i( INIT n = 0 FOR',
+  'LOOP AT lt INTO DATA(wa) GROUP BY',
+  'lo->',
   '" comment',
   '\n* star comment',
   'x = 1',
@@ -107,6 +120,8 @@ export const abapSource = (maxPieces = 60) =>
   fc
     .array(fc.tuple(fc.constantFrom(...PIECES), fc.constantFrom(...SEPARATORS)), {
       maxLength: maxPieces,
+      // Without it no array gets longer than ten items.
+      size: 'max',
     })
     .map((parts) => parts.map(([piece, sep]) => piece + sep).join(''));
 
