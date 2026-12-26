@@ -152,13 +152,15 @@ function execSqlToken(input: InputStream, ch: number): [term: number, length: nu
 
 /** Reads the SQLScript body or the native SQL token at the input position, if it is one. */
 export function readNativeSql(input: InputStream, stack: Stack, ch: number): boolean {
+  // canShift alone would tell, but asking it at every token takes a fifth of the parse time.
   const { opener } = contextOf(stack).block;
   if (opener === terms.AmdpMethod && stack.canShift(terms.SqlScript)) {
     // A comment behind the header's period is ABAP.
     if (ch === DQUOTE && !atLineStart(input)) return false;
     const length = sqlScriptLength(input);
-    if (length > 0) input.acceptToken(terms.SqlScript, length);
-    return length > 0;
+    if (length === 0) return false;
+    input.acceptToken(terms.SqlScript, length);
+    return true;
   }
   if (opener !== terms.EXEC || !stack.canShift(terms.SqlComment)) return false;
   const token = execSqlToken(input, ch);
