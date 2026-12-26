@@ -20,15 +20,16 @@ const SECTION = String.raw`(?:public|protected|private)\s+section`;
 // Report and dynpro events: the lezer-abap word list plus AT SELECTION-SCREEN / ... / PFnn,
 // PROCESS BEFORE OUTPUT / AFTER INPUT / ON ..., and GET.
 const EVENT = String.raw`${EVENTS.join('|')}|at\s+(?:selection-screen|line-selection|user-command|pf\d\d?)|process\s+(?:before\s+output|after\s+input|on\s+(?:help-request|value-request))|get`;
-const TOP_BLOCK = String.raw`form|class|interface|function|module|define|test-seam|test-injection|enhancement(?:-section)?`;
+const TOP_BLOCK = String.raw`form|class|interface|function|method|module|define|test-seam|test-injection|enhancement(?:-section)?`;
 
 /**
- * The lines to reindent as they are typed: a closer, branch, section or event keyword alone on its
- * line once the blank or period after it is typed (so a name such as `endif_flag` is never
- * reindented), or `)` / `]`. Anchored at the end, so typing on after it does not reindent again.
+ * The lines to reindent as they are typed: `)` / `]`, and one that a closer, branch, section, event
+ * or block keyword starts, at each blank after the keyword (so a name such as `endif_flag` is never
+ * reindented) and at its period. The words after the keyword may tell what it is: `CLASS c
+ * DEFINITION`, `GET node.` Anchored at the end, so typing on after the period does not reindent.
  */
 export const reindentOnInput = new RegExp(
-  String.raw`^\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT}|${TOP_BLOCK})[\s.]|[)\]])$`,
+  String.raw`^\s*(?:(?:${CLOSING}|${BRANCH}|when|${SECTION}|${EVENT}|${TOP_BLOCK})(?:\s[^.]*)?[\s.]|[)\]])$`,
   'iu',
 );
 

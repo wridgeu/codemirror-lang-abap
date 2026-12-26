@@ -423,8 +423,9 @@ const extensions = [abap(), abapHover()];
   RAISING and the other parameter keywords, and otherwise under the last line of code above it.
 - Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
   nested by their parsed headers and closers, including multiline and single-line blocks.
-- Reindentation while you type a closing, branch, section or event keyword alone on its line
-  (ENDIF, END OF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
+- Reindentation while you type a line, up to its period, that starts with a closing, branch,
+  section or event keyword or one that opens a procedure, class or macro (ENDIF, END OF, ELSE,
+  PUBLIC SECTION, START-OF-SELECTION, METHOD), or with `)` / `]`.
 - Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
   the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
   and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed, no stray

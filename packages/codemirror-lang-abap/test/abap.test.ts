@@ -393,7 +393,7 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(state.languageDataAt('wordChars', 0), ['/%$']);
   });
 
-  it('reindents a line once a closer, branch, section or event word alone on it is complete', () => {
+  it('reindents a line that a block word starts at each blank and at its period', () => {
     const [pattern] = stateOf('x = 1.').languageDataAt<RegExp>('indentOnInput', 0);
     assert.ok(pattern);
     for (const line of [
@@ -410,7 +410,8 @@ describe('codemirror-lang-abap', () => {
       'AT PF12.',
       'END-OF-DEFINITION.',
       '  FORM ',
-      'class ',
+      'class c definition ',
+      '  GET node LATE.',
       '  )',
       ']',
     ]) {
@@ -419,6 +420,7 @@ describe('codemirror-lang-abap', () => {
     for (const line of [
       '  ENDIF',
       '  ENDIF. x = 1',
+      '  FORM f. x = 1.',
       '  WHEN 1',
       'endif_flag',
       '  elsewhere',
@@ -426,6 +428,8 @@ describe('codemirror-lang-abap', () => {
       '  cleanup(',
       '  endif-',
       'class-',
+      // END closes a block together with OF only.
+      '  end = 1.',
       '  x = 1.',
     ]) {
       assert.ok(!pattern.test(line), line);
@@ -487,7 +491,21 @@ describe('codemirror-lang-abap', () => {
       '  x = 1.',
       'AT SELECTION-SCREEN.',
       '  x = 2.',
-      'FORM f.',
+      'GET spfli.',
+      '  GET TIME STAMP FIELD ts.',
+      'GET spfli LATE.',
+      '  x = 2.',
+      'CLASS d DEFINITION INHERITING FROM c.',
+      'ENDCLASS.',
+      'CLASS d IMPLEMENTATION.',
+      '  METHOD a.',
+      '    INTERFACE i LOAD.',
+      '  METHOD b.',
+      '    x = 2.',
+      'FORM e.',
+      '  IF a = 1.',
+      '    x = 3.',
+      'FORM f USING a.',
       '  x = 3.',
       'ENDFORM.',
       'DEFINE d.',
