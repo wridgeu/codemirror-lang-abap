@@ -140,7 +140,7 @@ const leading = (cx: TreeIndentContext, text: string): number =>
   cx.countColumn(text, text.search(/\S/u));
 
 /** A line just begun: blank, or with a closer alone on it that reindentOnInput moves as it is typed. */
-const newLine = /^\s*(?:end\s+of\s*|[)\]])?$/iu;
+const newLine = /^\s*(?:end\s+of\s|[)\]])?$/iu;
 
 /**
  * `rule` for a new line (Enter, or a line just begun) and the parts of a structure. Any other line

@@ -443,7 +443,7 @@ describe('codemirror-lang-abap', () => {
       '        a TYPE i,',
       '        BEGIN OF u,',
       '          b TYPE i,',
-      '        END OF u,',
+      '        END  OF u,',
       '      END OF s,',
       '      t TYPE i.',
       '    DATA: BEGIN OF d,',
@@ -1330,6 +1330,7 @@ describe('codemirror-lang-abap', () => {
       ['METHOD m.\n  TYPES: a TYPE i,\n* c\n\n|\nENDMETHOD.', 9],
       ['METHOD m.\n  CALL FUNCTION f\n    EXPORTING\n* c\n" c|\nENDMETHOD.', 6],
       ['METHOD m.\n  x = 1\n* c|\n* c\n    + 2.\nENDMETHOD.', 4],
+      ['x = 1\n|\n  + 2.', 2],
     ];
     for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });

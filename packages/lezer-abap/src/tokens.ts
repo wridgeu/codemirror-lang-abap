@@ -169,14 +169,12 @@ const CONDITION_WORDS = wordSet(`
 `);
 
 /**
- * Whether an operand after `context` can be compared: after a condition word, the WITH of SUBMIT or no
- * keyword at all, as in brackets and in the call of a macro. Elsewhere operands stand side by side:
- * `PERFORM f USING ls lt`, `SORT lt BY x y z`.
+ * Whether an operand after `context` can be compared: after a condition word, in SUBMIT (`WITH a EQ b`)
+ * or after no keyword at all, as in brackets and in the call of a macro. Elsewhere operands stand side
+ * by side: `PERFORM f USING ls lt`, `SORT lt BY x y z`.
  */
 function comparesAfter({ last, keyword, before, first }: Context) {
-  if (keyword) {
-    return CONDITION_WORDS.has(keyword.word) || (keyword.word === 'with' && first === 'submit');
-  }
+  if (keyword) return CONDITION_WORDS.has(keyword.word) || first === 'submit';
   // Not a declared variable: `INTO DATA(a) IN BYTE MODE`.
   if (last === 'declaration') return false;
   // Not the first argument of a constructor operator: `FILTER ty( lt IN rt WHERE a = b )`.

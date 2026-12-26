@@ -309,7 +309,7 @@ ENDFORM.
 
 Program(FormBlock(BlockHeader(FORM,Identifier,".")),FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Keyword,"."),ENDFORM,"."))
 
-# IF in a class definition
+# IF in a class outside of its methods
 
 CLASS c DEFINITION.
   PUBLIC SECTION.
@@ -317,10 +317,16 @@ CLASS c DEFINITION.
     ENDIF.
     METHODS m.
 ENDCLASS.
+CLASS c IMPLEMENTATION.
+  IF a = 1.
+  ENDIF.
+  METHOD m.
+  ENDMETHOD.
+ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,"."),Statement(Keyword,Identifier,".")),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,"."),Statement(Keyword,Identifier,".")),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # Period missing before the next METHOD
 
@@ -808,6 +814,7 @@ EXEC SQL.
 ENDEXEC.
 EXEC SQL.
   SELECT 'it''s
+  " b
 
   endexec
 x = 'a'.
@@ -965,10 +972,14 @@ DATA a LIKE LINE O
 x = 1.
 READ TABLE lt I
 x = 1.
+DELETE lt USING KEY k INDEX
+.
+x = lt[ KEY k INDEX
+.
 
 ==>
 
-Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."))
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Keyword,Identifier,Identifier,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Keyword,Identifier,Keyword,MissingClose),"."))
 
 # Keywords behind a statement that starts with a name and lacks its period
 
@@ -1101,10 +1112,12 @@ x = 1.
 DEFINE m.
 END-OF-DEFINITION
 ( b ).
+DEFINE m.
+END-OF-DEFINITION x = 1.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF),Statement(Identifier,Operator,Number,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION),Statement(ParenGroup("(",Identifier,")"),"."))
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF),Statement(Identifier,Operator,Number,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION),Statement(ParenGroup("(",Identifier,")"),"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION),Statement(Identifier,Operator,Number,"."))
 
 # SQLScript without ENDMETHOD ends at an ENDCLASS without its class
 

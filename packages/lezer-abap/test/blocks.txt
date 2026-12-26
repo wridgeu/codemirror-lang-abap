@@ -807,7 +807,8 @@ Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keywor
 EXEC SQL.
   /* ENDEXEC. */
   SELECT endexec.id FROM t endexec
-  /* -- */ ENDEXEC.
+  /* --
+  end. */ ENDEXEC.
 IF a = 1.
 ENDIF.
 

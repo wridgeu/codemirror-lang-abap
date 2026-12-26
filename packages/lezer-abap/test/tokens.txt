@@ -1742,13 +1742,24 @@ Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Opera
 PERFORM f USING ls lt CHANGING m z.
 x = CORRESPONDING #( BASE ( ls ) lt ).
 CONCATENATE a lt ls INTO DATA(b) IN BYTE MODE.
+REPLACE ALL OCCURRENCES OF a IN b WITH c IN BYTE MODE.
 SORT lt BY x y z.
 WRITE 10 o.
 MESSAGE e507(0m) INTO z.
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,ParenGroup("(",Identifier,")"),Identifier,")"),"."),Statement(Keyword,Identifier,Identifier,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Number,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Number,Identifier,")"),Keyword,Identifier,"."))
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,ParenGroup("(",Identifier,")"),Identifier,")"),"."),Statement(Keyword,Identifier,Identifier,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Number,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Number,Identifier,")"),Keyword,Identifier,"."))
+
+# Calculations behind words that start no condition
+
+DO a DIV b TIMES.
+ENDDO.
+CALL FUNCTION 'F' EXPORTING a = b MOD c d = e BIT-AND f g = h BIT-OR i j = k BIT-XOR l.
+
+==>
+
+Program(DoBlock(BlockHeader(DO,Identifier,OperatorWord,Identifier,Keyword,"."),ENDDO,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,"."))
 
 # Comparison operators without a condition word before them
 
@@ -1774,7 +1785,9 @@ SHIFT a BY n LEFT.
 DELETE lt USING KEY k INDEX i.
 x = lt[ KEY k INDEX i ].
 SELECT SINGLE a, \_b[ (*) LEFT OUTER ]-c AS d FROM t INTO @ls.
+SELECT a FROM t PROVIDED BY b LEFT OUTER JOIN u ON a = b INTO TABLE @lt.
+MODIFY ENTITIES OF a ENTITY b CREATE FROM c RELATING TO d BY e FAILED f.
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Identifier,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Keyword,Identifier,Keyword,Identifier,"]"),"."),Statement(Keyword,Keyword,Identifier,",",AssociationSelector,Identifier,BracketGroup("[",ParenGroup("(",Operator,")"),Keyword,Keyword,"]"),StructureSelector,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."))
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Identifier,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Keyword,Identifier,Keyword,Identifier,"]"),"."),Statement(Keyword,Keyword,Identifier,",",AssociationSelector,Identifier,BracketGroup("[",ParenGroup("(",Operator,")"),Keyword,Keyword,"]"),StructureSelector,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))
