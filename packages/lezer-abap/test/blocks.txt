@@ -621,10 +621,20 @@ Program(MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Offs
 
 GET spfli LATE FIELDS carrid.
   WRITE spfli-carrid.
+GET time LATE.
+  WRITE 'late'.
+GET time FIELDS a.
+  WRITE 'fields'.
+METHOD m.
+  GET BADI fields.
+  GET BIT late OF x INTO y.
+  GET DATASET fields POSITION p.
+  GET PF-STATUS late PROGRAM prog.
+ENDMETHOD.
 
 ==>
 
-Program(EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")))
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Identifier,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,String,".")),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),ENDMETHOD,"."))
 
 # Host variable named ENDEXEC in native SQL
 
