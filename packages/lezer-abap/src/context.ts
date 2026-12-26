@@ -334,6 +334,7 @@ export const MAX_BLOCK_DEPTH = 1000;
  */
 const BLOCKS: readonly (readonly [opener: number, node: number, ...words: number[]])[] = [
   [terms.CLASS, terms.ClassBlock, terms.ENDCLASS],
+  [terms.ClassDefinition, terms.ClassBlock, terms.ENDCLASS],
   [terms.INTERFACE, terms.InterfaceBlock, terms.ENDINTERFACE],
   [terms.SectionKeyword, terms.SectionBlock],
   [terms.METHOD, terms.MethodBlock, terms.ENDMETHOD],

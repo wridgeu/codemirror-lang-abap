@@ -19,9 +19,9 @@ import {
   opensBlock,
   takes,
 } from './context.ts';
-import { type Cond, type Entry, type Word, findEntry, wordSet } from './entries.ts';
+import { type Cond, type Entry, type Word, wordSet } from './entries.ts';
 import { isAssigned, isSqlAlias, usedAsName } from './names.ts';
-import { byDatabase, closesHere } from './native-sql.ts';
+import { byDatabase, closesSql } from './native-sql.ts';
 import * as terms from './parser.terms.ts';
 import {
   CASE_ADDITION,
@@ -48,6 +48,7 @@ function before(words: string): Condition {
 const SCREEN_EVENT = /^(?:selection-screen|line-selection|user-command|pf\d\d?)$/u;
 // `CLASS c DEFINITION DEFERRED`, `INTERFACE i LOAD`, `CLASS c DEFINITION LOCAL FRIENDS f`: no body.
 const DECLARATIONS = wordSet('deferred load local');
+const GET_ADDITIONS = wordSet('late fields');
 
 const CONDITIONS: Readonly<Record<Cond, Condition>> = {
   of: before('of'),
@@ -58,7 +59,7 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
   class(input, _stack, { entry, end }) {
     const kind = nextWord(input, nameEnd(input, end));
     if (kind.word !== 'definition') return kind.word === 'implementation' ? entry.term : null;
-    return DECLARATIONS.has(nextWord(input, kind.end).word) ? null : entry.term;
+    return DECLARATIONS.has(nextWord(input, kind.end).word) ? null : terms.ClassDefinition;
   },
   interface: (input, _stack, { entry, end }) =>
     DECLARATIONS.has(nextWord(input, nameEnd(input, end)).word) ? null : entry.term,
@@ -68,13 +69,14 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
   },
   catch: (input, _stack, { entry, end }) =>
     nextWord(input, end).word === 'system-exceptions' ? terms.CATCH_SYSTEM_EXCEPTIONS : entry.term,
-  // `GET node [LATE] [FIELDS ...]`; the other GET statements go on with a keyword (`GET TIME`).
-  get(input, _stack, { entry, end }) {
+  // `GET node [LATE] [FIELDS ...]`; the other GET statements go on with a keyword (`GET TIME`). A
+  // word on the next line is no node, but the statement below a half-typed GET (`GET⏎ EXIT.`).
+  get(input, _stack, word) {
+    const { entry, end } = word;
     const node = nextWord(input, end);
-    if (!node.word || findEntry(node.word)) return null;
-    let next = nextWord(input, node.end);
-    if (next.word === 'late') next = nextWord(input, next.end);
-    const isEvent = next.word ? next.word === 'fields' : input.peek(next.end) === PERIOD;
+    if (!node.word || entry.followers!.has(node.word) || aloneOnLine(input, word)) return null;
+    const next = nextWord(input, node.end);
+    const isEvent = next.word ? GET_ADDITIONS.has(next.word) : input.peek(next.end) === PERIOD;
     return isEvent ? entry.term : null;
   },
   select: (input, _stack, { entry, end }) =>
@@ -97,8 +99,9 @@ function plainBlockTerm(input: InputStream, { entry, end }: Word) {
   }
 }
 
-const CLASS_PARTS: ReadonlySet<number> = new Set([
-  terms.CLASS,
+// What holds declarations, and no METHOD.
+const DEFINITIONS: ReadonlySet<number> = new Set([
+  terms.ClassDefinition,
   terms.INTERFACE,
   terms.SectionKeyword,
 ]);
@@ -122,15 +125,15 @@ const CONTROL_OPENERS: ReadonlySet<number> = new Set([
 
 /**
  * Whether the block term is out of place in `block` and its word a plain one: a control block
- * directly in a class or interface, a section outside of a class, METHOD in a definition (METHODS,
- * still being typed), or MODULE in dynpro flow logic, where it calls a module.
+ * directly in a class or interface, a section outside of a class definition, METHOD in a definition
+ * (METHODS, still being typed), or MODULE in dynpro flow logic, where it calls a module.
  */
 function misplaced(block: Block, term: number) {
   const { opener } = block;
   if (term === terms.MODULE) return takes(block, term);
-  if (term === terms.METHOD) return opener === terms.SectionKeyword || opener === terms.INTERFACE;
-  if (term === terms.SectionKeyword) return opener !== terms.CLASS && opener !== term;
-  return CONTROL_OPENERS.has(term) && CLASS_PARTS.has(opener);
+  if (term === terms.METHOD) return DEFINITIONS.has(opener);
+  if (term === terms.SectionKeyword) return opener !== terms.ClassDefinition && opener !== term;
+  return CONTROL_OPENERS.has(term) && (opener === terms.CLASS || DEFINITIONS.has(opener));
 }
 
 /** The block term the word at the input position stands for, or null for a plain word. */
@@ -244,6 +247,7 @@ const PROCESSING_BLOCKS: ReadonlySet<number> = new Set([
   terms.FUNCTION,
   terms.MODULE,
   terms.CLASS,
+  terms.ClassDefinition,
   terms.INTERFACE,
   terms.EventKeyword,
   terms.FlowEvent,
@@ -279,7 +283,7 @@ export function blockToken(input: InputStream, stack: Stack, word: Word): number
   // In the header of such a block its closer does not fit yet.
   if (closer !== undefined && stack.canShift(closer)) {
     // `endexec.col` is a column.
-    const isColumn = closer === terms.ENDEXEC && !closesHere(input, end, atLineStart(input));
+    const isColumn = closer === terms.ENDEXEC && !closesSql(input, end, atLineStart(input));
     return entry.term === closer && !isColumn ? closer : null;
   }
   // BEGIN OF / END OF stand inside a statement.

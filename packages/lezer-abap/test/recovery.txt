@@ -998,6 +998,16 @@ RAISE EXCEPTION TYPE cx.
 
 Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,MissingClose),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Keyword,Identifier,MissingClose),"."))
 
+# ENDEXEC at the end of the text without its period
+
+EXEC SQL.
+  SELECT endexec
+ENDEXEC
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,ENDEXEC,⚠))
+
 # A report event at the end of the text without its period
 
 GET spfli
@@ -1005,6 +1015,14 @@ GET spfli
 ==>
 
 Program(Statement(Keyword,Identifier,⚠))
+
+# A report event with LATE at the end of the text without its period
+
+GET spfli LATE
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,⚠)))
 
 # CHAIN below a half typed statement of the flow logic
 

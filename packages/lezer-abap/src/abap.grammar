@@ -17,12 +17,6 @@ programPart { Statement | block | EventBlock }
 // ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
 body { (Statement | controlBlock)* }
 
-// Class parts: sections (definition) or methods (implementation); interfaces and sections hold
-// statements and enhancements.
-classBody {
-  (Statement | MethodBlock | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* SectionBlock*
-}
-
 block {
   ClassBlock | InterfaceBlock | MethodBlock | FormBlock | FunctionBlock | ModuleBlock | controlBlock
 }
@@ -64,13 +58,15 @@ EventBlock {
   (BlockHeader<EventKeyword> | BlockHeader<FlowEvent>) (!event (Statement | controlBlock))*
 }
 
-ClassBlock { BlockHeader<CLASS> classBody end<ENDCLASS> }
-definitionBody { (Statement | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* }
-InterfaceBlock { BlockHeader<INTERFACE> definitionBody end<ENDINTERFACE> }
-// PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
-SectionBlock {
-  BlockHeader<SectionKeyword> definitionBody
+// CLASS ... IMPLEMENTATION holds methods, CLASS ... DEFINITION (ClassDefinition) sections.
+ClassBlock {
+  BlockHeader<CLASS> (MethodBlock | declaration)* end<ENDCLASS> |
+  BlockHeader<ClassDefinition> declaration* SectionBlock* end<ENDCLASS>
 }
+declaration { Statement | EnhancementBlock | EnhancementSectionBlock | DefineBlock }
+InterfaceBlock { BlockHeader<INTERFACE> declaration* end<ENDINTERFACE> }
+// PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
+SectionBlock { BlockHeader<SectionKeyword> declaration* }
 
 // AMDP: a METHOD header with BY DATABASE PROCEDURE / FUNCTION / ... (AmdpMethod, named METHOD) has
 // an SQLScript body, one opaque SqlScript token up to ENDMETHOD.
@@ -189,7 +185,8 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart token* MissingClose 
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
+  implicitPeriod, structBreak, blockEnd, ClassDefinition[@name=CLASS],
+  AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
   SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord],
   OperandEnd[@name=Operator]
 }

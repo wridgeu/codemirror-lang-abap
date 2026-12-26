@@ -297,6 +297,23 @@ ENDINTERFACE.
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),ENDINTERFACE,"."))
 
+# METHOD in a class definition and a section in an implementation open no block
+
+CLASS c DEFINITION.
+  METHOD a.
+  PUBLIC SECTION.
+    METHOD b.
+ENDCLASS.
+CLASS c IMPLEMENTATION.
+  PUBLIC SECTION.
+  METHOD a.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,Identifier,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
 # CASE TYPE OF and nested TRY with RETRY
 
 CASE TYPE OF lo.
@@ -1023,7 +1040,7 @@ METHOD m BY DATABASE PROCEDURE.
   SELECT
     method, class, endmethod, endmethod.a, endclass."B" c, method.b
   FROM endmethod;
-  endmethod
+  endmethod "E"
   class a;
   method a;
 ENDMETHOD.
@@ -1031,6 +1048,24 @@ ENDMETHOD.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
+# Closing words of SQL alone on their line, without their period
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  ENDMETHOD
+  METHOD n BY DATABASE PROCEDURE.
+    a = 1;
+endclass "
+EXEC SQL.
+  SELECT 1 FROM endexec
+ENDEXEC " done "ok"
+x = 1.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ENDCLASS),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,Statement(Identifier,Operator,Number,"."))
 
 # An empty SQLScript body
 
@@ -1130,6 +1165,19 @@ GET spfli foo bar.
 ==>
 
 Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Identifier,Identifier,".")))
+
+# GET with a node named like a keyword
+
+GET person.
+  x = 1.
+GET header LATE.
+  GET time.
+GET object FIELDS a.
+  x = 1.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Keyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")))
 
 # ELSEIF and CLEANUP outside of their blocks
 

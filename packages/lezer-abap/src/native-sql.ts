@@ -66,11 +66,11 @@ function stepEnd(input: InputStream, i: number) {
 const QUOTED_NAME = /^"(?!\s)(?:[^"]|"")+"(?![\w%$!"])/u;
 
 /**
- * Whether the word ending at `end` (ENDMETHOD, ENDEXEC) is a statement: its period follows, maybe
- * after pragmas, and no column after that (`endexec.id`, `endexec.*`, `endexec."ID"`). A quoted
- * text that ends the line is a comment, not a column, after a word first on its line (`atStart`).
+ * Whether a statement ends behind the word that ends at `end`: its period follows, maybe after
+ * pragmas, and no column after that (`endexec.id`, `endexec.*`, `endexec."ID"`). A quoted text that
+ * ends the line is a comment, not a column, after a word first on its line (`atStart`).
  */
-export function closesHere(input: InputStream, end: number, atStart: boolean) {
+function endsStatement(input: InputStream, end: number, atStart: boolean) {
   let i = skipBlank(input, end);
   for (let next = pragmaEnd(input, i); next > i; next = pragmaEnd(input, i)) {
     i = skipBlank(input, next);
@@ -81,6 +81,16 @@ export function closesHere(input: InputStream, end: number, atStart: boolean) {
   if (!column) return true;
   return atStart && column[0].startsWith('"') && text.slice(column[0].length).trim() === '';
 }
+
+/** Nothing but a comment up to the line end: a quoted name is an alias (`endexec "ID"`). */
+const LINE_END = /^\s*(?:"(?!\S)|$)/u;
+
+/**
+ * Whether the closing word that ends at `end` (ENDMETHOD, ENDEXEC) ends the SQL before it: as a
+ * statement, or alone on its line (`atStart`) while its period is still missing.
+ */
+export const closesSql = (input: InputStream, end: number, atStart: boolean) =>
+  (atStart && LINE_END.test(lineText(input, end))) || endsStatement(input, end, atStart);
 
 /** The offset after the method name (`meth` or `intf~meth`) that follows METHOD at `end`. */
 function methodNameEnd(input: InputStream, end: number) {
@@ -107,14 +117,14 @@ function endsSqlScript(input: InputStream, i: number) {
   // A quoted name (`"SCHEMA"."T"`) starts no ABAP word: nextWord would skip it as a comment.
   if (!isStart(input.peek(i))) return false;
   const { word, end } = nextWord(input, i);
-  if (word === 'endmethod' || word === 'endclass') return closesHere(input, end, true);
+  if (word === 'endmethod' || word === 'endclass') return closesSql(input, end, true);
   if (word === 'class') {
     const kind = nextWord(input, nameEnd(input, end)).word;
     return kind === 'definition' || kind === 'implementation';
   }
   if (word !== 'method') return false;
   const name = methodNameEnd(input, end);
-  return nextWord(input, name).word === 'by' || closesHere(input, name, true);
+  return nextWord(input, name).word === 'by' || endsStatement(input, name, true);
 }
 
 /**
