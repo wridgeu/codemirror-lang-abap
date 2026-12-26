@@ -1203,3 +1203,67 @@ x = |{ a CASE @DATA(b) }|.
 ==>
 
 Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),InterpolationEnd)),"."))
+
+# Stray duplicate or out-of-order branches stay inside their block
+
+IF a = 1.
+  x = 1.
+ELSE.
+  y = 2.
+ELSE.
+  z = 3.
+ENDIF.
+IF a = 1.
+  x = 1.
+ELSE.
+  y = 2.
+ELSEIF b = 2.
+  z = 3.
+ENDIF.
+TRY.
+  x = 1.
+CLEANUP.
+  y = 2.
+CATCH cx_root.
+  z = 3.
+ENDTRY.
+IF a = 1.
+  IF b = 2.
+    x = 1.
+  ELSE.
+    y = 2.
+ELSE.
+  z = 3.
+ENDIF.
+IF a = 1.
+  ELSE.
+    IF b = 2.
+      ELSE.
+      ELSE.
+    ENDIF.
+ENDIF.
+IF a = 1.
+  ELSE.
+    DO.
+      ELSE.
+    ENDDO.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,"."),Statement(Identifier,Operator,Number,".")),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,".")),ENDIF,"."),TryBlock(BlockHeader(TRY,"."),Statement(Identifier,Operator,Number,"."),CleanupBranch(BlockHeader(CLEANUP,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),ENDTRY,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,"."))),ElseBranch(BlockHeader(ELSE,"."),Statement(Identifier,Operator,Number,".")),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),Statement(Keyword,".")),ENDIF,".")),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ElseBranch(BlockHeader(ELSE,"."),DoBlock(BlockHeader(DO,"."),Statement(Keyword,"."),ENDDO,".")),ENDIF,"."))
+
+# ABAP quote comment inside AMDP SQLScript does not swallow the next method
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+    " ABAP comment
+    et_out = SELECT * FROM "SCHEMA"."T";
+  METHOD m2.
+    x = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))

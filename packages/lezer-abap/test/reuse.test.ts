@@ -395,4 +395,17 @@ describe('Lezer fragment cursor (patched)', { skip: unpatched }, () => {
       );
     }
   });
+
+  it('matches fresh parse when an outer block changes branch eligibility around an inner ELSE', () => {
+    const pad = 'x = 1.\n'.repeat(30);
+    const rest = `\nIF b.\nELSE.\n${pad}ELSE.\n${pad}ENDIF.\nENDIF.\nENDDO.\n${pad}`;
+    const p = parser.configure({ bufferLength: 128 });
+    const before = `DO. DO.${rest}`;
+    const after = `DO. IF a.${rest}`;
+    const old = p.parse(before);
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [
+      { fromA: 4, toA: 7, fromB: 4, toB: 9 },
+    ]);
+    assert.equal(shape(p.parse(after, fragments)), shape(p.parse(after)));
+  });
 });

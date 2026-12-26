@@ -6,6 +6,7 @@ import {
   BANG,
   EQUALS,
   GT,
+  HASH,
   LPAREN,
   LT,
   MINUS,
@@ -14,13 +15,13 @@ import {
   RBRACE,
   SLASH,
   STAR,
+  TILDE,
   atLineStart,
   endsOperand,
   isQuote,
   isSpace,
   isStart,
   isWord,
-  lineText,
   nameStartsAt,
   nextWord,
   skipBlank,
@@ -55,11 +56,18 @@ export function isAssigned(input: InputStream, end: number) {
   return input.peek(i) === EQUALS;
 }
 
+const isTypeChar = (c: number) =>
+  isWord(c) || c === SLASH || c === EQUALS || c === GT || c === TILDE || c === MINUS;
+
 // What follows a constructor operator: `#`, or a type directly before `(` (`VALUE #(`, `CONV /ns/t(`,
 // `CAST zcl_a=>t(`); not `value = 1`, `out = value name = 2`.
-const CONSTRUCTED = /^(?:#|[\w%$/=>~-]+\()/u;
-const constructorFollows = (input: InputStream, end: number) =>
-  CONSTRUCTED.test(lineText(input, skipBlank(input, end)));
+function constructorFollows(input: InputStream, end: number) {
+  let i = skipBlank(input, end);
+  if (input.peek(i) === HASH) return true;
+  const start = i;
+  while (isTypeChar(input.peek(i))) i++;
+  return i > start && input.peek(i) === LPAREN;
+}
 
 const parenFollows = (input: InputStream, end: number) =>
   input.peek(skipBlank(input, end)) === LPAREN;

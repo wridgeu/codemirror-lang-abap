@@ -28,7 +28,7 @@ import {
   nextWord,
   operandEndsAt,
 } from './chars.ts';
-import { type Context, afterKeyword, contextOf } from './context.ts';
+import { type Context, afterKeyword, closesGroup, contextOf } from './context.ts';
 import {
   BLOCK,
   CONSTANT,
@@ -332,7 +332,7 @@ export const fallbackTokens: ExternalTokenizer = new ExternalTokenizer(
   (input, stack) => {
     const ch = input.next;
     const closer = ch === RPAREN || ch === RBRACKET || ch === RBRACE;
-    const ends = ch === PERIOD || contextOf(stack).group?.closers.has(ch);
+    const ends = ch === PERIOD || closesGroup(contextOf(stack).group, ch);
     if (ends && stack.canShift(terms.MissingClose)) {
       input.acceptToken(terms.MissingClose, 0);
       return;

@@ -105,7 +105,11 @@ function quotedEnd(input: InputStream, i: number) {
 /** The offset after the comment, the quoted text or else the character at `i` in SQLScript. */
 function stepEnd(input: InputStream, i: number) {
   const c = input.peek(i);
-  if (c === QUOTE || c === DQUOTE) return quotedEnd(input, i);
+  if (c === QUOTE) return quotedEnd(input, i);
+  if (c === DQUOTE) {
+    // `" comment` is an ABAP line comment; `"SCHEMA"` is a quoted SQL name (which may span lines).
+    return isSpace(input.peek(i + 1)) ? lineEnd(input, i) : quotedEnd(input, i);
+  }
   // As in ABAP, `*` in column 1 starts a comment.
   if (commentAt(input, i)) return lineEnd(input, i);
   return Math.max(commentEnd(input, i), i + 1);

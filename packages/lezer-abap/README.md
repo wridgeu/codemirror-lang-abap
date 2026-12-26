@@ -141,8 +141,9 @@ The full list is in
   statement or structure without its period above it, and other text ends an END keyword without
   one. A block without its END keyword ends before a word of a block around it (ENDMETHOD, or a
   CATCH of the TRY around) and before the next procedure, event or class.
-- A line of its own with `ENDMETHOD.`, `ENDCLASS.` or `ENDEXEC.` ends the SQL before it, also inside
-  a quoted text or a comment that is still open there, so none of them reaches the code below.
+- A line of its own with `ENDMETHOD.` or `ENDCLASS.` ends an AMDP SQLScript body, and `ENDEXEC.`
+  ends `EXEC SQL`, also inside a quoted text or a comment that is still open there, so none of them
+  reaches the code below.
 - A period ends its statement whatever is open: brackets, embedded expressions and their string
   template end before it (`MissingClose`), so a missing `)` never reaches the next statement. Text
   that fits nowhere is skipped as `Invalid`. Nothing before the end of the text starts Lezer's error

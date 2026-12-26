@@ -107,18 +107,49 @@ export function lineText(input: Chars, offset: number) {
 }
 
 /** Whether nothing but blanks, pragmas and a comment follows on the line from `offset`. */
-export const endsLine = (input: Chars, offset: number) =>
-  skipBlank(input, offset) >= offset + lineText(input, offset).length;
+export function endsLine(input: Chars, offset: number) {
+  let i = offset;
+  for (;;) {
+    const c = input.peek(i);
+    if (isLineBreak(c)) return true;
+    if (isSpace(c)) {
+      i++;
+    } else {
+      const end = noteEnd(input, i);
+      if (end === i) return false;
+      i = end;
+    }
+  }
+}
+
+const isDigit = (c: number) => c >= 48 && c <= 57;
+const isPragmaChar = (c: number) =>
+  (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || isDigit(c) || c === 95;
 
 /** Whether the length of an operand stands at `offset`: `data(72)`. */
-export const lengthAt = (input: InputStream, offset: number): boolean =>
-  /^\(\d+\)/u.test(lineText(input, offset));
-
-const PRAGMA = /^##\w+(?:\[[^\]]*\])*/u;
+export function lengthAt(input: Chars, offset: number): boolean {
+  if (input.peek(offset) !== LPAREN) return false;
+  let i = offset + 1;
+  while (isDigit(input.peek(i))) i++;
+  return i > offset + 1 && input.peek(i) === RPAREN;
+}
 
 /** Offset after the pragma at `offset` (`##NAME`, `##NAME[argument]`), or `offset` without one. */
-export const pragmaEnd = (input: Chars, offset: number) =>
-  offset + (PRAGMA.exec(lineText(input, offset))?.[0].length ?? 0);
+export function pragmaEnd(input: Chars, offset: number) {
+  if (input.peek(offset) !== HASH || input.peek(offset + 1) !== HASH) return offset;
+  let i = offset + 2;
+  while (isPragmaChar(input.peek(i))) i++;
+  if (i === offset + 2) return offset;
+  const limit = offset + LINE_LENGTH;
+  while (input.peek(i) === LBRACKET && i < limit) {
+    let j = i + 1;
+    for (let c = input.peek(j); c !== RBRACKET; c = input.peek(++j)) {
+      if (isLineBreak(c) || j >= limit) return i;
+    }
+    i = j + 1;
+  }
+  return i;
+}
 
 /** Offset of the line break (or input end) from `offset`. */
 export function lineEnd(input: Chars, offset: number) {

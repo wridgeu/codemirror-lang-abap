@@ -59,10 +59,10 @@ interface Group {
   /** The character that closes it. */
   close: number;
   /**
-   * The characters that close it or a group around it. A closer in a template reaches no bracket
-   * outside its embedded expression.
+   * Bitmask of the characters that close it or a group around it. A closer in a template reaches no
+   * bracket outside its embedded expression.
    */
-  closers: ReadonlySet<number>;
+  closers: number;
   /** The context before it. */
   outer: Context;
 }
@@ -169,10 +169,20 @@ function after(context: Context, last: Last, keyword: Entry | null = null): Cont
   };
 }
 
+function closerBit(ch: number): number {
+  if (ch === RPAREN) return 1;
+  if (ch === RBRACKET) return 2;
+  return ch === RBRACE ? 4 : 0;
+}
+
+/** Whether `ch` closes `group` or an enclosing group it can end. */
+export const closesGroup = (group: Group | null, ch: number) =>
+  group !== null && (group.closers & closerBit(ch)) !== 0;
+
 /** The group that opens after `outer` and ends at `close`. */
 function openGroup(outer: Context, close: number): Group {
-  const around = close === RBRACE ? undefined : outer.group?.closers;
-  return { close, closers: new Set(around).add(close), outer };
+  const around = close === RBRACE ? 0 : (outer.group?.closers ?? 0);
+  return { close, closers: around | closerBit(close), outer };
 }
 
 /**
@@ -440,13 +450,25 @@ const TAKES_AT: ReadonlyMap<number, boolean> = new Map([
   [terms.WITH, false],
 ]);
 
+// Terminal branches: once entered, their parent block accepts only its END keyword, not another
+// branch. Computing the mask from `parent.parent` keeps outer blocks' branch bits (and hash) exact.
+const TERMINAL_CLOSER: ReadonlyMap<number, number> = new Map([
+  [terms.IF, terms.ENDIF],
+  [terms.ON, terms.ENDON],
+  [terms.TRY, terms.ENDTRY],
+]);
+const isTerminal = (opener: number) => opener === terms.ELSE || opener === terms.CLEANUP;
+
 /** The block that the keyword `opener` at the position `from` opens in `parent`. */
 function openBlock(parent: Block, opener: number, from: number): Block {
   const takesAt = TAKES_AT.get(opener) ?? parent.takesAt;
-  const mask = parent.mask | MASK_OF.get(opener)!;
+  const mask =
+    isTerminal(opener) && parent.parent
+      ? parent.parent.mask | BIT_OF.get(TERMINAL_CLOSER.get(parent.opener)!)!
+      : parent.mask | MASK_OF.get(opener)!;
   const depth = parent.depth + 1;
   // With the depth: a node reused in deeper blocks could reach MAX_BLOCK_DEPTH.
-  const code = ((opener * 2 + Number(takesAt)) * 1024 + depth) * 2 ** 32 + mask;
+  const code = ((opener * 2 + Number(takesAt)) * 1024 + depth) * 2 ** 32 + (mask >>> 0);
   // The parser reads a macro body or native SQL as one run of tokens, periods too. The deepest
   // block has the hash of its own header, which opens none in it (see `reuse`).
   const isOpaque = opener === terms.DEFINE || opener === terms.EXEC;
@@ -505,7 +527,8 @@ export const blockContext: ContextTracker<Context> = new ContextTracker<Context>
   reduce(context, term, _stack, input) {
     // The text of a template gives no tokens.
     if (term === terms.StringTemplate) return after(context, 'operand');
-    if (term === terms.StructBlock) return { ...context, structures: context.structures - 1 };
+    if (term === terms.StructBlock)
+      return { ...context, structures: Math.max(0, context.structures - 1) };
     // Where the block still is the innermost one, no END keyword closed it.
     const isOpen = NODES.has(term) && context.block.from === input.pos;
     return isOpen ? startIn(context.block.parent!) : context;
