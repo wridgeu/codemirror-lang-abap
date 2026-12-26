@@ -1504,10 +1504,11 @@ Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,StringT
 DATA: a :TYPE i, :b :TYPE :i.
 ADD :1 TO :type.
 x :+= :1.
+METHODS: a :IMPORTING b TYPE i, type IMPORTING b TYPE i.
 
 ==>
 
-Program(Statement(Keyword,":",Identifier,":",Keyword,TypeName,",",":",Identifier,":",Keyword,":",TypeName,"."),Statement(Keyword,":",Number,Keyword,":",Identifier,"."),Statement(Identifier,":",Operator,":",Number,"."))
+Program(Statement(Keyword,":",Identifier,":",Keyword,TypeName,",",":",Identifier,":",Keyword,":",TypeName,"."),Statement(Keyword,":",Number,Keyword,":",Identifier,"."),Statement(Identifier,":",Operator,":",Number,"."),Statement(Keyword,":",Identifier,":",Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,Keyword,TypeName,"."))
 
 # Operands of a chained statement behind an operand
 
