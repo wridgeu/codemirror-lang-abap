@@ -99,6 +99,7 @@ function plainBlockTerm(input: InputStream, { entry, end }: Word) {
   }
 }
 
+const METHODS: ReadonlySet<number> = new Set([terms.METHOD, terms.AmdpMethod]);
 // What holds declarations, and no METHOD.
 const DEFINITIONS: ReadonlySet<number> = new Set([
   terms.ClassDefinition,
@@ -131,7 +132,7 @@ const CONTROL_OPENERS: ReadonlySet<number> = new Set([
 function misplaced(block: Block, term: number) {
   const { opener } = block;
   if (term === terms.MODULE) return takes(block, term);
-  if (term === terms.METHOD) return DEFINITIONS.has(opener);
+  if (METHODS.has(term)) return DEFINITIONS.has(opener);
   if (term === terms.SectionKeyword) return opener !== terms.ClassDefinition && opener !== term;
   return CONTROL_OPENERS.has(term) && (opener === terms.CLASS || DEFINITIONS.has(opener));
 }
