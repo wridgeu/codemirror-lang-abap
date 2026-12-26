@@ -33,7 +33,7 @@ export interface SqlSource {
   name: string | undefined;
 }
 
-/** A SELECT, or the rows a DELETE FROM is about. */
+/** A SELECT, or the rows a DELETE FROM or UPDATE is about. */
 export interface SqlQuery {
   sources: SqlSource[];
   /** The query it is a subquery of. */
@@ -196,6 +196,8 @@ class SqlReader {
   // What names are in the current clause, and its query.
   private names: SqlName;
   private query: SqlQuery | undefined;
+  /** The query opened by a leading UPDATE verb, where FROM names program data instead of a table. */
+  private updateQuery: SqlQuery | undefined;
 
   constructor(
     statement: Statement,
@@ -282,6 +284,7 @@ class SqlReader {
   }
 
   private startsClause(i: number): boolean {
+    if (i === 0 && this.depth === 0 && this.word(0) === 'update') return true;
     const word = this.clauseWord(i);
     return (
       CLAUSES.has(word) &&
@@ -291,17 +294,20 @@ class SqlReader {
   }
 
   private clause(i: number): void {
-    const word = this.clauseWord(i);
-    // The clause word after DELETE is FROM.
-    if (word === 'select' || this.word(i - 1) === 'delete')
+    const isUpdate = i === 0 && this.depth === 0 && this.word(0) === 'update';
+    const word = isUpdate ? 'update' : this.clauseWord(i);
+    // The clause word after DELETE is FROM; UPDATE always targets a database table.
+    if (word === 'select' || isUpdate || this.word(i - 1) === 'delete') {
       this.query = { sources: [], outer: this.outer, all: false };
-    this.names = this.namesAfter(word);
+      if (isUpdate) this.updateQuery = this.query;
+    }
+    this.names = isUpdate ? 'table' : this.namesAfter(word);
     this.mark(this.runs[i]![0].to);
   }
 
   private namesAfter(word: string): SqlName {
-    // Outside queries FROM names what is written to the database: `UPDATE mara FROM wa`.
-    if (word === 'from' && !this.query) return 'abap';
+    // Outside queries (and in UPDATE ... FROM wa) FROM names what is written to the database.
+    if (word === 'from' && (!this.query || this.query === this.updateQuery)) return 'abap';
     const names = CLAUSES.get(word)!;
     return names === 'either' && this.statement.escaped ? 'column' : names;
   }

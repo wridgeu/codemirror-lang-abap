@@ -183,7 +183,7 @@ describe('the names in ABAP SQL', () => {
       SELECT column FROM table INTO TABLE abap WHERE column = either+0(3) AND column = either=>either AND column = either->either AND column = either-either.
 
       UPDATE mara SET mtart = lv matkl = matkl + 1 WHERE matnr = lv2.
-      UPDATE other SET column = either column = column + 1 WHERE column = either.
+      UPDATE table SET column = either column = column + 1 WHERE column = either.
 
       DELETE FROM mara WHERE matnr = lv AND mtart IN lr.
       DELETE FROM table WHERE column = either AND column IN either.
@@ -202,7 +202,7 @@ describe('the names in ABAP SQL', () => {
       SELECT column FROM table WHERE column = @( abap + 1 ) AND column IN ( @abap, @abap ) AND column = @abap[ abap = 1 ]-abap INTO TABLE @abap.
 
       UPDATE mara SET mtart = @lv, matkl = @lv2 WHERE matnr = @lv3.
-      UPDATE other SET column = @abap, column = @abap WHERE column = @abap.
+      UPDATE table SET column = @abap, column = @abap WHERE column = @abap.
 
       SELECT matnr FROM @lt AS i WHERE i~matnr = 1 INTO TABLE @lt2.
       SELECT column FROM @abap AS other WHERE column~column = 1 INTO TABLE @abap.
@@ -285,10 +285,10 @@ describe('the names in ABAP SQL', () => {
   it('are the table a statement changes and the data it writes', () => {
     check(`
       UPDATE mara FROM wa.
-      UPDATE other FROM abap.
+      UPDATE table FROM abap.
 
       UPDATE mara CLIENT SPECIFIED SET mtart = lv WHERE mandt = lv2.
-      UPDATE other CLIENT SPECIFIED SET column = either WHERE column = either.
+      UPDATE table CLIENT SPECIFIED SET column = either WHERE column = either.
 
       INSERT INTO mara VALUES wa.
       INSERT INTO other VALUES abap.
@@ -327,7 +327,7 @@ describe('the names in ABAP SQL', () => {
     check(
       `
       UPDATE mara FROM @wa INDICATORS SET STRUCTURE ind.
-      UPDATE other FROM @abap INDICATORS SET STRUCTURE other.
+      UPDATE table FROM @abap INDICATORS SET STRUCTURE other.
       `,
       false,
     );
@@ -394,7 +394,7 @@ describe('the names in ABAP SQL', () => {
       INSERT other FROM: abap, abap.
 
       UPDATE mara SET: mtart = lv WHERE matnr = lv2, matkl = @lv3 WHERE matnr = @lv4.
-      UPDATE other SET: column = either WHERE column = either, column = @abap WHERE column = @abap.
+      UPDATE table SET: column = either WHERE column = either, column = @abap WHERE column = @abap.
     `);
   });
 
@@ -436,7 +436,7 @@ describe('the names in ABAP SQL', () => {
       WITH +other AS ( SELECT column FROM table
 
       UPDATE mara SET
-      UPDATE other SET
+      UPDATE table SET
 
       DELETE FROM mara
       DELETE FROM table
@@ -478,7 +478,10 @@ describe('the sources of a query', () => {
     ]);
     assert.deepEqual(sources('SELECT § FROM zview( p_date = @lv ) AS v.'), ['v: zview']);
     assert.deepEqual(sources('DELETE FROM mara WHERE §.'), ['mara: mara']);
-    assert.deepEqual(sources('UPDATE mara SET §.'), []);
+    assert.deepEqual(sources('UPDATE mara SET §.'), ['mara: mara']);
+    assert.deepEqual(sources('SELECT SINGLE * FROM update CLIENT SPECIFIED INTO §.'), [
+      'update: update',
+    ]);
   });
 
   it('have no table where the statement does not name one', () => {
