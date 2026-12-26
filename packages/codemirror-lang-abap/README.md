@@ -420,11 +420,11 @@ const extensions = [abap(), abapHover()];
 - Continuation lines as the pretty printer lays them out: reindenting keeps a continuation line's
   offset to its statement's first line and moves it with that line. A new continuation line goes
   under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
-  RAISING and the other parameter keywords, and otherwise under the line above it.
+  RAISING and the other parameter keywords, and otherwise under the last line of code above it.
 - Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
   nested by their parsed headers and closers, including multiline and single-line blocks.
 - Reindentation while you type a closing, branch, section or event keyword alone on its line
-  (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
+  (ENDIF, END OF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
 - Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
   the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
   and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed, no stray

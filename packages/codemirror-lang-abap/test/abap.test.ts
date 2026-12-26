@@ -12,13 +12,14 @@ import {
   foldable,
   getIndentation,
   IndentContext,
+  indentOnInput,
   indentRange,
   indentService,
   indentUnit,
   matchBrackets,
   syntaxTree,
 } from '@codemirror/language';
-import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
@@ -129,6 +130,20 @@ function enterIndent(doc: string): number | null {
   const pos = doc.indexOf('|');
   const state = stateOf(doc.replace('|', ''));
   return getIndentation(new IndentContext(state, { simulateBreak: pos }), pos);
+}
+
+/** The document after typing `text` character by character, where Enter indents each new line. */
+function typeText(text: string): string {
+  let state = stateOf('', { closeBlocks: false });
+  state = state.update({ effects: StateEffect.appendConfig.of(indentOnInput()) }).state;
+  const dispatch = (tr: Transaction) => {
+    state = tr.state;
+  };
+  for (const char of text) {
+    if (char === '\n') insertNewlineAndIndent({ state, dispatch });
+    else dispatch(state.update(state.replaceSelection(char), { userEvent: 'input.type' }));
+  }
+  return state.doc.toString();
 }
 
 /**
@@ -414,6 +429,74 @@ describe('codemirror-lang-abap', () => {
     ]) {
       assert.ok(!pattern.test(line), line);
     }
+  });
+
+  it('lays code out while it is typed as the pretty printer does afterwards', (t) => {
+    // A clock that stands still gives each edit all the time it takes to parse.
+    t.mock.timers.enable({ apis: ['Date'] });
+    const doc = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES:',
+      '      BEGIN OF s,',
+      '        a TYPE i,',
+      '        BEGIN OF u,',
+      '          b TYPE i,',
+      '        END OF u,',
+      '      END OF s,',
+      '      t TYPE i.',
+      '    DATA: BEGIN OF d,',
+      '            a TYPE i,',
+      '          END OF d.',
+      '    TYPES BEGIN OF p.',
+      '    TYPES a TYPE i.',
+      '    TYPES END OF p.',
+      '  PRIVATE SECTION.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m.',
+      '    TRY.',
+      '        IF a = 1.',
+      '          x = f(',
+      '            a = lt[',
+      '              1',
+      '            ]',
+      '          ).',
+      '        ELSEIF b = 1.',
+      '          LOOP AT lt INTO ls.',
+      '            x = 1.',
+      '          ENDLOOP.',
+      '        ELSE.',
+      '          x = 2.',
+      '        ENDIF.',
+      '      CATCH cx.',
+      '        CASE a.',
+      '          WHEN 1.',
+      '            x = 1.',
+      '          WHEN OTHERS.',
+      '            x = 2.',
+      '        ENDCASE.',
+      '      CLEANUP.',
+      '        x = 3.',
+      '    ENDTRY.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  x = 1.',
+      'AT SELECTION-SCREEN.',
+      '  x = 2.',
+      'FORM f.',
+      '  x = 3.',
+      'ENDFORM.',
+      'DEFINE d.',
+      '  DO &1 TIMES.',
+      '    x = &2.',
+      '  ENDDO.',
+      'END-OF-DEFINITION.',
+    ].join('\n');
+    assert.equal(typeText(doc.replaceAll(/^ +/gmu, '')), doc);
+    assert.equal(reindent(doc), doc);
   });
 
   it('indents names that start like a closer or branch as body lines', () => {
@@ -1241,6 +1324,11 @@ describe('codemirror-lang-abap', () => {
       ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.|\nENDCLASS.', 4],
+      // A comment or a blank line does not tell where the code goes on.
+      ['METHOD m.\n  TYPES:\n* c|\nENDMETHOD.', 4],
+      ['METHOD m.\n  TYPES: a TYPE i,\n* c\n\n|\nENDMETHOD.', 9],
+      ['METHOD m.\n  CALL FUNCTION f\n    EXPORTING\n* c\n" c|\nENDMETHOD.', 6],
+      ['METHOD m.\n  x = 1\n* c|\n* c\n    + 2.\nENDMETHOD.', 4],
     ];
     for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });

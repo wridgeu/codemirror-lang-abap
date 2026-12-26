@@ -87,13 +87,19 @@ function blockIndent(cx: TreeIndentContext): number | null {
 const parameterKeyword =
   /^\s*(?:importing|exporting|changing|returning|receiving|raising|exceptions|tables|using)\s*$/iu;
 
+// A blank line or a comment does not tell where the code goes on: a star comment is in column 1.
+const noCode = /^(?:\*|\s*(?:"|$))/u;
+
 /**
  * Indentation of a new continuation line: after the first line, the first item after a chain
  * colon (`DATA: a TYPE i,`) or one level in; after a later line, that line's indentation, one
  * level deeper below a parameter keyword (IMPORTING, RAISING, ...).
  */
 function continuationIndent(cx: TreeIndentContext, statement = cx.node): number {
-  const previous = cx.lineAt(cx.pos - 1);
+  let previous = cx.lineAt(cx.pos - 1);
+  while (noCode.test(previous.text)) {
+    previous = cx.lineAt(previous.from - 1);
+  }
   if (previous.from > statement.from) {
     return cx.lineIndent(previous.from) + (parameterKeyword.test(previous.text) ? cx.unit : 0);
   }
@@ -133,15 +139,18 @@ function structIndent(cx: TreeIndentContext): number {
 const leading = (cx: TreeIndentContext, text: string): number =>
   cx.countColumn(text, text.search(/\S/u));
 
+/** A line just begun: blank, or with a closer alone on it that reindentOnInput moves as it is typed. */
+const newLine = /^\s*(?:end\s+of\s*|[)\]])?$/iu;
+
 /**
- * `rule` for a new line (Enter, or a blank line) and the parts of a structure. Any other line in a
- * statement keeps its offset to the statement's first line and moves with it, as with the SAP
+ * `rule` for a new line (Enter, or a line just begun) and the parts of a structure. Any other line
+ * in a statement keeps its offset to the statement's first line and moves with it, as with the SAP
  * pretty printer, unless it is left of that line.
  */
 const keepingOffset =
   (rule: IndentRule): IndentRule =>
   (cx) => {
-    const isNew = cx.pos !== cx.state.doc.lineAt(cx.pos).from || !/\S/u.test(cx.textAfter);
+    const isNew = cx.pos !== cx.state.doc.lineAt(cx.pos).from || newLine.test(cx.textAfter);
     if (isNew || afterPeriod(cx)) {
       return rule(cx);
     }
