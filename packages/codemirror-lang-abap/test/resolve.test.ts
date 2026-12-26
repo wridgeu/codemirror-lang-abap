@@ -725,6 +725,19 @@ describe('declarations', () => {
     assert.deepEqual(marks(source), ['1:6', '2:20', '3:6', '6:11']);
   });
 
+  it('finds the members of a class inside an enhancement', () =>
+    linked(
+      'WRITE 1.',
+      'ENHANCEMENT 1 zenh.',
+      'CLASS lcl DEFINITION.',
+      'PUBLIC SECTION.',
+      'DATA «a» TYPE i.',
+      'ENDCLASS.',
+      'ENDENHANCEMENT.',
+      'DATA lo TYPE REF TO lcl.',
+      'lo->‹a› = 1.',
+    ));
+
   it('offers macros, and a name once whatever its case', () => {
     const source =
       'DATA lv_a TYPE i.\nDATA LV_A2 TYPE i.\nDEFINE mac.\nEND-OF-DEFINITION.\nFORM f.\n  DATA LV_A TYPE i.\n  §\nENDFORM.';
@@ -1293,6 +1306,8 @@ describe('interfaces in a protected or private section', () => {
     const other = source.replace('lfriend DEFINITION.', 'lfriend DEFINITION.\n  INTERFACES lif.');
     assert.equal(declared(put(other, 'DATA o TYPE REF TO lfriend.\n o->lpriv~hide§( ).')), null);
     assert.equal(declared(put(source, 'DATA i TYPE REF TO lif.\n i->lif~run§( ).')), null);
+    // Nor in a class that implements none, which sees all it declares.
+    assert.equal(declared(put(source, 'me->lif~run§( ).', '@f@')), null);
   });
 
   it('name a component interface’s members by that interface', () => {
