@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { TreeFragment, type Tree } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
-import { lineInput, shape } from './shape.ts';
+import { type Edit, edited, lineInput, shape } from './shape.ts';
 
 // Chained random edits on documents where line-start CASE / WHEN / ELSE depend on text far before
 // them (an SQL statement, an open CASE expression) and where edits break the block structure. Each
@@ -111,12 +111,6 @@ const TARGETS = [
   /\n/gu,
 ];
 
-interface Edit {
-  from: number;
-  to: number;
-  insert: string;
-}
-
 /** A random edit of `doc`: an insert over up to 7 characters, or a deleted target after a point. */
 function randomEdit(doc: string, random: (n: number) => number): Edit {
   const from = random(doc.length);
@@ -132,7 +126,19 @@ function randomEdit(doc: string, random: (n: number) => number): Edit {
   return match ? { from: match.index, to: match.index + match[0].length, insert: '' } : edit;
 }
 
-/** The number of edits in `steps` chained edits of `doc` whose incremental reparse differs. */
+/** One to three random edits of `doc` made at once, as with several cursors, in order and apart. */
+function randomEdits(doc: string, random: (n: number) => number): Edit[] {
+  const edits: Edit[] = [];
+  let start = 0;
+  for (let count = 1 + random(3); count > 0 && start < doc.length; count--) {
+    const { from, to, insert } = randomEdit(doc.slice(start), random);
+    edits.push({ from: start + from, to: start + to, insert });
+    start += to + 1;
+  }
+  return edits;
+}
+
+/** The number of steps in `steps` chained changes of `doc` whose incremental reparse differs. */
 function mismatches(p: typeof parser, doc: string, seed: number, steps: number) {
   let state = seed >>> 0;
   const random = (n: number) => {
@@ -143,12 +149,11 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
   let tree: Tree = p.parse(text);
   let bad = 0;
   for (let k = 0; k < steps; k++) {
-    const { from, to, insert } = randomEdit(text, random);
-    text = text.slice(0, from) + insert + text.slice(to);
-    const change = { fromA: from, toA: to, fromB: from, toB: from + insert.length };
+    const next = edited(text, randomEdits(text, random));
+    text = next.text;
     tree = p.parse(
       lineInput(text),
-      TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]),
+      TreeFragment.applyChanges(TreeFragment.addTree(tree), next.changes),
     );
     const fresh = p.parse(text);
     // Go on from the incremental tree, whose reused nodes the next edit's fragments hold.
@@ -181,16 +186,9 @@ for (const [buffer, p] of [
 
 /** Asserts that `edit` of `doc` reparses incrementally as a fresh parse does. */
 function assertEditMatches(p: typeof parser, doc: string, edit: Edit) {
-  const tree = p.parse(doc);
-  const next = doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to);
-  const change = {
-    fromA: edit.from,
-    toA: edit.to,
-    fromB: edit.from,
-    toB: edit.from + edit.insert.length,
-  };
-  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]);
-  assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)));
+  const { text, changes } = edited(doc, [edit]);
+  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(doc)), changes);
+  assert.equal(shape(p.parse(text, fragments)), shape(p.parse(text)));
 }
 
 it('reparses edits at reuse boundaries as fresh parses do', () => {

@@ -5,7 +5,7 @@ import { type Input, Tree, TreeBuffer, TreeCursor, TreeFragment } from '@lezer/c
 import { LRParser } from '@lezer/lr';
 
 import { parser } from '../src/index.ts';
-import { lineInput, shape } from './shape.ts';
+import { edited, lineInput, shape } from './shape.ts';
 
 type Node = Tree | TreeBuffer;
 
@@ -225,6 +225,34 @@ describe('incremental reuse', () => {
       const nest = `${open.repeat(depth)}x.\n${'ENDDO.\n'.repeat(depth)}`;
       reparse(`${'x.\n'.repeat(12)}${nest}`, 0, open.repeat(above), { p });
     }
+  });
+
+  it('reuses nothing that the second of two changes is in, wherever the first moves it', () => {
+    // The code between the two stands at another place in the old tree.
+    const block = `IF a = b.\n${FAR}ENDIF.\n`;
+    const text = `${FAR.repeat(10)}${block}${FAR.repeat(10)}`;
+    const at = text.indexOf('b.');
+    for (const first of [
+      { from: 0, to: FAR.length * 3, insert: '' },
+      { from: 0, to: 0, insert: FAR.repeat(9) },
+    ]) {
+      const next = edited(text, [first, { from: at, to: at + 1, insert: '1' }]);
+      const old = TreeFragment.addTree(TINY.parse(text));
+      const tree = TINY.parse(next.text, TreeFragment.applyChanges(old, next.changes));
+      assert.equal(shape(tree), shape(TINY.parse(next.text)));
+    }
+  });
+
+  it('reuses nothing behind a change in the blanks before the first statement', () => {
+    // There is no period before the change. What the insertion moves reads otherwise at its place.
+    const text = `${' '.repeat(200)}${'x.\n1.\n'.repeat(20)}`;
+    reparse(text, 150, 'y.\n', { p: TINY });
+  });
+
+  it('looks for the last period before a change from there, not from the end of the text', (t) => {
+    const steps = t.mock.method(TreeCursor.prototype, 'prev');
+    reparse('x = 1.\n'.repeat(1000), 3500, '\n');
+    assert.ok(steps.mock.callCount() < 10, `${steps.mock.callCount()} steps`);
   });
 
   it('looks for the last period before each of many changes in its own stretch', (t) => {
