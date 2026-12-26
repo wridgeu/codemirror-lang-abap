@@ -5,7 +5,7 @@ import type { EditorState } from '@codemirror/state';
 import type { NodeType, SyntaxNode } from '@lezer/common';
 import { EVENTS } from 'lezer-abap/words';
 
-import { CLOSERS, isBlock, openBlock } from './blocks.ts';
+import { CLOSERS, holdsSql, isBlock, openBlock } from './blocks.ts';
 import { kept } from './kept.ts';
 import { isStatementNode } from './nodes.ts';
 import { lastCode, nextOf } from './siblings.ts';
@@ -49,15 +49,23 @@ function codeStart(cx: TreeIndentContext): number | null {
 /**
  * Indentation of a line in `block` that `first`, a child of the block, starts (null: a line without
  * code): the closer, ELSE and ELSEIF below the block's first line, anything else one level in. The
- * body of a TRY goes two levels in, as CATCH and CLEANUP go one.
+ * body of a TRY goes two levels in, as CATCH and CLEANUP go one. Null: the line stays where it is.
  */
-function indentIn(cx: TreeIndentContext, block: SyntaxNode, first: SyntaxNode | null): number {
+function indentIn(
+  cx: TreeIndentContext,
+  block: SyntaxNode,
+  first: SyntaxNode | null,
+): number | null {
   if (block.type.isTop) {
     return 0;
   }
   const outer = cx.baseIndentFor(block);
   if (first && (CLOSERS.has(first.name) || first.name.startsWith('Else'))) {
     return outer;
+  }
+  // The blanks of a line of native SQL may be part of a literal. Enter starts one without any.
+  if (holdsSql(block) && cx.simulatedBreak === null) {
+    return null;
   }
   const isTryBody = block.name === 'TryBlock' && !first?.name.endsWith('Branch');
   return outer + (isTryBody ? 2 : 1) * cx.unit;
@@ -76,7 +84,7 @@ function openStructure(node: SyntaxNode): SyntaxNode | null {
  * Indentation of a blank line or a comment, which goes on with the block still open before it. A
  * blank line continues a statement that lacks its period, or the structure it leaves open.
  */
-function openLineIndent(cx: TreeIndentContext): number {
+function openLineIndent(cx: TreeIndentContext): number | null {
   const block = openBlock(cx.node, cx.pos);
   const last = lastCode(block.childBefore(cx.pos));
   if (last?.name !== 'Statement' || last.lastChild?.name === '.' || /\S/u.test(cx.textAfter)) {

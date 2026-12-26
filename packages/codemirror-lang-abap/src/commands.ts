@@ -17,7 +17,7 @@ import {
 import type { Command } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { closer, closerOf, isPart, openBlock, openEnded, sqlBody } from './blocks.ts';
+import { closer, closerOf, holdsSql, isPart, openBlock, openEnded, sqlBody } from './blocks.ts';
 import { abapLanguage } from './language.ts';
 import { isWord, lastCode } from './siblings.ts';
 
@@ -197,7 +197,7 @@ interface SqlBlock {
 function sqlBlock(state: EditorState, pos: number): SqlBlock | null {
   // A blank line at the end of the text stands behind the block that it goes on.
   let block: SyntaxNode | null = openBlock(syntaxTree(state).resolve(pos, 1), pos);
-  while (block && block.name !== 'ExecSqlBlock' && block.name !== 'MethodBlock') {
+  while (block && !holdsSql(block)) {
     block = block.parent;
   }
   const body = block && sqlBody(block, new DocInput(state.doc));

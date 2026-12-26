@@ -71,20 +71,21 @@ export function lineStart(node: SyntaxNode, source: Source): number {
   return before + source.read(before, node.from).lastIndexOf('\n') + 1;
 }
 
+/** Whether the node is a block with native SQL in it: EXEC SQL or an AMDP method. */
+export const holdsSql = (ref: SyntaxNodeRef): boolean =>
+  ref.name === 'ExecSqlBlock' ||
+  (ref.name === 'MethodBlock' && ref.node.firstChild!.getChild('AmdpMethod') !== null);
+
 /**
  * The body of an EXEC SQL block or an AMDP method, which is native SQL but for the ABAP comments in
  * it. It ends at the line of the closing keyword, or without one at the end of the block. Null for
  * any other node.
  */
 export function sqlBody(ref: SyntaxNodeRef, source: Source): Span | null {
-  if (ref.name !== 'ExecSqlBlock' && ref.name !== 'MethodBlock') {
+  if (!holdsSql(ref)) {
     return null;
   }
   const block = ref.node;
-  const header = block.firstChild!;
-  if (ref.name === 'MethodBlock' && !header.getChild('AmdpMethod')) {
-    return null;
-  }
   const end = closer(block);
-  return { from: header.to, to: end ? lineStart(end, source) : block.to };
+  return { from: block.firstChild!.to, to: end ? lineStart(end, source) : block.to };
 }

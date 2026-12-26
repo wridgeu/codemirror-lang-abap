@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { toggleComment } from '@codemirror/commands';
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
+import { indentRange, syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
@@ -282,6 +282,11 @@ it('keeps indented native SQL delimiters and ABAP comments in ABAP', () => {
       doc.replace('" note', 'note'),
     );
   }
+});
+
+it('leaves each statement of SQL where it is', () => {
+  const doc = `${amdpHeader}\n    BEGIN;\n      x = 1;\n    END;\nENDMETHOD.`;
+  assert.ok(indentRange(stateOf(doc), 0, doc.length).empty);
 });
 
 it('changes no line on a parse timeout whose quote may open a comment or an SQL name', (t) => {

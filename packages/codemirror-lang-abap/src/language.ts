@@ -95,7 +95,7 @@ function asLoop(state: EditorState, macro: SyntaxNode): { code: EditorState; off
 const loops = new WeakMap<EditorState, Map<number, ReturnType<typeof asLoop>>>();
 
 /** The lines of a macro: as the same lines in a loop, one level in at least. */
-function macroIndent(cx: TreeIndentContext): number {
+function macroIndent(cx: TreeIndentContext): number | null {
   const { state, node: macro, pos } = cx;
   if (closer(macro)?.from === textStart(cx)) {
     return cx.baseIndent;
@@ -112,8 +112,9 @@ function macroIndent(cx: TreeIndentContext): number {
     }),
     overrideIndentation: (line) => cx.lineIndent(line + offset),
   });
+  const indent = getIndentation(inLoop, pos - offset);
   // The closer or branch of a block another macro opens is still inside this macro.
-  return Math.max(getIndentation(inLoop, pos - offset) ?? 0, cx.baseIndent + cx.unit);
+  return indent === null ? null : Math.max(indent, cx.baseIndent + cx.unit);
 }
 
 const language = LRLanguage.define({

@@ -1345,6 +1345,27 @@ describe('codemirror-lang-abap', () => {
     assert.equal(enterIndent('BEGIN OF s,\n      a TYPE i,|'), 2);
   });
 
+  it('leaves the lines of native SQL where they are', () => {
+    const amdp = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
+    for (const [header, closer] of [
+      ['EXEC SQL.', 'ENDEXEC.'],
+      [amdp, 'ENDMETHOD.'],
+    ]) {
+      // The blanks before `b` are part of a literal.
+      const body = "\n      IF :a = 1 THEN\n x = 'a\n   b';\n        ELSE\n  \" note\n  \n    )\n";
+      assert.equal(reindent(`  ${header}${body}    ${closer}`), `${header}${body}${closer}`);
+      // Enter starts each line one level in. Typing `ELSE ` or `)` behind more blanks keeps them.
+      const typed = ['SELECT', '  CASE', '    WHEN a THEN 1', '    ELSE 2', '  )', '  END IF;'];
+      assert.equal(
+        typeText(`${header}\n${typed.join('\n')}\n${closer}`),
+        `${header}\n  ${typed.join('\n  ')}\n${closer}`,
+      );
+    }
+    const macro =
+      'DEFINE m.\n  EXEC SQL.\n        SELECT 1\n   FROM t\n  ENDEXEC.\nEND-OF-DEFINITION.';
+    assert.equal(reindent(macro), macro);
+  });
+
   it('goes on with an unfinished statement on a blank line only', () => {
     const doc = 'IF a = 1.\n  x = 1\nENDIF.';
     assert.equal(reindent(doc), doc);
