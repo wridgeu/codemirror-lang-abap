@@ -1389,6 +1389,7 @@ describe('codemirror-lang-abap', () => {
       ['METHODS run\n  IMPORTING  |', 4],
       ['METHODS run\n  IMPORTING iv TYPE i EXPORTING|', 2],
       ['x = a| + b.', 2],
+      ['x =\ny|', 0],
       ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.|\nENDCLASS.', 4],
