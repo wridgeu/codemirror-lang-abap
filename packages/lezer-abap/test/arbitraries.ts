@@ -1,9 +1,11 @@
 // fast-check generators for ABAP-like source, shared by both packages' property tests.
 import * as fc from 'fast-check';
 
-// Statement and token fragments that stress block detection, look-ahead and recovery: openers
-// without closers, closers without openers, half-typed statements, unclosed literals and brackets.
-const PIECES = [
+/**
+ * Statement and token fragments that stress block detection, look-ahead and recovery: openers
+ * without closers, closers without openers, half-typed statements, unclosed literals and brackets.
+ */
+export const PIECES = [
   'IF a = 1.',
   'ELSEIF b = 2.',
   'ELSE.',
@@ -81,6 +83,19 @@ const PIECES = [
   '!name',
   'a~b',
   String.raw`\_assoc`,
+  // Statements that break off where a name or an operand has to follow.
+  'CALL METHOD',
+  'CALL METHOD lo->m EXPORTING',
+  'CREATE OBJECT lo TYPE c EXPORTING',
+  'RAISE EVENT',
+  'RAISE EXCEPTION TYPE',
+  'PERFORM',
+  'METHODS m IMPORTING a TYPE',
+  'STRUCTURE',
+  'END OF ENUM ty STRUCTURE',
+  'x = REDUCE i( INIT n = 0 FOR',
+  'LOOP AT lt INTO DATA(wa) GROUP BY',
+  'lo->',
   '" comment',
   '\n* star comment',
   'x = 1',
@@ -107,6 +122,8 @@ export const abapSource = (maxPieces = 60) =>
   fc
     .array(fc.tuple(fc.constantFrom(...PIECES), fc.constantFrom(...SEPARATORS)), {
       maxLength: maxPieces,
+      // Without it no array gets longer than ten items.
+      size: 'max',
     })
     .map((parts) => parts.map(([piece, sep]) => piece + sep).join(''));
 

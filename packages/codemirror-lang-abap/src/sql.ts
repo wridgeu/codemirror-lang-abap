@@ -1,45 +1,90 @@
-import { type Language, LanguageSupport, type LRLanguage } from '@codemirror/language';
-import { type Input, parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
-import type { LRParser } from '@lezer/lr';
+import { type Language, LanguageSupport } from '@codemirror/language';
+import { type Input, parseMixed, type Parser, type SyntaxNode } from '@lezer/common';
 
+import { lineStart, type Span, sqlBody } from './blocks.ts';
 import { abap, type AbapConfig, abapLanguage } from './index.ts';
-import { fastCopyParser } from './nodes.ts';
+import { withFastParser } from './nodes.ts';
 
-/** The ranges of native SQL in an EXEC SQL block: its body without ABAP comment lines. */
-function execSqlRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
-  const ranges = [];
-  // The body runs from the end of `EXEC SQL.` to ENDEXEC, or to the end of an unclosed block.
-  let from = node.node.firstChild?.to ?? node.to;
-  for (let child = node.node.firstChild?.nextSibling; child; child = child.nextSibling) {
-    // ABAP comments (`"` and `*` lines) are no SQL: `"` would open an SQL quoted name.
-    if (child.name === 'LineComment' || child.name === 'ENDEXEC') {
-      if (child.from > from) ranges.push({ from, to: child.from });
-      from = child.name === 'ENDEXEC' ? node.to : child.to;
+/** Offset after a SQL string (`'...'`), block comment (`/*...*\/`), or `--` line comment at `i`. */
+function sqlSkipEnd(text: string, i: number): number {
+  if (text[i] === "'") {
+    for (let j = i + 1; j < text.length; j++) {
+      if (text[j] !== "'") continue;
+      if (text[j + 1] === "'") j++;
+      else return j + 1;
+    }
+    return text.length;
+  }
+  if (text.startsWith('/*', i)) {
+    const end = text.indexOf('*/', i + 2);
+    return end === -1 ? text.length : end + 2;
+  }
+  if (text.startsWith('--', i)) {
+    const end = text.indexOf('\n', i + 2);
+    return end === -1 ? text.length : end;
+  }
+  return i;
+}
+
+/** Line-start ABAP `"` comments in AMDP SQLScript, skipping SQL strings and block comments. */
+function amdpQuoteComments(text: string, offset: number): Span[] {
+  const spans: Span[] = [];
+  let lineFrom = 0;
+  for (let i = 0; i < text.length;) {
+    const skip = sqlSkipEnd(text, i);
+    if (skip > i) {
+      const lastNl = text.lastIndexOf('\n', skip - 1);
+      if (lastNl >= lineFrom) lineFrom = lastNl + 1;
+      i = skip;
+      continue;
+    }
+    const ch = text[i]!;
+    if (ch === '\n') {
+      lineFrom = ++i;
+    } else if (
+      ch === '"' &&
+      /^[ \t]*$/u.test(text.slice(lineFrom, i)) &&
+      /^(?:$|[ \t\r\n])/u.test(text[i + 1] ?? '')
+    ) {
+      const end = text.indexOf('\n', i);
+      const to = end === -1 ? text.length : end;
+      spans.push({ from: offset + lineFrom, to: offset + to });
+      i = to;
+    } else {
+      i++;
     }
   }
-  if (from < node.to) ranges.push({ from, to: node.to });
-  return ranges;
+  return spans;
 }
 
 /**
- * The range of SQLScript in an AMDP method: its body from the start of its first line. The body
- * token starts at its first word; the indentation before it belongs to the SQL as well, or that
- * line would take ABAP's comments and completion at its start.
+ * `body` without the ABAP comments in it: in SQL, their `"` would open a quoted name. The blanks
+ * before a comment stay ABAP too: CodeMirror comments a line out in the language it starts in.
  */
-function sqlScriptRange(node: SyntaxNodeRef, input: Input): { from: number; to: number }[] {
-  const script = node.node.getChild('SqlScript');
-  const header = node.node.firstChild;
-  if (!script || !header) return [];
-  // From the start of the line the body starts on, which may be the header's own line.
-  const gap = input.read(header.to, script.from);
-  return [{ from: header.to + gap.lastIndexOf('\n') + 1, to: script.to }];
+function withoutComments(block: SyntaxNode, body: Span, input: Input): Span[] {
+  const ranges: Span[] = [];
+  let { from } = body;
+  if (block.name === 'ExecSqlBlock') {
+    for (const comment of block.getChildren('LineComment')) {
+      // A comment may also stand between ENDEXEC and its period.
+      ranges.push({ from, to: Math.min(lineStart(comment, input), body.to) });
+      from = comment.to;
+    }
+  } else {
+    for (const comment of amdpQuoteComments(input.read(body.from, body.to), body.from)) {
+      ranges.push({ from, to: comment.from });
+      from = comment.to;
+    }
+  }
+  ranges.push({ from, to: body.to });
+  return ranges.filter((range) => range.from < range.to);
 }
 
 /** A parse wrapper that parses EXEC SQL bodies and AMDP SQLScript bodies with `sql`. */
 function sqlInside(sql: Parser) {
   return parseMixed((node, input) => {
-    if (node.name !== 'ExecSqlBlock' && node.name !== 'MethodBlock') return null;
-    const overlay = node.name === 'MethodBlock' ? sqlScriptRange(node, input) : execSqlRanges(node);
+    const body = sqlBody(node, input);
+    const overlay = body ? withoutComments(node.node, body, input) : [];
     return overlay.length ? { parser: sql, overlay } : null;
   });
 }
@@ -51,8 +96,7 @@ function sqlInside(sql: Parser) {
  */
 export function abapWithSql(sql: LanguageSupport | Language, config?: AbapConfig): LanguageSupport {
   const sqlLanguage = sql instanceof LanguageSupport ? sql.language : sql;
-  const language: LRLanguage = abapLanguage.configure({ wrap: sqlInside(sqlLanguage.parser) });
-  (language as { parser: LRParser }).parser = fastCopyParser(language.parser);
+  const language = withFastParser(abapLanguage.configure({ wrap: sqlInside(sqlLanguage.parser) }));
   return new LanguageSupport(language, [
     abap(config).support,
     sql instanceof LanguageSupport ? sql.support : [],

@@ -62,14 +62,16 @@ The root is `Program`.
   `EnhancementSectionBlock`.
 - Procedure and control block bodies hold statements and control blocks only, so a missing
   ENDMETHOD ends at the next METHOD. Class bodies hold methods or `SectionBlock`s (`PUBLIC SECTION`
-  and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements.
+  and the others, keyword `SectionKeyword`, no closer). Interface bodies hold statements. An
+  enhancement outside of a procedure also holds whole procedures, events and classes.
 - `EventBlock`: `START-OF-SELECTION`, `AT SELECTION-SCREEN`, `AT LINE-SELECTION`,
   `AT USER-COMMAND`, `AT PFnn`, `GET node [LATE]` and the other report events, and the dynpro flow
   logic events (`PROCESS BEFORE OUTPUT`, ...). No closer; it ends at the next event, procedure,
   class, interface, or EOF (control blocks nest inside).
 - `DefineBlock` and `ExecSqlBlock`: opaque token streams up to `END-OF-DEFINITION` / `ENDEXEC`.
 - AMDP methods (`METHOD m BY DATABASE PROCEDURE ...`): the SQLScript body is one `SqlScript`
-  token up to `ENDMETHOD`.
+  token up to `ENDMETHOD`. The opening `METHOD` token belongs to the `AmdpMethod` group, even
+  when the body is empty.
 - `StructBlock` (`BEGIN OF ... END OF`), `ParenGroup`, `BracketGroup`.
 - `StringTemplate` with `Interpolation` and `TemplateEscape`. Literal text ends at the line end, as
   in ABAP, so an unclosed template stops there; embedded expressions may span lines.
@@ -81,9 +83,10 @@ The root is `Program`.
   offset: `text+2(3)`; `a + 1` is a plus), `InstanceSelector` (`->`), `StaticSelector` (`=>`),
   `InterfaceSelector` (`~`), `Dereference` (`->*`), `AssociationSelector` (`\` in CDS paths:
   `zi_a\_b`, `BY \_child`).
-- Words: `Keyword`, `OperatorWord` (`EQ`, `LT`, ... after an operand; `AND`, `OR`, `NOT`, `IS`,
-  `BETWEEN`, `EQUIV`, and `IN` comparing with a range table), `TypeName` (built-in types; one-letter and DDIC types, and the generic
-  `data` and `object`, only in type position), `BuiltinFunction` (only before `(`),
+- Words: `Keyword`, `OperatorWord` (`MOD`, `DIV`, ... after an operand; `EQ`, `LT`, ..., and `IN`
+  with a range table, after an operand in a condition; `AND`, `OR`, `NOT`, `IS`, `BETWEEN`,
+  `EQUIV`), `TypeName` (built-in types; one-letter and DDIC types, and the generic `data` and
+  `object`, only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
   Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).
 - A word is an `Identifier`, never a keyword, after a selector or `!`, before `=` (but `OTHERS = 2`
@@ -100,8 +103,9 @@ The root is `Program`.
 - `Invalid`: text no statement can hold, skipped like a comment: a `)`, `]` or `}` that closes
   nothing, and characters that start no token (`{`, `;`, a lone `\`, control and non-ASCII
   characters). `MissingClose`: a zero-length node where a period ends a `ParenGroup`,
-  `BracketGroup`, `Interpolation` or `InlineDeclaration` that lacks its closing bracket. Other
-  syntax errors are Lezer's error nodes (`node.type.isError`).
+  `BracketGroup`, `Interpolation` or `InlineDeclaration` that lacks its closing bracket. A Lezer
+  error node (`node.type.isError`) stands only at the end of the text, for a statement without its
+  period and a block without its END keyword there.
 
 ## Highlighting
 
@@ -131,15 +135,20 @@ The full list is in
 
 ## Parsing rules
 
-- Block keywords count only where the parser can use them. A block word first on its line ends a
-  half-typed statement or structure above it, so error recovery stays local. A METHOD, FORM,
-  FUNCTION, MODULE, CLASS or INTERFACE in an open control block ends the blocks: the procedure or
-  class that lacks its END keyword ends with the error, and the next one starts cleanly. A METHOD
-  also ends the method before it, without an error: the class goes on with the next method.
+- A block keyword counts only where it opens, branches or closes a block. Elsewhere it is a
+  `Keyword`: an `ENDIF.` or `WHEN 1.` without its block is a statement like others.
+- Half-typed code ends where the code behind it starts. A block word first on its line ends a
+  statement or structure without its period above it, and other text ends an END keyword without
+  one. A block without its END keyword ends before a word of a block around it (ENDMETHOD, or a
+  CATCH of the TRY around) and before the next procedure, event or class.
+- A line of its own with `ENDMETHOD.` or `ENDCLASS.` ends an AMDP SQLScript body, and `ENDEXEC.`
+  ends `EXEC SQL`, also inside a quoted text or a comment that is still open there, so none of them
+  reaches the code below.
 - A period ends its statement whatever is open: brackets, embedded expressions and their string
   template end before it (`MissingClose`), so a missing `)` never reaches the next statement. Text
-  that fits nowhere is skipped as `Invalid`. Neither starts Lezer's error recovery, which costs
-  far more than a token, so text that is no ABAP parses about as fast as ABAP.
+  that fits nowhere is skipped as `Invalid`. Nothing before the end of the text starts Lezer's error
+  recovery, which can drop words and blocks that are right and costs far more than a token, so
+  text that is no ABAP parses about as fast as ABAP.
 - WHEN, ELSEIF, ELSE, CATCH and CLEANUP open a branch only inside their block; control blocks do
   not open directly in a class or interface; MODULE opens no block in dynpro flow logic (after
   PROCESS), where it calls a module. There these words are keywords.
@@ -150,20 +159,19 @@ The full list is in
   name in `EXCEPTIONS`), or in `FORM ... DEFINITION`.
 - AT opens a control level (`AtBlock`) only inside LOOP, also when nested in IF. Inside a SELECT
   loop it is a plain word.
-- CASE, WHEN and ELSE at a line start belong to an SQL CASE expression inside an SQL statement
-  (SELECT, WITH, OPEN CURSOR, UPDATE, MODIFY, INSERT, DELETE, MERGE) or after an unclosed `CASE`.
-  A block word followed by `=` is a name (`method = 'GET'.`).
+- At a line start, CASE, WHEN and ELSE go on an SQL statement (SELECT, WITH, OPEN CURSOR, UPDATE,
+  MODIFY, INSERT, DELETE, MERGE), and WHEN, ELSE and WHILE the open brackets of a constructor
+  operator (`COND #(`, `VALUE #( FOR`). A block word followed by `=` is a name (`method = 'GET'.`).
 - A SELECT opens a loop (`SelectBlock`, closed by ENDSELECT) unless it has no FROM, is SELECT
   SINGLE, writes into an internal table (INTO / APPENDING [CORRESPONDING FIELDS OF] TABLE) without
   PACKAGE SIZE, or (without PACKAGE SIZE) has an aggregate function in its select list (not a
   window function with OVER) with no GROUP BY and no set operation (`UNION`, `INTERSECT`,
   `EXCEPT`). Only the statement's top
   level counts; subqueries, literals, templates and comments are skipped. WITH follows its main
-  query. Statement classification stops at a 4000-character budget (finishing a word that crosses
-  the bound, up to 32 characters); a longer statement is not a loop.
-- An incremental parse gives the same tree as a fresh parse. Reuse of the old tree stops at the
-  code before a change, restarts after the last qualifying period on the first line after the
-  changed line that contains one, and skips nodes that hold syntax errors.
+  query. A statement of more than 10,000 characters is not a loop.
+- An incremental parse gives the same tree as a fresh parse. It reuses the statements and blocks of
+  the old tree before the changed statement and those behind it that have the same blocks around
+  them.
 
 ## Limitations
 
@@ -182,17 +190,24 @@ From the repository root, see the
 `src/` to `dist/`. `npm install` in the repository root generates the parser.
 
 The tokenizer (`src/tokens.ts`) looks each word up in the word lists (`src/words.ts`, with block
-term mappings in `src/keywords.ts`), classifies it from the surrounding text, and asks the parser
-(`canShift`) where a block keyword fits.
-`src/statement.ts` scans a whole SELECT / WITH statement for the loop rule and the open statement
-before a line-start CASE / WHEN / ELSE. `src/chars.ts` holds the character helpers both share.
+term mappings in `src/keywords.ts`) and classifies it by the tokens before it and the text after it.
+The tokens before it come from a context tracker (`src/context.ts`), which keeps the open statement
+and the open blocks: nothing is read backwards.
+
+- `src/names.ts` tells a keyword from a name that is spelled like one.
+- `src/blocks.ts` decides whether a block keyword opens, branches or closes its block, and asks the
+  parser (`canShift`) where it fits.
+- `src/statement.ts` reads a SELECT / WITH statement ahead, up to 10,000 characters, to tell whether
+  it opens a loop.
+- `src/symbols.ts` and `src/native-sql.ts` read the tokens that are no words and the bodies that are
+  no ABAP, `src/chars.ts` and `src/entries.ts` hold what all of them share.
+- `src/index.ts` limits what an incremental parse reuses to what a fresh one would build.
+
 `src/followers.ts` lists, for each keyword, the words abaplint's statements have as keywords right
 after it, with the first words of the statements that have the pair when they are few (`OF LINE`
 only in SELECTION-SCREEN and TRANSFER); after a keyword, any other keyword reads as a name. It is
 generated from abaplint's statement grammar: run `npm run generate:followers` after updating
 `@abaplint/core` or the word lists (`npm run test:words` fails while it is out of date).
-Statement look-ahead is capped at 4000 characters, and line/statement look-behind is memoized per
-input stream.
 
 Changes: [CHANGELOG.md](https://github.com/wridgeu/codemirror-lang-abap/blob/main/packages/lezer-abap/CHANGELOG.md).
 

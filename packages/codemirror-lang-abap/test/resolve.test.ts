@@ -3,47 +3,16 @@ import { describe, it } from 'node:test';
 
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
-import { abap, goToAbapDeclaration } from 'codemirror-lang-abap';
+import { goToAbapDeclaration } from 'codemirror-lang-abap';
 
 import { abapCompletion } from '../src/complete.ts';
 import { declarationHover } from '../src/hover.ts';
 import { nameFrom } from '../src/nodes.ts';
-import { declarationOf, membersAfter, nameAt, occurrences } from '../src/resolve.ts';
-import { placeAt, scopeKept } from '../src/scope.ts';
-
-/** A state of `text` with its finished parse tree (an update moves it into the state). */
-function parsed(text: string): EditorState {
-  const created = EditorState.create({ doc: text, extensions: abap() });
-  ensureSyntaxTree(created, text.length, 5000);
-  return created.update({}).state;
-}
-
-/** The state of `source` without its cursor mark `§`, and where the mark was. */
-function at(source: string): { state: EditorState; pos: number } {
-  const pos = source.indexOf('§');
-  assert.ok(pos >= 0, 'a cursor mark');
-  return { state: parsed(source.replace('§', '')), pos };
-}
-
-/** What completion offers at the mark. */
-function complete(source: string): CompletionResult | null {
-  const { state, pos } = at(source);
-  return abapCompletion(new CompletionContext(state, pos, true)) as CompletionResult | null;
-}
-
-/** The labels completion offers at the mark. */
-const labels = (source: string) => complete(source)?.options.map((o) => o.label) ?? null;
-
-/** The labels of the declared names completion offers at the mark (not keywords or types). */
-const names = (source: string) =>
-  complete(source)
-    ?.options.filter((o) => o.boost === 1)
-    .map((o) => o.label) ?? [];
-
-/** The labels and types completion offers at the mark, as `label:type`. */
-const options = (source: string) =>
-  complete(source)?.options.map((o) => `${o.label}:${o.type}`) ?? null;
+import { declarationOf, nameAt, occurrences } from '../src/references.ts';
+import { membersAfter } from '../src/resolve.ts';
+import { globalPart, placeAt, scopeKept, scopeOf } from '../src/scope.ts';
+import { at, complete, inMethod, labels, linked, names, options } from './marked.ts';
+import { parsed } from './parsed.ts';
 
 /** The occurrences of the name at the mark, as `line:column` (lines from 1). */
 function marks(source: string): string[] {
@@ -144,10 +113,12 @@ describe('method parameters', () => {
       const { state, pos } = at(mark(source, word));
       const node = nameAt(state, pos);
       assert.ok(node);
-      occurrences(state, node);
       const tree = syntaxTree(state);
-      const blocks = [tree.topNode.firstChild, tree.topNode.lastChild];
-      return blocks.map((block) => block !== null && scopeKept(tree, block));
+      const isRead = () =>
+        [tree.topNode.firstChild!, tree.topNode.lastChild!].map((block) => scopeKept(tree, block));
+      assert.deepEqual(isRead(), [false, false]);
+      occurrences(state, node);
+      return isRead();
     };
     // For a parameter the definition's scope is read, for a local name neither the definition's
     // nor the implementation's, whose scope would index all its methods.
@@ -279,6 +250,58 @@ describe('namespaces', () => {
     assert.deepEqual(marks(mark(source, 'lcl', 1)), ['5:5', '20:14']);
     assert.deepEqual(marks(mark(source, 'lcx', 1)), ['6:5', '21:29']);
   });
+
+  it('read what follows TYPE in a declaration as a type, never as data of its name', () => {
+    const source = [
+      'DATA matnr TYPE matnr.',
+      'DATA: BEGIN OF ls, matnr TYPE matnr, END OF ls.',
+      'FORM f USING p TYPE matnr.',
+      'ENDFORM.',
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    METHODS m IMPORTING p TYPE TABLE OF matnr.',
+      'ENDCLASS.',
+      'WRITE matnr.',
+    ].join('\n');
+    for (const nth of [1, 3, 4, 5]) assert.equal(declared(mark(source, 'matnr', nth)), null);
+    assert.deepEqual(marks(mark(source, 'matnr')), ['1:5', '9:6']);
+  });
+
+  it('read what follows TYPE as data where it takes data, also where a type has the name', () => {
+    const uses = [
+      'CREATE DATA lr TYPE HANDLE t§.',
+      'ASSIGN a TO <f> CASTING TYPE HANDLE t§.',
+      'ASSIGN a TO <f> TYPE t§.',
+      'MESSAGE text TYPE t§.',
+      'MESSAGE ID a TYPE t§ NUMBER 1.',
+      'RAISE EXCEPTION TYPE lcx MESSAGE ID a TYPE t§ NUMBER 1.',
+      'x = COND #( WHEN a = 1 THEN 1 ELSE THROW lcx( MESSAGE ID a TYPE t§ NUMBER 1 ) ).',
+      'DESCRIBE FIELD a TYPE t§.',
+      'OPEN DATASET a FOR INPUT IN BINARY MODE TYPE t§.',
+      'INSERT REPORT a FROM lt PROGRAM TYPE t§.',
+      'CASE TYPE OF t§.\nENDCASE.',
+    ];
+    for (const use of uses)
+      assert.equal(declared(`DATA t TYPE c.\nTYPES t TYPE i.\n${use}`), '1: t TYPE c.', use);
+  });
+
+  it('read what follows TYPE as a type elsewhere, never as data of its name', () => {
+    const uses = [
+      'CREATE DATA lr TYPE t§.',
+      'CREATE DATA lr TYPE STANDARD TABLE OF t§.',
+      'CREATE OBJECT lo TYPE t§.',
+      'ASSIGN a TO <f> CASTING TYPE t§.',
+      'RAISE EXCEPTION TYPE t§.',
+      'RAISE SHORTDUMP TYPE t§.',
+      'x = REDUCE #( INIT n TYPE t§ FOR wa IN lt NEXT n = wa ).',
+      'CASE TYPE OF a.\n  WHEN TYPE t§.\nENDCASE.',
+      'SELECTION-SCREEN BEGIN OF LINE.\nPARAMETERS p TYPE t§.\nSELECTION-SCREEN END OF LINE.',
+    ];
+    for (const use of uses) {
+      assert.equal(declared(`DATA t TYPE c.\n${use}`), null, use);
+      assert.equal(declared(`DATA t TYPE c.\nTYPES t TYPE i.\n${use}`), '2: t TYPE i.', use);
+    }
+  });
 });
 
 describe('procedure names', () => {
@@ -352,6 +375,40 @@ describe('procedure names', () => {
     assert.deepEqual(marks(mark(inline, 'zz', 3)), ['8:23', '9:10']);
     assert.deepEqual(marks(mark(inline, '<fs>', 1)), ['4:14', '11:9']);
     assert.deepEqual(marks(mark(inline, '<fs>', 3)), ['11:30', '12:8']);
+  });
+
+  it('count from the GROUP BY of a LOOP on when declared inline as its line', () => {
+    linked(
+      'DATA «ls» TYPE i.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(ls) WHERE a = ‹ls› GROUP BY ( a = ls-a s = GROUP SIZE ) INTO DATA(g).',
+      '    LOOP AT GROUP g INTO ls GROUP BY ls-b.',
+    );
+    linked(
+      'DATA g LIKE LINE OF lt.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(«ls») WHERE a = ls GROUP BY ( a = ‹ls›-a b = g-b ) INTO DATA(g).',
+      '    LOOP AT GROUP g INTO ‹ls› GROUP BY ‹ls›-b.',
+    );
+    linked(
+      'DATA «g» LIKE LINE OF lt.',
+      'FORM foo.',
+      '  LOOP AT lt INTO DATA(ls) GROUP BY ( a = ls-a b = ‹g›-b ) INTO DATA(g).',
+      '    WRITE g-a.',
+    );
+    const lt = `TYPES: ${struct('ty', 'aa')}\nDATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY.`;
+    assert.deepEqual(labels(`${lt}\nFORM foo.\nLOOP AT lt INTO DATA(ls) GROUP BY ls-§`), ['aa']);
+  });
+
+  it('count from the end of a SELECT on, not from its GROUP BY', () => {
+    linked(
+      'DATA «n» TYPE i.',
+      'FORM foo.',
+      '  SELECT a INTO @DATA(n) FROM t GROUP BY a HAVING a > @‹n›.',
+      '    WRITE n.',
+      '  ENDSELECT.',
+      'ENDFORM.',
+    );
   });
 
   it('count from the end of their item, so their own typing reads a farther name', () => {
@@ -644,12 +701,12 @@ describe('declarations', () => {
     ].join('\n');
     const offered = complete(source)?.options.filter((o) => o.boost === 1);
     const shown = offered?.map((o) => `${o.label}:${o.type}`);
-    assert.deepEqual(shown, [
-      'ty_e:type',
-      'red:constant',
-      'green:constant',
-      'ty_f:type',
+    assert.deepEqual(shown?.toSorted(), [
       'c_f:constant',
+      'green:constant',
+      'red:constant',
+      'ty_e:type',
+      'ty_f:type',
     ]);
     assert.deepEqual(labels(source.replace('§', 'c_f-§')), ['on', 'off']);
     assert.equal(declared(source.replace('§', 'DATA(x) = green§.')), '1: green,');
@@ -667,6 +724,19 @@ describe('declarations', () => {
     assert.equal(declared(source), '3: lcl DEFINITION.');
     assert.deepEqual(marks(source), ['1:6', '2:20', '3:6', '6:11']);
   });
+
+  it('finds the members of a class inside an enhancement', () =>
+    linked(
+      'WRITE 1.',
+      'ENHANCEMENT 1 zenh.',
+      'CLASS lcl DEFINITION.',
+      'PUBLIC SECTION.',
+      'DATA «a» TYPE i.',
+      'ENDCLASS.',
+      'ENDENHANCEMENT.',
+      'DATA lo TYPE REF TO lcl.',
+      'lo->‹a› = 1.',
+    ));
 
   it('offers macros, and a name once whatever its case', () => {
     const source =
@@ -1005,6 +1075,8 @@ describe('chains through calls', () => {
     assert.deepEqual(labels(put(source, 'NEW lcl( )->§')), members);
     assert.deepEqual(labels(put(source, 'CAST lif( lo )->§')), ['run']);
     assert.deepEqual(labels(put(source, 'lo->lif~run( )-§')), ['comp']);
+    // An object has no components.
+    assert.equal(labels(put(source, 'lo->next( )-§')), null);
     assert.deepEqual(labels(put(source, 'DATA(x) = NEW lcl( )->next( )->get( ).\n  x-§')), [
       'comp',
     ]);
@@ -1023,6 +1095,41 @@ describe('chains through calls', () => {
     const { state, pos } = at(put(source, 'x = lcl=>create( )->ge§t( ).'));
     assert.equal(declarationHover(state, pos)?.text, 'METHODS get RETURNING VALUE(rs) TYPE ty.');
     assert.deepEqual(marks(put(source, 'x = lcl=>create( )->get§( ).')), ['9:12', '13:9', '19:22']);
+  });
+
+  it('name a method, not a variable of the call’s name', () => {
+    assert.equal(declared('DATA run TYPE i.\nrun§( ).'), null);
+    assert.deepEqual(marks('DATA run TYPE i.\nrun§( ).\nrun = 1.'), ['2:0']);
+  });
+
+  it('start with a constructor of a class’s own type', () => {
+    const types = [
+      'CLASS lcl DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES: BEGIN OF ts, comp TYPE i, END OF ts, tt TYPE TABLE OF ts WITH EMPTY KEY.',
+      'ENDCLASS.',
+      '@@',
+    ].join('\n');
+    for (const use of [
+      'x = VALUE lcl=>ts( )-§',
+      'x = NEW lcl=>ts( )->§',
+      'DATA(ls) = VALUE lcl=>ts( ).\nls-§',
+      'DATA(lr) = NEW lcl=>ts( ).\nlr->§',
+      'LOOP AT VALUE lcl=>tt( ( comp = 1 ) ) INTO DATA(ls).\nls-§',
+    ])
+      assert.deepEqual(options(put(types, use)), ['comp:property'], use);
+  });
+
+  it('read the addition EXACT of MOVE as no constructor', () => {
+    const moved = 'DATA: BEGIN OF ls, comp TYPE i, END OF ls.\nMOVE EXACT ls-comp§ TO x.';
+    assert.equal(declared(moved), '1: comp TYPE i, END OF ls.');
+  });
+
+  it('follow inline declarations that build on each other, however many', () => {
+    const steps = Array.from({ length: 60 }, (_, i) => `DATA(x${i + 1}) = x${i}->next( ).`);
+    const chained = ['DATA(x0) = NEW lcl( ).', ...steps, 'x60->§'].join('\n');
+    assert.deepEqual(labels(put(source, chained)), members);
+    assert.deepEqual(labels(put(source, `lo${'->next( )'.repeat(500)}->§`)), members);
   });
 });
 
@@ -1129,15 +1236,17 @@ describe('composed interfaces', () => {
     const place = placeAt(syntaxTree(state), state.doc.length, state.doc);
     // Count the lookups of the interface every level includes.
     let reads = 0;
-    const classes = new Map(place.global.classes);
+    const { global } = place;
+    const classes = new Map(global.declared.class);
     classes.get = (key) => {
       if (key === 'lif0') reads++;
       return Map.prototype.get.call(classes, key);
     };
-    const counted = { ...place, global: { ...place.global, classes } };
+    const counting = { ...global, declared: { ...global.declared, class: classes } };
+    const counted = { ...place, global: counting };
     const members = membersAfter(counted, ['obj', '->'])?.map((o) => o.label);
     assert.ok(members?.includes('lif0~m0'), members?.join());
-    assert.ok(reads <= 3, `${reads}`);
+    assert.ok(reads > 0 && reads <= 3, `${reads}`);
   });
 });
 
@@ -1197,6 +1306,8 @@ describe('interfaces in a protected or private section', () => {
     const other = source.replace('lfriend DEFINITION.', 'lfriend DEFINITION.\n  INTERFACES lif.');
     assert.equal(declared(put(other, 'DATA o TYPE REF TO lfriend.\n o->lpriv~hide§( ).')), null);
     assert.equal(declared(put(source, 'DATA i TYPE REF TO lif.\n i->lif~run§( ).')), null);
+    // Nor in a class that implements none, which sees all it declares.
+    assert.equal(declared(put(source, 'me->lif~run§( ).', '@f@')), null);
   });
 
   it('name a component interface’s members by that interface', () => {
@@ -1218,6 +1329,34 @@ describe('interfaces in a protected or private section', () => {
     ].join('\n');
     assert.deepEqual(labels(put(composed, 'lo->§')), ['lif_b~go', 'lif_a~run']);
     assert.equal(declared(put(composed, 'lo->lif_a~run§( ).')), '2: run.');
+  });
+
+  it('are offered as far as what stands before the interface reaches them', () => {
+    const lif = [
+      'INTERFACE lif_a.',
+      '  TYPES ty TYPE i.',
+      '  EVENTS changed.',
+      '  DATA attr TYPE i.',
+      '  CONSTANTS max TYPE i VALUE 9.',
+      'ENDINTERFACE.',
+      'INTERFACE lif.',
+      '  INTERFACES lif_a.',
+      '  TYPES ty TYPE i.',
+      '  EVENTS changed.',
+      '  DATA attr TYPE i.',
+      '  CONSTANTS max TYPE i VALUE 9.',
+      'ENDINTERFACE.',
+    ].join('\n');
+    const offered = (code: string) =>
+      options(`${lif}\n${inMethod('INTERFACES lif.', `${code}§`).join('\n')}`);
+    // The interface's name alone, as in the class that implements it; `lif~lif_a~ty` names nothing.
+    const all = ['ty:type', 'changed:event', 'attr:property', 'max:constant'];
+    for (const code of ['DATA x TYPE lif~', 'RAISE EVENT lif~', 'x = lif~'])
+      assert.deepEqual(offered(code), all, code);
+    assert.deepEqual(offered('x = me->lif~'), ['attr:property', 'max:constant']);
+    assert.deepEqual(offered('DATA x TYPE lcl=>lif~'), ['ty:type', 'max:constant']);
+    const statics = ['ty:type', 'max:constant', 'lif_a~ty:type', 'lif_a~max:constant'];
+    assert.deepEqual(offered('DATA x TYPE lif=>'), statics);
   });
 });
 
@@ -1438,10 +1577,8 @@ describe('FORM parameters and METHOD headers', () => {
       '  lo->§',
     ].join('\n');
     assert.deepEqual(options(source), ['own:method', 'lif_a~run:method']);
-    assert.ok(!names(source.replace('lo->§', '§')).includes('lif_a~run'));
-    const { state } = at(source);
-    const globalNames = placeAt(syntaxTree(state), state.doc.length, state.doc).global;
-    assert.ok(!globalNames.methods.has('lif_a'));
+    const plain = names(source.replace('lo->§', '§').replace('INTERFACE lif_a.', 'INTERFACE lif.'));
+    assert.ok(plain.includes('own') && !plain.includes('lif_a~run') && !plain.includes('lif_a'));
   });
 
   it('resolves METHOD m. to the method declaration even when m has a parameter named m', () => {
@@ -1485,6 +1622,153 @@ describe('FORM parameters and METHOD headers', () => {
       '1: ty_x TYPE i.',
     );
   });
+});
+
+describe('SQL operand resolution', () => {
+  it('distinguishes database columns from identically named program operands', () => {
+    const prefix = 'DATA qty TYPE i.\n';
+    for (const [abapOperand, statements] of [
+      [
+        true,
+        [
+          'UPDATE mara FROM qty.',
+          'INSERT mara FROM qty.',
+          'MODIFY mara FROM TABLE qty.',
+          'DELETE mara FROM TABLE qty.',
+          'OPEN CURSOR qty FOR SELECT matnr FROM mara.',
+          'SELECT matnr FROM mara APPENDING TABLE qty.',
+          'SELECT matnr FROM mara INTO TABLE qty.',
+          'SELECT matnr FROM mara UP TO qty ROWS INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE matnr = qty INTO TABLE rows.',
+          'SELECT (qty) FROM mara INTO TABLE rows.',
+          'SELECT matnr FROM (qty) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE (qty) INTO TABLE rows.',
+          'SELECT matnr FROM mara INTO TABLE rows WHERE (qty).',
+          'SELECT matnr FROM mara INTO TABLE rows WHERE (qty)',
+          'SELECT matnr FROM mara WHERE ( matnr = qty ) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE ( qty IS INITIAL OR matnr = qty ) INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE matnr = @( qty + 1 ) INTO TABLE @rows.',
+        ],
+      ],
+      [
+        false,
+        [
+          'INSERT qty FROM wa.',
+          'MODIFY qty FROM TABLE rows.',
+          'DELETE qty FROM TABLE rows.',
+          'DELETE FROM qty WHERE matnr = id.',
+          'UPDATE qty SET matnr = id.',
+          'INSERT INTO qty VALUES wa.',
+          'OPEN CURSOR cur FOR SELECT qty FROM mara.',
+          'SELECT matnr FROM mara GROUP BY qty INTO TABLE rows.',
+          'SELECT matnr FROM mara ORDER BY qty INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty NOT BETWEEN a AND b INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty IS NOT NULL INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE qty NOT IN ranges INTO TABLE rows.',
+          'SELECT matnr FROM mara WHERE ( qty ) + 1 = value INTO TABLE rows.',
+          'SELECT max( qty ) FROM mara INTO result.',
+          'SELECT matnr FROM mara WHERE matnr = qty INTO TABLE @rows.',
+        ],
+      ],
+    ] as const) {
+      for (const statement of statements) {
+        const doc = prefix + statement;
+        const state = parsed(doc);
+        const pos = doc.lastIndexOf('qty') + 1;
+        assert.equal(syntaxTree(state).resolve(pos).name, 'Identifier', statement);
+        const ref = nameAt(state, pos);
+        if (abapOperand) {
+          assert.ok(ref, statement);
+          assert.equal(declarationOf(state, ref)?.from, prefix.indexOf('qty'), statement);
+        } else assert.ok(ref === null, statement);
+      }
+    }
+  });
+});
+
+describe('expression binder scope', () => {
+  it('resolves row, index and LET variables only in their expression scope', () => {
+    const doc =
+      'DATA idx TYPE i.\nresult = VALUE #( FOR row IN rows INDEX INTO idx LET temp = idx IN ( row + temp + idx ) ).\nWRITE idx.';
+    const state = parsed(doc);
+    for (const [needle, decl] of [
+      ['row +', 'row IN'],
+      ['temp +', 'temp ='],
+      ['idx )', 'idx LET'],
+      ['idx IN', 'idx LET'],
+      ['idx.', 'idx TYPE'],
+    ] as const) {
+      const ref = nameAt(state, doc.indexOf(needle) + 1);
+      assert.ok(ref, needle);
+      assert.equal(declarationOf(state, ref)?.from, doc.indexOf(decl), needle);
+    }
+    const offered = options(doc.replace('row +', '§row +'));
+    for (const name of ['row', 'temp', 'idx'])
+      assert.ok(offered?.includes(`${name}:variable`), name);
+  });
+
+  it('offers the innermost binding once and hides later bindings', () => {
+    const source =
+      'result = VALUE #( FOR row IN rows LET temp = row IN ( VALUE #( FOR row IN other INDEX INTO idx ( § ) ) ) ).';
+    const offered = options(source);
+    assert.ok(offered);
+    for (const entry of ['row:variable', 'temp:variable', 'idx:variable'])
+      assert.equal(offered.filter((x) => x === entry).length, 1, entry);
+    const before = options('result = VALUE #( FOR row IN rows LET temp = §row IN ( temp ) ).');
+    assert.ok(before);
+    assert.ok(before.includes('row:variable'));
+    assert.ok(!before.includes('temp:variable'));
+  });
+
+  it('keeps field-symbol rows distinct from a variable with the same spelling', () => {
+    const source = 'DATA line TYPE i.\nresult = VALUE #( FOR <line> IN rows ( <line> + line ) ).';
+    const state = parsed(source);
+    for (const [use, definition] of [
+      ['<line> +', '<line> IN'],
+      ['line )', 'line TYPE'],
+    ] as const) {
+      const ref = nameAt(state, source.indexOf(use) + 2);
+      assert.ok(ref);
+      assert.equal(declarationOf(state, ref)?.from, source.indexOf(definition));
+    }
+  });
+});
+
+describe('SQL qualifier visibility', () => {
+  const prefix = [
+    'INTERFACE n. DATA attr TYPE i. ENDINTERFACE.',
+    'CLASS lcl DEFINITION. PUBLIC SECTION. INTERFACES n. METHODS m. ENDCLASS.',
+    'CLASS lcl IMPLEMENTATION. METHOD m.',
+  ].join('\n');
+  for (const [kind, query] of [
+    [
+      'CTE',
+      'WITH +cte AS ( SELECT a FROM t1 WHERE col = n~attr ) SELECT a FROM +cte AS n WHERE a = n~attr INTO TABLE lt.',
+    ],
+    [
+      'chained AS:',
+      'SELECT SINGLE matnr FROM mara AS: m WHERE matnr = n~attr, n WHERE matnr = n~attr.',
+    ],
+    [
+      'chained FROM:',
+      'SELECT SINGLE matnr FROM: mara AS m WHERE matnr = n~attr, makt AS n WHERE matnr = n~attr.',
+    ],
+    [
+      'UNION',
+      'SELECT matnr FROM mara AS m WHERE matnr = n~attr UNION SELECT matnr FROM makt AS n WHERE matnr = n~attr INTO TABLE lt.',
+    ],
+  ]) {
+    it(`resolves the interface attribute only outside the SQL alias scope in ${kind}`, () => {
+      const doc = `${prefix}\n${query}\nENDMETHOD. ENDCLASS.`;
+      const state = parsed(doc);
+      const first = nameAt(state, doc.indexOf('~attr') + 2);
+      assert.ok(first);
+      assert.equal(declarationOf(state, first)?.from, doc.indexOf('attr TYPE'));
+      const last = doc.lastIndexOf('~attr') + 2;
+      assert.equal(syntaxTree(state).resolve(last).name, 'Identifier');
+      assert.ok(nameAt(state, last) === null);
+    });
+  }
 });
 
 describe('inline typing and expressions', () => {
@@ -1785,14 +2069,8 @@ describe('inline typing and expressions', () => {
     }
     aliasLines.push('WRITE lif26=>ca§.');
     const t0 = performance.now();
-    const cappedAlias = declared(aliasLines.join('\n'));
+    assert.equal(declared(aliasLines.join('\n')), '131: ca FOR lif25~ca.');
     assert.ok(performance.now() - t0 < 500, 'alias diamond stayed fast');
-    // Depth 26 exceeds the alias traversal cap, while depth 24 resolves cleanly.
-    assert.equal(cappedAlias, null);
-    assert.equal(
-      declared([...aliasLines.slice(0, -1), 'WRITE lif24=>ca§.'].join('\n')),
-      '121: ca FOR lif23~ca.',
-    );
 
     // Self-referencing multi-way INCLUDE TYPE ty_s-xN.
     const selfInc = [
@@ -2265,7 +2543,7 @@ describe('inline typing and expressions', () => {
     // Unescaped Open SQL column names do not resolve to same-named ABAP variables.
     const sqlDoc = 'DATA matnr TYPE i. SELECT SINGLE matnr FROM mara INTO @matnr.';
     const sqlState = parsed(sqlDoc);
-    assert.equal(nameAt(sqlState, sqlDoc.indexOf('matnr FROM')), null);
+    assert.ok(nameAt(sqlState, sqlDoc.indexOf('matnr FROM')) === null);
     assert.deepEqual(
       occurrences(sqlState, nameAt(sqlState, 5)!).map((n) => n.from),
       [5, sqlDoc.indexOf('@matnr')],
@@ -2701,7 +2979,7 @@ describe('inline typing and expressions', () => {
     ].join('\n');
     const chainedState = parsed(chainedDoc);
     const chainedMatnrDecl = chainedDoc.indexOf('matnr TYPE');
-    assert.equal(nameAt(chainedState, chainedDoc.lastIndexOf('matnr')), null);
+    assert.ok(nameAt(chainedState, chainedDoc.lastIndexOf('matnr')) === null);
     assert.deepEqual(
       occurrences(chainedState, nameAt(chainedState, chainedMatnrDecl)!).map((n) => n.from),
       [chainedMatnrDecl],
@@ -2730,7 +3008,7 @@ describe('inline typing and expressions', () => {
       '\n',
     );
     const chainedDmlState = parsed(chainedDml);
-    assert.equal(nameAt(chainedDmlState, chainedDml.indexOf('MODIFY mara') + 7), null);
+    assert.ok(nameAt(chainedDmlState, chainedDml.indexOf('MODIFY mara') + 7) === null);
 
     // Chained SELECT isolates table qualifiers per branch so branch 1 `mara` does not shadow branch 2 `mara~attr`.
     const chainedQual = [
@@ -2812,5 +3090,392 @@ describe('inline typing and expressions', () => {
       declarationOf(incompleteLetState, nameAt(incompleteLetState, letYPos)!)?.from,
       letYPos,
     );
+  });
+});
+
+it('keeps classic SQL predicate columns separate from same-named ABAP operands', () => {
+  for (const op of [
+    '=',
+    '<>',
+    '!=',
+    '<',
+    '>',
+    '<=',
+    '>=',
+    'EQ',
+    'NE',
+    'LT',
+    'LE',
+    'GT',
+    'GE',
+    'LIKE',
+    'NOT LIKE',
+  ]) {
+    const source = `DATA amount TYPE i. SELECT SINGLE id FROM t INTO result WHERE amount ${op} amount.`;
+    const state = parsed(source);
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, source.lastIndexOf('amount')],
+      source,
+    );
+  }
+});
+
+it('links dynamic SQL clause text to its declaration while leaving static names alone', () => {
+  for (const query of [
+    'SELECT SINGLE (part) FROM t INTO @result.',
+    'SELECT FROM t FIELDS (part) INTO TABLE @rows.',
+    'SELECT * FROM t JOIN (part) AS b ON t~id = b~id INTO TABLE @rows.',
+    'SELECT * FROM t WHERE id = @x OR (part) INTO TABLE @rows.',
+    'SELECT * FROM t WHERE NOT (part) INTO TABLE @rows.',
+    'SELECT * FROM t ORDER BY (part) INTO TABLE @rows.',
+    'SELECT id FROM t GROUP BY id HAVING (part) INTO TABLE @rows.',
+    'UPDATE t SET (part) WHERE id = @x.',
+    'INSERT (part) FROM @wa.',
+    'MODIFY (part) FROM @wa.',
+    'DELETE (part) FROM @wa.',
+  ]) {
+    const source = `DATA part TYPE string. SELECT SINGLE part FROM t INTO @x. ${query}`;
+    const state = parsed(source);
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, source.indexOf('(part)') + 1],
+      query,
+    );
+  }
+});
+
+it('distinguishes database targets from local work areas and cursors', () => {
+  for (const statement of [
+    'INSERT rec FROM rec.',
+    'MODIFY rec CLIENT SPECIFIED FROM rec.',
+    'DELETE rec USING CLIENTS IN clients FROM rec.',
+    'DELETE rec USING ALL CLIENTS FROM rec.',
+    'UPDATE rec FROM rec.',
+    'OPEN CURSOR rec FOR SELECT rec FROM rec.',
+  ]) {
+    const source = `DATA rec TYPE i. ${statement}`;
+    const state = parsed(source);
+    const operand = statement.startsWith('OPEN')
+      ? source.indexOf('rec FOR')
+      : source.lastIndexOf('rec');
+    assert.deepEqual(
+      occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+      [5, operand],
+      statement,
+    );
+  }
+});
+
+it('resolves report declarations and keeps FORM parameters and statics local', () => {
+  const report = [
+    'PARAMETER p_flag TYPE i.',
+    'TABLES mara.',
+    'NODES spfli.',
+    'FORM show TABLES rows STRUCTURE mara.',
+    'STATICS counter TYPE i.',
+  ].join('\n');
+  for (const [name, target] of [
+    ['p_flag', '1: p_flag TYPE i.'],
+    ['mara', '2: mara.'],
+    ['spfli', '3: spfli.'],
+    ['rows', '4: rows STRUCTURE mara.'],
+    ['counter', '5: counter TYPE i.'],
+  ] as const) {
+    assert.equal(declared(`${report}\nWRITE ${name}§.\nENDFORM.`), target, name);
+  }
+  for (const local of ['rows', 'counter'])
+    assert.equal(declared(`${report}\nENDFORM.\nWRITE ${local}§.`), null, local);
+});
+
+it('resolves a class event and a REFERENCE parameter in its raising method', () => {
+  const definition = [
+    'CLASS lcl DEFINITION.',
+    'PUBLIC SECTION.',
+    'CLASS-EVENTS finished.',
+    'EVENTS changed.',
+    'METHODS run IMPORTING REFERENCE(payload) TYPE i.',
+    'ENDCLASS.',
+  ].join('\n');
+  const body = `${definition}\nCLASS lcl IMPLEMENTATION.\nMETHOD run.\nWRITE payload.\nRAISE EVENT finished.\nENDMETHOD.\nENDCLASS.`;
+  assert.equal(declared(mark(body, 'finished', 1)), '3: finished.');
+  assert.equal(declared(mark(body, 'payload', 1)), '5: payload) TYPE i.');
+});
+
+it('keeps nested SQL comparison columns separate from local variables', () => {
+  const doc = 'DATA qty TYPE i. SELECT matnr FROM mara WHERE ( ( qty ) ) = 1 INTO TABLE rows.';
+  const state = parsed(doc);
+  assert.deepEqual(
+    occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+    [5],
+  );
+});
+
+it('resolves dynamic conditions as data, also inside parentheses, and compared names as columns', () => {
+  linked('DATA «qty» TYPE i. SELECT matnr FROM mara WHERE ( (‹qty›) ) INTO TABLE rows.');
+  for (const rest of ['= 1', '+ 1 = 2', 'EQ 1', 'IS NOT NULL', 'IN ( 1, 2 )'])
+    linked(`DATA «qty» TYPE i. SELECT matnr FROM mara WHERE ( ( qty ) ) ${rest} INTO TABLE rows.`);
+});
+it('restores database column context after the first chained query target', () => {
+  const doc =
+    'DATA mtart TYPE i. SELECT: matnr FROM mara UNION SELECT matnr FROM makt INTO TABLE @lt1, mtart FROM mara INTO TABLE @lt2.';
+  const state = parsed(doc);
+  assert.deepEqual(
+    occurrences(state, nameAt(state, 5)!).map((n) => n.from),
+    [5],
+  );
+});
+
+it('separates dynamic projection names from SQL expressions and named operands', () => {
+  for (const [query, local] of [
+    ['SELECT (qty) FROM t INTO TABLE rows.', true],
+    ['SELECT ( qty ) AS total FROM t INTO TABLE @rows.', false],
+    ['SELECT ( qty + 1 ) AS total FROM t INTO TABLE @rows.', false],
+    ['SELECT qty FROM t WHERE id = qty INTO TABLE rows.', true],
+    ['SELECT id FROM t WHERE qty NOT BETWEEN 1 AND 2 INTO TABLE rows.', false],
+    ['SELECT id FROM t HAVING COUNT( * ) > qty INTO TABLE rows.', true],
+    ['INSERT INTO t VALUES qty.', true],
+    ['SELECT id FROM t APPENDING TABLE qty.', true],
+    ['SELECT id FROM t UP TO qty ROWS INTO TABLE rows.', true],
+  ] as const) {
+    const doc = `DATA qty TYPE i.\n${query}`;
+    const state = parsed(doc);
+    const node = nameAt(state, doc.lastIndexOf('qty') + 1);
+    if (local) {
+      assert.ok(node, query);
+      assert.equal(declarationOf(state, node)?.from, doc.indexOf('qty'), query);
+    } else assert.equal(node?.name, undefined, query);
+  }
+});
+
+/** A method `m` of a class and of an interface it implements: parameters and where they are used. */
+const sameMethod = (own: string, theirs: string, useOwn: string, useTheirs: string): string[] => [
+  'INTERFACE lif.',
+  `  METHODS m IMPORTING ${theirs} TYPE i.`,
+  'ENDINTERFACE.',
+  'CLASS lcl DEFINITION.',
+  '  PUBLIC SECTION.',
+  '    INTERFACES lif.',
+  `    METHODS m IMPORTING ${own} TYPE string.`,
+  'ENDCLASS.',
+  'CLASS lcl IMPLEMENTATION.',
+  `  METHOD m. WRITE ${useOwn}. ENDMETHOD.`,
+  `  METHOD lif~m. WRITE ${useTheirs}. ENDMETHOD.`,
+  'ENDCLASS.',
+];
+
+describe('a name that several declarations have', () => {
+  it('means the first one in a namespace', () => {
+    linked('DATA «foo» TYPE i.', 'DATA foo TYPE string.', 'WRITE ‹foo›.');
+    linked(
+      'CLASS «lcl» DEFINITION. ENDCLASS.',
+      'CLASS ‹lcl› DEFINITION. ENDCLASS.',
+      'DATA lo TYPE REF TO ‹lcl›.',
+    );
+  });
+
+  it('means no parameter, attribute or FOR variable where a type stands', () => {
+    const run = 'METHODS run IMPORTING foo TYPE i. DATA foo TYPE i.';
+    linked('TYPES «foo» TYPE i.', ...inMethod(run, 'DATA bar TYPE ‹foo›.'));
+    linked('TYPES «foo» TYPE i.', 'x = VALUE tt( FOR foo IN lt ( CONV ‹foo›( foo ) ) ).');
+  });
+
+  it('means no type of the class where data stands, and no attribute where a class does', () => {
+    linked('DATA «foo» TYPE i.', ...inMethod('TYPES foo TYPE i.', '‹foo› = 1.'));
+    linked(
+      'CLASS «foo» DEFINITION. ENDCLASS.',
+      ...inMethod('DATA foo TYPE i.', 'TRY. CATCH ‹foo›. ENDTRY.'),
+    );
+  });
+
+  it('means the parameter of the method it is in, not of one that an interface names alike', () => {
+    linked(...sameMethod('«p»', 'p', '‹p›', 'p'));
+    linked(...sameMethod('p', '«p»', 'p', '‹p›'));
+  });
+});
+
+describe('events by their name alone', () => {
+  it('are raised in a static method only if they are static', () => {
+    const raise = 'RAISE EVENT e EXPORTING';
+    linked(
+      ...inMethod('CLASS-METHODS run. EVENTS e EXPORTING VALUE(«p») TYPE i.', `${raise} p = 1.`),
+    );
+    linked(...inMethod('METHODS run. EVENTS e EXPORTING VALUE(«p») TYPE i.', `${raise} ‹p› = 1.`));
+    linked(
+      ...inMethod(
+        'CLASS-METHODS run. CLASS-EVENTS e EXPORTING VALUE(«p») TYPE i.',
+        `${raise} ‹p› = 1.`,
+      ),
+    );
+  });
+});
+
+describe('aliases of what the document does not declare', () => {
+  const cls = inMethod(
+    'INTERFACES zif. ALIASES «a» FOR zif~a. CLASS-METHODS s.',
+    'DATA x TYPE ‹a›.',
+  );
+
+  it('may be types, and are offered after a reference but not as static members', () => {
+    linked(...cls);
+    const doc = cls.join('\n').replaceAll(/[«»‹›]/gu, '');
+    assert.deepEqual(labels(`${doc}\nlcl=>§`), ['s']);
+    assert.deepEqual(labels(`${doc}\nDATA lo TYPE REF TO lcl.\nlo->§`), ['a', 's']);
+  });
+});
+
+describe('aliases of data and types', () => {
+  it('have the components of what they stand for', () => {
+    linked(
+      'INTERFACE lif.',
+      '  TYPES: BEGIN OF ty, «comp» TYPE i, END OF ty.',
+      '  DATA ms TYPE ty.',
+      'ENDINTERFACE.',
+      ...inMethod(
+        'INTERFACES lif. ALIASES: ms FOR lif~ms, ty FOR lif~ty.',
+        'DATA ls TYPE ty. ls-‹comp› = ms-‹comp›.',
+      ),
+    );
+  });
+});
+
+/** Completion of an interface's members after an object whose class has the definition given. */
+const implementing = (definition: string): string =>
+  [
+    'INTERFACE lif. METHODS m. ENDINTERFACE.',
+    `CLASS lcl DEFINITION ${definition} ENDCLASS.`,
+    'DATA lo TYPE REF TO lcl.',
+    'lo->lif~§',
+  ].join('\n');
+
+describe('an interface a class may implement', () => {
+  it('is one it lists, or any if it names something the document does not declare', () => {
+    assert.equal(labels(implementing('. PUBLIC SECTION. METHODS run.')), null);
+    assert.deepEqual(labels(implementing('. PUBLIC SECTION. INTERFACES lif.')), ['m']);
+    assert.deepEqual(labels(implementing('. PUBLIC SECTION. INTERFACES zif.')), ['m']);
+    assert.deepEqual(labels(implementing('INHERITING FROM zcl.')), ['m']);
+  });
+
+  it('is any after an object of unknown type', () => {
+    linked('INTERFACE lif. METHODS «m». ENDINTERFACE.', '<fs>->lif~‹m›( ).');
+  });
+});
+
+describe('what a block declares', () => {
+  it('has positions from the start of the document for the code outside it', () => {
+    const doc = 'WRITE 1.\nDATA: a TYPE i, b TYPE i.\nCLASS lcl DEFINITION.\nENDCLASS.';
+    const state = parsed(doc);
+    const { data, class: classes } = placeAt(syntaxTree(state), doc.length, state.doc).global
+      .declared;
+    const b = data.get('b')!;
+    assert.deepEqual([b.at, b.from], [doc.indexOf('b TYPE'), doc.indexOf('.\nCLASS')]);
+    const lcl = classes.get('lcl')!;
+    assert.deepEqual([lcl.at, lcl.definition!.from], [doc.indexOf('lcl'), doc.indexOf('CLASS')]);
+  });
+
+  it('is not read again after an edit in another', () => {
+    // Enough blocks for the parser to keep the trees of those after the edit.
+    const forms = Array.from({ length: 40 }, (_, i) => `FORM f${i}.\n  DATA x.\nENDFORM.\n`);
+    const before = parsed(forms.join(''));
+    const after = before.update({ changes: { from: 9, insert: 'DATA w. ' } }).state;
+    const [old, now] = [before, after].map((state) => {
+      const tree = ensureSyntaxTree(state, state.doc.length, 1e4)!;
+      const block = tree.topNode.lastChild!.prevSibling!;
+      return [scopeOf(tree, block, state.doc), globalPart(block, state.doc)];
+    });
+    assert.ok(now![0] === old![0] && now![1] === old![1]);
+  });
+});
+
+describe('components', () => {
+  it('are none after a selector for members', () =>
+    assert.equal(
+      labels('DATA: BEGIN OF ls, BEGIN OF sub, a TYPE i, END OF sub, END OF ls.\nls-sub=>§'),
+      null,
+    ));
+
+  it('are found in each INCLUDE of a structure, none in one of no structure', () => {
+    const lines = [
+      'TYPES: BEGIN OF ta, a TYPE i, END OF ta, BEGIN OF tb, «b» TYPE i, END OF tb.',
+      'TYPES tr TYPE REF TO lcl.',
+      'DATA BEGIN OF ls.',
+      'INCLUDE TYPE tr.',
+      'INCLUDE TYPE ta.',
+      'INCLUDE TYPE tb.',
+      'DATA END OF ls.',
+      'ls-‹b› = 1.',
+    ];
+    linked(...lines);
+    const doc = lines.join('\n').replaceAll(/[«»‹›]/gu, '');
+    assert.deepEqual(labels(`${doc}\nls-§`), ['a', 'b']);
+  });
+
+  it('are those of data after TYPE too, in obsolete code', () => {
+    linked('DATA: BEGIN OF ls, «comp» TYPE i, END OF ls.', 'DATA x TYPE ls-‹comp›.');
+    linked('DATA: BEGIN OF «ls», comp TYPE i, END OF ‹ls›.', 'DATA x TYPE ‹ls›-comp.');
+  });
+
+  it('follow a chain of names after LIKE, HANDLE and CAST', () => {
+    linked(
+      ...inMethod(
+        'DATA: BEGIN OF ms, «comp» TYPE i, END OF ms.',
+        'DATA x LIKE me->ms. x-‹comp› = 1.',
+      ),
+    );
+    linked(
+      ...inMethod('CLASS-DATA «h» TYPE REF TO cl_abap_datadescr.', ''),
+      'CREATE DATA r TYPE HANDLE lcl=>‹h›.',
+    );
+    linked(...inMethod('DATA «mv» TYPE i.', ''), 'CAST lcl( x )->‹mv› = 1.');
+  });
+
+  it('follow a -, not a =>', () => {
+    const ls = 'DATA: BEGIN OF ls, a TYPE i, END OF ls.';
+    assert.deepEqual(labels(`${ls}\nls-§`), ['a']);
+    assert.equal(labels(`${ls}\nls=>§`), null);
+  });
+});
+
+describe('friends', () => {
+  it('are also the classes that inherit from a friend', () => {
+    linked(
+      'CLASS lcl DEFINITION FRIENDS lfriend.',
+      '  PRIVATE SECTION.',
+      '    DATA «secret» TYPE i.',
+      'ENDCLASS.',
+      'CLASS lfriend DEFINITION. ENDCLASS.',
+      'CLASS lsub DEFINITION INHERITING FROM lfriend. ENDCLASS.',
+      'CLASS lsub IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl.',
+      '    lo->‹secret› = 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'CLASS lother IMPLEMENTATION.',
+      '  METHOD run.',
+      '    DATA lo TYPE REF TO lcl.',
+      '    lo->secret = 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    );
+  });
+});
+
+/** Completion after the last of `count` variables that a call on the one before each types. */
+const chained = (count: number): string =>
+  [
+    'CLASS lcl DEFINITION.',
+    '  PUBLIC SECTION.',
+    '    METHODS next RETURNING VALUE(ro) TYPE REF TO lcl.',
+    'ENDCLASS.',
+    'DATA v0 TYPE REF TO lcl.',
+    ...Array.from({ length: count }, (_, i) => `DATA(v${i + 1}) = v${i}->next( ).`),
+    `v${count}->§`,
+  ].join('\n');
+
+describe('lookups that nest', () => {
+  it('end before the call stack does', () => {
+    assert.deepEqual(labels(chained(20)), ['next']);
+    assert.equal(labels(chained(3000)), null);
   });
 });

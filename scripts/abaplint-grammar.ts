@@ -1,6 +1,6 @@
 // Reads abaplint's statement matchers (@abaplint/core, a dev dependency only) for the words next to
-// each other in a statement: where a block word goes on a statement (check-blocks.test.ts) and
-// which keywords follow a keyword (keyword-followers.ts).
+// each other in a statement: where a block word goes on a statement (check-blocks.test.ts), which
+// keywords follow a keyword (keyword-followers.ts) and whole sentences (check-sentences.test.ts).
 import abaplint from '@abaplint/core';
 
 /** How a walk reads the matchers. */
@@ -11,8 +11,8 @@ interface Walk {
   operands: boolean;
 }
 
-/** abaplint's combinators, as far as this walk reads them (not part of its public API). */
-interface Combi {
+/** abaplint's combinators, as far as they are read here (not part of its public API). */
+export interface Combi {
   list?: Combi[];
   optional?: Combi;
   sta?: Combi;
@@ -21,6 +21,7 @@ interface Combi {
   s?: string;
   words?: { s: string }[];
   name?: string;
+  regexp?: RegExp;
   getRunnable?: () => Combi;
 }
 
@@ -33,14 +34,14 @@ interface Sets {
 
 // Marks in the word sets: a statement start and end, a name or literal.
 export const START = '<start>';
-const END = '<end>';
+export const END = '<end>';
 export const NAME = '<name>';
 
-const kind = (c: Combi) => c.constructor.name;
+export const kind = (c: Combi) => c.constructor.name;
 // abaplint builds an expression's combinators anew on each getRunnable: one per expression class.
 const runnables = new Map<unknown, Combi>();
 
-function children(c: Combi): Combi[] {
+export function children(c: Combi): Combi[] {
   if (c.getRunnable) {
     let runnable = runnables.get(c.constructor);
     if (!runnable) runnables.set(c.constructor, (runnable = c.getRunnable()));
@@ -51,7 +52,7 @@ function children(c: Combi): Combi[] {
 }
 
 /** The words of a Word / WordSequence in lower case, hyphenated ones joined (`selection-screen`). */
-function wordsOf(c: Combi): string[] {
+export function wordsOf(c: Combi): string[] {
   if (kind(c) === 'Word') return [c.s!.toLowerCase()];
   if (kind(c) !== 'WordSequence') return [];
   return c
@@ -122,7 +123,7 @@ const only = (words: Set<string>, pattern: RegExp) =>
 // DATA( ), NEW, CAST, text symbols, SQL functions) by what follows them, not by the word before.
 const OPERANDS =
   /^((Simple)?(Source|Target)\d?|SQL(Source|SourceSimple|Aggregation|Function)|Inline.*|TextElement|MethodCallChain)$/u;
-const isOperand = (c: Combi) => c.getRunnable !== undefined && OPERANDS.test(kind(c));
+export const isOperand = (c: Combi) => c.getRunnable !== undefined && OPERANDS.test(kind(c));
 
 /** Words before and after a combinator in one statement. */
 interface Around {
@@ -130,34 +131,46 @@ interface Around {
   after: Set<string>;
 }
 
-/** The words before and after each combinator of a statement, carried down from the statement. */
+/**
+ * The words before and after each combinator of a statement, carried down from the statement: apart
+ * for those in brackets, as an expression can stand in brackets and outside of them.
+ */
 function aroundIn(matcher: Combi, at: (c: Combi) => Sets, walk: Walk) {
-  const around = new Map<Combi, Around>();
-  const queue: Combi[] = [];
-  const reach = (c: Combi, before: Iterable<string>, after: Iterable<string>) => {
+  const outside = new Map<Combi, Around>();
+  const inside = new Map<Combi, Around>();
+  const queue: { c: Combi; inBrackets: boolean }[] = [];
+  const reach: Spreading['reach'] = (c, inBrackets, { before, after }) => {
+    const around = inBrackets ? inside : outside;
     let own = around.get(c);
     if (!own) around.set(c, (own = { before: new Set(), after: new Set() }));
     const size = own.before.size + own.after.size;
     for (const w of before) own.before.add(w);
     for (const w of after) own.after.add(w);
-    if (own.before.size + own.after.size !== size) queue.push(c);
+    if (own.before.size + own.after.size !== size) queue.push({ c, inBrackets });
   };
-  reach(matcher, [START], [END]);
+  reach(matcher, false, { before: [START], after: [END] });
   while (queue.length) {
-    const c = queue.pop()!;
-    spread(c, around.get(c)!, { at, reach, walk });
+    const { c, inBrackets } = queue.pop()!;
+    const around = (inBrackets ? inside : outside).get(c)!;
+    spread(c, around, { at, walk, inBrackets, reach });
   }
-  return around;
+  return { outside, inside };
 }
 
 // What an operand's words have around them when the operand is read as a name.
 const INSIDE: Around = { before: new Set([START]), after: new Set([END]) };
 
-/** What spread carries the words with: the word sets, where they go (`reach`), the walk. */
+/** What spread carries the words with: the word sets, the walk, where they go (`reach`). */
 interface Spreading {
   at: (c: Combi) => Sets;
-  reach: (c: Combi, before: Iterable<string>, after: Iterable<string>) => void;
   walk: Walk;
+  /** Whether the combinator stands in brackets. */
+  inBrackets: boolean;
+  reach: (
+    c: Combi,
+    inBrackets: boolean,
+    around: { before: Iterable<string>; after: Iterable<string> },
+  ) => void;
 }
 
 /**
@@ -165,31 +178,32 @@ interface Spreading {
  * the words around it are not next to its own.
  */
 function spread(c: Combi, around: Around, spreading: Spreading) {
-  const { at, reach, walk } = spreading;
+  const { at, walk, inBrackets, reach } = spreading;
   const kids = children(c);
   const k = kind(c);
   if (k === 'Sequence') return spreadSequence(kids, around, spreading);
-  const { before, after } = walk.operands && isOperand(c) ? INSIDE : around;
   // A repeated combinator follows itself, a permutation's parts each other.
   const repeats = /^(Star|Plus|Permutation)/u.test(k);
   for (const x of kids) {
-    reach(x, before, after);
+    reach(x, inBrackets, walk.operands && isOperand(c) ? INSIDE : around);
     if (!repeats) continue;
     for (const y of k === 'Permutation' ? kids.filter((z) => z !== x) : kids) {
-      reach(x, at(y).last, at(y).first);
+      reach(x, inBrackets, { before: at(y).last, after: at(y).first });
     }
   }
 }
 
 /** spread for the parts of a sequence: each between its neighbours, in brackets if walk says. */
 function spreadSequence(kids: Combi[], { before, after }: Around, spreading: Spreading) {
-  const { at, reach, walk } = spreading;
+  const { at, walk, inBrackets, reach } = spreading;
   const sets = kids.map(at);
   let depth = 0;
   for (const [j, x] of kids.entries()) {
     if (j > 0 && only(sets[j - 1]!.last, OPENS)) depth++;
     if (only(sets[j]!.first, CLOSES)) depth = Math.max(depth - 1, 0);
-    if (depth === 0 || walk.brackets) reach(x, edge(sets, j, -1, before), edge(sets, j, 1, after));
+    if (depth > 0 && !walk.brackets) continue;
+    const around = { before: edge(sets, j, -1, before), after: edge(sets, j, 1, after) };
+    reach(x, inBrackets || depth > 0, around);
   }
 }
 
@@ -213,18 +227,20 @@ export interface Place {
   word: string;
   before: string[];
   after: string[];
+  /** Whether it stands in brackets or a string template. */
+  inBrackets: boolean;
 }
+
+/** abaplint's statements, each with its name and its matcher. */
+export const statementMatchers = () =>
+  abaplint.ArtifactsABAP.getStatements().map((s) => ({
+    name: s.constructor.name,
+    matcher: s.getMatcher() as unknown as Combi,
+  }));
 
 /** The words of each abaplint statement, by statement, with the words it starts with. */
 export function wordPlaces(walk: Walk) {
-  const statements = abaplint.ArtifactsABAP.getStatements().map((s) => {
-    const matcher = s.getMatcher();
-    return {
-      name: s.constructor.name,
-      first: matcher.first().map((w) => w.toLowerCase()),
-      matcher: matcher as unknown as Combi,
-    };
-  });
+  const statements = statementMatchers();
   const nodes = new Set<Combi>();
   const collect = (c: Combi) => {
     if (nodes.has(c)) return;
@@ -233,18 +249,20 @@ export function wordPlaces(walk: Walk) {
   };
   for (const { matcher } of statements) collect(matcher);
   const at = wordSets([...nodes], walk);
-  return statements.map(({ name, first, matcher }) => ({
-    name,
-    first,
-    places: [...aroundIn(matcher, at, walk)].flatMap(([c, around]) => placesOf(wordsOf(c), around)),
-  }));
+  return statements.map(({ name, matcher }) => {
+    const { outside, inside } = aroundIn(matcher, at, walk);
+    const places = [...placesIn(outside, false), ...placesIn(inside, true)];
+    return { name, first: [...at(matcher).first], places };
+  });
 }
 
-/** The places of `words` (one Word or WordSequence) between the words `around` it. */
-function placesOf(words: string[], { before, after }: Around): Place[] {
-  return words.map((word, i) => ({
-    word,
-    before: i === 0 ? [...before] : [words[i - 1]!],
-    after: i === words.length - 1 ? [...after] : [words[i + 1]!],
-  }));
-}
+/** The places of the words (each Word or WordSequence) of the combinators between those `around`. */
+const placesIn = (around: ReadonlyMap<Combi, Around>, inBrackets: boolean): Place[] =>
+  [...around].flatMap(([c, { before, after }]) =>
+    wordsOf(c).map((word, i, words) => ({
+      word,
+      before: i === 0 ? [...before] : [words[i - 1]!],
+      after: i === words.length - 1 ? [...after] : [words[i + 1]!],
+      inBrackets,
+    })),
+  );

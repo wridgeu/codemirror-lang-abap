@@ -1,8 +1,9 @@
-import { ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
+import { DocInput, ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
 import type { ChangeSpec, EditorState, StateCommand } from '@codemirror/state';
-import { IterMode, type SyntaxNode } from '@lezer/common';
+import { IterMode, type SyntaxNodeRef } from '@lezer/common';
 
-import { KEYWORD } from './nodes.ts';
+import { type Span, sqlBody } from './blocks.ts';
+import { KEYWORD, spanAt } from './nodes.ts';
 
 /** Options of prettyPrint. */
 export interface PrettyPrintOptions {
@@ -10,69 +11,47 @@ export interface PrettyPrintOptions {
   keywordCase?: 'upper' | 'lower';
 }
 
-/** A native SQL or AMDP body. */
-interface Range {
-  from: number;
-  /** Where its closing statement starts, or without one the end of its block. */
-  to: number;
-  /** No closing statement ends it: its block's end (the document's) is still in it. */
-  open?: boolean;
-}
+/** Tells whether a position is in native SQL, which keeps its text and its indentation. */
+type InSql = (pos: number) => boolean;
 
-/** The body of a block from `from` to its closing statement `closer`, which it may lack yet. */
-function bodyOf(block: SyntaxNode, from: number, closer: string): Range {
-  const end = block.getChild(closer);
-  return end ? { from, to: end.from } : { from, to: block.to, open: true };
-}
-
-/** The body of an AMDP method (`node` its SqlScript) or of EXEC SQL. */
-function sqlBody(node: SyntaxNode): Range {
-  if (node.name === 'SqlScript') return bodyOf(node.parent ?? node, node.from, 'ENDMETHOD');
-  return bodyOf(node, node.firstChild?.to ?? node.to, 'ENDEXEC');
-}
-
-/** Collect keyword edits and the native SQL ranges to exclude from indentation in one walk. */
-function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower') {
-  const changes: ChangeSpec[] = [];
-  const sql: Range[] = [];
-  syntaxTree(state).iterate({
-    // Read the ABAP tree even when abapWithSql mounts SQL trees on the bodies.
-    mode: IterMode.IgnoreMounts,
-    enter(node) {
-      if (node.name === 'SqlScript' || node.name === 'ExecSqlBlock') {
-        sql.push(sqlBody(node.node));
-        // Visit EXEC SQL's header and ENDEXEC, but leave the SQL between them alone.
-        return node.name === 'ExecSqlBlock' ? undefined : false;
-      }
-      if (!KEYWORD.test(node.name)) return undefined;
-      const last = sql.at(-1);
-      if (last && node.from >= last.from && node.to <= last.to) return false;
-      const text = state.doc.sliceString(node.from, node.to);
-      const cased = keywordCase === 'upper' ? text.toUpperCase() : text.toLowerCase();
-      if (cased !== text) changes.push({ from: node.from, to: node.to, insert: cased });
-      return false;
-    },
+function nativeSql(state: EditorState): InSql {
+  const source = new DocInput(state.doc);
+  const bodies: Span[] = [];
+  walk(state, (node) => {
+    const body = sqlBody(node, source);
+    if (body) bodies.push(body);
   });
-  return { changes, sql };
+  return (pos) => {
+    const body = spanAt(bodies, pos);
+    return body !== undefined && body.from <= pos && pos < body.to;
+  };
+}
+
+/** Calls `enter` for the nodes of the ABAP tree, also where abapWithSql mounts SQL trees. */
+const walk = (state: EditorState, enter: (node: SyntaxNodeRef) => void) =>
+  syntaxTree(state).iterate({ mode: IterMode.IgnoreMounts, enter });
+
+/** The changes that write every keyword in `keywordCase`. */
+function keywordChanges(state: EditorState, keywordCase: 'upper' | 'lower', inSql: InSql) {
+  const changes: ChangeSpec[] = [];
+  walk(state, ({ name, from, to }) => {
+    if (!KEYWORD.test(name) || inSql(from)) return;
+    const text = state.doc.sliceString(from, to);
+    const insert = keywordCase === 'upper' ? text.toUpperCase() : text.toLowerCase();
+    if (insert !== text) changes.push({ from, to, insert });
+  });
+  return changes;
 }
 
 /**
- * The changes that reindent every line, but for the lines whose text starts inside `sql`: their
- * indentation is SQL text (it may sit in a string literal), even on a line that ENDEXEC closes.
+ * The changes that reindent every line that does not start in native SQL: there the blanks may
+ * be part of a string literal.
  */
-function indentChanges(state: EditorState, sql: readonly Range[]): ChangeSpec[] {
+function indentChanges(state: EditorState, inSql: InSql) {
   const changes: ChangeSpec[] = [];
   // One pass over all lines, so that each line sees the new indentation of the lines above.
-  const indent = indentRange(state, 0, state.doc.length);
-  // Changes and SQL bodies are both ordered, so each body is passed only once.
-  let index = 0;
-  indent.iterChanges((from, to, ...[, , insert]) => {
-    let body = sql[index];
-    // A change replaces a line's indentation: `to` is where the line's text starts, at the end
-    // of an open body (a last line of only spaces) still in it.
-    while (body && (body.open ? to > body.to : to >= body.to)) body = sql[++index];
-    if (body && to >= body.from) return;
-    changes.push({ from, to, insert });
+  indentRange(state, 0, state.doc.length).iterChanges((from, to, ...[, , insert]) => {
+    if (!inSql(from)) changes.push({ from, to, insert });
   });
   return changes;
 }
@@ -90,10 +69,13 @@ export function prettyPrint({ keywordCase = 'upper' }: PrettyPrintOptions = {}):
     // tree, which otherwise is what the parse had reached when the state was made.
     if (!ensureSyntaxTree(state, state.doc.length, 1000)) return false;
     const parsed = state.update({}).state;
-    const { changes: keywords, sql } = keywordChanges(parsed, keywordCase);
+    const inSql = nativeSql(parsed);
     // Both change sets apply to the original document: one rewrites words, the other only the
     // whitespace at line starts, so they never overlap.
-    const changes = state.changes([...keywords, ...indentChanges(parsed, sql)]);
+    const changes = state.changes([
+      ...keywordChanges(parsed, keywordCase, inSql),
+      ...indentChanges(parsed, inSql),
+    ]);
     if (!changes.empty) dispatch(state.update({ changes, userEvent: 'format' }));
     return true;
   };

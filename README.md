@@ -78,7 +78,7 @@ npm run verify
 | `npm run verify`                    | Runs the CI gate: format check, build, lint, typecheck, tests, word-list sync, and `publint`/`attw`.                                                                           |
 | `npm run build`                     | Generates the Lezer parser and compiles both packages to `dist/`.                                                                                                              |
 | `npm test`                          | Runs corpus, property (`fast-check`), incremental-stress, reuse, and editor tests.                                                                                             |
-| `npm run test:words`                | Checks word lists, block rules, and keyword followers against `@abaplint/core`.                                                                                                |
+| `npm run test:words`                | Checks word lists, block rules, keyword followers, and random statements against `@abaplint/core`.                                                                             |
 | `npm run format` / `format:check`   | Formats or checks formatting with `oxfmt`.                                                                                                                                     |
 | `npm run lint`                      | Lints with `oxlint` (pass `-- --fix` to auto-fix).                                                                                                                             |
 | `npm run typecheck`                 | Type-checks with TypeScript 7.1.                                                                                                                                               |

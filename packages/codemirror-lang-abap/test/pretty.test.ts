@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { PLSQL, sql } from '@codemirror/lang-sql';
-import { EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { getIndentation } from '@codemirror/language';
+import { EditorState, type Extension, Transaction } from '@codemirror/state';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, prettyPrint, type PrettyPrintOptions } from '../src/index.ts';
+import { parsed } from './parsed.ts';
 
 /** The document after running prettyPrint on `doc`. */
 function pretty(doc: string, options?: PrettyPrintOptions, extensions: Extension = abap()): string {
@@ -38,6 +40,38 @@ const source = [
 ].join('\n');
 
 describe('prettyPrint', () => {
+  it('treats CATCH SYSTEM-EXCEPTIONS as an opener inside a method', () => {
+    const lines = [
+      'METHOD m.',
+      '  CATCH SYSTEM-EXCEPTIONS cx = 4.',
+      '    x = 1.',
+      '  ENDCATCH.',
+      'ENDMETHOD.',
+    ];
+    assert.equal(pretty(lines.map((line) => line.trim()).join('\n')), lines.join('\n'));
+  });
+
+  it('indents the next method after a missing AMDP closer', () => {
+    const doc = [
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
+      '    SELECT 1 FROM dummy;',
+      'METHOD n.',
+      '    WRITE 1.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+    ].join('\n');
+    assert.equal(pretty(doc), doc.replace('METHOD n.', '  METHOD n.'));
+  });
+
+  it('keeps assignments to contextual keyword names inside their block', () => {
+    for (const name of ['endif', 'else', 'endloop', 'cleanup', 'catch']) {
+      const doc = ['IF a.', `  DATA ${name} TYPE i.`, `  ${name} = 1.`, 'ENDIF.'].join('\n');
+      const state = parsed(doc);
+      assert.equal(getIndentation(state, state.doc.line(3).from), 2);
+      assert.equal(pretty(doc.replace(`  ${name} =`, `${name} =`)), doc);
+    }
+  });
   it('never moves a line that starts with * to column 1, where it would be a comment', () => {
     assert.equal(
       pretty(
@@ -51,7 +85,7 @@ describe('prettyPrint', () => {
     const exec = "EXEC SQL.\n  select 'a\n     b' from dual\nENDEXEC.\n";
     assert.equal(pretty(exec.replace('EXEC SQL', 'exec sql').replace('ENDEXEC', 'endexec')), exec);
     const execWithCloserInString =
-      "EXEC SQL.\n SELECT 'a\nendexec.\nwrite hello\nx' FROM dual\nENDEXEC.\n";
+      "EXEC SQL.\n SELECT 'a endexec.\nwrite hello\nx' FROM dual\nENDEXEC.\n";
     assert.equal(pretty(execWithCloserInString), execWithCloserInString);
     const amdp = [
       'CLASS c IMPLEMENTATION.',
@@ -99,6 +133,12 @@ describe('prettyPrint', () => {
       assert.equal(pretty(doc), doc, doc);
       assert.equal(pretty(doc, {}, abapWithSql(sql({ dialect: PLSQL }))), doc, doc);
     }
+    // SQL may start right behind the header, and the text may end with a keyword.
+    assert.equal(
+      pretty('exec sql.select a from t\n  endexec.'),
+      'EXEC SQL.select a from t\nENDEXEC.',
+    );
+    assert.equal(pretty('exec sql.\n  select'), 'EXEC SQL.\n  select');
     // ENDEXEC on a line of its own is ABAP and gets the block's indentation.
     assert.equal(
       pretty('IF a.\nEXEC SQL.\n   SELECT x FROM t\n      ENDEXEC.\nENDIF.'),
@@ -128,6 +168,15 @@ describe('prettyPrint', () => {
     );
   });
 
+  it('declines when the document takes too long to parse', (t) => {
+    let now = 0;
+    t.mock.method(Date, 'now', () => (now += 100));
+    const state = EditorState.create({ doc: 'if a = 1.\n'.repeat(2000), extensions: abap() });
+    const edits: Transaction[] = [];
+    assert.equal(prettyPrint()({ state, dispatch: (tr) => edits.push(tr) }), false);
+    assert.equal(edits.length, 0);
+  });
+
   it('formats past the part of a long document the editor had parsed', (t) => {
     const block = 'if a = 1.\nb = 2.\nendif.\n';
     // A clock that ticks 0.001 ms each time the parse reads it: the command's parse budget then
@@ -146,6 +195,22 @@ describe('prettyPrint', () => {
       pretty('IF A = 1.\nWRITE ABAP_TRUE.\nENDIF.', { keywordCase: 'lower' }),
       'if A = 1.\n  write ABAP_TRUE.\nendif.',
     );
+  });
+
+  it('indents control breaks and SELECT loops inside a macro', () => {
+    const lines = [
+      'DEFINE test.',
+      '  AT NEW foo.',
+      '    WRITE bar.',
+      '  ENDAT.',
+      '  SELECT * FROM mara INTO wa.',
+      '    WRITE wa.',
+      '  ENDSELECT.',
+      '  SELECT SINGLE * FROM mara INTO wa.',
+      '  WRITE wa.',
+      'END-OF-DEFINITION.',
+    ];
+    assert.equal(pretty(lines.map((line) => line.trim()).join('\n')), lines.join('\n'));
   });
 
   it('indents SELECT loop bodies but not standalone aggregate SELECTs', () => {
@@ -170,6 +235,17 @@ describe('prettyPrint', () => {
       pretty(`if x.\n${block}\nwrite x.\n${block}\nwrite y.\nendif.`),
       `IF x.\n${expected}\n  WRITE x.\n${expected}\n  WRITE y.\nENDIF.`,
     );
+  });
+
+  it('marks formatting changes as one format transaction', () => {
+    const state = EditorState.create({ doc: 'if x.\nwrite x.\nendif.', extensions: abap() });
+    const edits: Transaction[] = [];
+    assert.ok(prettyPrint()({ state, dispatch: (tr) => edits.push(tr) }));
+    assert.deepEqual(
+      edits.map((tr) => tr.annotation(Transaction.userEvent)),
+      ['format'],
+    );
+    assert.equal(edits[0]?.newDoc.toString(), 'IF x.\n  WRITE x.\nENDIF.');
   });
 
   it('changes nothing in formatted code', () => {

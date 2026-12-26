@@ -3,12 +3,13 @@
 IF a = 1.
   b = 2.
 ELSEIF a = 2.
+  b = 3.
 ELSE.
 ENDIF.
 
 ==>
 
-Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."))
 
 # Keywords are case-insensitive
 
@@ -79,11 +80,12 @@ Program(Statement(Keyword,Keyword,Operator,Keyword,Identifier,Keyword,HostExpres
 TRY.
   CATCH cx_root INTO DATA(e).
   CLEANUP.
+    a = 1.
 ENDTRY.
 
 ==>
 
-Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),CleanupBranch(BlockHeader(CLEANUP,".")),ENDTRY,"."))
+Program(TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),".")),CleanupBranch(BlockHeader(CLEANUP,"."),Statement(Identifier,Operator,Number,".")),ENDTRY,"."))
 
 # Comments, templates, field symbols, host variables, pragmas
 
@@ -131,15 +133,22 @@ END-OF-SELECTION.
 
 Program(EventBlock(BlockHeader(EventKeyword,"."),Statement(Keyword,String,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),LoopBlock(BlockHeader(LOOP,Keyword,SystemVariable,"."),ENDLOOP,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ENDIF,".")))
 
-# AT is a plain word inside a SELECT loop
+# AT is a plain word in a SELECT or WITH loop, also inside a LOOP
 
-SELECT * FROM t INTO @DATA(w).
-  AT NEW x.
-ENDSELECT.
+LOOP AT lt INTO ls.
+  SELECT * FROM t INTO @DATA(w).
+    AT NEW x.
+  ENDSELECT.
+  WITH +c AS ( SELECT a FROM t ) SELECT a FROM +c INTO @x.
+    AT NEW a.
+  ENDWITH.
+  AT NEW a.
+  ENDAT.
+ENDLOOP.
 
 ==>
 
-Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,"."),ENDSELECT,"."))
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),SelectBlock(BlockHeader(SELECT,Operator,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,"."),ENDSELECT,"."),WithBlock(BlockHeader(WITH,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Operator,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,"."),ENDWITH,"."),AtBlock(BlockHeader(AT,Keyword,Identifier,"."),ENDAT,"."),ENDLOOP,"."))
 
 # CLASS headers: DEFERRED, LOAD, LOCAL FRIENDS, class named load
 
@@ -227,6 +236,25 @@ END-ENHANCEMENT-SECTION.
 
 Program(EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),END_ENHANCEMENT_SECTION,"."))
 
+# An enhancement at the end of a program holds procedures, events and classes
+
+ENHANCEMENT 1 e.
+FORM f.
+ENDFORM.
+CLASS c DEFINITION.
+ENDCLASS.
+AT SELECTION-SCREEN.
+  x = 1.
+ENDENHANCEMENT.
+ENHANCEMENT-SECTION e SPOTS s.
+MODULE m OUTPUT.
+ENDMODULE.
+END-ENHANCEMENT-SECTION.
+
+==>
+
+Program(EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),FormBlock(BlockHeader(FORM,Identifier,"."),ENDFORM,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),EventBlock(BlockHeader(EventKeyword,Keyword,"."),Statement(Identifier,Operator,Number,".")),ENDENHANCEMENT,"."),EnhancementSectionBlock(BlockHeader(ENHANCEMENT_SECTION,Identifier,Keyword,Identifier,"."),ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."),END_ENHANCEMENT_SECTION,"."))
+
 # CATCH SYSTEM-EXCEPTIONS, ON CHANGE OF, DO, WHILE
 
 CATCH SYSTEM-EXCEPTIONS arithmetic_errors = 4.
@@ -268,6 +296,23 @@ ENDINTERFACE.
 ==>
 
 Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,".")),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,"."),ENDINTERFACE,"."))
+
+# METHOD in a class definition and a section in an implementation open no block
+
+CLASS c DEFINITION.
+  METHOD a.
+  PUBLIC SECTION.
+    METHOD b.
+ENDCLASS.
+CLASS c IMPLEMENTATION.
+  PUBLIC SECTION.
+  METHOD a.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,Identifier,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,".")),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # CASE TYPE OF and nested TRY with RETRY
 
@@ -381,6 +426,7 @@ PROCESS BEFORE OUTPUT.
 PROCESS AFTER INPUT.
   CHAIN.
     FIELD a MODULE check ON CHAIN-REQUEST.
+    FIELD a SELECT * FROM t WHERE b = a INTO c WHENEVER NOT FOUND SEND ERRORMESSAGE 1.
     MODULE x.
   ENDCHAIN.
   LOOP AT itab.
@@ -390,7 +436,7 @@ PROCESS AFTER INPUT.
 
 ==>
 
-Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
+Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Identifier,Keyword,OperatorWord,Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
 
 # PROCESS as a name
 
@@ -402,6 +448,19 @@ ENDMODULE.
 ==>
 
 Program(Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ModuleBlock(BlockHeader(MODULE,Identifier,"."),ENDMODULE,"."))
+
+# PROCESS and PRIVATE without the word that follows them open no block
+
+PROCESS.
+a = 1.
+CLASS c DEFINITION.
+  PRIVATE.
+  DATA b TYPE i.
+ENDCLASS.
+
+==>
+
+Program(Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),Statement(Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ENDCLASS,"."))
 
 # FORM ... DEFINITION declares a subroutine
 
@@ -434,10 +493,15 @@ CALL FUNCTION 'Y'
   EXCEPTIONS
     do = 1
     OTHERS = 2.
+CALL FUNCTION 'Z'
+  EXCEPTIONS
+    error
+    loop  " no block
+    OTHERS.
 
 ==>
 
-Program(Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."))
+Program(Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Number,Keyword,Operator,Number,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Keyword,LineComment,Keyword,"."))
 
 # GET node is a report event, GET TIME a statement
 
@@ -570,7 +634,7 @@ ENDEXEC.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,":",Keyword,Keyword,Identifier,ENDEXEC,"."))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,":",Identifier,Keyword,Identifier,ENDEXEC,"."))
 
 # Macro parameter in a template
 
@@ -617,7 +681,7 @@ Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keywor
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
   x = 1;
-ENDMETHOD ##AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ##P[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa].
+ENDMETHOD ##AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ##P[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa].
 WRITE foo.
 
 ==>
@@ -701,13 +765,14 @@ get = spfli.
 
 Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ENDLOOP,"."),TryBlock(BlockHeader(TRY,"."),Statement(Identifier,Operator,Number,"."),ENDTRY,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),ENDMETHOD,"."),Statement(Identifier,Operator,Identifier,"."))
 
-# AMDP SQLScript ignores ENDMETHOD inside multiline comments
+# AMDP SQLScript ignores ENDMETHOD behind other text of a comment
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
-/*
-  ENDMETHOD.
+/* ENDMETHOD.
+ * ENDMETHOD.
 */
-  x = 2;
+* ENDMETHOD.
+  x = 2; -- ENDMETHOD.
 ENDMETHOD.
 
 ==>
@@ -743,7 +808,8 @@ Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keywor
 EXEC SQL.
   /* ENDEXEC. */
   SELECT endexec.id FROM t endexec
-  /* -- */ ENDEXEC.
+  /* --
+  end. */ ENDEXEC.
 IF a = 1.
 ENDIF.
 
@@ -754,8 +820,7 @@ Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),SqlComment,Keyword,Identifier
 # Native SQL first-line block comment, header comment, and quoted column
 
 EXEC SQL. " header
-  /*
-  ENDEXEC.
+  /* ENDEXEC.
   */
   -- ENDEXEC.
   SELECT endexec."ID" FROM tab endexec
@@ -768,8 +833,8 @@ Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),LineComment,SqlComment,SqlCom
 # Native SQL quoted column before block comment and comment before ENDEXEC trailing quote
 
 EXEC SQL.
-  SELECT endexec."ID" FROM tab endexec /*
-  ENDEXEC.
+  SELECT endexec."ID" FROM tab endexec /* the
+  text ENDEXEC.
   */
   /* note */ ENDEXEC." done "ok"
 WRITE x.
@@ -817,3 +882,412 @@ WRITE x.
 ==>
 
 Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),LineComment,Statement(Keyword,Identifier,"."))
+
+# Escaped header names keep their block and AMDP context
+
+CLASS !data DEFINITION. ENDCLASS.
+INTERFACE !type. ENDINTERFACE.
+FORM !form DEFINITION.
+METHOD !run BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  SELECT 1 FROM dummy;
+ENDMETHOD.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),ENDINTERFACE,"."),Statement(Keyword,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
+# Native SQL pipes never start templates
+
+EXEC SQL. SELECT a || b FROM dual ENDEXEC.
+EXEC SQL. SELECT a | b ENDEXEC.
+WRITE 1.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,Keyword,Identifier,ENDEXEC,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,ENDEXEC,"."),Statement(Keyword,Number,"."))
+
+# Class enhancements can contain methods and definition sections can contain macros
+
+CLASS c IMPLEMENTATION. ENHANCEMENT 1 zenh. METHOD m. ENDMETHOD. ENDENHANCEMENT. ENDCLASS.
+CLASS c DEFINITION. PUBLIC SECTION. DEFINE foo. END-OF-DEFINITION. ENDCLASS.
+INTERFACE lif. DEFINE m. END-OF-DEFINITION. ENDINTERFACE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDENHANCEMENT,"."),ENDCLASS,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),END_OF_DEFINITION,"."),ENDINTERFACE,"."))
+
+# Host variables of native SQL spelled like keywords
+
+EXEC SQL.
+  SELECT a INTO :row FROM t WHERE b = :name AND c IN :in
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Keyword,":",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,":",Identifier,OperatorWord,Identifier,OperatorWord,":",Identifier,ENDEXEC,"."))
+
+# Native SQL operators
+
+EXEC SQL.
+  SELECT a - b, a*b, a | b, a||b, a/b FROM t WHERE a = :b-c
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,":",Identifier,StructureSelector,Identifier,ENDEXEC,"."))
+
+# Native SQL literals and comments
+
+EXEC SQL.
+  SELECT 'it''s' FROM t WHERE a = 'two
+  lines' /*/ a */ AND /* a / b * c */ b = 1 -- to the end
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,String,Keyword,Identifier,Keyword,Identifier,Operator,String,SqlComment,OperatorWord,SqlComment,Identifier,Operator,Number,SqlComment,ENDEXEC,"."))
+
+# ENDEXEC as a host variable and with a column
+
+EXEC SQL.
+  SELECT :endexec. a, endexec."ID" FROM endexec
+ENDEXEC. " done
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,":",Identifier,".",Identifier,",",Identifier,".",Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment)
+
+# A quoted column on the line of ENDEXEC
+
+EXEC SQL.
+  SELECT a,
+  endexec."ID" FROM t
+ENDEXEC."done"
+x = 1.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,",",Identifier,".",Identifier,Keyword,Identifier,ENDEXEC,"."),LineComment,Statement(Identifier,Operator,Number,"."))
+
+# A comment in the header of native SQL
+
+EXEC SQL "loop"
+  PERFORMING f.
+  SELECT "a" INTO :b FROM t
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,LineComment,Keyword,Identifier,"."),Keyword,Identifier,Keyword,":",Identifier,Keyword,Identifier,ENDEXEC,"."))
+
+# SQLScript with quoted text over lines
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+    a = 'x
+    METHOD y.
+    y';
+    b = "x
+    METHOD y.
+    y";
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))
+
+# SQLScript with doubled quotes
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 'it''s
+    METHOD y.';
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))
+
+# SQLScript with a comment over lines
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1; /* the
+    method above.
+    */ -- it's
+    method b, c
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))
+
+# A comment behind the ENDMETHOD of SQLScript
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  ENDMETHOD. "done"
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),LineComment,ENDCLASS,"."))
+
+# SQLScript with names spelled like closing words
+
+METHOD m BY DATABASE PROCEDURE.
+  SELECT
+    method, class, endmethod, endmethod.a, endclass."B" c, method.b
+  FROM endmethod;
+  endmethod "E"
+  class a;
+  method a;
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."))
+
+# Closing words of SQL alone on their line, without their period
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  ENDMETHOD
+  METHOD n BY DATABASE PROCEDURE.
+    a = 1;
+endclass "
+EXEC SQL.
+  SELECT 1 FROM endexec
+ENDEXEC " done "ok"
+EXEC SQL.
+  SELECT 1 FROM t
+ENDEXEC "done
+x = 1.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ENDCLASS),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,Statement(Identifier,Operator,Number,"."))
+
+# An empty SQLScript body
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE. ENDMETHOD.
+  METHOD m BY DATABASE PROCEDURE. " a = 1;
+  ENDMETHOD.
+  METHOD m BY DATABASE PROCEDURE. a = 1; ENDMETHOD.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),LineComment,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),ENDCLASS,"."))
+
+# Columns called endexec
+
+EXEC SQL.
+  SELECT endexec."ID"
+    FROM endexec WHERE a =
+  endexec.b
+ENDEXEC."done" 
+x = 1.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,".",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,".",Identifier,ENDEXEC,"."),LineComment,Statement(Identifier,Operator,Number,"."))
+
+# A comment at the closing word of SQLScript
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  ENDMETHOD."done"
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1;
+  METHOD b."second"
+    a = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),LineComment,MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,"."),LineComment,Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# Methods that are no AMDP
+
+CLASS c IMPLEMENTATION.
+  METHOD a BY KERNEL MODULE abc.
+    a = 1.
+  ENDMETHOD.
+  METHOD b
+    CLEAR database.
+    a = 1.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDMETHOD,"."),ENDCLASS,"."))
+
+# ON without CHANGE
+
+ON x.
+y = 1.
+ON CHANGE OF x.
+y = 1.
+ENDON.
+
+==>
+
+Program(Statement(Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),OnChangeBlock(BlockHeader(ON,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),ENDON,"."))
+
+# A class word that is neither DEFINITION nor IMPLEMENTATION
+
+CLASS c DEF.
+x = 1.
+CLASS c DEFINITION DEFERRED.
+CLASS c DEFINITION LOAD.
+CLASS c DEFINITION LOCAL FRIENDS f.
+x = 1.
+
+==>
+
+Program(Statement(Keyword,Identifier,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."))
+
+# Events and statements with GET
+
+GET spfli.
+  x = 1.
+GET spfli LATE.
+  x = 1.
+GET spfli FIELDS a.
+  x = 1.
+GET spfli ##NEEDED.
+  x = 1.
+GET spfli foo bar.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Pragma,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Identifier,Identifier,".")))
+
+# GET with a node named like a keyword
+
+GET person.
+  x = 1.
+GET header LATE.
+  GET time.
+GET object FIELDS a.
+  x = 1.
+
+==>
+
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Keyword,Keyword,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")))
+
+# ELSEIF and CLEANUP outside of their blocks
+
+ELSEIF a.
+x = 1.
+CLEANUP.
+x = 1.
+IF a = 1. ELSEIF a = 2. ELSE. ENDIF.
+TRY. CATCH cx. CLEANUP. ENDTRY.
+
+==>
+
+Program(Statement(Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,Operator,Number,".")),ElseBranch(BlockHeader(ELSE,".")),ENDIF,"."),TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,".")),CleanupBranch(BlockHeader(CLEANUP,".")),ENDTRY,"."))
+
+# A method in the kernel with MODULE on the next line
+
+METHOD m BY KERNEL
+  MODULE abc.
+ENDMETHOD.
+
+==>
+
+Program(MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Identifier,"."),ENDMETHOD,"."))
+
+# Additions first on a line
+
+LOOP AT lt INTO ls.
+  SPLIT a
+    AT b INTO c d.
+  SELECT a FROM t
+    UNION
+    SELECT a FROM u INTO TABLE @x.
+  OPEN CURSOR c FOR
+    SELECT * FROM t.
+  OPEN CURSOR c FOR
+    WITH +a AS ( SELECT * FROM t )
+    SELECT * FROM +a.
+  SELECT * FROM t JOIN u
+    ON change = 1 INTO TABLE @x.
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Operator,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Number,Keyword,Keyword,HostVariable,"."),ENDLOOP,"."))
+
+# Groups closed in a macro
+
+DEFINE m.
+  IF ( &1 ) EQ 2.
+    x = &1 ) + 1.
+  ENDIF.
+END-OF-DEFINITION.
+
+==>
+
+Program(DefineBlock(BlockHeader(DEFINE,Identifier,"."),Keyword,"(",MacroParameter,")",OperatorWord,Number,".",Identifier,Operator,MacroParameter,")",Operator,Number,".",Keyword,".",END_OF_DEFINITION,"."))
+
+# WHEN and ELSE in the brackets of COND and SWITCH start no branch
+
+IF a = 1.
+  x = COND zcl=>ty( WHEN a = 1 THEN 2
+  ELSE 3 ).
+  x = COND s-ty( WHEN a = 1 THEN 2
+  ELSE 3 ).
+ENDIF.
+CASE a.
+  WHEN 1.
+    x = SWITCH zcl=>ty( a
+    WHEN 1 THEN 2 ).
+ENDCASE.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Keyword,Identifier,StaticSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Identifier,StructureSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),ENDIF,"."),CaseBlock(BlockHeader(CASE,Identifier,"."),WhenBranch(BlockHeader(WHEN,Number,"."),Statement(Identifier,Operator,Keyword,Identifier,StaticSelector,Identifier,ParenGroup("(",Identifier,Keyword,Number,Keyword,Number,")"),".")),ENDCASE,"."))
+
+# EXEC without SQL opens no block
+
+EXEC.
+x = 1.
+exec 'a' b.
+x = 1.
+
+==>
+
+Program(Statement(Keyword,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,String,Identifier,"."),Statement(Identifier,Operator,Number,"."))
+
+# Pipes between names in native SQL
+
+EXEC SQL.
+  SELECT a | b, c || d INTO :e FROM t
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,",",Identifier,Operator,Identifier,Keyword,":",Identifier,Keyword,Identifier,ENDEXEC,"."))
+
+# A single pipe in native SQL
+
+EXEC SQL.
+  SELECT a|b FROM t
+ENDEXEC.
+
+==>
+
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Identifier,Operator,Identifier,Keyword,Identifier,ENDEXEC,"."))

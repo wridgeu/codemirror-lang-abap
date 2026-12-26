@@ -3,8 +3,10 @@ import { describe, it } from 'node:test';
 
 import { parser } from 'lezer-abap';
 
+import { CONSTRUCTOR_OPERATOR_SET, SET_OPERATORS } from '../../lezer-abap/src/statement.ts';
 import {
   CHAIN,
+  CONSTRUCTORS,
   DEFINITIONS,
   KEYWORD,
   NAME_TOKENS,
@@ -12,10 +14,19 @@ import {
   PROCEDURES,
   SELECTORS,
 } from '../src/nodes.ts';
+import { SQL_SET_OPS } from '../src/sql-names.ts';
 
 const types = new Set(parser.nodeSet.types.map((type) => type.name));
 
 describe('node categories', () => {
+  it('recognizes the same constructor operators as the parser', () => {
+    assert.deepEqual(CONSTRUCTORS, CONSTRUCTOR_OPERATOR_SET);
+  });
+
+  it('recognizes the same SQL set operators as the parser', () => {
+    assert.deepEqual(SQL_SET_OPS, SET_OPERATORS);
+  });
+
   it('name node types the parser has', () => {
     for (const set of [NAMES, SELECTORS, CHAIN, NAME_TOKENS, PROCEDURES, DEFINITIONS]) {
       assert.ok(set.size > 0);

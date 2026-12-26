@@ -1,291 +1,166 @@
+// The names FOR, LET and the INIT of REDUCE declare inside an expression's parentheses: `FOR wa IN
+// lt INDEX INTO i`, `LET x = 1 y = x IN`, `INIT n = 0 s TYPE string`. Code in the parentheses sees
+// each from where it is declared on, the last one of its name first.
 import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { CONSTRUCTORS, NAME_TOKENS, nameFrom } from './nodes.ts';
-import {
-  afterOperand,
-  chainOf,
-  constructed,
-  isTableIndex,
-  isWord,
-  lowerText,
-  operandEnd,
-  type Typing,
-} from './scope.ts';
-import { nextOf } from './siblings.ts';
+import { operandEnd, operandName, operandText } from './chains.ts';
+import { kept } from './kept.ts';
+import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
+import { operandTyping, typeClause, type Typing } from './typing.ts';
 
-interface BinderSource {
-  typing: Typing;
-  resolveAt: number;
-}
-
-export interface BinderEntry {
-  at: number;
-  visibleFrom: number;
+/** A variable FOR, LET or INIT declares. */
+export interface Binder {
+  /** Its name as written, and lower-cased. */
   label: string;
-  source?: BinderSource | undefined;
-  /** Row source retained on a `FOR GROUPS g OF wa IN src` binder for `FOR m IN GROUP g`. */
-  groupRow?: BinderSource | undefined;
+  key: string;
+  /** Where the name starts. */
+  at: number;
+  /** Where code starts to see it: after the table of a FOR, after the value in a LET or INIT. */
+  from: number;
+  typing?: Typing | undefined;
+  /** Where the names in the typing are looked up from. */
+  site: number;
+  /** Of `g` in `FOR GROUPS g OF wa IN lt`: `wa`, which the members of `g` are typed like. */
+  member?: Binder;
 }
 
-export interface GroupBinders {
-  byName: Map<string, BinderEntry[]>;
-  declarations: Set<number>;
-}
+// The binders of a group of parentheses, by syntax tree and the group's start.
+const bindersByTree = new WeakMap<Tree, Map<number, Binder[]>>();
 
-type LetState =
-  | { kind: 'outside' }
-  | { kind: 'awaitingBinding' }
-  | { kind: 'inBinding'; node: SyntaxNode; source: BinderSource | undefined };
-
-interface BinderIndexScan {
-  tree: Tree;
-  group: SyntaxNode;
-  doc: Text;
-  binders: GroupBinders;
-  letState: LetState;
-}
-
-const isBinderNode = (node: SyntaxNode | null): node is SyntaxNode =>
-  node !== null && (node.name === 'Identifier' || node.name === 'FieldSymbol');
-
-const isLetBinding = (child: SyntaxNode, doc: Text): boolean => {
-  if (!isBinderNode(child)) return false;
-  const op = nextOf(child);
-  return op?.name === 'Operator' && lowerText(op, doc) === '=';
-};
-
-const isBinderChainStart = (node: SyntaxNode | null): node is SyntaxNode =>
-  node !== null && (NAME_TOKENS.has(node.name) || node.name === 'Self');
-
-/** Whether `node` ends a `LET` binding's RHS expression (`IN`, `)`, or the next `x =`). */
-const endsLetRhs = (node: SyntaxNode | null, doc: Text): boolean =>
-  node === null || node.name === ')' || isWord(node, 'in', doc) || isLetBinding(node, doc);
-
-/** End position of a `FOR ... IN <src>` source operand (including trailing `[ ... ]`), strictly past `src.to`. */
-function endOfForSource(src: SyntaxNode): number {
-  let end = operandEnd(src);
-  while (isTableIndex(end.nextSibling) && end.nextSibling.from === end.to) end = end.nextSibling;
-  return end.to + 1;
-}
-
-/** Binary-searches the latest binder for `key` visible at `pos` inside `binders`, or null. */
-export function lookupGroupBinder(
-  binders: GroupBinders,
-  key: string,
-  pos: number,
-): BinderEntry | null {
-  const list = binders.byName.get(key);
-  if (!list?.length || list[0]!.visibleFrom > pos) return null;
-  let lo = 0;
-  let hi = list.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (list[mid]!.visibleFrom <= pos) lo = mid;
-    else hi = mid - 1;
+/** The variables FOR, LET and INIT declare directly in the parentheses `group`, in order. */
+export function bindersIn(tree: Tree, group: SyntaxNode, doc: Text): readonly Binder[] {
+  const groups = kept(bindersByTree, tree, () => new Map<number, Binder[]>());
+  let binders = groups.get(group.from);
+  if (!binders) {
+    // Kept before it is complete: `FOR m IN GROUP g` looks up the `g` before it.
+    groups.set(group.from, (binders = []));
+    new BinderReader(tree, doc, binders).read(group);
   }
-  return list[lo]!;
+  return binders;
 }
 
-/** Looks up a `FOR GROUPS` binder in the current group or any enclosing `ParenGroup`. */
-function findGroupRow(scan: BinderIndexScan, key: string, pos: number): BinderSource | undefined {
-  const local = lookupGroupBinder(scan.binders, key, pos);
-  if (local) return local.groupRow;
-  for (let parent = scan.group.parent; parent; parent = parent.parent) {
-    if (parent.name !== 'ParenGroup') continue;
-    const hit = lookupGroupBinder(cachedGroupBinders(scan.tree, parent, scan.doc), key, pos);
-    if (hit) return hit.groupRow;
+/**
+ * The parentheses around `pos`.
+ * @yields each, innermost first
+ */
+function* groupsAround(tree: Tree, pos: number): Generator<SyntaxNode> {
+  for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent)
+    if (node.name === 'ParenGroup') yield node;
+}
+
+/** The FOR, LET or INIT variable `key` (lower case) that code at `pos` sees, if any. */
+export function findBinder(tree: Tree, pos: number, key: string, doc: Text): Binder | undefined {
+  for (const group of groupsAround(tree, pos)) {
+    const seen = bindersIn(tree, group, doc).filter((b) => b.key === key && b.from < pos);
+    if (seen.length) return seen.at(-1);
   }
   return undefined;
 }
 
-/** Typing and visibility start of `FOR target IN [GROUP] src` at `forKw`. */
-function forSource(
-  forKw: SyntaxNode,
-  target: SyntaxNode,
-  scan: BinderIndexScan,
-): { source?: BinderSource | undefined; fromPos: number } {
-  const inKw = nextOf(target);
-  if (!isWord(inKw, 'in', scan.doc)) return { fromPos: target.to };
-  const src = nextOf(inKw!);
-  if (isWord(src, 'group', scan.doc)) {
-    const grp = nextOf(src!);
-    if (!grp || !isBinderNode(grp)) return { fromPos: target.to };
-    return {
-      source: findGroupRow(scan, lowerText(grp, scan.doc), forKw.from),
-      fromPos: grp.to + 1,
-    };
+/** The FOR, LET and INIT variables that code at `pos` sees, as completion offers them. */
+export const bindersAt = (tree: Tree, pos: number, doc: Text): Completion[] =>
+  [...groupsAround(tree, pos)].flatMap((group) =>
+    bindersIn(tree, group, doc)
+      .filter(({ from }) => from < pos)
+      .map(({ label }) => ({ label, type: 'variable' })),
+  );
+
+const isName = (node: SyntaxNode | null | undefined): node is SyntaxNode =>
+  node?.name === 'Identifier' || node?.name === 'FieldSymbol';
+
+/** Reads the variables of one group of parentheses. */
+class BinderReader {
+  private readonly tree: Tree;
+  private readonly doc: Text;
+  private readonly binders: Binder[];
+
+  constructor(tree: Tree, doc: Text, binders: Binder[]) {
+    this.tree = tree;
+    this.doc = doc;
+    this.binders = binders;
   }
-  if (!isBinderChainStart(src)) return { fromPos: target.to };
-  const end = operandEnd(src);
-  return {
-    source: { typing: { like: chainOf(src, end, scan.doc).toLowerCase() }, resolveAt: forKw.from },
-    fromPos: endOfForSource(src),
-  };
-}
 
-/** Typing of `LET x = NEW|CAST|VALUE|CONV|REF ...` when it ends cleanly before `IN`/next binding. */
-function letCtorSource(
-  nameNode: SyntaxNode,
-  keyword: SyntaxNode,
-  doc: Text,
-): BinderSource | undefined {
-  const word = lowerText(keyword, doc);
-  if (!CONSTRUCTORS.has(word)) return undefined;
-  const target = nextOf(keyword);
-  if (!target) return undefined;
-  const typing = constructed(word, target, doc, (after) => endsLetRhs(after, doc));
-  return typing ? { typing, resolveAt: nameNode.from } : undefined;
-}
+  read(group: SyntaxNode): void {
+    for (let node = group.firstChild; node; node = nextOf(node)) {
+      if (this.is(node, 'for')) this.for(node);
+      else if (this.is(node, 'let')) this.helpers(node, 'in');
+      else if (this.is(node, 'init')) this.helpers(node, 'for');
+      // `INDEX INTO i`: no other INTO stands in an expression's parentheses.
+      else if (this.is(node, 'into')) this.add(nextOf(node));
+    }
+  }
 
-/** Typing of `LET x = rhs` (constructor or plain operand) when `rhs` ends cleanly before `IN`/next binding. */
-function letSource(nameNode: SyntaxNode, doc: Text): BinderSource | undefined {
-  const op = nextOf(nameNode);
-  const first = op && nextOf(op);
-  if (!first) return undefined;
-  if (first.name === 'Keyword') return letCtorSource(nameNode, first, doc);
-  if (!isBinderChainStart(first)) return undefined;
-  const end = operandEnd(first);
-  if (!endsLetRhs(afterOperand(end), doc)) return undefined;
-  return { typing: { like: chainOf(first, end, doc).toLowerCase() }, resolveAt: nameNode.from };
-}
+  private is(node: SyntaxNode | null, word: string): boolean {
+    return isWord(node, word, this.doc);
+  }
 
-function recordBinder(
-  candidate: SyntaxNode | null,
-  fromPos: number,
-  scan: BinderIndexScan,
-  extra?: { source?: BinderSource | undefined; groupRow?: BinderSource | undefined },
-): void {
-  if (!isBinderNode(candidate)) return;
-  scan.binders.declarations.add(candidate.from);
-  const label = scan.doc.sliceString(nameFrom(candidate, scan.doc), candidate.to);
-  const key = label.toLowerCase();
-  let list = scan.binders.byName.get(key);
-  if (!list) scan.binders.byName.set(key, (list = []));
-  list.push({
-    at: candidate.from,
-    visibleFrom: fromPos,
-    label,
-    source: extra?.source,
-    groupRow: extra?.groupRow,
-  });
-}
+  /** Records a variable, seen from the end of its name on unless `seen` says otherwise. */
+  private add(name: SyntaxNode | null, seen: Partial<Binder> = {}): Binder | undefined {
+    if (!isName(name)) return undefined;
+    const label = this.doc.sliceString(name.from, name.to);
+    const { from: at, to: from } = name;
+    const binder = { label, key: label.toLowerCase(), at, from, site: at, ...seen };
+    this.binders.push(binder);
+    return binder;
+  }
 
-function recordForBinders(forKw: SyntaxNode, scan: BinderIndexScan): void {
-  const first = nextOf(forKw);
-  if (!first) return;
-  if (isWord(first, 'groups', scan.doc)) {
-    const group = nextOf(first);
-    if (!group) return;
-    const ofKw = nextOf(group);
-    const line = isWord(ofKw, 'of', scan.doc) ? nextOf(ofKw!) : null;
-    if (!line) {
-      recordBinder(group, group.to, scan);
+  /** `FOR wa IN lt`, `FOR GROUPS g OF wa IN lt`, `FOR m IN GROUP g`, `FOR i = 1 THEN i + 1 ...`. */
+  private for(word: SyntaxNode): void {
+    const first = nextOf(word);
+    if (!this.is(first, 'groups')) {
+      this.add(first, this.source(first));
       return;
     }
-    const { source, fromPos } = forSource(forKw, line, scan);
-    recordBinder(group, fromPos, scan, { groupRow: source });
-    recordBinder(line, fromPos, scan, { source });
-    return;
+    const group = nextOf(first!);
+    const of = group && nextOf(group);
+    const line = this.is(of, 'of') ? nextOf(of!) : null;
+    const source = this.source(line);
+    const member = this.add(line, source);
+    this.add(group, { ...(source.from && { from: source.from }), ...(member && { member }) });
   }
-  const { source, fromPos } = forSource(forKw, first, scan);
-  recordBinder(first, fromPos, scan, { source });
-}
 
-function flushIncompleteLet(scan: BinderIndexScan): void {
-  if (scan.letState.kind === 'inBinding') {
-    scan.binders.declarations.add(scan.letState.node.from);
-  }
-}
-
-function stepBinderIndexKeyword(child: SyntaxNode, scan: BinderIndexScan): void {
-  const word = lowerText(child, scan.doc);
-  if (word === 'for') {
-    flushIncompleteLet(scan);
-    scan.letState = { kind: 'outside' };
-    recordForBinders(child, scan);
-  } else if (word === 'index') {
-    const into = nextOf(child);
-    const target = into && isWord(into, 'into', scan.doc) ? nextOf(into) : null;
-    if (target) recordBinder(target, target.to, scan);
-  } else if (word === 'let') {
-    flushIncompleteLet(scan);
-    scan.letState = { kind: 'awaitingBinding' };
-  } else if (word === 'in' && scan.letState.kind !== 'outside') {
-    if (scan.letState.kind === 'inBinding') {
-      recordBinder(scan.letState.node, child.from, scan, { source: scan.letState.source });
+  /** What `IN lt` or `IN GROUP g` after a FOR variable says of it. */
+  private source(name: SyntaxNode | null): Partial<Binder> {
+    const into = name && nextOf(name);
+    if (!this.is(into, 'in')) return {};
+    const first = nextOf(into!);
+    if (this.is(first, 'group')) {
+      const group = nextOf(first!);
+      if (!isName(group)) return {};
+      const key = lowerText(group, this.doc);
+      const found = findBinder(this.tree, group.from, key, this.doc)?.member;
+      return { from: group.to, ...(found && { typing: found.typing, site: found.site }) };
     }
-    scan.letState = { kind: 'outside' };
+    const table = operandName(first, this.doc);
+    if (!table) return {};
+    return { from: operandEnd(table).to, typing: { like: operandText(table, this.doc) } };
   }
-}
 
-/** Indexes all `FOR`, `INDEX INTO`, and `LET` binders directly inside `group` once. */
-function indexGroupBinders(tree: Tree, group: SyntaxNode, doc: Text): GroupBinders {
-  const binders: GroupBinders = { byName: new Map(), declarations: new Set() };
-  const scan: BinderIndexScan = {
-    tree,
-    group,
-    doc,
-    binders,
-    letState: { kind: 'outside' },
-  };
-  for (let child = group.firstChild; child; child = child.nextSibling) {
-    if (child.name === 'LineComment' || child.name === 'Pragma') continue;
-    if (child.name === 'Keyword') {
-      stepBinderIndexKeyword(child, scan);
-    } else if (scan.letState.kind !== 'outside' && isLetBinding(child, doc)) {
-      if (scan.letState.kind === 'inBinding') {
-        recordBinder(scan.letState.node, child.from, scan, { source: scan.letState.source });
-      }
-      scan.letState = { kind: 'inBinding', node: child, source: letSource(child, doc) };
+  /**
+   * The variables from LET or INIT at `word` up to the keyword `last`, `LET x = 1 y = x IN` and
+   * `INIT x = 0 y TYPE i FOR`: each is seen after its own value or type.
+   */
+  private helpers(word: SyntaxNode, last: string): void {
+    const names: SyntaxNode[] = [];
+    let end = nextOf(word);
+    for (; end && !this.is(end, last); end = nextOf(end)) if (this.isHelper(end)) names.push(end);
+    for (const [i, name] of names.entries()) {
+      const next = names[i + 1] ?? end;
+      const value = nextOf(name)!;
+      this.add(name, {
+        // Without the keyword the last one's value is not complete.
+        from: next ? prevOf(next)!.to : Infinity,
+        typing: typeClause(value, this.doc) ?? operandTyping(nextOf(value), this.doc),
+      });
     }
   }
-  // Incomplete `LET x = 1` without `IN` still declares `x` as a binder.
-  flushIncompleteLet(scan);
-  return binders;
-}
 
-const bindersByTree = new WeakMap<Tree, Map<number, GroupBinders>>();
-
-/** Cached binder index for `group` in `tree`, shared across typing, completion, and occurrences. */
-export function cachedGroupBinders(tree: Tree, group: SyntaxNode, doc: Text): GroupBinders {
-  let byGroup = bindersByTree.get(tree);
-  if (!byGroup) bindersByTree.set(tree, (byGroup = new Map()));
-  let binders = byGroup.get(group.from);
-  if (!binders) byGroup.set(group.from, (binders = indexGroupBinders(tree, group, doc)));
-  return binders;
-}
-
-/** Innermost enclosing `FOR`/`LET` binder for `key` visible at `pos`, or null. */
-export function findExpressionBinder(
-  tree: Tree,
-  pos: number,
-  key: string,
-  doc: Text,
-): BinderEntry | null {
-  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
-    if (group.name !== 'ParenGroup') continue;
-    const hit = lookupGroupBinder(cachedGroupBinders(tree, group, doc), key, pos);
-    if (hit) return hit;
+  /** Whether a value or type follows the name `name`: `x = 1`, `x TYPE i`, `x LIKE y`. */
+  private isHelper(name: SyntaxNode): boolean {
+    const next = nextOf(name);
+    if (!next) return false;
+    return lowerText(next, this.doc) === '=' || this.is(next, 'type') || this.is(next, 'like');
   }
-  return null;
-}
-
-/** Completion options for `FOR`/`LET` expression binders visible at `pos`, nearest first. */
-export function expressionBindersAt(tree: Tree, pos: number, doc: Text): Completion[] {
-  const seen = new Set<string>();
-  const options: Completion[] = [];
-  for (let group: SyntaxNode | null = tree.resolveInner(pos, -1); group; group = group.parent) {
-    if (group.name !== 'ParenGroup') continue;
-    const binders = cachedGroupBinders(tree, group, doc);
-    for (const key of binders.byName.keys()) {
-      if (seen.has(key)) continue;
-      const entry = lookupGroupBinder(binders, key, pos);
-      if (!entry) continue;
-      seen.add(key);
-      options.push({ label: entry.label, type: 'variable' });
-    }
-  }
-  return options;
 }

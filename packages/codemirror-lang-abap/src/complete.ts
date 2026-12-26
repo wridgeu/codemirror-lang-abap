@@ -22,27 +22,21 @@ import {
   TYPES,
 } from 'lezer-abap/words';
 
-import { SELECTORS } from './nodes.ts';
+import { chainOf, chainStart, isChainOperand, isTableIndex, partsOf } from './chains.ts';
+import type { Declaration, Scope } from './declarations.ts';
+import { kept } from './kept.ts';
+import { isStatementNode, SELECTORS } from './nodes.ts';
+import { bindersAt } from './resolve-binders.ts';
 import {
   declaredMembers,
-  expressionBindersAt,
+  distinct,
   inStaticMethod,
   membersAfter,
-  SELECTOR_PATTERN,
+  methodAt,
   sees,
 } from './resolve.ts';
-import {
-  chainOf,
-  chainStart,
-  isChainOperand,
-  isTableIndex,
-  lineage,
-  lowerText,
-  methodAt,
-  type Place,
-  placeAt,
-  seesLocal,
-} from './scope.ts';
+import { classScope, lineage, type Place, placeAt } from './scope.ts';
+import { lowerText } from './siblings.ts';
 import { ADDITIONS, COMMON_STATEMENTS, STATEMENT_FIRST_WORDS } from './statements.ts';
 
 // Block keywords are the parser's all-caps terms (END_OF_DEFINITION: END-OF-DEFINITION).
@@ -121,10 +115,8 @@ const SNIPPETS: readonly (readonly [string, string, string])[] = [
 /** The block snippets with their keywords in upper or lower case. */
 const snippetsIn = (lower: boolean): Completion[] =>
   SNIPPETS.map((parts) => {
-    const [template = '', label = '', detail = ''] = parts.map((t) =>
-      lower ? t.toLowerCase() : t,
-    );
-    return snippet(template, { label, detail, type: 'keyword' });
+    const [template, label, detail] = parts.map((t) => (lower ? t.toLowerCase() : t));
+    return snippet(template!, { label: label!, detail: detail!, type: 'keyword' });
   });
 
 /** Snippets for the common blocks, in the SAP pretty printer layout. */
@@ -162,16 +154,14 @@ const LOWER_OPTIONS = [
 // Keywords that start a statement: those whose first word (up to a dash) starts one.
 const FIRST_WORDS = new Set(STATEMENT_FIRST_WORDS);
 const STATEMENT_STARTS = new Set(
-  KEYWORD_WORDS.filter(
-    (word) => FIRST_WORDS.has(word) || FIRST_WORDS.has(word.split('-')[0] ?? ''),
-  ),
+  KEYWORD_WORDS.filter((word) => FIRST_WORDS.has(word) || FIRST_WORDS.has(word.split('-')[0]!)),
 );
 // Word options with the keywords that fit boosted, by keyword case and statement word.
 const rankedByStatement = new Map<string, Completion[]>();
 
 /** The boost of a keyword that fits where the cursor is: see rankedWords. */
 function fit(keyword: string, statementWord: string | null): number {
-  if (statementWord !== null) return ADDITIONS.get(statementWord)?.has(keyword) ? 2 : 0;
+  if (statementWord !== null) return ADDITIONS.get(statementWord)!.has(keyword) ? 2 : 0;
   if (COMMON_STATEMENTS.has(keyword)) return 3;
   return STATEMENT_STARTS.has(keyword) ? 2 : 0;
 }
@@ -190,13 +180,9 @@ function rankOption(option: Completion, statementWord: string | null): Completio
 function rankedWords(lower: boolean, statementWord: string | null): Completion[] {
   const words = lower ? LOWER_OPTIONS : UPPER_OPTIONS;
   if (statementWord !== null && !ADDITIONS.has(statementWord)) return words;
-  const key = `${lower}:${statementWord}`;
-  let ranked = rankedByStatement.get(key);
-  if (!ranked) {
-    ranked = words.map((option) => rankOption(option, statementWord));
-    rankedByStatement.set(key, ranked);
-  }
-  return ranked;
+  return kept(rankedByStatement, `${lower}:${statementWord}`, () =>
+    words.map((option) => rankOption(option, statementWord)),
+  );
 }
 
 /**
@@ -206,9 +192,8 @@ function rankedWords(lower: boolean, statementWord: string | null): Completion[]
 function statementWordAt(tree: Tree, from: number, doc: Text): string | null {
   for (let node: SyntaxNode | null = tree.resolveInner(from, -1); node; node = node.parent) {
     if (node.name === '.') return null;
-    if (node.name !== 'Statement' && node.name !== 'BlockHeader') continue;
-    const first = node.firstChild;
-    if (!first || first.from >= from) return null;
+    if (!isStatementNode(node)) continue;
+    const first = node.firstChild!;
     return first.name === 'Identifier' ? '' : lowerText(first, doc);
   }
   return null;
@@ -222,6 +207,7 @@ const lowerCase = (keywordCase: KeywordCase, typed: string): boolean =>
 const NO_COMPLETION = new Set([
   'LineComment',
   'SqlComment',
+  'SqlScript',
   'String',
   'StringTemplate',
   'TemplateEscape',
@@ -232,8 +218,9 @@ const NO_COMPLETION = new Set([
 const NEW_NAME = /(?<![\w>~-])(?:data|final|field-symbol)\(\s*<?[\w%$/]*/iu;
 // Names and selectors before the cursor: `lo->attr-comp`, `zcl=>`, `<fs>-`, `zif~`, `lr->*-`, `name`.
 const PATH = /(?:<?[\w%$/]+>?(?:->\*)?(?:->|=>|~|-))*<?[\w%$/]*/u; // matchBefore anchors it at the cursor
-// A selector or `>` right before a path: it follows a call or table expression (`get( )->`).
-const AFTER_SELECTOR = /[->~]$/u;
+// The end of a selector or `>`: right before a path it follows a call or table expression
+// (`get( )->`).
+const SELECTOR_END = /[->~]/u;
 // Keywords with a dash up to each dash (`CLASS-`, `END-OF-`): `class-me` is a keyword being typed.
 const DASH_PREFIXES = new Set(
   [...KEYWORDS, ...CONTEXT_KEYWORDS, ...EVENTS, ...BLOCK_WORDS].flatMap((keyword) => {
@@ -247,7 +234,8 @@ export interface AbapCompletionPath {
   /**
    * Names and the selectors after them, alternating: `['lo', '->', 'attr', '-']`. A call is its
    * name with `( )`, arguments left out (`'create( )'`), a table expression its name with `[ ]`
-   * (`'tab[ ]'`), a constructor its operator too (`'NEW lcl( )'`). Empty for a plain name.
+   * (`'tab[ ]'`), a constructor one name with its operator and type (`'NEW lcl=>ty( )'`). Empty
+   * for a plain name.
    */
   path: readonly string[];
   /** The name typed so far (empty right after a selector). */
@@ -266,7 +254,7 @@ export interface AbapCompletionPath {
 export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
   const match = pathBefore(context);
   if (!match) return null;
-  if (AFTER_SELECTOR.test(context.state.sliceDoc(Math.max(0, match.from - 1), match.from))) {
+  if (match.from > 0 && SELECTOR_END.test(context.state.sliceDoc(match.from - 1, match.from))) {
     const head = callChainBefore(context, match.from);
     return head === null ? null : splitPath(head + match.text);
   }
@@ -275,21 +263,20 @@ export function abapCompletionPath(context: CompletionContext): AbapCompletionPa
   return DASH_PREFIXES.has(head.toUpperCase()) ? { path: [], name: match.text } : split;
 }
 
-// How far back CompletionContext.matchBefore looks on the cursor's line.
-const MATCH_REACH = 250;
-// PATH up to the end of a text.
-const PATH_TO_END = new RegExp(`(?:${PATH.source})$`, 'u');
+// PATH as a whole text.
+const WHOLE_PATH = new RegExp(`^${PATH.source}$`, PATH.flags);
 
 /**
- * The path matchBefore finds before the cursor, or null when matchBefore cut it at the start of
- * the text it reads: its rest would make another path (`efghij-` of `lo->abcdefghij-`).
+ * The path matchBefore finds before the cursor, or null when matchBefore, which reads only some
+ * hundred characters back, cut it: its rest would make another path (`efghij-` of
+ * `lo->abcdefghij-`).
  */
 function pathBefore(context: CompletionContext): { from: number; text: string } | null {
-  const match = context.matchBefore(PATH);
-  if (!match || context.pos - match.from < MATCH_REACH) return match;
-  const { doc } = context.state;
-  if (match.from === doc.lineAt(match.from).from) return match;
-  return doc.sliceString(match.from - 1, context.pos).search(PATH_TO_END) === 0 ? null : match;
+  // PATH always matches, at least an empty name.
+  const match = context.matchBefore(PATH)!;
+  return match.from > 0 && WHOLE_PATH.test(context.state.sliceDoc(match.from - 1, context.pos))
+    ? null
+    : match;
 }
 
 const isChainGroup = (group: SyntaxNode | null): group is SyntaxNode =>
@@ -305,8 +292,8 @@ function callChainBefore(context: CompletionContext, pos: number): string | null
   let last = syntaxTree(context.state).resolveInner(pos, -1);
   if (last.to !== pos) return null;
   let dash = '';
-  // Before a name follows, the parser reads the dash after a call or table expression as a minus.
-  if (last.name === 'Operator' && doc.sliceString(last.from, last.to) === '-') {
+  // The parser reads it as a minus until a name follows.
+  if (lowerText(last, doc) === '-') {
     const group = last.prevSibling;
     if (!isChainGroup(group) || group.to !== last.from) return null;
     last = group;
@@ -318,54 +305,49 @@ function callChainBefore(context: CompletionContext, pos: number): string | null
 
 /** A path's text split at its selectors: `lo->attr-co` gives `['lo', '->', 'attr', '-']`, `co`. */
 function splitPath(text: string): AbapCompletionPath {
-  const parts = text.split(SELECTOR_PATTERN);
-  const name = parts.pop() ?? '';
-  return { path: parts, name };
+  const path = partsOf(text);
+  const name = path.pop()!;
+  return { path, name };
 }
 
-/**
- * Adds the members of the class around the place and those it inherits from that it sees to
- * `names`. The names of all of them, lower case.
- */
-function ownMembers(place: Place, names: Completion[]): Set<string> {
-  const own = new Set<string>();
-  for (const info of lineage(place, place.owner?.label.toLowerCase())) {
-    for (const member of declaredMembers(place, info)) {
-      own.add(member.option.label.toLowerCase());
-      if (sees(place, info, member)) names.push(member.option);
-    }
-  }
-  return own;
-}
+/** What a procedure or the code outside declares, in all namespaces. */
+const declaredNames = ({ declared }: Scope): Declaration[] =>
+  Object.values(declared).flatMap((names) => Array.from(names.values()));
+
+/** The methods the classes and interfaces of the document declare. */
+const methodNames = (place: Place): Completion[] =>
+  [...place.global.declared.class.values()]
+    .flatMap(({ definition }) =>
+      definition ? Array.from(classScope(place, definition).members.values()) : [],
+    )
+    .filter(({ option, alias }) => option.type === 'method' && alias === undefined)
+    .map(({ option }) => option);
 
 /**
  * The names declared where the cursor is, nearest first, by the rules lookups follow: the
- * procedure's own declared before it, the method's parameters, the members of the class and the
- * classes it inherits from that it sees, then the global names, then the methods of the classes
- * the document defines. A nearer name hides a farther one of the same name, in any case; a member
- * of the class around the place that it does not see hides only the method suggestions.
+ * variables of FOR and LET, the procedure's own names declared before it, the method's parameters,
+ * the members of the class and the classes it inherits from that it sees, then the global names,
+ * then the methods of the classes the document defines. A nearer name hides a farther one of the
+ * same name, in any case; a member of the class around the place that it does not see hides only
+ * the method suggestions.
  */
-function localNames(place: Place): Completion[] {
-  const names =
-    place.pos !== undefined ? expressionBindersAt(place.tree, place.pos, place.doc) : [];
-  if (place.local) {
-    for (const [key, option] of place.local.names) if (seesLocal(place, key)) names.push(option);
-  }
-  names.push(...(methodAt(place)?.parameters.options ?? []));
-  return names;
-}
-
 function namesAt(place: Place): Completion[] {
-  const names = localNames(place);
-  const own = ownMembers(place, names);
-  const seen = new Set<string>();
-  const unseen = (key: string) => !seen.has(key) && !!seen.add(key);
-  const nearest = names.filter((o) => unseen(o.label.toLowerCase()));
-  // The global names are many: their keys are lower case already.
-  for (const [key, option] of place.global.names) if (unseen(key)) nearest.push(option);
-  for (const [key, option] of place.global.methods)
-    if (!own.has(key) && unseen(key)) nearest.push(option);
-  return nearest;
+  const { tree, doc, pos, local, global } = place;
+  const own = lineage(place, place.owner?.key).flatMap((info) =>
+    declaredMembers(place, info).map((member) => ({ info, member })),
+  );
+  const ownNames = new Set(own.map(({ member }) => member.option.label.toLowerCase()));
+  const declarations = [
+    ...(local ? declaredNames(local.scope).filter(({ from }) => local.from + from < pos) : []),
+    ...(methodAt(place)?.parameters.names.values() ?? []),
+    ...own.filter(({ info, member }) => sees(place, info, member)).map(({ member }) => member),
+    ...declaredNames(global),
+  ];
+  return distinct([
+    ...bindersAt(tree, pos, doc),
+    ...declarations.map(({ option }) => option),
+    ...methodNames(place).filter(({ label }) => !ownNames.has(label.toLowerCase())),
+  ]);
 }
 
 /**
@@ -386,11 +368,8 @@ function pathAt(context: CompletionContext, place: Place): AbapCompletionPath | 
  * declares, and nothing else. Nothing inside comments, literals or pragmas, or while a new name
  * is typed (`DATA(na`).
  */
-export function abapCompletionSource(keywordCase: KeywordCase): AbapCompletionSource {
-  let source = SOURCES.get(keywordCase);
-  if (!source) SOURCES.set(keywordCase, (source = completionSource(keywordCase)));
-  return source;
-}
+export const abapCompletionSource = (keywordCase: KeywordCase): AbapCompletionSource =>
+  kept(SOURCES, keywordCase, () => completionSource(keywordCase));
 
 /** A synchronous completion source. */
 type AbapCompletionSource = (context: CompletionContext) => CompletionResult | null;

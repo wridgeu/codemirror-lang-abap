@@ -10,7 +10,7 @@ import { MessageChannel, type MessagePort, Worker } from 'node:worker_threads';
 
 import * as abaplint from '@abaplint/core';
 import { type Diagnostic, forceLinting, forEachDiagnostic, linter } from '@codemirror/lint';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   type Abaplint,
@@ -109,20 +109,22 @@ describe('abapLinter', () => {
     });
   });
 
-  it('constructs abaplint.Config once across repeated lint passes', () => {
+  it('parses each document but constructs abaplint.Config only once', () => {
+    let parses = 0;
     let configCalls = 0;
-    const fakeAbaplint = stubAbaplint({ onConfig: () => configCalls++ });
+    const fakeAbaplint = stubAbaplint({ onConfig: () => configCalls++, onParse: () => parses++ });
     const source = abapLinter(fakeAbaplint);
     source({ state: EditorState.create({ doc: 'WRITE 1.' }) });
     source({ state: EditorState.create({ doc: 'WRITE 2.' }) });
     assert.equal(configCalls, 1);
+    assert.equal(parses, 2);
   });
 });
 
 function StubMemoryFile() {}
 
 function stubAbaplint(
-  options: { onConfig?: () => void; issues?: readonly unknown[] } = {},
+  options: { onConfig?: () => void; onParse?: () => void; issues?: readonly unknown[] } = {},
 ): Abaplint {
   function Config() {
     options.onConfig?.();
@@ -134,7 +136,9 @@ function stubAbaplint(
     MemoryFile: StubMemoryFile as unknown as Abaplint['MemoryFile'],
     Registry: class {
       addFile() {}
-      parse() {}
+      parse() {
+        options.onParse?.();
+      }
       findIssues() {
         return (options.issues ?? []) as ReturnType<
           InstanceType<Abaplint['Registry']>['findIssues']
@@ -288,69 +292,57 @@ describe('serveAbapLinter', () => {
     assert.equal((answers[0] as { type?: string })?.type, 'abap-lint:ready');
   });
 
-  it('caches parsed Config across repeated checks with the same config', async (t) => {
+  it('caches recent configurations across alternating checks', async (t) => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     let configCalls = 0;
     serveAbapLinterWorker(stubAbaplint({ onConfig: () => configCalls++ }), channel.port1);
     const answers = received(channel.port2);
-    for (let id = 0; id < 2; id++) {
-      channel.port2.postMessage({
-        type: 'abap-lint:check',
-        client: 'c',
-        id,
-        text: 'REPORT z.',
-        filename: 'zcode.prog.abap',
-        config: '{}',
-      });
+    for (const [id, config] of ['{}', '{}', '{"rules":{}}', '{}'].entries()) {
+      const document = { text: 'REPORT z.', filename: 'zcode.prog.abap', config };
+      channel.port2.postMessage({ type: 'abap-lint:check', client: 'c', id, ...document });
     }
-    await until(() => answers.length === 3);
-    assert.equal(configCalls, 1);
+    await until(() => answers.length === 5);
+    assert.equal(configCalls, 2);
+  });
 
-    // Distinct worker sessions emit distinct non-empty session IDs, and the config cache evicts
-    // the oldest entry past 16 distinct configs.
-    for (let i = 1; i <= 16; i++) {
-      channel.port2.postMessage({
-        type: 'abap-lint:check',
-        client: 'c',
-        id: i + 1,
-        text: 'REPORT z.',
-        filename: 'zcode.prog.abap',
-        config: `{"n":${i}}`,
-      });
-    }
-    await until(() => answers.length === 19);
-    assert.equal(configCalls, 17);
-    // Original '{}' was evicted when entry 17 was added, so requesting it parses again.
-    channel.port2.postMessage({
-      type: 'abap-lint:check',
-      client: 'c',
-      id: 18,
-      text: 'REPORT z.',
-      filename: 'zcode.prog.abap',
-      config: '{}',
+  it('calls itself something else each time it starts serving', async (t) => {
+    const sessions = await Promise.all(
+      ['one', 'two'].map(async () => {
+        const { port1, port2 } = new MessageChannel();
+        t.after(() => port1.close());
+        serveAbapLinterWorker(abaplint, port1);
+        const [{ session }] = await once(port2, 'message');
+        return session;
+      }),
+    );
+    assert.ok(sessions[0] && sessions[1] && sessions[0] !== sessions[1], sessions.join());
+  });
+
+  it('serves endpoints without a start method', () => {
+    const posted: unknown[] = [];
+    const dispose = serveAbapLinterWorker(abaplint, {
+      addEventListener() {},
+      removeEventListener() {},
+      postMessage(message) {
+        posted.push(message);
+      },
     });
-    await until(() => answers.length === 20);
-    assert.equal(configCalls, 18);
-
-    const ch2 = new MessageChannel();
-    t.after(() => ch2.port1.close());
-    serveAbapLinterWorker(abaplint, ch2.port1);
-    const [r2] = await once(ch2.port2, 'message');
-    const s1 = (answers[0] as { session?: string }).session;
-    const s2 = (r2 as { session?: string }).session;
-    assert.ok(s1 && s2 && s1 !== s2);
+    dispose();
+    assert.equal(posted.length, 1);
+    assert.equal((posted[0] as { type: string }).type, 'abap-lint:ready');
   });
 
   it('removes its message listener if start() or postMessage(READY) throws', () => {
     for (const failOn of ['start', 'postMessage'] as const) {
-      let listeners = 0;
+      const added: unknown[] = [];
+      const removed: unknown[] = [];
       const endpoint = {
-        addEventListener() {
-          listeners++;
+        addEventListener(type: string, listener: unknown) {
+          added.push([type, listener]);
         },
-        removeEventListener() {
-          listeners--;
+        removeEventListener(type: string, listener: unknown) {
+          removed.push([type, listener]);
         },
         start() {
           if (failOn === 'start') throw new Error('start failed');
@@ -361,9 +353,10 @@ describe('serveAbapLinter', () => {
       };
       assert.throws(
         () => serveAbapLinterWorker(abaplint, endpoint),
-        new RegExp(`${failOn}|failed`, 'u'),
+        failOn === 'start' ? /start failed/u : /post failed/u,
       );
-      assert.equal(listeners, 0);
+      assert.equal(added.length, 1);
+      assert.deepEqual(removed, added);
     }
   });
 });
@@ -680,6 +673,34 @@ describe('abapWorkerLinter in an editor that changes its linters', () => {
       return shown(view).length > 0;
     });
     assert.deepEqual(shown(view), [notFound('second')]);
+  });
+
+  it('lints again when the app adds to the transaction that asks for it', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const channel = new MessageChannel();
+    t.after(() => channel.port1.close());
+    const other = StateEffect.define<null>();
+    const view = new EditorView({
+      doc: report('a'),
+      extensions: [
+        abapWorkerLinter(channel.port2, { timeout: 50 }),
+        EditorState.transactionExtender.of(() => ({ effects: other.of(null) })),
+        EditorView.exceptionSink.of(() => {}),
+      ],
+      parent,
+      dispatchTransactions: (all, target) => target.update([...all, all.at(-1)!.state.update({})]),
+    });
+    t.after(() => view.destroy());
+    forceLinting(view);
+    const worker = scripted(channel.port1, channel.port2);
+    await until(() => worker.checks.length === 1);
+    t.mock.timers.tick(50);
+    await worker.answer(0, 'late');
+    await until(() => {
+      t.mock.timers.tick(750);
+      return shown(view).length > 0;
+    });
+    assert.deepEqual(shown(view), ['late']);
   });
 
   it('does not check again a document a slow worker answers late', async (t) => {

@@ -44,7 +44,13 @@ it('exits 2 with the usage on a bad option, and compares with valid ones', () =>
     spawnSync(process.execPath, ['--conditions=abap-source', script, ...args, file], {
       encoding: 'utf8',
     });
-  assert.equal(run('--max=0', '--top=5').status, 0);
+  const good = run('--max=0', '--top=5');
+  assert.equal(good.status, 0, good.stderr);
+  assert.match(good.stdout, /1 files, [1-9]\d* words compared, 0 mismatches/u);
+  writeFileSync(file, '* only a comment\n');
+  const empty = run();
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /no words were compared/u);
   const bad = run('--top=1', '--top=2');
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /is given more than once\.\nusage: compare:tokens/u);

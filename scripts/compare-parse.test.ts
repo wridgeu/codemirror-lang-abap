@@ -15,12 +15,25 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 const file = join(folder, 'z.prog.abap');
 writeFileSync(file, 'REPORT z.\nMETHOD x.\nENDMETHOD.\n');
 
-const run = (target: string, ...args: string[]) =>
-  spawnSync(process.execPath, ['--conditions=abap-source', script, ...args, target]).status;
+function run(target: string, ...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ['--conditions=abap-source', script, ...args, target],
+    { encoding: 'utf8' },
+  );
+  assert.match(result.stdout, /^0 differences$/mu, result.stderr || result.stdout);
+  return result;
+}
 
-it('fails a file without abaplint structure only with --require-structure', () => {
-  assert.equal(run(file), 0);
-  assert.equal(run(file, '--require-structure'), 1);
+function rejects(target: string, option: string, reason: RegExp) {
+  const result = run(target, option);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, reason);
+}
+
+it('fails a file without abaplint structure with --require-structure', () => {
+  assert.equal(run(file).status, 0);
+  rejects(file, '--require-structure', /files without abaplint structure/u);
 });
 
 it('handles empty and comment-only files and fails them under --require-structure', () => {
@@ -28,8 +41,15 @@ it('handles empty and comment-only files and fails them under --require-structur
   const comments = join(folder, 'comments.prog.abap');
   writeFileSync(empty, '');
   writeFileSync(comments, '* comment only\n" another comment\n');
-  assert.equal(run(empty), 0);
-  assert.equal(run(comments), 0);
-  assert.equal(run(empty, '--require-structure'), 1);
-  assert.equal(run(comments, '--require-structure'), 1);
+  assert.equal(run(empty).status, 0);
+  assert.equal(run(comments).status, 0);
+  rejects(empty, '--require-structure', /no abaplint blocks compared/u);
+  rejects(comments, '--require-structure', /no abaplint blocks compared/u);
+});
+
+it('requires at least one compared block in a partial corpus', () => {
+  rejects(folder, '--require-blocks', /no abaplint blocks compared/u);
+  writeFileSync(join(folder, 'valid.prog.abap'), 'REPORT valid.\nIF 1 = 1.\nENDIF.\n');
+  assert.equal(run(folder, '--require-blocks').status, 0);
+  rejects(folder, '--require-structure', /files without abaplint structure/u);
 });

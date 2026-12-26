@@ -6,8 +6,9 @@
     "!packages/lezer-abap/src/followers.ts",
     "!packages/lezer-abap/src/words.ts"
   ],
-  "ignorePatterns": ["tsconfig.json"],
+  "ignorePatterns": ["tsconfig.json", "reports/mutation/**"],
   "testRunner": "tap",
+  "concurrency": 4,
   "reporters": ["clear-text", "progress", "html"],
   "htmlReporter": {
     "fileName": "reports/mutation/index.html"
@@ -19,12 +20,16 @@
     "testFiles": [
       "packages/codemirror-lang-abap/test/*.test.ts",
       "packages/lezer-abap/test/abap.test.ts",
+      "packages/lezer-abap/test/context.test.ts",
+      "packages/lezer-abap/test/entries.test.ts",
       "packages/lezer-abap/test/exports.test.ts",
       "packages/lezer-abap/test/properties.test.ts",
       "packages/lezer-abap/test/reuse.test.ts",
-      "packages/lezer-abap/test/statement.test.ts"
+      "packages/lezer-abap/test/statement.test.ts",
+      "scripts/sql-oracle.test.ts"
     ],
     "nodeArgs": [
+      "--max-old-space-size=768",
       "--conditions=abap-source",
       "--import=./scripts/stryker-workspace-hook.ts",
       "--test-reporter=tap",

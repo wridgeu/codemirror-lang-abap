@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, type TestContext } from 'node:test';
 
-import { ensureSyntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, forceParsing } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import { activateHover, EditorView, hasHoverTooltips } from '@codemirror/view';
 
@@ -20,7 +20,7 @@ function editor(
 ): EditorView {
   const created = EditorState.create({ doc, selection: { anchor: cursor }, extensions });
   // A new state parses for at most 20 ms, which a busy machine may not give a small document.
-  ensureSyntaxTree(created, doc.length, 5000);
+  assert.ok(ensureSyntaxTree(created, created.doc.length, 5000));
   const state = created.update({}).state;
   const view = new EditorView({ state, parent });
   t.after(() => view.destroy());
@@ -62,8 +62,12 @@ describe('abapOccurrences in an editor', () => {
 
   it('marks again when the document changes', (t) => {
     const view = editor(t, doc, doc.indexOf('lv ='), extensions);
-    view.dispatch({ changes: { from: doc.length, insert: '\nWRITE lv.' } });
-    const changed = view.state.doc.toString();
+    // An edit parses for at most 20 ms too, and the editor goes on with the rest later.
+    t.mock.method(Date, 'now', () => 0);
+    const insert = '\nWRITE lv.';
+    view.dispatch({ changes: { from: doc.length, insert } });
+    const changed = doc + insert;
+    assert.equal(view.state.doc.toString(), changed);
     assert.deepEqual(marked(view), each(changed, 'lv'));
   });
 
@@ -76,7 +80,35 @@ describe('abapOccurrences in an editor', () => {
     // With the cursor on the name at the end, out of view, the marks stay in what the editor shows.
     view.dispatch({ selection: { anchor: long.lastIndexOf('lv') } });
     assert.deepEqual(marked(view), each(long.slice(0, shown), 'lv'));
+    // Scrolling there shows them.
+    view.dispatch({ effects: EditorView.scrollIntoView(long.length) });
+    const { from } = view.visibleRanges.at(-1)!;
+    assert.ok(from > shown, `${from}`);
+    const atEnd = marked(view).filter((range) => Number(range.split('-')[0]) >= from);
+    assert.deepEqual(atEnd, each(long, 'lv', from));
   });
+
+  it('marks once the document is parsed', (t) => {
+    // A clock on which each step of the parser takes 100 ms: a new state gives up on the first.
+    let now = 0;
+    const clock = t.mock.method(Date, 'now', () => (now += 100));
+    const state = EditorState.create({ doc, selection: { anchor: 5 }, extensions });
+    clock.mock.restore();
+    const view = new EditorView({ state, parent });
+    t.after(() => view.destroy());
+    assert.deepEqual(marked(view), []);
+    assert.ok(forceParsing(view, doc.length, 5000));
+    assert.deepEqual(marked(view), each(doc, 'lv'));
+  });
+});
+
+it('styles the marks in light and dark editors and the hover text as code', () => {
+  const state = EditorState.create({ extensions: [abapOccurrences(), abapHover()] });
+  const rules = state.facet(EditorView.styleModule).map((module) => module.getRules());
+  const css = rules.join('\n');
+  assert.equal(css.match(/ \.cm-abap-occurrence \{background-color: #\w{8};\}/gu)?.length, 2, css);
+  // Aligned blanks in the declaration stay.
+  assert.match(css, / \.cm-abap-hover \{.*font-family: monospace; white-space: pre;\}/u);
 });
 
 describe('abapHover in an editor', () => {
@@ -104,5 +136,8 @@ describe('abapHover in an editor', () => {
     assert.ok(hasHoverTooltips(view.state));
     const shown = view.dom.querySelector('.cm-abap-hover');
     assert.equal(shown?.textContent, 'DATA lv TYPE i. " the counter');
+    view.dispatch({ changes: { from: doc.length, insert: '\nWRITE lv.' } });
+    assert.equal(hasHoverTooltips(view.state), false);
+    assert.equal(view.dom.querySelector('.cm-abap-hover'), null);
   });
 });

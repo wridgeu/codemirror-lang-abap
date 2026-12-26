@@ -58,7 +58,10 @@ npm run test:words
 
 It compares the lists with the keywords, functions and types `@abaplint/core` knows, and fails if
 abaplint has a word the lists lack (excluding the documented allowlists and `st_*` spatial
-functions). A monthly workflow runs it against the latest abaplint.
+functions), or if `src/followers.ts` is out of date (`npm run generate:followers` updates it). It
+also makes random statements from abaplint's grammar and fails if the parser reads a keyword in them
+as a name, with the shortest statement that shows it. A monthly workflow runs it against the latest
+abaplint.
 
 ## Grammar tests
 
@@ -79,6 +82,25 @@ Run `npm run generate` after editing `src/abap.grammar`, then `npm test` to run 
 together with the TypeScript tests in `packages/*/test`. Add a case for every grammar or tokenizer
 change, including a broken-input case in `recovery.txt` where it matters.
 
+## Editor boundary checks
+
+Run the focused checks from the repository root with this command.
+
+```sh
+node --conditions=abap-source --test packages/codemirror-lang-abap/test/comment-roundtrip.test.ts scripts/sql-oracle.test.ts
+```
+
+For comment changes, check the first edit as well as the round trip. Each affected
+line must keep its original text under the marker for its destination language.
+A second press with the mapped selection must restore the exact document, including
+after reopening it. The fixed matrix covers every contiguous line range in both
+SQL modes. The generated cases also vary cursor positions and selection direction.
+Keep any minimized counterexample as a fixed case.
+
+For SQL chains, compare completion and declaration lookup with the separate
+statements produced by abaplint. Check the inherited clause before a later keyword
+can reset it. A reference parser rejecting the fixture is a test failure.
+
 ## Mutation testing
 
 ```sh
@@ -86,8 +108,13 @@ npm run test:mutation
 ```
 
 Stryker mutates the tokenizer and the CodeMirror sources and reruns the tests. It is slow, so it
-is not part of `verify`. Run it when you change `tokens.ts`, `statement.ts` or the completion
-code, and check the report in `reports/mutation/index.html` for surviving mutants in your change.
+is not part of `verify`. Run it when you change the tokenizer (`packages/lezer-abap/src`) or the
+completion code, and check the report in `reports/mutation/index.html` for surviving mutants in your
+change.
+
+The default run uses four workers and limits each TAP process to 768 MiB of V8 old space.
+Some mutations cause unbounded allocations. Check timeouts and runtime errors separately
+before interpreting the score. Stryker counts timeouts as detections.
 
 Node runs the TAP tests directly, so we exclude `tsconfig.json` from the sandbox to skip
 Stryker's config rewriter, which uses a compiler API missing from TypeScript 7.

@@ -1,100 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type Input, Tree, TreeBuffer, TreeFragment } from '@lezer/common';
+import { type Input, Tree, TreeBuffer, TreeCursor, TreeFragment } from '@lezer/common';
 import { LRParser } from '@lezer/lr';
 
 import { parser } from '../src/index.ts';
-import { reuseEnd, reuseStart } from '../src/statement.ts';
-import { shape } from './shape.ts';
-
-const chars = (text: string) => ({
-  peek: (i: number) => (i < 0 || i >= text.length ? -1 : text.charCodeAt(i)),
-});
-
-const restart = (text: string, from: number, to = text.length) => reuseStart(chars(text), from, to);
-const stop = (text: string, word: string) => reuseEnd(chars(text), text.indexOf(word) + 1);
-
-describe('reuseStart', () => {
-  it('restarts after the last period of the first line after the change', () => {
-    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 2), 13);
-    assert.equal(restart('a = 1.\nb = 2.\n', 6), 13);
-    assert.equal(restart('x\na. b.\n', 0), 7);
-  });
-
-  it('skips the line the change ends in, also when it ends at the line start', () => {
-    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 0), 13);
-    assert.equal(restart('a = 1.\nb = 2.\nc = 3.\n', 7), 20);
-  });
-
-  it('skips comment lines and periods in literals', () => {
-    assert.equal(restart('x\n* a.\nb.\n', 0), 9);
-    assert.equal(restart("x 'a.b'\ny.\n", 0), 10);
-    assert.equal(restart('x " a.\ny.\n', 0), 9);
-  });
-
-  it('restarts at a period inside brackets too: it ends them', () => {
-    assert.equal(restart('a = f(\nb.\nc).\nd.\n', 0), 9);
-    assert.equal(restart('x(.\na = 1.\nb.\n', 4), 13);
-    assert.equal(restart('f(\na.\nb.\n', 0), 5);
-  });
-
-  it('restarts only at a period before any `}` without its `{` on its line', () => {
-    // In code the period after `}` ends a statement; in an embedded expression the change opened,
-    // it is template text: no line read alone tells, so reuse restarts after neither.
-    assert.equal(restart('x\n}. a\nb.\n', 0), 9);
-    assert.equal(restart('x\na. }. b\n', 0), 4);
-  });
-
-  it('gives the end of the range when no line holds a period', () => {
-    assert.equal(restart('abc\ndef', 0), 7);
-    assert.equal(restart('a\nb.\n', 0, 2), 2);
-  });
-});
-
-describe('reuseEnd', () => {
-  it('ends after the last period before the change', () => {
-    assert.equal(stop('a = 1.\nELSE', 'L'), 6);
-    assert.equal(stop('a = 1. b = c d', 'd'), 6);
-    assert.equal(stop('a.\nb = c\nd e', 'e'), 2);
-  });
-
-  it('skips periods in comments and literals', () => {
-    assert.equal(stop('a.\n* b.\n\nX', 'X'), 2);
-    assert.equal(stop('a. " b.\nX', 'X'), 2);
-    assert.equal(stop("a. b = '.'\nX", 'X'), 2);
-  });
-
-  it('skips periods after a `}` without its `{`: the text before the line decides how they read', () => {
-    assert.equal(stop('a. b = |{ c\n}d. e|\nX', 'X'), 2);
-    assert.equal(stop('a. b = |{ c\n}d|. e\nX', 'X'), 2);
-    assert.equal(stop('a. b = |{ c\nd. }e|. f\nX', 'X'), 14);
-  });
-
-  it('reads no line that starts before its lower bound', () => {
-    const text = 'a.\nb = c d e\nf X';
-    assert.equal(reuseEnd(chars(text), text.indexOf('X'), 6), 6);
-    assert.equal(reuseEnd(chars(text), text.indexOf('X'), 14), 14);
-  });
-
-  it('stops at the text start', () => {
-    assert.equal(stop('  X', 'X'), 0);
-    assert.equal(stop('* c.\nX', 'X'), 0);
-  });
-});
-
-/** Reads `text` a line at a time, as CodeMirror's document input does. */
-function lineInput(text: string): Input {
-  return {
-    length: text.length,
-    lineChunks: true,
-    chunk(from) {
-      const end = text.indexOf('\n', from);
-      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
-    },
-    read: (from, to) => text.slice(from, to),
-  };
-}
+import { edited, lineInput, shape } from './shape.ts';
 
 type Node = Tree | TreeBuffer;
 
@@ -108,24 +19,12 @@ function nodesOf(tree: Tree, out = new Set<Node>()) {
   return out;
 }
 
-/** Whether `node` holds an error node. */
-function holdsError(node: Node) {
-  if (node instanceof Tree) {
-    let found = false;
-    node.iterate({ enter: (n) => !(found ||= n.type.isError) });
-    return found;
-  }
-  return node.buffer.some((type, i) => i % 4 === 0 && type === 0);
-}
-
 /** Ranges of the nodes of `tree` that come from `old`, outermost only. */
 function reusedRanges(tree: Tree, old: Set<Node>, pos = 0, out: [number, number][] = []) {
   for (const [i, child] of tree.children.entries()) {
     const start = pos + tree.positions[i]!;
-    if (old.has(child)) {
-      assert.ok(!holdsError(child), `reused an error at ${start}`);
-      out.push([start, start + child.length]);
-    } else if (child instanceof Tree) reusedRanges(child, old, start, out);
+    if (old.has(child)) out.push([start, start + child.length]);
+    else if (child instanceof Tree) reusedRanges(child, old, start, out);
   }
   return out;
 }
@@ -133,8 +32,10 @@ function reusedRanges(tree: Tree, old: Set<Node>, pos = 0, out: [number, number]
 const method = (i: number) =>
   `  METHOD m${i}.\n    IF a = ${i}.\n      x = y + ${i}.\n    ENDIF.\n  ENDMETHOD.\n`;
 
-/** A closer without opener, an error node, with `gap` characters up to the next one. */
-const closer = (gap: number) => `ENDIF.\n  x = ${'y'.repeat(gap - 10)}.\n`;
+/** Tiny buffers make small nodes trees, which Lezer can reuse. */
+const TINY = parser.configure({ bufferLength: 8 });
+/** Code that keeps a node clear of a change. */
+const FAR = 'x = 1. y = 2. z = 3. x = 4. y = 5.\n';
 
 /** Reparses `text` after inserting `insert` at `at`; the reused node starts and the trees. */
 function reparse(
@@ -179,74 +80,34 @@ describe('incremental reuse', () => {
     });
   }
 
-  it('reuses nodes around syntax errors, but no node that holds one', () => {
-    const broken = doc.replace(
+  it('reuses nodes around a block without its END', () => {
+    const text = doc.replace(
       '    ENDIF.\n  ENDMETHOD.\n  METHOD m25.',
       '  ENDMETHOD.\n  METHOD m25.',
     );
-    const at = broken.indexOf('x = y + 55');
-    const errorAt = broken.indexOf('METHOD m25');
-    const { starts, tree } = reparse(broken, at, ' ');
-    assert.ok(tree.toString().includes('⚠'));
-    assert.ok(starts.some((s) => s < errorAt - 500));
-    assert.ok(starts.some((s) => s > errorAt && s < at - 500));
+    const at = text.indexOf('x = y + 55');
+    const unclosed = text.indexOf('METHOD m24');
+    const { starts } = reparse(text, at, ' ');
+    assert.ok(starts.some((s) => s < unclosed - 500));
+    assert.ok(starts.some((s) => s > unclosed && s < at - 500));
     assert.ok(starts.some((s) => s > at + 100));
   });
 
-  it('reuses no node holding an error after a change that moves the text', () => {
-    const broken = doc.replace(
-      '    ENDIF.\n  ENDMETHOD.\n  METHOD m60.',
-      '  ENDMETHOD.\n  METHOD m60.',
-    );
-    const at = broken.indexOf('x = y + 20');
-    const p = parser.configure({ bufferLength: 8 });
-    const { starts } = reparse(broken, at, `\n${'    x = 1.\n'.repeat(30)}`, { p });
-    assert.ok(starts.some((s) => s > broken.indexOf('METHOD m60')));
-  });
-
-  it('hands Lezer no fragment between error nodes that holds no node to reuse', (t) => {
-    // Closers without opener are an error node each; the comment between two is a tree, but a token.
-    const closers = `ENDIF.\n* ${'c'.repeat(60)}\n`.repeat(300);
-    const text = `${closers}${doc}${closers}${doc}${closers}`;
-    const second = text.lastIndexOf('CLASS c');
-    const at = text.lastIndexOf('x = y + 40');
-    const lezer = t.mock.method(LRParser.prototype, 'createParse');
-    const { starts } = reparse(text, at, ' ');
-    // The reparse is the second of three parses: it gets the first class, and the second class
-    // before and after the change.
-    const fragments = lezer.mock.calls.map((call) => call.arguments[1].length);
-    assert.deepEqual(fragments, [0, 3, 0]);
-    assert.ok(
-      starts.some((s) => s < second),
-      'first class',
-    );
-    assert.ok(
-      starts.some((s) => s > second && s < at),
-      'before',
-    );
-    assert.ok(
-      starts.some((s) => s > at),
-      'after',
-    );
-  });
-
-  it('hands Lezer no part between errors that is too short to reuse a node from', (t) => {
-    const dense = closer(50).repeat(30) + closer(51).repeat(30);
-    const createParse = t.mock.method(LRParser.prototype, 'createParse');
-    reparse(dense, dense.indexOf('\n'), ' ', { p: parser.configure({ bufferLength: 8 }) });
-    const fragments = createParse.mock.calls[1]!.arguments[1];
-    // Lezer keeps 25 characters clear at both ends: 51 characters can hold a node, 50 cannot.
-    assert.deepEqual(
-      fragments.map((f) => f.to - f.from),
-      Array.from({ length: 30 }, () => 51),
-    );
+  it('reuses a block as a whole, with its END or without', () => {
+    // It is the only statement of its method: no nameless node around it is reused instead.
+    const before = `METHOD m.\n* ${'c'.repeat(60)}\n`;
+    for (const end of ['', '\nENDIF.']) {
+      const block = `IF a = b.\n${FAR.trimEnd()}${end}`;
+      const text = `${before}${block}\nENDMETHOD.\n`;
+      const { ranges } = reparse(text, before.indexOf('.'), 'x', { p: TINY });
+      const start = before.length + 1;
+      assert.deepEqual(ranges, [[start, start + block.length]], JSON.stringify(end));
+    }
   });
 
   it('restarts reuse right behind the statement after the change', () => {
-    // Tiny buffers make every block a tree, so reuse can start at any statement.
-    const p = parser.configure({ bufferLength: 8 });
     const at = doc.indexOf('x = y + 40');
-    const { starts } = reparse(doc, at, ' ', { p });
+    const { starts } = reparse(doc, at, ' ', { p: TINY });
     const next = doc.indexOf('ENDIF.', at) + 'ENDIF.'.length;
     assert.ok(
       starts.some((s) => s > at && s <= next + 60),
@@ -256,10 +117,9 @@ describe('incremental reuse', () => {
 
   it('reuses the statements behind a bracket the change leaves open', () => {
     // The period of the statement ends the bracket: the rest of the document is as it was.
-    const p = parser.configure({ bufferLength: 8 });
     const at = doc.indexOf('y + 40');
     for (const insert of ['f( ', 'lt[ ', '|{ ', 'VALUE #( ( ']) {
-      const { starts } = reparse(doc, at, insert, { p });
+      const { starts } = reparse(doc, at, insert, { p: TINY });
       const next = doc.indexOf('ENDIF.', at) + 'ENDIF.'.length;
       assert.ok(
         starts.some((s) => s > at && s <= next + 60),
@@ -271,7 +131,7 @@ describe('incremental reuse', () => {
   it('stops reuse before the code ahead of a change, even across comment lines', () => {
     const commented = doc.replace('  METHOD m40.', `* ${'c'.repeat(60)}\n  METHOD m40.`);
     const at = commented.indexOf('METHOD m40') + 2;
-    const { ranges } = reparse(commented, at, 'x', { p: parser.configure({ bufferLength: 8 }) });
+    const { ranges } = reparse(commented, at, 'x', { p: TINY });
     const codeEnd = commented.lastIndexOf('ENDMETHOD.', at) + 'ENDMETHOD.'.length;
     // The method before ends the code ahead of the change: METHOD m40 decided where it ends.
     assert.ok(ranges.some(([from, to]) => to < codeEnd && from < at));
@@ -314,8 +174,8 @@ describe('incremental reuse', () => {
   });
 
   it('restarts reuse after a `}` line as a fresh parse reads it', () => {
-    // `}` may end an embedded expression of a line before: the period after it is template text
-    // to the statement scan, which reads back to the text start for INITIAL's statement word.
+    // Found by fuzzing: the first word of the statement, which the edit changes, tells how INITIAL
+    // reads far behind it.
     for (const b of [8, 128, 1024]) {
       const p = parser.configure({ bufferLength: b });
       for (const before of [
@@ -352,8 +212,51 @@ describe('incremental reuse', () => {
     }
   });
 
-  it('reads each stretch between many changes once', () => {
-    // A change in every line of a comment run: the scans for each fragment read only its own lines.
+  it('reuses no nest of blocks that pasted blocks push over the depth cap', () => {
+    // The paste ends well above the cap, but the innermost of the blocks behind it lie below: in a
+    // buffer, in trees, and one just at the cap in both.
+    for (const [depth, above, p] of [
+      [540, 490, parser],
+      [700, 450, TINY],
+      [1000, 1, TINY],
+    ] as const) {
+      // A header of several tokens: Lezer reuses it without its block too.
+      const open = 'DO 3 TIMES.\n';
+      const nest = `${open.repeat(depth)}x.\n${'ENDDO.\n'.repeat(depth)}`;
+      reparse(`${'x.\n'.repeat(12)}${nest}`, 0, open.repeat(above), { p });
+    }
+  });
+
+  it('reuses nothing that the second of two changes is in, wherever the first moves it', () => {
+    // The code between the two stands at another place in the old tree.
+    const block = `IF a = b.\n${FAR}ENDIF.\n`;
+    const text = `${FAR.repeat(10)}${block}${FAR.repeat(10)}`;
+    const at = text.indexOf('b.');
+    for (const first of [
+      { from: 0, to: FAR.length * 3, insert: '' },
+      { from: 0, to: 0, insert: FAR.repeat(9) },
+    ]) {
+      const next = edited(text, [first, { from: at, to: at + 1, insert: '1' }]);
+      const old = TreeFragment.addTree(TINY.parse(text));
+      const tree = TINY.parse(next.text, TreeFragment.applyChanges(old, next.changes));
+      assert.equal(shape(tree), shape(TINY.parse(next.text)));
+    }
+  });
+
+  it('reuses nothing behind a change in the blanks before the first statement', () => {
+    // There is no period before the change. What the insertion moves reads otherwise at its place.
+    const text = `${' '.repeat(200)}${'x.\n1.\n'.repeat(20)}`;
+    reparse(text, 150, 'y.\n', { p: TINY });
+  });
+
+  it('looks for the last period before a change from there, not from the end of the text', (t) => {
+    const steps = t.mock.method(TreeCursor.prototype, 'prev');
+    reparse('x = 1.\n'.repeat(1000), 3500, '\n');
+    assert.ok(steps.mock.callCount() < 10, `${steps.mock.callCount()} steps`);
+  });
+
+  it('looks for the last period before each of many changes in its own stretch', (t) => {
+    // A change in every line of a run of comments, which has no period to find.
     const text = `*${'c'.repeat(158)}\n`.repeat(256);
     const changes = Array.from({ length: 256 }, (_, i) => {
       const at = i * 160 + 1;
@@ -361,39 +264,74 @@ describe('incremental reuse', () => {
     });
     const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(text)), changes);
     const next = text.replaceAll('*c', '*d');
-    let read = 0;
-    const input = {
-      ...lineInput(next),
-      read(from: number, to: number) {
-        read += to - from;
-        return next.slice(from, to);
-      },
-    };
-    assert.equal(shape(parser.parse(input, fragments)), shape(parser.parse(next)));
-    // Each fragment read back to the text start: 760 characters per character of the text.
-    assert.ok(read < 4 * text.length, `${(read / text.length).toFixed(1)} per character`);
+    const steps = t.mock.method(TreeCursor.prototype, 'prev');
+    const tree = parser.parse(next, fragments);
+    // Back to the text start for each, they were 32,000.
+    assert.ok(steps.mock.callCount() < 4 * changes.length, `${steps.mock.callCount()} steps`);
+    assert.equal(shape(tree), shape(parser.parse(next)));
   });
 
-  it('reads the text around a change a window at a time, also across long comments', () => {
-    const comments = `* ${'c'.repeat(60)}\n`.repeat(20);
-    const commented = doc.replace('  METHOD m40.', `${comments}  METHOD m40.\n${comments}`);
-    const at = commented.indexOf('METHOD m40') + 2;
-    let reads = 0;
-    const input = (t: string): Input => ({
-      ...lineInput(t),
-      read(from, to) {
-        reads++;
-        return t.slice(from, to);
-      },
+  it('reuses the code behind a structure', () => {
+    const structure = 'DATA BEGIN OF s.\nDATA a TYPE i.\nDATA END OF s.\n';
+    const insert = 'x = 1.\n';
+    const { starts } = reparse(structure + FAR.repeat(3), 0, insert, { p: TINY });
+    assert.ok(starts.some((start) => start >= insert.length + structure.length));
+  });
+
+  it('opens the block of a header reused without its block', () => {
+    // In a new LOOP, the code behind the old one stands in another block than before, but the code
+    // behind its header still in a LOOP: only the header is reused. AT needs the loop around it.
+    const inner = `LOOP AT t INTO s.\n  x = 1.\n${FAR}ENDLOOP.\n`;
+    const outer = 'LOOP AT u INTO t.\n';
+    const { starts } = reparse(`${FAR}${inner}AT NEW a.\nENDAT.\nENDLOOP.\n`, 0, outer, {
+      p: TINY,
     });
-    const p = parser.configure({ bufferLength: 8 });
-    const { ranges } = reparse(commented, at, 'x', { input, p });
-    const codeEnd = commented.lastIndexOf('ENDMETHOD.', at) + 'ENDMETHOD.'.length;
-    assert.ok(ranges.some(([from, to]) => to < codeEnd && from < at));
-    assert.ok(ranges.some(([from]) => from > at));
-    assert.ok(ranges.every(([from, to]) => to < codeEnd || from > at));
-    // The scans pass 1300 characters of comments on either side: not one read for each.
-    assert.ok(reads < 20, `${reads} reads`);
+    assert.ok(starts.includes(outer.length + FAR.length), 'header');
+  });
+
+  it('reads the word after a reused template as one after an operand', () => {
+    // The text of a template gives no tokens. EQ is an operator only after an operand. SELECT ends
+    // the statement by what follows up to the change, so it is not reused with the template.
+    const template = '|abc def ghi|';
+    const before = FAR.repeat(4);
+    const text = `${before}${template} EQ b\nSELECT * FROM t INTO s WHERE a = 1.\n`;
+    const { ranges } = reparse(text, text.length, 'x', { p: TINY });
+    assert.deepEqual(ranges.at(-1), [before.length, before.length + template.length]);
+  });
+
+  it('reuses no part of a statement', () => {
+    // Its start tells how the rest reads: `value` is a column of a list only in ABAP SQL.
+    for (let count = 4; count < 24; count++) {
+      const columns = 'value AS a, type AS b, '.repeat(count);
+      reparse(`SELECT ${columns}c FROM t INTO TABLE @r.\n`, 0, 'x', { p: TINY });
+    }
+  });
+
+  it('reuses no part of a run of statements that ends inside one', () => {
+    // The parser reads each of these bodies as one run of tokens, whose parts end anywhere: the next
+    // word would read as the start of a statement.
+    const macro = [
+      'data type type i.',
+      'types: begin of &1, a type i, end of &1.',
+      'sort &1 by name.',
+    ];
+    const sql = [
+      'open c1 for select a, name into :b from t where type = 1.',
+      'fetch c1 into :type.',
+    ];
+    for (const [head, lines, foot] of [
+      ['DATA BEGIN OF s.', ['DATA data TYPE type.', 'DATA type TYPE value.'], 'DATA END OF s.'],
+      ['DEFINE m.', macro, 'END-OF-DEFINITION.'],
+      ['EXEC SQL.', sql, 'ENDEXEC.'],
+    ] as const) {
+      for (let count = 4; count < 24; count++) {
+        const body = Array.from({ length: count }, (_, i) => `  ${lines[i % lines.length]}\n`);
+        for (const bufferLength of [8, 32]) {
+          const p = parser.configure({ bufferLength });
+          reparse(`${head}\n${body.join('')}${foot}\n`, head.length, ' a', { p });
+        }
+      }
+    }
   });
 
   it('parses embedded non-zero and multi-range inputs consistently', () => {
@@ -456,5 +394,18 @@ describe('Lezer fragment cursor (patched)', { skip: unpatched }, () => {
         `deletion at ${at}`,
       );
     }
+  });
+
+  it('matches fresh parse when an outer block changes branch eligibility around an inner ELSE', () => {
+    const pad = 'x = 1.\n'.repeat(30);
+    const rest = `\nIF b.\nELSE.\n${pad}ELSE.\n${pad}ENDIF.\nENDIF.\nENDDO.\n${pad}`;
+    const p = parser.configure({ bufferLength: 128 });
+    const before = `DO. DO.${rest}`;
+    const after = `DO. IF a.${rest}`;
+    const old = p.parse(before);
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(old), [
+      { fromA: 4, toA: 7, fromB: 4, toB: 9 },
+    ]);
+    assert.equal(shape(p.parse(after, fragments)), shape(p.parse(after)));
   });
 });

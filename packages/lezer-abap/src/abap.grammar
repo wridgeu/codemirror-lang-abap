@@ -1,25 +1,21 @@
 // ABAP for Lezer: statements (tokens up to `.`, chains included) nested in block nodes. Statement
 // contents stay token runs with bracket groups, inline declarations and component selectors; exact
 // ABAP syntax is left to a full parser such as abaplint. Words are read by the `abapTokens`
-// tokenizer in tokens.ts, which also decides where block keywords open and close blocks.
+// tokenizer in tokens.ts; blocks.ts decides where block keywords open and close blocks.
 
-@top Program { (Statement | block | EventBlock)* }
+@top Program { programPart* }
 
 // `!` in front of a word only marks it as a name (!data): no node of its own. Invalid is text no
-// statement can hold (strayTokens in tokens.ts): skipped, the code around it parses as without it.
+// statement can hold (fallbackTokens in tokens.ts): skipped, the code around it parses as without it.
 @skip { space | LineComment | Pragma | nameEscape | Invalid }
 
-@context blockContext from "./tokens.ts"
+@context blockContext from "./context.ts"
+
+programPart { Statement | block | EventBlock }
 
 // Procedure and control block bodies hold statements and control blocks only, so a missing
 // ENDMETHOD / ENDFORM ends at the next procedure instead of nesting all later ones in it.
 body { (Statement | controlBlock)* }
-
-// Class parts: sections (definition) or methods (implementation); interfaces and sections hold
-// statements and enhancements.
-classBody {
-  (Statement | MethodBlock | EnhancementBlock | EnhancementSectionBlock | DefineBlock)* SectionBlock*
-}
 
 block {
   ClassBlock | InterfaceBlock | MethodBlock | FormBlock | FunctionBlock | ModuleBlock | controlBlock
@@ -36,17 +32,20 @@ controlBlock {
 // states: reductions inside the run then find their goto target at once.
 Statement { tokenRun }
 
-// A control block or method ends at its END keyword, or (half-typed code) with a zero-length
-// blockEnd before the next METHOD / FORM / CLASS / ... when the procedure or class around lacks its
-// END keyword: that one then ends with the syntax error (a method before METHOD ends here too), and
-// the next one starts cleanly (tokens.ts).
-end<kw> { kw "." | blockEnd }
+// A block ends at its END keyword, or (half-typed code) with a zero-length blockEnd before a block
+// word that belongs to a block around it: the next procedure, or the END or a branch of that one
+// (blocks.ts).
+end<kw> { kw endPeriod | blockEnd }
+
+// Behind an END keyword only its period fits. Where other text follows, one without a length stands
+// for it (fallbackTokens in tokens.ts).
+endPeriod { "." | implicitPeriod }
 
 // A header may end before its first token: `IF⏎ENDMETHOD.` while IF is being typed.
 BlockHeader<kw> { kw (tokenRun | implicitPeriod) }
 
 // A statement missing its period before a block keyword on the next line (half-typed code) ends
-// there with a zero-length implicitPeriod instead of swallowing the block (tokens.ts). The first
+// there with a zero-length implicitPeriod instead of swallowing the block (blocks.ts). The first
 // token stays out of the repeat: an incremental parse reuses repeat nodes, and one that started a
 // statement could then be glued onto an open run, skipping the implicitPeriod before it.
 tokenRun { "." | token token* ("." | implicitPeriod) }
@@ -59,29 +58,31 @@ EventBlock {
   (BlockHeader<EventKeyword> | BlockHeader<FlowEvent>) (!event (Statement | controlBlock))*
 }
 
-ClassBlock { BlockHeader<CLASS> classBody ENDCLASS "." }
-InterfaceBlock {
-  BlockHeader<INTERFACE> (Statement | EnhancementBlock | EnhancementSectionBlock)* ENDINTERFACE "."
+// CLASS ... IMPLEMENTATION holds methods, CLASS ... DEFINITION (ClassDefinition) sections.
+ClassBlock {
+  BlockHeader<CLASS> (MethodBlock | declaration)* end<ENDCLASS> |
+  BlockHeader<ClassDefinition> declaration* SectionBlock* end<ENDCLASS>
 }
+declaration { Statement | EnhancementBlock | EnhancementSectionBlock | DefineBlock }
+InterfaceBlock { BlockHeader<INTERFACE> declaration* end<ENDINTERFACE> }
 // PUBLIC / PROTECTED / PRIVATE SECTION: runs to the next section or ENDCLASS.
-SectionBlock {
-  BlockHeader<SectionKeyword> (Statement | EnhancementBlock | EnhancementSectionBlock)*
-}
+SectionBlock { BlockHeader<SectionKeyword> declaration* }
 
 // AMDP: a METHOD header with BY DATABASE PROCEDURE / FUNCTION / ... (AmdpMethod, named METHOD) has
 // an SQLScript body, one opaque SqlScript token up to ENDMETHOD.
 MethodBlock {
   BlockHeader<METHOD> body end<ENDMETHOD> | BlockHeader<AmdpMethod> SqlScript? end<ENDMETHOD>
 }
-FormBlock { BlockHeader<FORM> body ENDFORM "." }
-FunctionBlock { BlockHeader<FUNCTION> body ENDFUNCTION "." }
-ModuleBlock { BlockHeader<MODULE> body ENDMODULE "." }
+FormBlock { BlockHeader<FORM> body end<ENDFORM> }
+FunctionBlock { BlockHeader<FUNCTION> body end<ENDFUNCTION> }
+ModuleBlock { BlockHeader<MODULE> body end<ENDMODULE> }
 
 IfBlock { BlockHeader<IF> body ElseIfBranch* ElseBranch? end<ENDIF> }
 ElseIfBranch { BlockHeader<ELSEIF> body }
 ElseBranch { BlockHeader<ELSE> body }
 
-CaseBlock { BlockHeader<CASE> WhenBranch* end<ENDCASE> }
+// No statement belongs before the first WHEN, but one is there while WHEN is being typed.
+CaseBlock { BlockHeader<CASE> body WhenBranch* end<ENDCASE> }
 WhenBranch { BlockHeader<WHEN> body }
 
 // AT FIRST / LAST / NEW / END OF / field group ... ENDAT: the tokenizer emits AT only where the
@@ -106,33 +107,29 @@ OnChangeBlock { BlockHeader<ON> body ElseBranch? end<ENDON> }
 ChainBlock { BlockHeader<CHAIN> body end<ENDCHAIN> }
 TestSeamBlock { BlockHeader<TEST_SEAM> body end<END_TEST_SEAM> }
 TestInjectionBlock { BlockHeader<TEST_INJECTION> body end<END_TEST_INJECTION> }
-EnhancementBlock { BlockHeader<ENHANCEMENT> body end<ENDENHANCEMENT> }
-EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> body end<END_ENHANCEMENT_SECTION> }
+// At the end of a program or an include, an enhancement holds whole procedures, events and classes.
+EnhancementBlock { BlockHeader<ENHANCEMENT> programPart* end<ENDENHANCEMENT> }
+EnhancementSectionBlock { BlockHeader<ENHANCEMENT_SECTION> programPart* end<END_ENHANCEMENT_SECTION> }
 
 // Macro bodies and native SQL are opaque token runs: no blocks, groups or structures inside.
-DefineBlock { BlockHeader<DEFINE> (opaqueToken | ".")* END_OF_DEFINITION "." }
-ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | SqlComment | SqlString | ".")* ENDEXEC "." }
+DefineBlock { BlockHeader<DEFINE> (opaqueToken | ".")* END_OF_DEFINITION endPeriod }
+ExecSqlBlock { BlockHeader<EXEC> (opaqueToken | SqlComment | SqlString | ".")* ENDEXEC endPeriod }
 
 // BEGIN OF ... END OF in TYPES / DATA / CONSTANTS / SELECTION-SCREEN, chained or not. A
 // half-typed structure ends (zero-length structBreak) before a block keyword at a line start.
 StructBlock { BEGIN (token | ".")* (END | structBreak) }
 
-// Groups repeat their own term: an incremental parse must not reuse a run read inside brackets,
-// where line-start keywords never end the statement, as part of a statement run, or back.
-// A macro body is opaque, but its templates are not: `|{ &1 }|` holds a MacroParameter.
-groupToken { token | MacroParameter }
-
 // A period ends its statement whatever is open: a group without its closing bracket ends before it
-// with a zero-length MissingClose (strayTokens in tokens.ts), so the next statement parses as usual.
+// with a zero-length MissingClose (fallbackTokens in tokens.ts), so the next statement parses as usual.
 // The open form is a rule of its own: @detectDelim reads the brackets off the closed one.
-ParenGroup { "(" groupToken* ")" }
-OpenParenGroup[@name=ParenGroup] { "(" groupToken* MissingClose }
-BracketGroup { "[" groupToken* "]" }
-OpenBracketGroup[@name=BracketGroup] { "[" groupToken* MissingClose }
+ParenGroup { "(" token* ")" }
+OpenParenGroup[@name=ParenGroup] { "(" token* MissingClose }
+BracketGroup { "[" token* "]" }
+OpenBracketGroup[@name=BracketGroup] { "[" token* MissingClose }
 
 // DATA(x), FINAL(x), FIELD-SYMBOL(<fs>), also after the Open SQL host marker: @DATA(x). Half-typed,
 // it holds any tokens (`DATA(`, `DATA( a b`).
-InlineDeclaration { DeclarationKeyword "(" VariableDefinition? groupToken* (")" | MissingClose) }
+InlineDeclaration { DeclarationKeyword "(" VariableDefinition? token* (")" | MissingClose) }
 
 // @lv (HostVariable), @( expression ), @DATA( ... ), and @<fs>.
 HostExpression { HostMarker (ParenGroup | OpenParenGroup | InlineDeclaration | FieldSymbol) }
@@ -145,16 +142,17 @@ token {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | ":" | "," | ParenGroup | OpenParenGroup |
-  BracketGroup | OpenBracketGroup | StructBlock | InlineDeclaration | HostExpression | StringTemplate
+  HostVariable | MacroParameter | Number | String | Operator | OperandEnd | ":" | "," |
+  ParenGroup | OpenParenGroup | BracketGroup | OpenBracketGroup | StructBlock |
+  InlineDeclaration | HostExpression | StringTemplate
 }
 
 opaqueToken {
   Identifier | Keyword | TypeName | OperatorWord | LogicalOperator | BuiltinFunction |
   BuiltinConstant | Self | SystemVariable | StructureSelector | OffsetSelector | InstanceSelector |
   StaticSelector | InterfaceSelector | Dereference | AssociationSelector | FieldSymbol |
-  HostVariable | Number | String | Operator | ":" | "," | MacroParameter | StringTemplate |
-  DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
+  HostVariable | Number | String | Operator | OperandEnd | ":" | "," | MacroParameter |
+  StringTemplate | DeclarationKeyword | VariableDefinition | HostMarker | "(" | ")" | "[" | "]"
 }
 
 // An embedded expression a period ends (OpenInterpolation) ends its template too.
@@ -164,14 +162,14 @@ opaqueToken {
   }
 }
 
-Interpolation { InterpolationStart groupToken* InterpolationEnd }
-OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingClose }
+Interpolation { InterpolationStart token* InterpolationEnd }
+OpenInterpolation[@name=Interpolation] { InterpolationStart token* MissingClose }
 
 // Literal text ends at the line end (an unclosed template stops there); embedded expressions may
 // span lines. `\` escapes `|`, `{`, `}`, `\` and writes `\n`, `\r`, `\t`.
 @local tokens {
-  templateEnd { "|" | "\n" }
-  TemplateEscape { "\\" ![\n] }
+  templateEnd { "|" | "\r"? "\n" }
+  TemplateEscape { "\\" ![\r\n] }
   InterpolationStart[closedBy=InterpolationEnd] { "{" }
   @else templateContent
 }
@@ -187,8 +185,10 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   CATCH_SYSTEM_EXCEPTIONS, ENDCATCH, PROVIDE, ENDPROVIDE, ON, ENDON, CHAIN, ENDCHAIN, TEST_SEAM,
   END_TEST_SEAM, TEST_INJECTION, END_TEST_INJECTION, ENHANCEMENT, ENDENHANCEMENT,
   ENHANCEMENT_SECTION, END_ENHANCEMENT_SECTION, DEFINE, END_OF_DEFINITION, EXEC, ENDEXEC, BEGIN, END,
-  implicitPeriod, structBreak, blockEnd, AmdpMethod[@name=METHOD], SqlScript, SqlComment,
-  SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord]
+  implicitPeriod, structBreak, blockEnd, ClassDefinition[@name=CLASS],
+  AmdpMethod[@name=METHOD, group=AmdpMethod], SqlScript, SqlComment,
+  SqlString[@name=String], FlowEvent[@name=EventKeyword], LogicalOperator[@name=OperatorWord],
+  OperandEnd[@name=Operator]
 }
 
 @external propSource abapHighlighting from "./highlight.ts"
@@ -199,11 +199,11 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
   FieldSymbol { "<" $[a-zA-Z0-9_/$%]+ ">" }
   MacroParameter { "&" @digit }
   Number { @digit+ }
-  String { "'" (!['\n] | "''")* "'"? | "`" (![`\n] | "``")* "`"? }
+  String { "'" (!['\r\n] | "''")* "'"? | "`" (![`\r\n] | "``")* "`"? }
   templateStart { "|" }
   InterpolationEnd[openedBy=InterpolationStart] { "}" }
 
-  Operator { $[=<>!~?&+\-*/^#@]+ }
+  Operator { $[=<>!~?&+\-*/^]+ | "#" | "@" }
   @precedence { FieldSymbol, MacroParameter, Operator }
 
   "." "," ":" "(" ")" "[" "]"
@@ -211,6 +211,6 @@ OpenInterpolation[@name=Interpolation] { InterpolationStart groupToken* MissingC
 
 // Declared after @tokens: this tokenizer runs last, and only where the others found no token the
 // parser can use (it is a `fallback`), so it costs nothing in valid code.
-@external tokens strayTokens from "./tokens.ts" { Invalid, MissingClose }
+@external tokens fallbackTokens from "./tokens.ts" { Invalid, MissingClose }
 
 @detectDelim

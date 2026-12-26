@@ -203,7 +203,37 @@ i = c.
 
 ==>
 
-Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,"."))
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,"."))
+
+# Built-in types are types where a type stands and before their literal, elsewhere names
+
+DATA: string TYPE string, any TYPE REF TO data, xstring(10) TYPE x, clike LIKE string.
+string = CONV string( any ) && string( ).
+IF xstring IS INITIAL OR clike-a = numeric->b. ENDIF.
+METHODS int8 IMPORTING VALUE(simple) TYPE any any TYPE any TABLE.
+SELECT char`a` AS string, CAST( b AS char( 4 ) ) AS decfloat34 FROM t INTO TABLE @DATA(xsequence).
+CALL TRANSFORMATION id SOURCE XML string RESULT XML xstring.
+PERFORM csequence USING decfloat16 abap_bool.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,Keyword,TypeName,",",Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,",",Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",")"),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,StructureSelector,Identifier,Operator,Identifier,InstanceSelector,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,TypeName,String,Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."))
+
+# UTCLONG and UNIT are keywords, types and names
+
+CONVERT UTCLONG utclong INTO DATE date.
+CONVERT DATE date INTO UTCLONG utclong.
+utclong = utclong`2024-01-01 12:00:00`.
+WRITE: / unit, unit UNIT unit NO-GAP.
+CALL FUNCTION f IN BACKGROUND UNIT unit.
+SELECT unit, CAST( a AS unit ) AS unit FROM t WHERE unit = unit`MI` INTO TABLE @DATA(unit).
+DATA: unit TYPE utclong, utclong LIKE unit.
+PERFORM f USING unit a.
+ls-unit = unit( utclong ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Identifier,Operator,TypeName,String,"."),Statement(Keyword,":",Operator,Identifier,",",Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,",",Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,TypeName,String,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Identifier,ParenGroup("(",Identifier,")"),"."))
 
 # Hyphenated keywords
 
@@ -372,6 +402,16 @@ d = CAST data( r ).
 
 Program(Statement(Identifier,Operator,Keyword,LineComment,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."))
 
+# ANY is the kind of a table before TABLE, else a type, also before a parameter called table
+
+TYPES: a TYPE ANY TABLE OF ty, b TYPE any.
+METHODS m IMPORTING line TYPE any table TYPE ANY TABLE.
+METHODS m IMPORTING line TYPE any table LIKE lt.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."))
+
 # An escaped name is the word without its !
 
 METHODS m IMPORTING !type TYPE i !data( x ) TYPE string.
@@ -522,6 +562,58 @@ SELECTION-SCREEN END OF LINE.
 
 Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Keyword,".",Keyword,END),Keyword,Keyword,"."))
 
+# KEY takes names, but not after EMPTY or DEFAULT
+
+DATA a TYPE STANDARD TABLE OF i WITH EMPTY KEY VALUE IS INITIAL.
+DATA b TYPE STANDARD TABLE OF i WITH DEFAULT KEY VALUE IS INITIAL.
+READ TABLE lt INTO ls WITH KEY default key.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,"."))
+
+# REF and COMMON after a keyword are names unless TO and PART follow
+
+TYPES: BEGIN OF ref, a TYPE REF TO lif, c LIKE ref, END OF ref.
+DATA: BEGIN OF common, a TYPE TABLE OF REF TO ref, END OF common.
+DATA: BEGIN OF COMMON PART p, a TYPE i, END OF COMMON PART.
+GET REFERENCE OF ref INTO x.
+RETURN REF #( ref ).
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),"."))
+
+# The first word of a statement is a keyword also before a name spelled like an operator
+
+METHODS in IMPORTING in TYPE any between LIKE x.
+CLASS-METHODS mod RETURNING VALUE(is) TYPE i.
+METHODS is REDEFINITION.
+CHECK in IS INITIAL.
+INCLUDE TYPE id.
+object ?= in.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,TypeName,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# A chain item before TYPE is a name whatever its type is called
+
+TYPES: BEGIN OF s, id TYPE id, type LIKE type, END OF s.
+SELECT a, id FROM t WHERE id IN r INTO TABLE @x.
+
+==>
+
+Program(Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",END),Keyword,Identifier,"."),Statement(Keyword,Identifier,",",Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# FOR UPDATE before the star of a field list
+
+SELECT SINGLE FOR UPDATE * FROM t INTO x.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,"."))
+
 # Offsets, dynamic components, format option values, SUBSTRING and comparison IN
 
 ASSIGN date+0(4) TO <year>.
@@ -654,6 +746,7 @@ Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifi
 
 WITH +data AS ( SELECT matnr FROM mara ) SELECT FROM +data AS t FIELDS t~matnr INTO TABLE @lt.
 WITH +data( zzcol ) AS ( SELECT matnr FROM mara ) SELECT FROM +data FIELDS zzcol INTO TABLE @lt.
+WITH +space AS ( SELECT matnr FROM mara ) SELECT FROM +space AS t FIELDS t~matnr INTO TABLE @lt.
 CHECK is-flag = abap_true.
 SELECT FROM mara AS in FIELDS in~matnr INTO TABLE @lt.
 SELECT SINGLE matnr FROM mara WHERE matnr = @lv_text+<off>(lv_len) INTO @lv.
@@ -664,7 +757,7 @@ case+<off>(2) = 1.
 
 ==>
 
-Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,FieldSymbol,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Identifier,OffsetSelector,FieldSymbol,ParenGroup("(",Number,")"),Operator,Number,"."))
+Program(Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,FieldSymbol,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,StaticSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),Keyword,HostVariable,"."),Statement(Identifier,OffsetSelector,FieldSymbol,ParenGroup("(",Number,")"),Operator,Number,"."))
 
 # Real-world corpus highlighting: multiplication operand, FILTER EXCEPT IN, SQL cast types, and RAP/AMDP keywords
 
@@ -676,4 +769,1052 @@ CONVERT UTCLONG lv_u INTO DATE lv_d TIME lv_t FRACTIONAL SECONDS lv_s TIME ZONE 
 
 ==>
 
-Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,TypeName,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+Program(Statement(Identifier,Operator,ParenGroup("(",Identifier,Operator,Identifier,")"),Operator,Number,"."),Statement(InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,SystemVariable,")"),"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Identifier,Keyword,TypeName,ParenGroup("(",Number,",",Number,")"),")"),Keyword,Identifier,",",Keyword,ParenGroup("(",String,Keyword,TypeName,ParenGroup("(",Number,")"),")"),Keyword,Identifier,Keyword,Identifier,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# A hyphenated keyword in operand position selects a component
+
+line-count = 1.
+WRITE line-size.
+IF read-only = abap_true. ENDIF.
+
+==>
+
+Program(Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,StructureSelector,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,StructureSelector,Identifier,Operator,BuiltinConstant,"."),ENDIF,"."))
+
+# Namespace prefixes and range components stay names in field lists
+
+SORT lt BY /ns/field type.
+SORT lt BY sign option low high.
+DATA x LIKE /ns/table OF i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))
+
+# Adjacent operators preserve host variables, field symbols and pragmas
+
+a=@lv. a=<fs>. a+##NEEDED. a<>@lv.
+
+==>
+
+Program(Statement(Identifier,Operator,HostVariable,"."),Statement(Identifier,Operator,FieldSymbol,"."),Statement(Identifier,Operator,Pragma,"."),Statement(Identifier,Operator,HostVariable,"."))
+
+# FILTER membership and predicate IN inside a call
+
+x = FILTER ty( lt IN rt WHERE a = b ).
+x = FILTER #( lt IN rt WHERE a = b ).
+IF a IN r AND xsdbool( a IN r ) = abap_true. ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Identifier,ParenGroup("(",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,BuiltinFunction,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),Operator,BuiltinConstant,"."),ENDIF,"."))
+
+# Namespaced association
+
+SELECT * FROM zi_a\/ns/assoc INTO TABLE @DATA(lt).
+
+==>
+
+Program(Statement(Keyword,Operator,Keyword,Identifier,AssociationSelector,Identifier,Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# A keyword as an operand of its own, in brackets, lists and templates, is a name
+
+x = lt[ index ].
+x = lt[ value ]-a.
+f( name ).
+f( EXPORTING a = type value = line ).
+CLEAR: count, text.
+x = |{ value }{ name }|.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,"]"),"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,"]"),StructureSelector,Identifier,"."),Statement(Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd),Interpolation(InterpolationStart,Identifier,InterpolationEnd)),"."))
+
+# A keyword directly before the length of a variable is a name
+
+WRITE value(len).
+WRITE value(10).
+CLEAR value(3).
+CONCATENATE 'x' value(3) INTO reference(5).
+DATA data(100) TYPE c.
+data(10) = 'x'.
+final(3) = 'x'.
+CASE value(3).
+ENDCASE.
+
+==>
+
+Program(Statement(Keyword,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,String,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,ParenGroup("(",Number,")"),"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,TypeName,"."),Statement(Identifier,ParenGroup("(",Number,")"),Operator,String,"."),Statement(Identifier,ParenGroup("(",Number,")"),Operator,String,"."),CaseBlock(BlockHeader(CASE,Identifier,ParenGroup("(",Number,")"),"."),ENDCASE,"."))
+
+# VALUE( ), REFERENCE( ) and RESUMABLE( ) are keywords where parameters are declared
+
+INTERFACE i.
+  METHODS m IMPORTING VALUE(a) TYPE i REFERENCE(b) TYPE i RETURNING VALUE(value) TYPE i RAISING RESUMABLE(cx).
+  CLASS-METHODS m RETURNING VALUE(a) TYPE i.
+  EVENTS e EXPORTING VALUE(a) TYPE i.
+ENDINTERFACE.
+FORM f USING VALUE(a) TYPE i.
+ENDFORM.
+FUNCTION f IMPORTING VALUE(a) TYPE i.
+ENDFUNCTION.
+x = value( a ) + reference( a ) + resumable( a ).
+
+==>
+
+Program(InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Keyword,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDINTERFACE,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDFUNCTION,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",Identifier,")"),"."))
+
+# CAST( ), OVER( ) and HIERARCHY( ) are keywords in ABAP SQL only
+
+SELECT a, SUM( b ) OVER( PARTITION BY c ) AS d FROM HIERARCHY( SOURCE v ) WHERE a = CAST( b AS i ) AND a && CAST( b AS c ) = c INTO TABLE @t.
+UPDATE t SET a = CAST( b AS i ).
+x = cast( 1 ) + over( 1 ) + hierarchy( 1 ).
+
+==>
+
+Program(Statement(Keyword,Identifier,",",BuiltinFunction,ParenGroup("(",Identifier,")"),Keyword,ParenGroup("(",Keyword,Keyword,Identifier,")"),Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Keyword,Identifier,")"),Keyword,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),OperatorWord,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",Number,")"),Operator,Identifier,ParenGroup("(",Number,")"),"."))
+
+# The END of a CASE in ABAP SQL is an operand of the condition or calculation around it
+
+SELECT CASE a WHEN 1 THEN 2 END * 2 AS a, CASE a WHEN 1 THEN 'x' END && 'y' AS b FROM t WHERE CASE a WHEN 1 THEN 2 ELSE 3 END = 3 AND CASE a WHEN 1 THEN b END EQ 1 INTO TABLE @t.
+SELECT a FROM t WHERE CASE a WHEN 1 THEN CASE b WHEN 2 THEN 3 END END = 3 INTO TABLE @t.
+UPDATE t SET a = CASE b WHEN 1 THEN 2 END + 2.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Operator,Number,Keyword,Identifier,",",Keyword,Identifier,Keyword,Number,Keyword,String,Keyword,Operator,String,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Number,Keyword,Operator,Number,OperatorWord,Keyword,Identifier,Keyword,Number,Keyword,Identifier,Keyword,OperatorWord,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Operator,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Operator,Number,"."))
+
+# END is a name before = in a list of parameters and in a condition
+
+f( start = 1 end = 2 ).
+UPDATE t SET start = 1 end = 2.
+INSERT t FROM @( VALUE #( start = 1 end = 2 ) ).
+IF d BETWEEN start AND end.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Number,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Keyword,HostExpression(HostMarker,ParenGroup("(",Keyword,Operator,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),")")),"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# NULL is a keyword where an operand of ABAP SQL stands
+
+SELECT NULL AS a, NULL AS b, CASE a WHEN 1 THEN NULL WHEN 2 THEN NULL ELSE NULL END AS c, CAST( NULL AS i ) AS d FROM t INTO TABLE @t.
+x = null.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Identifier,",",Keyword,Keyword,Identifier,",",Keyword,Identifier,Keyword,Number,Keyword,Keyword,Keyword,Number,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,",",Keyword,ParenGroup("(",Keyword,Keyword,TypeName,")"),Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# A keyword right behind an operand is no operand of the operator word after it
+
+PERFORM f USING lt ls CHANGING lt ls.
+FORM f USING lt ls.
+ENDFORM.
+x = CORRESPONDING #( a EXCEPT * ).
+CALL METHOD OF excel 'QUIT'.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Identifier,"."),ENDFORM,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Operator,")"),"."),Statement(Keyword,Keyword,Keyword,Identifier,String,"."))
+
+# The sign of the operand after a keyword is no operator
+
+IF a IS INITIAL OR - b < c AND NOT - c > d EQUIV + a = b.
+ENDIF.
+IF a BETWEEN - a AND + b.
+ENDIF.
+DO.
+  WAIT UNTIL - a > b.
+ENDDO.
+SELECT DISTINCT - a AS a FROM t WHERE - a < b GROUP BY a HAVING - SUM( a ) < b INTO TABLE @t.
+SELECT SINGLE - a AS a FROM t WHERE a IN ( SELECT - a AS a FROM t ) INTO @a.
+SELECT FROM t FIELDS - a AS a INTO TABLE @t.
+SELECT CASE WHEN - a > b THEN - a ELSE + a END AS a FROM t INTO TABLE @t.
+UPDATE t SET a = 1 WHERE - a = 1.
+x = COND #( WHEN - a > b THEN - a ELSE + a ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,Operator,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Operator,Identifier,OperatorWord,Operator,Identifier,"."),ENDIF,"."),DoBlock(BlockHeader(DO,"."),Statement(Keyword,Keyword,Operator,Identifier,Operator,Identifier,"."),ENDDO,"."),Statement(Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Operator,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,Keyword,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,ParenGroup("(",Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,")"),Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Operator,Identifier,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Number,Keyword,Operator,Identifier,Operator,Number,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Operator,Identifier,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,")"),"."))
+
+# A keyword before an arithmetic operator is its operand
+
+x = f( to - from ).
+x = f( value ** 2 ) + f( value / 2 ) + f( value * 2 ) + f( value + 1 ).
+x = f( value && 'a' ) + f( ( count > 0 ) ) + f( ( length < 5 ) ).
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),Operator,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,String,")"),Operator,Identifier,ParenGroup("(",ParenGroup("(",Identifier,Operator,Number,")"),")"),Operator,Identifier,ParenGroup("(",ParenGroup("(",Identifier,Operator,Number,")"),")"),"."))
+
+# A keyword before IN, BETWEEN, LIKE and IS, negated or not, is what they compare
+
+IF ( name IN r ) OR ( name NOT IN r ) OR ( id BETWEEN 1 AND 2 ) OR ( id NOT BETWEEN 1 AND 2 ).
+ENDIF.
+IF ( name IS INITIAL ) OR ( type IS NOT BOUND ).
+ENDIF.
+SELECT SINGLE a FROM t WHERE ( name LIKE 'a%' OR name NOT LIKE @a ) INTO @a.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Identifier,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Identifier,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,Number,OperatorWord,Number,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Number,OperatorWord,Number,")"),"."),ENDIF,"."),IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Keyword,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,OperatorWord,Keyword,")"),"."),ENDIF,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Keyword,String,OperatorWord,Identifier,OperatorWord,Keyword,HostVariable,")"),Keyword,HostVariable,"."))
+
+# AS in ABAP SQL names an alias, also one spelled like a keyword that declares
+
+SELECT FROM t AS like FIELDS a INTO TABLE @t.
+SELECT FROM t AS type INNER JOIN t AS like ON type~a = like~a FIELDS type~a AS like INTO TABLE @t.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# Names in a list without commas may be spelled like keywords
+
+CONCATENATE a text INTO b.
+SPLIT s AT x INTO a message.
+FIND ALL OCCURRENCES OF r IN s SUBMATCHES a row.
+MESSAGE e001(zz) WITH a text.
+PERFORM f USING a id CHANGING b name.
+METHODS m IMPORTING row column.
+CLASS-METHODS m RAISING a class.
+CALL METHOD m EXCEPTIONS a
+  failed
+  others = 1.
+TRY.
+CATCH a id INTO x.
+ENDTRY.
+
+==>
+
+Program(Statement(Keyword,Identifier,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Identifier,")"),Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Operator,Number,"."),TryBlock(BlockHeader(TRY,"."),CatchBranch(BlockHeader(CATCH,Identifier,Identifier,Keyword,Identifier,".")),ENDTRY,"."))
+
+# Names behind an opening bracket may be spelled like keywords
+
+x = FILTER #( keys WHERE a = b ).
+x = SWITCH #( mode WHEN a THEN b ).
+x = CORRESPONDING #( root MAPPING a = b ).
+READ ENTITIES OF e ENTITY a FIELDS ( name status value ) WITH x RESULT y.
+CASE TYPE OF a.
+WHEN TYPE b.
+ENDCASE.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Keyword,Identifier,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,")"),"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Identifier,Identifier,")"),Keyword,Identifier,Keyword,Identifier,"."),CaseBlock(BlockHeader(CASE,Keyword,Keyword,Identifier,"."),WhenBranch(BlockHeader(WHEN,Keyword,TypeName,".")),ENDCASE,"."))
+
+# Columns, components and lines spelled like keywords
+
+SELECT id type matnr FROM t INTO TABLE x.
+SELECT sign option low high FROM t INTO TABLE x.
+SELECT CAST( id AS CHAR ), CASE type WHEN 1 THEN 2 END FROM t INTO TABLE @x.
+SELECT a FROM t ORDER BY PRIMARY KEY OFFSET 5.
+ENDSELECT.
+SORT lt BY type msgnr ASCENDING.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY type matnr.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY name length.
+TYPES tt TYPE HASHED TABLE OF ty WITH UNIQUE HASHED KEY k COMPONENTS path index.
+DELETE ADJACENT DUPLICATES FROM lt COMPARING spras id.
+FIND x IN date.
+x = VALUE #( FOR a IN time ( a ) ).
+
+==>
+
+Program(Statement(Keyword,Identifier,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Identifier,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,ParenGroup("(",Identifier,Keyword,TypeName,")"),",",Keyword,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),SelectBlock(BlockHeader(SELECT,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Number,"."),ENDSELECT,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,")"),")"),"."))
+
+# Parameters and types spelled like keywords
+
+METHODS m IMPORTING value TYPE timestamp.
+METHODS m IMPORTING a TYPE i value TYPE timestamp type TYPE string m TYPE i like LIKE like.
+METHODS m IMPORTING type TYPE option=>ty RETURNING VALUE(result) TYPE ty.
+FORM f USING a TYPE i m TYPE i o LIKE a.
+ENDFORM.
+DATA: type TYPE line, line TYPE type, a TYPE LINE OF b, b TYPE ref, c TYPE REF TO ref.
+IF a m type AND b o like.
+ENDIF.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,StaticSelector,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,Identifier,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),ENDFORM,"."),Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,Keyword,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Names with namespaces after operators and selectors
+
+x =</abc/fs>.
+x = ls1-/abc/comp.
+x = <fs>-/abc/comp.
+x = lo->/abc/attr.
+x = /abc/cl=>/abc/attr.
+x = t~/abc/col.
+
+==>
+
+Program(Statement(Identifier,Operator,FieldSymbol,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,FieldSymbol,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StaticSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,InterfaceSelector,Identifier,"."))
+
+# Slashes without a namespace
+
+x = ab/cd.
+WRITE //x.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Keyword,Operator,Identifier,"."))
+
+# Comparisons before a name
+
+IF a =<b OR a =<> b OR a <b OR a >sy-tabix.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,SystemVariable,StructureSelector,Identifier,"."),ENDIF,"."))
+
+# A minus that selects nothing
+
+x = a- b.
+x = a-'1'.
+x = a -b.
+x = a - b.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,String,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."))
+
+# Host variables spelled like declarations
+
+SELECT SINGLE a FROM t WHERE a = @data AND b = @!data INTO @DATA(x).
+SELECT SINGLE a FROM t WHERE a = @!data( b ) INTO @!data(5).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,OperatorWord,Identifier,Operator,HostVariable,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Identifier,")"),Keyword,HostVariable,ParenGroup("(",Number,")"),"."))
+
+# Functions and lengths
+
+x = lines( lt ) + a(10).
+x = a(10) + lines( lt ).
+x = space(1).
+x = sy-datum(4).
+
+==>
+
+Program(Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,Identifier,ParenGroup("(",Number,")"),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Number,")"),Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,BuiltinConstant,ParenGroup("(",Number,")"),"."),Statement(Identifier,Operator,SystemVariable,StructureSelector,Identifier,ParenGroup("(",Number,")"),"."))
+
+# A type spelled like a keyword
+
+x = VALUE line( a = 1 ).
+x = NEW result( ).
+x = CONV i( y ).
+x = CORRESPONDING #( line ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Number,")"),"."),Statement(Identifier,Operator,Keyword,Identifier,ParenGroup("(",")"),"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,")"),"."))
+
+# An argument spelled like an operator
+
+m( a = 1 lt = 2 ).
+m( lt = 1 a = 2 ).
+m( a = b eq = c ).
+
+==>
+
+Program(Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Number,Identifier,Operator,Number,")"),"."),Statement(Identifier,ParenGroup("(",Identifier,Operator,Identifier,Identifier,Operator,Identifier,")"),"."))
+
+# A sign before a known word
+
+x = +sy-tabix.
+x = -sy-tabix.
+x = -lines( lt ).
+x = - VALUE i( ).
+x = + abs( a ).
+
+==>
+
+Program(Statement(Identifier,Operator,Operator,SystemVariable,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Operator,SystemVariable,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Operator,Keyword,TypeName,ParenGroup("(",")"),"."),Statement(Identifier,Operator,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."))
+
+# Associations and offsets spelled like keywords
+
+SELECT FROM zi_a\type AS t FIELDS a INTO TABLE @x.
+x = text+offset.
+x = text+offset(length).
+x = text+sy-index(1).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,AssociationSelector,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Identifier,OffsetSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,OffsetSelector,Identifier,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,OffsetSelector,Identifier,StructureSelector,Identifier,ParenGroup("(",Number,")"),"."))
+
+# A tilde that selects nothing
+
+~ x.
+a ~ b.
+
+==>
+
+Program(Statement(Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,"."))
+
+# A keyword, type or constant before a selector is a name
+
+x = data-type.
+x = any-line.
+x = space-x.
+x = abap_true-x.
+x = me->type.
+x = i-x.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Identifier,Operator,Self,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."))
+
+# Values of format options
+
+x = |{ a ALIGN = RIGHT }{ a CASE = RAW }{ a SIGN = LEFTPLUS }{ a TIMESTAMP = SPACE }{ a ZERO = NO }|.
+SELECT CASE -type WHEN 1 THEN 2 END AS x FROM t INTO TABLE @y.
+
+==>
+
+Program(Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd),Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd)),"."),Statement(Keyword,Keyword,Operator,Identifier,Keyword,Number,Keyword,Number,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# A component of the structure move
+
+MOVE corresponding TO x.
+x = move-a.
+MOVE-CORRESPONDING a TO b.
+MOVE-x = 1.
+end-of = 1.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,StructureSelector,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."),Statement(Identifier,StructureSelector,Identifier,Operator,Number,"."))
+
+# A word with hyphens behind EQ
+
+IF ( type EQ data-type ) OR ( type EQ field-symbol ).
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,ParenGroup("(",Identifier,OperatorWord,Identifier,StructureSelector,Identifier,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,Identifier,StructureSelector,Identifier,")"),"."),ENDIF,"."))
+
+# A type that is a component of a structure spelled like a keyword
+
+METHODS m IMPORTING type TYPE action-name.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,StructureSelector,Identifier,"."))
+
+# Lists of names go on behind selectors
+
+SORT lt BY ls-comp name.
+SORT lt BY path name version DESCENDING.
+SELECT DISTINCT id name FROM t INTO TABLE x.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY type name.
+DATA lt TYPE STANDARD TABLE OF ty WITH EMPTY KEY VALUE IS INITIAL.
+CALL TRANSFORMATION id SOURCE a = b RESULT XML x.
+CALL TRANSFORMATION id SOURCE a = b RESULT data = x.
+MODIFY ENTITIES OF e FROM x FAILED failed REPORTED reported.
+READ ENTITIES OF e RESULT result FAILED failed.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,StructureSelector,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,Keyword,"."),Statement(Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Identifier,Operator,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))
+
+# Names behind signs
+
+x = - value.
+x = + name * - line.
+x = a * value.
+x = - ( line ).
+SELECT * FROM t INTO TABLE x.
+SELECT t~a, * FROM t INTO TABLE x.
+SELECT COUNT( * ) FROM t INTO x.
+
+==>
+
+Program(Statement(Identifier,Operator,Operator,Identifier,"."),Statement(Identifier,Operator,Operator,Identifier,Operator,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Operator,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,InterfaceSelector,Identifier,",",Operator,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,BuiltinFunction,ParenGroup("(",Operator,")"),Keyword,Identifier,Keyword,Identifier,"."))
+
+# WHEN and ELSE first on a line in the brackets of COND and SWITCH
+
+x = COND zcl=>ty( WHEN a = 1 THEN 2
+ELSE 3 ).
+x = SWITCH #( a
+WHEN 1 THEN 2
+ELSE 3 ).
+x = COND /ns/ty( WHEN a = 1
+THEN 2
+ELSE 3 ).
+x = CONV ty-comp( a ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Identifier,StaticSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,Keyword,Number,Keyword,Number,")"),"."),Statement(Identifier,Operator,Keyword,Identifier,StructureSelector,Identifier,ParenGroup("(",Identifier,")"),"."))
+
+# Brackets in templates
+
+f( |{ a ) }b| ).
+x = |{ f( a ] ) }| && |{ a[ 1 }|.
+y = f( a ] ).
+z = lt[ f( a ] .
+x = 1.
+
+==>
+
+Program(Statement(Identifier,ParenGroup("(",StringTemplate(Interpolation(InterpolationStart,Identifier,Invalid,InterpolationEnd)),")"),"."),Statement(Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,ParenGroup("(",Identifier,Invalid,")"),InterpolationEnd)),Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,BracketGroup("[",Number,MissingClose),InterpolationEnd)),"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Invalid,")"),"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Identifier,ParenGroup("(",Identifier,MissingClose),"]"),"."),Statement(Identifier,Operator,Number,"."))
+
+# Each item of a chained statement goes on behind the colon
+
+SELECT: line FROM t1 INTO TABLE @a, name FROM mara INTO TABLE @x.
+WRITE: id, name.
+DATA: BEGIN OF a, type TYPE i, value TYPE string, END OF a, length LIKE a.
+TYPES: BEGIN OF ENUM e, a, to VALUE IS INITIAL, END OF ENUM e.
+SORT: lt BY type id, lt BY name.
+CLEAR: source, target WITH NULL.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,",",Identifier,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,":",Identifier,",",Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,",",Identifier,Keyword,Identifier,"."),Statement(Keyword,":",StructBlock(BEGIN,Keyword,Keyword,Identifier,",",Identifier,",",Identifier,Keyword,OperatorWord,Keyword,",",END),Keyword,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Identifier,",",Identifier,Keyword,Identifier,"."),Statement(Keyword,":",Identifier,",",Identifier,Keyword,Keyword,"."))
+
+# MERGE is a statement of its own
+
+MERGE INTO t USING u ON t~a = u~a WHEN MATCHED THEN UPDATE SET b = u~b.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,InterfaceSelector,Identifier,Operator,Identifier,InterfaceSelector,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Operator,Identifier,InterfaceSelector,Identifier,"."))
+
+# The keyword before a name stays one if the name is spelled like an operator
+
+LOOP AT lt INTO ls.
+ENDLOOP.
+LOOP AT lt ASSIGNING <fs>.
+ENDLOOP.
+READ TABLE lt INTO ls INDEX 1.
+APPEND ls TO lt.
+IF at EQ 1 AND from GE 2 OR current EQ to.
+ENDIF.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,FieldSymbol,"."),ENDLOOP,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Number,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Keywords before an operator and its operand are names
+
+ASSERT id EQ 1.
+ASSERT id EQ -1.
+ASSERT id EQ +1.
+ASSERT id CS 'x'.
+ASSERT id GT <f>.
+ASSERT id GT </ns/f>.
+ASSERT id LT /ns/a.
+ASSERT id EQ !a.
+ASSERT id EQ type.
+ASSERT id EQ lines( lt ).
+ASSERT id EQ CONV i( a ).
+ASSERT id > 1.
+ASSERT id < 1.
+ASSERT id + 1 > 2.
+ASSERT id - 1 > 2.
+ASSERT id * 2 > 2.
+ASSERT id / 2 > 2.
+ASSERT id && 'a' = 'b'.
+ASSERT id NOT IN lt.
+ASSERT id BIT-AND a = b.
+ASSERT id BIT-XOR a = b.
+x = COND #( WHEN type EQ 'A' THEN type ).
+x = strlen( source && text ).
+x = abs( order ** 2 ).
+x = abs( order / 2 ).
+SELECT SINGLE a FROM t WHERE ( order EQ @x ) AND ( source NOT LIKE 'A' ) AND ( source LIKE text ) INTO @y.
+
+==>
+
+Program(Statement(Keyword,Identifier,OperatorWord,Number,"."),Statement(Keyword,Identifier,OperatorWord,Operator,Number,"."),Statement(Keyword,Identifier,OperatorWord,Operator,Number,"."),Statement(Keyword,Identifier,OperatorWord,String,"."),Statement(Keyword,Identifier,OperatorWord,FieldSymbol,"."),Statement(Keyword,Identifier,OperatorWord,FieldSymbol,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,OperatorWord,Keyword,TypeName,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,Operator,Number,"."),Statement(Keyword,Identifier,Operator,Number,Operator,Number,"."),Statement(Keyword,Identifier,Operator,String,Operator,String,"."),Statement(Keyword,Identifier,OperatorWord,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,String,Keyword,Identifier,")"),"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,Operator,Number,")"),"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,Operator,Number,")"),"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,OperatorWord,HostVariable,")"),OperatorWord,ParenGroup("(",Identifier,OperatorWord,Keyword,String,")"),OperatorWord,ParenGroup("(",Identifier,Keyword,Identifier,")"),Keyword,HostVariable,"."))
+
+# Keywords before a name spelled like an operator stay keywords
+
+CREATE OBJECT lt.
+CREATE OBJECT lt TYPE zcl.
+CREATE DATA lt TYPE ty.
+MESSAGE ID lt TYPE 'E' NUMBER 1.
+METHODS m ABSTRACT IMPORTING in TYPE any.
+METHODS m ABSTRACT IMPORTING in TYPE timestamp.
+WRITE AT / a.
+WRITE AT /10 a.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,String,Keyword,Number,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Keyword,Operator,Identifier,"."),Statement(Keyword,Keyword,Operator,Number,Identifier,"."))
+
+# Operators directly behind an operand
+
+x= type.
+x = a+ type.
+
+==>
+
+Program(Statement(Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,Operator,Identifier,"."))
+
+# Parameters, components and variables declared with names like keywords
+
+METHODS m IMPORTING a TYPE i default TYPE /ns/ty.
+METHODS m IMPORTING a TYPE type name TYPE string.
+METHODS m IMPORTING type LIKE </ns/a> name LIKE <a>.
+METHODS m IMPORTING initial TYPE i not LIKE a.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY id type name.
+DATA BEGIN OF common OCCURS 0.
+DATA a TYPE i.
+DATA END OF common.
+x = REDUCE i( INIT s = 0 index LIKE <a> message TYPE /ns/ty number TYPE i FOR y IN lt NEXT s = s + y ).
+x = REDUCE i( INIT initial TYPE i FOR y IN lt NEXT initial = y ).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,FieldSymbol,Identifier,Keyword,FieldSymbol,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,StructBlock(BEGIN,Keyword,Identifier,Keyword,Number,".",Keyword,Identifier,Keyword,TypeName,".",Keyword,END),Keyword,Identifier,"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Operator,Number,Identifier,Keyword,FieldSymbol,Identifier,Keyword,Identifier,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Operator,Identifier,")"),"."),Statement(Identifier,Operator,Keyword,TypeName,ParenGroup("(",Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,")"),"."))
+
+# Methods called like block words
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    METHODS:
+      function IMPORTING a TYPE i,
+      form RETURNING VALUE(b) TYPE i,
+      module ABSTRACT.
+    METHODS
+      interface EXPORTING a TYPE i.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,",",Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."))
+
+# Fields of a RAP entity spelled like keywords
+
+READ ENTITIES OF zr IN LOCAL MODE ENTITY e FIELDS ( id type name status ) WITH CORRESPONDING #( keys ) RESULT DATA(r).
+MODIFY ENTITIES OF zr IN LOCAL MODE ENTITY e UPDATE FIELDS ( type value ) WITH a.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,Identifier,Identifier,Identifier,")"),Keyword,Keyword,Operator,ParenGroup("(",Identifier,")"),Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Identifier,")"),Keyword,Identifier,"."))
+
+# Keywords behind a word that reads as a name
+
+COMMIT ENTITIES IN SIMULATION MODE.
+MODIFY AUGMENTING ENTITIES OF r ENTITY e CREATE FROM c.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# Keywords before IN that no name can follow
+
+NEW-PAGE PRINT ON KEEP IN SPOOL k.
+IMPORT a FROM DATA BUFFER b ACCEPTING PADDING IN CHAR-TO-HEX MODE.
+IMPORT a FROM DATA BUFFER b IGNORING CONVERSION ERRORS IN CHAR-TO-HEX MODE.
+IMPORT a FROM DATA BUFFER b IGNORING STRUCTURE BOUNDARIES IN CHAR-TO-HEX MODE.
+OPEN DATASET d FOR INPUT IN BINARY MODE.
+SHIFT a BY n PLACES IN BYTE MODE.
+SELECT a FROM t USING CLIENTS IN t000 INTO TABLE @lt.
+SELECT a FROM t FOR ALL ENTRIES IN @k WHERE a = @k-a INTO TABLE @lt.
+SELECT a FROM t WHERE entries IN @r AND ( rows IN @s OR errors IN @u ) INTO TABLE @lt.
+IF errors IS INITIAL AND rows IN r.
+ENDIF.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,HostVariable,Keyword,Identifier,Operator,HostVariable,StructureSelector,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,OperatorWord,ParenGroup("(",Identifier,OperatorWord,HostVariable,OperatorWord,Identifier,OperatorWord,HostVariable,")"),Keyword,Keyword,HostVariable,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# FOR with a variable called not
+
+x = VALUE #( FOR not IN lt ( a = not ) ).
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Identifier,ParenGroup("(",Identifier,Operator,Identifier,")"),")"),"."))
+
+# The star behind EXCEPT is no operator
+
+x = CORRESPONDING #( DEEP a DISCARDING DUPLICATES EXCEPT * ).
+x = CORRESPONDING #( a MAPPING b = c EXCEPT * ).
+x = CORRESPONDING #( a MAPPING FROM ENTITY EXCEPT * ).
+x = CORRESPONDING #( a EXCEPT * ).
+x = except * 2.
+
+==>
+
+Program(Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,Keyword,Keyword,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Keyword,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Operator,")"),"."),Statement(Identifier,Operator,Identifier,Operator,Number,"."))
+
+# Options with a value
+
+FORMAT COLOR = a INTENSIFIED = b INVERSE = c HOTSPOT = d INPUT = e FRAMES = f.
+FORMAT COLOR COL_HEADING INTENSIFIED OFF.
+WRITE a COLOR = c INTENSIFIED = d.
+WRITE: a COLOR = c, b HOTSPOT = d.
+READ TABLE lt WITH KEY = x.
+READ TABLE lt INTO ls WITH KEY type = 'A' key = 'B'.
+color = 1.
+f( EXPORTING color = 1 ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,"."),Statement(Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Operator,Identifier,Keyword,Operator,Identifier,"."),Statement(Keyword,":",Identifier,Keyword,Operator,Identifier,",",Identifier,Keyword,Operator,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Operator,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Operator,String,Identifier,Operator,String,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,ParenGroup("(",Keyword,Identifier,Operator,Number,")"),"."))
+
+# READ TABLE that takes no fields or all of them
+
+READ TABLE lt TRANSPORTING NO FIELDS INDEX 1.
+READ TABLE lt TRANSPORTING ALL FIELDS INDEX 1 INTO ls.
+READ TABLE lt INTO ls TRANSPORTING id name.
+READ TABLE lt INTO ls COMPARING id name TRANSPORTING type value.
+READ TABLE lt INTO ls INDEX 1 COMPARING ALL FIELDS.
+READ TABLE lt TRANSPORTING NO FIELDS WHERE id = 1.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Operator,Number,"."))
+
+# Additions behind the value of a declaration
+
+DATA a VALUE b READ-ONLY LIKE LINE OF c.
+CLASS-DATA a(1) VALUE b READ-ONLY LIKE LINE OF c.
+METHODS m IMPORTING a TYPE i DEFAULT b type TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Number,")"),Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Identifier,Keyword,TypeName,"."))
+
+# Brackets behind a keyword
+
+CALL DATABASE PROCEDURE (n) IMPORTING a = b.
+GET BADI b TYPE (n).
+SELECTION-SCREEN TAB (80) a USER-COMMAND b.
+WITH +a AS ( SELECT * FROM t AS b ) WITH ASSOCIATIONS ( b~\_c ) SELECT * FROM +a INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,Identifier,Operator,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,ParenGroup("(",Identifier,")"),"."),Statement(Keyword,Keyword,ParenGroup("(",Number,")"),Identifier,Keyword,Identifier,"."),Statement(Keyword,Operator,Identifier,Keyword,ParenGroup("(",Keyword,Operator,Keyword,Identifier,Keyword,Identifier,")"),Keyword,Keyword,ParenGroup("(",Identifier,Operator,AssociationSelector,Identifier,")"),Keyword,Operator,Keyword,Operator,Identifier,Keyword,Keyword,HostVariable,"."))
+
+# Names assigned behind a template with an embedded expression
+
+CALL METHOD m EXPORTING a = |{ b }| date = c.
+x = f( a = |{ b DATE = ISO }| date = c ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,InterpolationEnd)),Identifier,Operator,Identifier,"."),Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Operator,StringTemplate(Interpolation(InterpolationStart,Identifier,Keyword,Operator,Keyword,InterpolationEnd)),Identifier,Operator,Identifier,")"),"."))
+
+# A further colon in a chained statement is like a blank
+
+DATA: a :TYPE i, :b :TYPE :i.
+ADD :1 TO :type.
+x :+= :1.
+METHODS: a :IMPORTING b TYPE i, type IMPORTING b TYPE i.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,":",Keyword,TypeName,",",":",Identifier,":",Keyword,":",TypeName,"."),Statement(Keyword,":",Number,Keyword,":",Identifier,"."),Statement(Identifier,":",Operator,":",Number,"."),Statement(Keyword,":",Identifier,":",Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,Keyword,TypeName,"."))
+
+# Operands of a chained statement behind an operand
+
+PERFORM f USING a: type, name.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,":",Identifier,",",Identifier,"."))
+
+# A comma in brackets of a chained statement
+
+DELETE: FROM t WHERE a IN ( 'x', 'y' ) AND type = 1, FROM u.
+WRITE: f( a, name ), b.
+CALL METHOD: a->m EXPORTING b = lines( c ) type = 1, a->n.
+
+==>
+
+Program(Statement(Keyword,":",Keyword,Identifier,Keyword,Identifier,OperatorWord,ParenGroup("(",String,",",String,")"),OperatorWord,Identifier,Operator,Number,",",Keyword,Identifier,"."),Statement(Keyword,":",Identifier,ParenGroup("(",Identifier,",",Identifier,")"),",",Identifier,"."),Statement(Keyword,Keyword,":",Identifier,InstanceSelector,Identifier,Keyword,Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Identifier,Operator,Number,",",Identifier,InstanceSelector,Identifier,"."))
+
+# A namespace without a name behind it yet
+
+x = /ns/.
+x = a + /ns/ .
+CALL FUNCTION /ns/.
+SORT lt BY type /ns/.
+
+==>
+
+Program(Statement(Identifier,Operator,Operator,Identifier,Operator,"."),Statement(Identifier,Operator,Identifier,Operator,Operator,Identifier,Operator,"."),Statement(Keyword,Keyword,Operator,Identifier,Operator,"."),Statement(Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Operator,"."))
+
+# Signs behind a keyword that goes on a condition
+
+IF a IS INITIAL AND - b < c OR d IS INITIAL EQUIV - e < f.
+ENDIF.
+IF a NOT BETWEEN - b AND c.
+ENDIF.
+x = COND #( WHEN a IS INITIAL THEN - b ).
+LOOP AT lt INTO ls GROUP BY - ls-a.
+ENDLOOP.
+SELECT a FROM t CLIENT SPECIFIED WHERE - a = 1 INTO TABLE @lt.
+x = CORRESPONDING #( lt DISCARDING DUPLICATES EXCEPT * ).
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,OperatorWord,Identifier,OperatorWord,Keyword,OperatorWord,Operator,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,OperatorWord,Operator,Identifier,OperatorWord,Identifier,"."),ENDIF,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Keyword,Keyword,Operator,Identifier,")"),"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Operator,Identifier,StructureSelector,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Operator,Identifier,Operator,Number,Keyword,Keyword,HostVariable,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Identifier,Keyword,Keyword,Keyword,Operator,")"),"."))
+
+# Names spelled like block words behind the words that declare or call them
+
+CLASS case DEFINITION.
+  PUBLIC SECTION.
+    METHODS case IMPORTING a TYPE i.
+    CLASS-METHODS case IMPORTING a TYPE i.
+    CLASS-DATA case TYPE i.
+ENDCLASS.
+INTERFACE case PUBLIC.
+  TYPES case TYPE i.
+  CONSTANTS case TYPE i VALUE 1.
+ENDINTERFACE.
+CLASS case IMPLEMENTATION.
+  METHOD case.
+    STATICS case TYPE i.
+  ENDMETHOD.
+  METHOD case BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
+  ENDMETHOD.
+ENDCLASS.
+FORM case.
+  DATA case TYPE i.
+  PERFORM case.
+ENDFORM.
+FORM case USING a.
+  PERFORM case USING a.
+ENDFORM.
+FUNCTION case.
+ENDFUNCTION.
+MODULE case INPUT.
+ENDMODULE.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,".")),ENDCLASS,"."),InterfaceBlock(BlockHeader(INTERFACE,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),ENDINTERFACE,"."),ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),ENDMETHOD,"."),ENDCLASS,"."),FormBlock(BlockHeader(FORM,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,"."),ENDFORM,"."),FormBlock(BlockHeader(FORM,Identifier,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,"."),ENDFORM,"."),FunctionBlock(BlockHeader(FUNCTION,Identifier,"."),ENDFUNCTION,"."),ModuleBlock(BlockHeader(MODULE,Identifier,Keyword,"."),ENDMODULE,"."))
+
+# Block words that IS, BETWEEN and EQUIV follow or that they await
+
+IF case IS INITIAL OR case BETWEEN 1 AND 2.
+ENDIF.
+IF a =
+  loop EQUIV b = c.
+ENDIF.
+IF a BETWEEN
+  loop AND c.
+ENDIF.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,Identifier,OperatorWord,Keyword,OperatorWord,Identifier,OperatorWord,Number,OperatorWord,Number,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,Operator,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),ENDIF,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ENDIF,"."))
+
+# Words that start statements, first on a line in a list of names
+
+SORT lt BY id
+  message.
+SELECT id
+  message FROM t INTO TABLE lt.
+SELECT SINGLE id
+  message FROM t INTO ls.
+SELECT DISTINCT id
+  message FROM t INTO TABLE lt.
+READ TABLE lt INTO ls COMPARING id
+  message.
+TYPES tt TYPE SORTED TABLE OF ty WITH UNIQUE KEY id
+  message.
+TYPES tt TYPE HASHED TABLE OF ty WITH UNIQUE HASHED KEY k COMPONENTS id
+  message.
+READ TABLE lt INTO ls TRANSPORTING NO FIELDS WITH KEY id = 1.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Operator,Number,"."))
+
+# Methods called like block words that can start in a class, first on a line
+
+CLASS c DEFINITION.
+  PUBLIC SECTION.
+    METHODS:
+      function CHANGING c TYPE i,
+      form RAISING cx,
+      module EXCEPTIONS e,
+      method REDEFINITION,
+      interface REDEFINITION,
+      define FINAL REDEFINITION,
+      initialization FOR EVENT e OF c.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,":",Identifier,Keyword,Identifier,Keyword,TypeName,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,Identifier,",",Identifier,Keyword,",",Identifier,Keyword,",",Identifier,Keyword,Keyword,",",Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,".")),ENDCLASS,"."))
+
+# VALUE( ) of the parameters of a class event
+
+CLASS-EVENTS e EXPORTING VALUE(p) TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
+# A parameter called in with a type spelled like a keyword
+
+METHODS m IMPORTING a TYPE i OPTIONAL CHANGING in TYPE timestamp.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Keyword,Identifier,Keyword,TypeName,"."))
+
+# IN behind each word that starts a condition
+
+IF NOT a IN r AND b IN r OR c IN r EQUIV d IN r.
+ELSEIF a IN r.
+ENDIF.
+WHILE a IN r.
+ENDWHILE.
+CHECK a IN r.
+ASSERT a IN r.
+WAIT UNTIL a IN r.
+x = COND #( WHEN a IN r THEN b ).
+SELECT a FROM t JOIN u ON a IN @r WHERE b IN @r GROUP BY a HAVING a IN @r INTO TABLE @lt.
+
+==>
+
+Program(IfBlock(BlockHeader(IF,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,"."),ElseIfBranch(BlockHeader(ELSEIF,Identifier,OperatorWord,Identifier,".")),ENDIF,"."),WhileBlock(BlockHeader(WHILE,Identifier,OperatorWord,Identifier,"."),ENDWHILE,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,Identifier,OperatorWord,Identifier,Keyword,Identifier,")"),"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Keyword,Identifier,Keyword,Identifier,OperatorWord,HostVariable,Keyword,Keyword,HostVariable,"."))
+
+# KEY as a parameter of a report
+
+SUBMIT zrep WITH key = lv AND RETURN.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Operator,Identifier,OperatorWord,Keyword,"."))
+
+# DESCRIBE with names spelled like operators
+
+DESCRIBE FIELD in TYPE t1.
+DESCRIBE FIELD like LENGTH l1 IN BYTE MODE.
+DESCRIBE FIELD is TYPE t1.
+DESCRIBE TABLE in LINES n1.
+DESCRIBE TABLE like LINES n1.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,"."))
+
+# Size and index of a group
+
+LOOP AT lt INTO ls GROUP BY ( a = ls-a b = GROUP SIZE c = GROUP INDEX ).
+ENDLOOP.
+
+==>
+
+Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,Operator,Identifier,StructureSelector,Identifier,Identifier,Operator,Keyword,Keyword,Identifier,Operator,Keyword,Keyword,")"),"."),ENDLOOP,"."))
+
+# Host variables with a length
+
+SELECT a FROM t WHERE b = @lv(3) AND c = @value(3) INTO TABLE @lt.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),OperatorWord,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostVariable,"."))
+
+# A host name before a bracket that opens no declaration
+
+SELECT SINGLE a FROM t WHERE b = @get( 1 ) INTO @dat( c ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,HostVariable,ParenGroup("(",Identifier,")"),"."))
+
+# A type directly before its period and the next statement
+
+DATA a TYPE type.DATA b TYPE i.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,"."))
+
+# Parameters of a macro outside of its definition
+
+x = &1 + 1.
+IF &1 = 2.
+ENDIF.
+
+==>
+
+Program(Statement(Identifier,Operator,MacroParameter,Operator,Number,"."),IfBlock(BlockHeader(IF,MacroParameter,Operator,Number,"."),ENDIF,"."))
+
+# A host variable called data with a length declares nothing
+
+SELECT a FROM t WHERE b = @data(12) INTO TABLE @DATA(d).
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# METHODS and EVENTS inside of a statement
+
+CLASS c DEFINITION FOR EVENTS OF e.
+  PUBLIC SECTION.
+    INTERFACES i ALL METHODS ABSTRACT.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,".")),ENDCLASS,"."))
+
+# Operands side by side called like comparison operators
+
+PERFORM f USING ls lt CHANGING m z.
+x = CORRESPONDING #( BASE ( ls ) lt ).
+CONCATENATE a lt ls INTO DATA(b) IN BYTE MODE.
+REPLACE ALL OCCURRENCES OF a IN b WITH c IN BYTE MODE.
+SORT lt BY x y z.
+WRITE 10 o.
+MESSAGE e507(0m) INTO z.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,ParenGroup("(",Identifier,")"),Identifier,")"),"."),Statement(Keyword,Identifier,Identifier,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Number,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Number,Identifier,")"),Keyword,Identifier,"."))
+
+# Calculations behind words that start no condition
+
+DO a DIV b TIMES.
+ENDDO.
+CALL FUNCTION 'F' EXPORTING a = b MOD c d = e BIT-AND f g = h BIT-OR i j = k BIT-XOR l.
+READ TABLE lt INTO ls WITH KEY a = b MOD c.
+LOOP AT lt INTO ls GROUP BY a MOD 2.
+ENDLOOP.
+MULTIPLY a BY b DIV c.
+
+==>
+
+Program(DoBlock(BlockHeader(DO,Identifier,OperatorWord,Identifier,Keyword,"."),ENDDO,"."),Statement(Keyword,Keyword,String,Keyword,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,Identifier,Operator,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Operator,Identifier,OperatorWord,Identifier,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,OperatorWord,Number,"."),ENDLOOP,"."),Statement(Keyword,Identifier,Keyword,Identifier,OperatorWord,Identifier,"."))
+
+# Comparison operators without a condition word before them
+
+SUBMIT r WITH a EQ b WITH c CP d.
+my_macro a EQ b.
+SELECT a FROM t WHERE CASE b WHEN 1 THEN c ELSE d END EQ e INTO TABLE @lt.
+DEFINE m.
+  IF &1 EQ &2 AND lv_&1 NE &2-x.
+  x = &1 MOD 2.
+END-OF-DEFINITION.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,OperatorWord,Identifier,Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Identifier,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Identifier,Keyword,Identifier,Keyword,OperatorWord,Identifier,Keyword,Keyword,HostVariable,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),Keyword,MacroParameter,OperatorWord,MacroParameter,OperatorWord,Identifier,MacroParameter,OperatorWord,MacroParameter,StructureSelector,Identifier,".",Identifier,Operator,MacroParameter,OperatorWord,Number,".",END_OF_DEFINITION,"."))
+
+# Keywords behind a list of names, and behind one name where no list stands
+
+DATA lt TYPE SORTED TABLE OF ty WITH NON-UNIQUE KEY left value right VALUE IS INITIAL.
+SELECT a FROM t ORDER BY a OFFSET 5 INTO TABLE @lt.
+READ TABLE lt INTO ls TRANSPORTING a INDEX i.
+DESCRIBE FIELD a TYPE ty COMPONENTS n LENGTH l IN BYTE MODE.
+SHIFT a BY n LEFT.
+DELETE lt USING KEY k INDEX i.
+x = lt[ KEY k INDEX i ].
+SELECT SINGLE a, \_b[ (*) LEFT OUTER ]-c AS d FROM t INTO @ls.
+SELECT a FROM t PROVIDED BY b LEFT OUTER JOIN u ON a = b INTO TABLE @lt.
+MODIFY ENTITIES OF a ENTITY b CREATE FROM c RELATING TO d BY e FAILED f.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Identifier,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Keyword,Identifier,Keyword,Identifier,"]"),"."),Statement(Keyword,Keyword,Identifier,",",AssociationSelector,Identifier,BracketGroup("[",ParenGroup("(",Operator,")"),Keyword,Keyword,"]"),StructureSelector,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."))

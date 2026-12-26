@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 
 import {
   type Completion,
   CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
+import { insertNewlineAndIndent } from '@codemirror/commands';
 import {
   ensureSyntaxTree,
   foldable,
   getIndentation,
   IndentContext,
+  indentOnInput,
   indentRange,
+  indentService,
+  indentUnit,
   matchBrackets,
   syntaxTree,
 } from '@codemirror/language';
-import { EditorState, type Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, Transaction } from '@codemirror/state';
 import { type EditorView, keymap } from '@codemirror/view';
 import * as entry from 'codemirror-lang-abap';
 import { parser } from 'lezer-abap';
@@ -29,12 +33,10 @@ import {
   abapSnippets,
 } from '../src/index.ts';
 import { ADDITIONS, COMMON_STATEMENTS } from '../src/statements.ts';
+import { parsed } from './parsed.ts';
 
 function stateOf(doc: string, config?: Parameters<typeof abap>[0]): EditorState {
-  const state = EditorState.create({ doc, extensions: abap(config) });
-  ensureSyntaxTree(state, doc.length, 5000);
-  // ensureSyntaxTree finishes the parse; an update moves the finished tree into the state.
-  return state.update({}).state;
+  return parsed(doc, abap(config));
 }
 
 /** Calls abapCompletion synchronously. */
@@ -80,9 +82,8 @@ const path = (doc: string) =>
 function keywordsOffered(doc: string, config?: Parameters<typeof abap>[0]) {
   const state = stateOf(doc, config);
   const [source] = state.languageDataAt<typeof abapCompletion>('autocomplete', doc.length);
-  const result = source?.(
-    new CompletionContext(state, doc.length, true),
-  ) as CompletionResult | null;
+  assert.ok(source);
+  const result = source(new CompletionContext(state, doc.length, true)) as CompletionResult | null;
   return new Set(result?.options.filter((o) => o.type === 'keyword').map((o) => o.label));
 }
 
@@ -132,25 +133,80 @@ function enterIndent(doc: string): number | null {
 }
 
 /**
- * Runs the key binding of `abap(config)` for `key` with the cursor at the `|` in `doc` (or the
+ * The document after typing `text` character by character, where Enter indents each new line. The
+ * clock stands still, which gives each edit all the time it takes to parse.
+ */
+function typeText(t: TestContext, text: string): string {
+  t.mock.method(Date, 'now', () => 0);
+  let state = stateOf('', { closeBlocks: false });
+  state = state.update({ effects: StateEffect.appendConfig.of(indentOnInput()) }).state;
+  const dispatch = (tr: Transaction) => {
+    state = tr.state;
+  };
+  for (const char of text) {
+    if (char === '\n') insertNewlineAndIndent({ state, dispatch });
+    else dispatch(state.update(state.replaceSelection(char), { userEvent: 'input.type' }));
+  }
+  return state.doc.toString();
+}
+
+/**
+ * Runs the key binding of `abap()` for `key` with the cursor at the `|` in `doc` (or the
  * selection between two `|`): the document after it with `|` at the cursor, or null when the
  * binding leaves the key to the next one.
  */
-function press(key: string, doc: string, config?: Parameters<typeof abap>[0]): string | null {
+function press(key: string, doc: string): string | null {
   const [anchor = 0, head = anchor] = [...doc.matchAll(/\|/gu)].map((m, i) => m.index - i);
-  const view = {
-    state: stateOf(doc.replaceAll('|', ''), config).update({ selection: { anchor, head } }).state,
-    dispatch(tr: Transaction) {
-      this.state = tr.state;
-    },
-  };
-  const binding = view.state
+  const state = stateOf(doc.replaceAll('|', '')).update({ selection: { anchor, head } }).state;
+  const edit = runKey(state, key);
+  if (!edit) return null;
+  const cursor = edit.state.selection.main.head;
+  return `${edit.state.sliceDoc(0, cursor)}|${edit.state.sliceDoc(cursor)}`;
+}
+
+/** What the registered binding of `key` returns, and the transactions it dispatches. */
+function tryKey(state: EditorState, key: string) {
+  const binding = state
     .facet(keymap)
     .flat()
     .find((b) => b.key === key);
-  if (!binding?.run?.(view as unknown as EditorView)) return null;
-  const cursor = view.state.selection.main.head;
-  return `${view.state.sliceDoc(0, cursor)}|${view.state.sliceDoc(cursor)}`;
+  assert.ok(binding?.run, `missing key binding for ${key}`);
+  const edits: Transaction[] = [];
+  const handled = binding.run({
+    state,
+    dispatch: (tr: Transaction) => edits.push(tr),
+  } as unknown as EditorView);
+  return { handled, edits };
+}
+
+/** The transaction the binding of `key` dispatches. A declined key must dispatch nothing. */
+function runKey(state: EditorState, key: string) {
+  const { handled, edits } = tryKey(state, key);
+  assert.equal(edits.length, handled ? 1 : 0, key);
+  return edits[0];
+}
+
+/** Whether Enter at the `|` makes the editor parse more of `doc`. */
+function parsesOnEnter(doc: string): boolean {
+  const state = EditorState.create({
+    doc: doc.replace('|', ''),
+    selection: { anchor: doc.indexOf('|') },
+    extensions: abap(),
+  });
+  assert.ok(syntaxTree(state).length < state.doc.length);
+  tryKey(state, 'Enter');
+  return syntaxTree(state.update({}).state).length > syntaxTree(state).length;
+}
+
+/** What Mod-/ does to the lines from `from` on, with a clock that lets no parse end. */
+function commentUnparsed(t: TestContext, state: EditorState, from: string) {
+  const anchor = state.doc.toString().indexOf(from);
+  const selected = state.update({ selection: { anchor, head: state.doc.length } }).state;
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 1000));
+  const { handled, edits } = tryKey(selected, 'Mod-/');
+  t.mock.restoreAll();
+  return { handled, text: edits.map((edit) => edit.newDoc.sliceString(anchor)) };
 }
 
 /** Fold range of a 1-based line, as text, or null. */
@@ -203,10 +259,11 @@ describe('codemirror-lang-abap', () => {
       'INTERFACE lif. INTERFACES lif. METHODS a. ENDINTERFACE.',
       'INTERFACE lif1. INTERFACES lif2. METHODS b. ENDINTERFACE.',
       'INTERFACE lif2. INTERFACES lif1. METHODS c. ENDINTERFACE.',
+      'DATA: lo TYPE REF TO lif, lo1 TYPE REF TO lif1.',
       '',
     ].join('\n');
-    assert.deepEqual(labelsAt(`${doc}lif~`), new Set(['a']));
-    assert.deepEqual(labelsAt(`${doc}lif1~`), new Set(['b', 'lif2~c']));
+    assert.deepEqual(labelsAt(`${doc}lo->`), new Set(['a']));
+    assert.deepEqual(labelsAt(`${doc}lo1->`), new Set(['b', 'lif2~c']));
   });
 
   it('reads declarations past comments and pragmas between their tokens', () => {
@@ -340,7 +397,7 @@ describe('codemirror-lang-abap', () => {
     assert.deepEqual(state.languageDataAt('wordChars', 0), ['/%$']);
   });
 
-  it('reindents a line once a closer, branch, section or event word alone on it is complete', () => {
+  it('reindents a line that a block word starts at each blank and at its period', () => {
     const [pattern] = stateOf('x = 1.').languageDataAt<RegExp>('indentOnInput', 0);
     assert.ok(pattern);
     for (const line of [
@@ -357,7 +414,8 @@ describe('codemirror-lang-abap', () => {
       'AT PF12.',
       'END-OF-DEFINITION.',
       '  FORM ',
-      'class ',
+      'class c definition ',
+      '  GET node LATE.',
       '  )',
       ']',
     ]) {
@@ -366,6 +424,7 @@ describe('codemirror-lang-abap', () => {
     for (const line of [
       '  ENDIF',
       '  ENDIF. x = 1',
+      '  FORM f. x = 1.',
       '  WHEN 1',
       'endif_flag',
       '  elsewhere',
@@ -373,10 +432,92 @@ describe('codemirror-lang-abap', () => {
       '  cleanup(',
       '  endif-',
       'class-',
+      // END closes a block together with OF only.
+      '  end = 1.',
       '  x = 1.',
     ]) {
       assert.ok(!pattern.test(line), line);
     }
+  });
+
+  it('lays code out while it is typed as the pretty printer does afterwards', (t) => {
+    const doc = [
+      'CLASS c DEFINITION.',
+      '  PUBLIC SECTION.',
+      '    TYPES:',
+      '      BEGIN OF s,',
+      '        a TYPE i,',
+      '        BEGIN OF u,',
+      '          b TYPE i,',
+      '        END  OF u,',
+      '      END OF s,',
+      '      t TYPE i.',
+      '    DATA: BEGIN OF d,',
+      '            a TYPE i,',
+      '          END OF d.',
+      '    TYPES BEGIN OF p.',
+      '    TYPES a TYPE i.',
+      '    TYPES END OF p.',
+      '  PRIVATE SECTION.',
+      '    METHODS m.',
+      'ENDCLASS.',
+      'CLASS c IMPLEMENTATION.',
+      '  METHOD m.',
+      '    TRY.',
+      '        IF a = 1.',
+      '          x = f(',
+      '            a = lt[',
+      '              1',
+      '            ]',
+      '          ).',
+      '        ELSEIF b = 1.',
+      '          LOOP AT lt INTO ls.',
+      '            x = 1.',
+      '          ENDLOOP.',
+      '        ELSE.',
+      '          x = 2.',
+      '        ENDIF.',
+      '      CATCH cx.',
+      '        CASE a.',
+      '          WHEN 1.',
+      '            x = 1.',
+      '          WHEN OTHERS.',
+      '            x = 2.',
+      '        ENDCASE.',
+      '      CLEANUP.',
+      '        x = 3.',
+      '    ENDTRY.',
+      '  ENDMETHOD.',
+      'ENDCLASS.',
+      'START-OF-SELECTION.',
+      '  x = 1.',
+      'AT SELECTION-SCREEN.',
+      '  x = 2.',
+      'GET spfli.',
+      '  GET TIME STAMP FIELD ts.',
+      'GET spfli LATE.',
+      '  x = 2.',
+      'CLASS d DEFINITION INHERITING FROM c.',
+      'ENDCLASS.',
+      'CLASS d IMPLEMENTATION.',
+      '  METHOD a.',
+      '    INTERFACE i LOAD.',
+      '  METHOD b.',
+      '    x = 2.',
+      'FORM e.',
+      '  IF a = 1.',
+      '    x = 3.',
+      'FORM f USING a.',
+      '  x = 3.',
+      'ENDFORM.',
+      'DEFINE d.',
+      '  DO &1 TIMES.',
+      '    x = &2.',
+      '  ENDDO.',
+      'END-OF-DEFINITION.',
+    ].join('\n');
+    assert.equal(typeText(t, doc.replaceAll(/^ +/gmu, '')), doc);
+    assert.equal(reindent(doc), doc);
   });
 
   it('indents names that start like a closer or branch as body lines', () => {
@@ -455,6 +596,10 @@ describe('codemirror-lang-abap', () => {
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS a.\nENDCLASS.', 'METHODS a.', 4],
       ['CLASS c IMPLEMENTATION.\n  METHOD m.\n  ENDMETHOD.\nENDCLASS.', 'ENDMETHOD.', 2],
       ['x = 1.\ny = 2.', 'x = 1.', 0],
+      // In a block without its END, also before the next one.
+      ['CASE a.\n  WHEN 1.', 'WHEN 1.', 4],
+      ['TRY.\n  CATCH cx.\n    x = 1.', 'x = 1.', 4],
+      ['CLASS c IMPLEMENTATION.\n  METHOD m.\n    IF a.\n      x = 1.\n  METHOD n.', 'x = 1.', 6],
     ];
     for (const [doc, after, expected] of cases) {
       const state = stateOf(doc);
@@ -476,8 +621,9 @@ describe('codemirror-lang-abap', () => {
     // Enter in front of a `*` comment leaves it a comment.
     const pos = doc.indexOf('* note');
     assert.equal(getIndentation(new IndentContext(state, { simulateBreak: pos }), pos), 0);
-    // A `*` that Enter moves off a line of code is a multiplication, not a comment.
+    // A `*` that Enter moves to a line of its own is a multiplication, not a comment.
     assert.equal(enterIndent('METHOD m.\n  lv = 2 |* 3.\nENDMETHOD.'), 4);
+    assert.equal(enterIndent('lv = 2\n  |* 3.'), 2);
   });
 
   it('continues a statement after a trailing comment', () => {
@@ -519,11 +665,11 @@ describe('codemirror-lang-abap', () => {
     // The word being typed is no declared name.
     assert.ok(!result.labels.includes('lv:variable'));
     assert.ok(result.options.some((o) => o.label === 'try' && o.apply));
-    assert.equal(complete("x = 'ab"), null);
-    assert.equal(complete('" note'), null);
-    assert.equal(complete('x = |te'), null);
+    assert.ok(complete("x = 'ab") === null);
+    assert.ok(complete('" note') === null);
+    assert.ok(complete('x = |te') === null);
     assert.ok(complete('x = |{ lv'));
-    assert.equal(complete('x = 1. '), null);
+    assert.ok(complete('x = 1. ') === null);
     assert.ok(complete('x = 1. ', true));
   });
 
@@ -551,7 +697,7 @@ describe('codemirror-lang-abap', () => {
     const shadowPos = shadowing.indexOf('x = lv') + 'x = lv'.length;
     const shadowed = completeAt(stateOf(shadowing), shadowPos, false);
     assert.equal(shadowed?.options.filter((o) => o.label === 'gv_count').length, 1);
-    assert.equal(completeAt(stateOf(String.raw`x = |a\n`), 8, true), null);
+    assert.ok(completeAt(stateOf(String.raw`x = |a\n`), 8, true) === null);
   });
 
   it('offers each snippet as code that parses into its block, statement or expression', () => {
@@ -657,9 +803,9 @@ describe('codemirror-lang-abap', () => {
     assert.ok(!valid('a b'));
     assert.ok(!valid('a('));
     assert.ok(!valid('a<'));
-    assert.equal(complete('x = 1 ##NEED'), null);
+    assert.ok(complete('x = 1 ##NEED') === null);
     // A component of a structure the document does not type: nothing to offer.
-    assert.equal(complete('x = ls-com', true), null);
+    assert.ok(complete('x = ls-com', true) === null);
   });
 
   it('keeps the names of forms, function modules and dialog modules local', () => {
@@ -691,7 +837,8 @@ describe('codemirror-lang-abap', () => {
     assert.ok(labelsAt(doc, doc.indexOf('ENDFORM')).has('lv_form'));
     assert.ok(!labelsAt(doc, doc.indexOf('FORM f.')).has('lv_form'));
     const options = completeAt(stateOf(doc), doc.length, true)?.options;
-    assert.ok(options?.every((o) => typeof o.label === 'string' && o.label !== ''));
+    assert.ok(options?.length);
+    assert.ok(options.every((o) => typeof o.label === 'string' && o.label !== ''));
   });
 
   it('completes the names declared with TYPE or LIKE, not other names', () => {
@@ -983,6 +1130,10 @@ describe('codemirror-lang-abap', () => {
       name: '',
     });
     assert.deepEqual(path('x = NEW lcl( )->'), { path: ['NEW lcl( )', '->'], name: '' });
+    assert.deepEqual(path('x = VALUE lcl=>ty( a = 1 )-sub-co'), {
+      path: ['VALUE lcl=>ty( )', '-', 'sub', '-'],
+      name: 'co',
+    });
     assert.deepEqual(path('x = lt[ 1 ]-'), { path: ['lt[ ]', '-'], name: '' });
     assert.deepEqual(path('x = lt[ 1 ]-co'), { path: ['lt[ ]', '-'], name: 'co' });
     assert.deepEqual(path('x = lo->items[ key = val ]-sub-'), {
@@ -1022,7 +1173,7 @@ describe('codemirror-lang-abap', () => {
       'SELECT * FROM t INTO TABLE @DATA(lt',
       'READ TABLE lt INTO data(ls',
     ]) {
-      assert.equal(complete(doc, true), null, doc);
+      assert.ok(complete(doc, true) === null, doc);
     }
     assert.ok(labelsAt('x = zdata(').has('DATA'));
     assert.ok(labelsAt('DATA(lv) = 1.\nx = l').has('lv'));
@@ -1035,7 +1186,7 @@ describe('codemirror-lang-abap', () => {
       'x = 1.\nFINAL( lv',
       'SELECT * FROM t INTO @DATA( lt',
     ]) {
-      assert.equal(complete(doc, true), null, doc);
+      assert.ok(complete(doc, true) === null, doc);
     }
     const method = 'DATA lv_name TYPE i.\nx = lo->data( lv';
     assert.ok(labelsAt(method).has('lv_name'));
@@ -1045,7 +1196,7 @@ describe('codemirror-lang-abap', () => {
     const doc = `${'x = 1.\n'.repeat(50_000)}DATA( na`;
     const state = EditorState.create({ doc, extensions: abap() });
     assert.ok(syntaxTree(state).length < doc.length);
-    assert.equal(abapCompletion(new CompletionContext(state, doc.length, true)), null);
+    assert.ok(abapCompletion(new CompletionContext(state, doc.length, true)) === null);
   });
 
   it('matches END OF back to its BEGIN OF', () => {
@@ -1070,7 +1221,7 @@ describe('codemirror-lang-abap', () => {
     const before = stateOf(doc);
     assert.equal(foldText(before, 52), `\n${body}`);
     const edited = before.update({ changes: { from: 0, insert: '* note\n' } }).state;
-    ensureSyntaxTree(edited, edited.doc.length, 5000);
+    assert.ok(ensureSyntaxTree(edited, edited.doc.length, 5000));
     assert.equal(foldText(edited.update({}).state, 53), `\n${body}`);
   });
 
@@ -1089,35 +1240,172 @@ describe('codemirror-lang-abap', () => {
       'CONSTANTS:\n  BEGIN OF c_x,\n    a TYPE i VALUE 1,\n  END OF c_x.',
       'DATA: a TYPE i,\n      b TYPE i.',
       'IF a = 1\nOR b = 2.\n  x = 1.\nENDIF.',
+      'x = a +\nb.',
+      'DATA(\n  lv) = 1.',
+      'x = lt[\n      a = 1\n      b = 2 ].',
+      'x = |{ a\n      }b|.',
       'METHOD m.\n  TYPES BEGIN OF ty.\n  TYPES a TYPE i.\n  TYPES END OF ty.\nENDMETHOD.',
       'TYPES:\n  BEGIN OF ty.\n    INCLUDE TYPE ty_base.\nTYPES: b TYPE i,\n  END OF ty.',
       'x = |a{\n  b }c|.\ny = f(\n      a = 1\n    )->g( ).',
+      'DEFINE m.\n  &1 = f( a = 1\n          b = &2 ).\n  CALL FUNCTION f\n    EXPORTING\n      a = &3.\nEND-OF-DEFINITION.',
+      'a = b * c.',
     ];
     for (const doc of docs) assert.equal(reindent(doc), doc);
-    // A continuation line moves with its statement's first line.
+    // A continuation line moves with its statement's first line, also in a structure with periods.
     assert.equal(
       reindent('METHOD m.\nMETHODS run\n  IMPORTING\n    iv TYPE i.\nENDMETHOD.'),
       'METHOD m.\n  METHODS run\n    IMPORTING\n      iv TYPE i.\nENDMETHOD.',
     );
+    assert.equal(
+      reindent('TYPES BEGIN OF ty.\n  TYPES: a TYPE i,\n         b TYPE i.\nTYPES END OF ty.'),
+      'TYPES BEGIN OF ty.\nTYPES: a TYPE i,\n       b TYPE i.\nTYPES END OF ty.',
+    );
+  });
+
+  it('indents a branch by its first word, also with a statement behind it', () => {
+    const doc = 'CASE a.\n  WHEN 1. x = 1.\n    y = 1.\n\n    z = 1.\nENDCASE.';
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  });
+
+  it('lines the words of a block up while a block in it or before it is unclosed', () => {
+    for (const lines of [
+      ['FORM a.', '  x = 1.', 'FORM b.', '  x = 1.', 'ENDFORM.'],
+      ['INTERFACE i.', '  METHODS m.', 'INTERFACE j.', '  METHODS m.', 'ENDINTERFACE.'],
+      ['CLASS c DEFINITION.', '  PUBLIC SECTION.', '    METHODS m.', 'CLASS c IMPLEMENTATION.'],
+      ['CLASS c IMPLEMENTATION.', '  METHOD m.', '    IF a.', '      x = 1.', '  METHOD n.'],
+      ['CLASS c IMPLEMENTATION.', '  METHOD m.', '    x = 1.', 'ENDCLASS.'],
+      ['IF a.', '  LOOP AT t.', '    x = 1.', 'ELSE.', '  y = 1.', 'ENDIF.'],
+      ['TRY.', '    IF a.', '      x = 1.', '  CATCH cx.', '    y = 1.', 'ENDTRY.'],
+      ['CASE a.', '  WHEN 1.', '    IF b.', '      x = 1.', '  WHEN 2.', 'ENDCASE.'],
+      ['IF a.', '  LOOP AT t.', '    DO.', '      x = 1.', 'ENDIF.', 'y = 1.'],
+      ['FORM a.', '  IF a.', '    x = 1.', '    " c', 'FORM b.'],
+    ]) {
+      const doc = lines.join('\n');
+      assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+      assert.equal(reindent(doc.replaceAll(/^/gmu, '     ')), doc);
+    }
+  });
+
+  it('reindents a line left of its statement as a new line there', () => {
+    const cases = [
+      ['x = 1 +\n2.', 'x = 1 +\n    2.'],
+      ['x = f( a = 1\nb = 2\n).', 'x = f( a = 1\n         b = 2\n       ).'],
+      ['x = f(\na = 1\n).', 'x = f(\n    a = 1\n  ).'],
+      ['x = lt[ a = 1\nb = 2\n].', 'x = lt[ a = 1\n          b = 2\n        ].'],
+      ['x = |a{ b\n+ 1\n}c|.', 'x = |a{ b\n          + 1\n        }c|.'],
+      [
+        'DATA: BEGIN OF s,\na TYPE i,\nEND OF s.',
+        'DATA: BEGIN OF s,\n          a TYPE i,\n        END OF s.',
+      ],
+    ];
+    for (const [doc, expected] of cases) {
+      assert.equal(
+        reindent(`METHOD m.\n  ${doc}\nENDMETHOD.`),
+        `METHOD m.\n  ${expected}\nENDMETHOD.`,
+      );
+    }
+  });
+
+  it('starts each part of a structure with periods in between where the first one starts', () => {
+    assert.equal(
+      reindent(
+        'METHOD m.\n  TYPES BEGIN OF s.\n    TYPES include TYPE i.\nINCLUDE TYPE t.\n TYPES END OF s.\nENDMETHOD.',
+      ),
+      'METHOD m.\n  TYPES BEGIN OF s.\n  TYPES include TYPE i.\n          INCLUDE TYPE t.\n  TYPES END OF s.\nENDMETHOD.',
+    );
+    for (const doc of [
+      'TYPES BEGIN OF s.|\nTYPES END OF s.',
+      'TYPES BEGIN OF s. " c|\nTYPES END OF s.',
+      'TYPES BEGIN OF s.\nTYPES a TYPE i.|',
+      'DATA: BEGIN OF s,\n        a TYPE i. " c|',
+    ]) {
+      assert.equal(enterIndent(doc), 0, doc);
+    }
+  });
+
+  it('goes on with a statement in a structure as with one outside', () => {
+    const start = 'FORM f.\n  DATA: BEGIN OF s.\n          INCLUDE TYPE t.\n';
+    const end = '\n  DATA: END OF s.';
+    const cases: [string, number][] = [
+      ['DATA: a TYPE i,|', 8],
+      ['DATA: a TYPE i,\n        b TYPE i,|', 8],
+      ['DATA a|', 4],
+      ['DATA a TYPE i.|', 2],
+      ['DATA: BEGIN OF u,|\n        END OF u.', 10],
+      ['DATA: BEGIN OF u,\n          b TYPE i,\n        END OF u,|', 8],
+    ];
+    for (const [line, expected] of cases) {
+      // The structure may lack its END OF while it is typed.
+      for (const rest of [end, ''])
+        assert.equal(enterIndent(`${start}  ${line}${rest}\nENDFORM.`), expected, line + rest);
+    }
+    assert.equal(enterIndent(`${start}  DATA: END OF s,|\nENDFORM.`), 8);
+    assert.equal(enterIndent('FORM f.\n  DATA: BEGIN OF s,|\nENDFORM.'), 10);
+    assert.equal(enterIndent('FORM f.\n  DATA BEGIN OF s.|\nENDFORM.'), 2);
+    // Its END OF ends the structure before the comma, and its DATA may be missing too.
+    assert.equal(enterIndent('DATA: BEGIN OF s,\n        a TYPE i,\n      END OF s|'), 6);
+    assert.equal(enterIndent('BEGIN OF s,\n      a TYPE i,|'), 2);
+  });
+
+  it('leaves the lines of native SQL where they are', (t) => {
+    const amdp = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
+    for (const [header, closer] of [
+      ['EXEC SQL.', 'ENDEXEC.'],
+      [amdp, 'ENDMETHOD.'],
+    ]) {
+      // The blanks before `b` are part of a literal.
+      const body = "\n      IF :a = 1 THEN\n x = 'a\n   b';\n        ELSE\n  \" note\n  \n    )\n";
+      assert.equal(reindent(`  ${header}${body}    ${closer}`), `${header}${body}${closer}`);
+      // Enter starts each line one level in. Typing `ELSE ` or `)` behind more blanks keeps them.
+      const typed = ['SELECT', '  CASE', '    WHEN a THEN 1', '    ELSE 2', '  )', '  END IF;'];
+      assert.equal(
+        typeText(t, `${header}\n${typed.join('\n')}\n${closer}`),
+        `${header}\n  ${typed.join('\n  ')}\n${closer}`,
+      );
+    }
+    const macro =
+      'DEFINE m.\n  EXEC SQL.\n        SELECT 1\n   FROM t\n  ENDEXEC.\nEND-OF-DEFINITION.';
+    assert.equal(reindent(macro), macro);
+  });
+
+  it('goes on with an unfinished statement on a blank line only', () => {
+    const doc = 'IF a = 1.\n  x = 1\nENDIF.';
+    assert.equal(reindent(doc), doc);
+    const state = stateOf('IF a = 1.\n  x = 1\n  \nENDIF.');
+    assert.equal(getIndentation(state, state.doc.line(3).from), 4);
+    // There is none before the first one.
+    for (const text of ['', '\nx = 1.']) assert.equal(getIndentation(stateOf(text), 0), 0);
   });
 
   it('indents a new continuation line in the pretty printer layout', () => {
     const cases: [string, number][] = [
       ['DATA: a TYPE i,|', 6],
+      ['DATA: |a TYPE i.', 2],
+      ['x = f( a|', 7],
+      ['x = lt[ a|', 8],
       ['TYPES: BEGIN OF ty,|', 9],
       ['TYPES: BEGIN OF ty,\n         a TYPE i,|', 9],
       ['METHODS run|', 2],
       ['METHODS run\n  IMPORTING|', 4],
       ['METHODS run\n  IMPORTING\n    iv TYPE i|', 4],
+      ['METHODS run\n  IMPORTING  |', 4],
+      ['METHODS run\n  IMPORTING iv TYPE i EXPORTING|', 2],
       ['x = a| + b.', 2],
+      ['x =\ny|', 0],
       ['METHOD m.\n  x = a +|\nENDMETHOD.', 4],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run|\nENDCLASS.', 6],
       ['CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.|\nENDCLASS.', 4],
+      // A comment or a blank line does not tell where the code goes on.
+      ['METHOD m.\n  TYPES:\n* c|\nENDMETHOD.', 4],
+      ['METHOD m.\n  TYPES: a TYPE i,\n* c\n\n|\nENDMETHOD.', 9],
+      ['METHOD m.\n  CALL FUNCTION f\n    EXPORTING\n* c\n" c|\nENDMETHOD.', 6],
+      ['METHOD m.\n  x = 1\n* c|\n* c\n    + 2.\nENDMETHOD.', 4],
+      ['x = 1\n|\n  + 2.', 2],
     ];
     for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
   });
 
-  it('nests the blocks of a macro body by the first word of each line', () => {
+  it('nests the blocks of a macro body using the ABAP grammar', () => {
     const doc = [
       'METHOD m.',
       '  DEFINE m.',
@@ -1137,16 +1425,23 @@ describe('codemirror-lang-abap', () => {
     ].join('\n');
     assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
     assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1.|\nEND-OF-DEFINITION.'), 4);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1. " note|\nEND-OF-DEFINITION.'), 4);
+    assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1. ENDIF.|\nEND-OF-DEFINITION.'), 2);
   });
 
-  it('reindents a long macro body in time comparable to a method body', () => {
-    // Relative to the same lines in a METHOD, so slow machines pass too: counting each line's
-    // depth from the body's start measured about 100x for 4000 lines, a kept count about 2x.
+  it('reindents a long macro body or statement in time comparable to a method body', () => {
+    // Relative to the same lines in a METHOD, so slow machines pass too: reading the macro or the
+    // statement again for each line measured about 60x to 100x for 4000 lines, once about 2x.
     const body = 'IF &1 = 1.\nx = 1.\ny = 2.\nENDIF.\n'.repeat(1000);
     const method = `METHOD m.\n${body}ENDMETHOD.`;
     const baseline = Math.max(reindentTime(method), 5);
-    const ratio = reindentTime(`DEFINE m.\n${body}END-OF-DEFINITION.`) / baseline;
-    assert.ok(ratio < 20, `${ratio.toFixed(0)}x`);
+    for (const doc of [
+      `DEFINE m.\n${body}END-OF-DEFINITION.`,
+      `DATA: ${'a TYPE i,\n'.repeat(4000)}b TYPE i.`,
+    ]) {
+      const ratio = reindentTime(doc) / baseline;
+      assert.ok(ratio < 20, `${ratio.toFixed(0)}x for ${doc.slice(0, 8)}`);
+    }
   });
 
   it('leaves read-only documents unchanged on Enter, comment toggling and formatting', () => {
@@ -1172,6 +1467,52 @@ describe('codemirror-lang-abap', () => {
     assert.equal(entry.prettyPrint()(view), false);
   });
 
+  it('keeps valid member prefixes and re-queries after punctuation or whitespace', () => {
+    const result = complete(
+      'CLASS c DEFINITION. PUBLIC SECTION. METHODS run. ENDCLASS. DATA obj TYPE REF TO c. obj->',
+      true,
+    );
+    assert.ok(result?.validFor instanceof RegExp);
+    for (const prefix of ['', 'r', 'run', 'if_name~run', '/ns/if_x~m'])
+      assert.ok(result.validFor.test(prefix), prefix);
+    for (const prefix of ['.run', 'run.', 'a b', 'a->b'])
+      assert.ok(!result.validFor.test(prefix), prefix);
+  });
+
+  it('labels editing transactions for history and scrolls the edits into view', () => {
+    for (const [key, doc, event] of [
+      ['Enter', 'IF x.', 'input'],
+      ['Mod-/', 'WRITE x.', 'input.comment'],
+      ['Mod-/', '*WRITE x.', 'delete.uncomment'],
+    ] as const) {
+      const state = stateOf(doc).update({ selection: { anchor: doc.length } }).state;
+      const edit = runKey(state, key);
+      assert.equal(edit?.annotation(Transaction.userEvent), event);
+      assert.equal(edit?.scrollIntoView, true);
+    }
+  });
+
+  it('closes independent headers together but declines overlapping edits or selections', () => {
+    const extensions = [abap(), EditorState.allowMultipleSelections.of(true)];
+    const doc = 'IF a.\nIF b.';
+    const first = EditorSelection.cursor(doc.indexOf('.') + 1);
+    const second = EditorSelection.cursor(doc.length);
+    const state = parsed(doc, extensions);
+    const both = state.update({ selection: EditorSelection.create([first, second]) }).state;
+    const edit = runKey(both, 'Enter');
+    assert.equal(edit?.newDoc.toString(), 'IF a.\n  \nENDIF.\nIF b.\n  \nENDIF.');
+    assert.equal(edit?.state.selection.ranges.length, 2);
+    const selected = EditorSelection.range(doc.indexOf('b.'), doc.length);
+    const mixed = state.update({ selection: EditorSelection.create([first, selected]) }).state;
+    assert.equal(runKey(mixed, 'Enter')?.newDoc.toString(), undefined);
+    const line = 'IF a.  ';
+    const overlap = parsed(line, extensions).update({
+      selection: EditorSelection.create([first, EditorSelection.cursor(line.length)]),
+    }).state;
+    assert.equal(overlap.selection.ranges.length, 2);
+    assert.equal(runKey(overlap, 'Enter')?.newDoc.toString(), undefined);
+  });
+
   it('adds the closer of a block left open on Enter after its opening statement', () => {
     const cases: [string, string][] = [
       ['IF x.|', 'IF x.\n  |\nENDIF.'],
@@ -1184,12 +1525,65 @@ describe('codemirror-lang-abap', () => {
       ['CLASS c DEFINITION.|', 'CLASS c DEFINITION.\n  |\nENDCLASS.'],
       ['DEFINE m.|', 'DEFINE m.\n  |\nEND-OF-DEFINITION.'],
       ['TEST-SEAM s.|', 'TEST-SEAM s.\n  |\nEND-TEST-SEAM.'],
+      ['CATCH SYSTEM-EXCEPTIONS a = 1.|', 'CATCH SYSTEM-EXCEPTIONS a = 1.\n  |\nENDCATCH.'],
       ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
       // A comment or pragma after the opening statement stays on its line.
       ['IF a. " check|', 'IF a. " check\n  |\nENDIF.'],
+      // The ELSE and the event below are of other blocks.
+      ['IF a.|\nIF b.\nELSE.\nENDIF.', 'IF a.\n  |\nENDIF.\nIF b.\nELSE.\nENDIF.'],
+      [
+        'ENHANCEMENT 1 e.|\nINITIALIZATION.\n  x = 1.',
+        'ENHANCEMENT 1 e.\n  |\nENDENHANCEMENT.\nINITIALIZATION.\n  x = 1.',
+      ],
       ['LOOP AT t INTO x. ##NEEDED "c|', 'LOOP AT t INTO x. ##NEEDED "c\n  |\nENDLOOP.'],
     ];
     for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
+  });
+
+  it('adds the closer of every kind of block, unless it is there and only lacks its period', () => {
+    const openers: Record<string, string[]> = {
+      ENDCLASS: ['CLASS c DEFINITION.', 'CLASS c IMPLEMENTATION.'],
+      ENDINTERFACE: ['INTERFACE i.'],
+      ENDMETHOD: ['METHOD m.', 'METHOD m BY DATABASE PROCEDURE.'],
+      ENDFORM: ['FORM f.'],
+      ENDFUNCTION: ['FUNCTION f.'],
+      ENDMODULE: ['MODULE m INPUT.'],
+      ENDIF: ['IF a = 1.'],
+      ENDCASE: ['CASE a.'],
+      ENDLOOP: ['LOOP AT lt INTO ls.'],
+      ENDAT: ['LOOP AT lt INTO ls. AT NEW a.'],
+      ENDDO: ['DO.'],
+      ENDWHILE: ['WHILE a = 1.'],
+      ENDTRY: ['TRY.'],
+      ENDSELECT: ['SELECT * FROM t INTO ls.'],
+      ENDWITH: ['WITH +a AS ( SELECT * FROM t ) SELECT * FROM +a INTO @DATA(ls).'],
+      ENDCATCH: ['CATCH SYSTEM-EXCEPTIONS a = 1.'],
+      ENDPROVIDE: ['PROVIDE a FROM lt BETWEEN b AND c.'],
+      ENDON: ['ON CHANGE OF a.'],
+      ENDCHAIN: ['CHAIN.'],
+      'END-TEST-SEAM': ['TEST-SEAM s.'],
+      'END-TEST-INJECTION': ['TEST-INJECTION s.'],
+      ENDENHANCEMENT: ['ENHANCEMENT 1 e.'],
+      'END-ENHANCEMENT-SECTION': ['ENHANCEMENT-SECTION s SPOTS e.'],
+      'END-OF-DEFINITION': ['DEFINE m.'],
+      ENDEXEC: ['EXEC SQL.'],
+    };
+    // Each closing word of the grammar, but for the END of END OF.
+    const closers = parser.nodeSet.types
+      .map(({ name }) => name)
+      .filter((name) => /^END./u.test(name));
+    assert.deepEqual(
+      Object.keys(openers).toSorted(),
+      closers.map((name) => name.replaceAll('_', '-')).toSorted(),
+    );
+    for (const [close, headers] of Object.entries(openers)) {
+      for (const header of headers) {
+        assert.ok(press('Enter', `${header}|`)?.endsWith(`\n${close}.`), header);
+        for (const rest of ['', '\n', ' " c', '\nx = 1.']) {
+          assert.equal(press('Enter', `${header}|\n${close}${rest}`), null, header + rest);
+        }
+      }
+    }
   });
 
   it('breaks lines with the configured line separator when Enter adds a closer', () => {
@@ -1205,7 +1599,7 @@ describe('codemirror-lang-abap', () => {
       },
     };
     // Enter parses for at most 50 ms before it adds a closer, which a busy machine may not give.
-    ensureSyntaxTree(view.state, doc.length, 5000);
+    assert.ok(ensureSyntaxTree(view.state, view.state.doc.length, 5000));
     const enter = view.state
       .facet(keymap)
       .flat()
@@ -1219,10 +1613,19 @@ describe('codemirror-lang-abap', () => {
   it('leaves Enter alone where the block is closed or the cursor is elsewhere', () => {
     const docs = [
       'IF x.|\nENDIF.',
+      // The closer may still lack its period.
+      'IF x.|\nENDIF',
+      'IF x.|\nENDIF\ny = 1.',
+      // Neither a comment nor text that is no ABAP hides the closer.
+      'IF x.|\nENDIF " c\n.',
+      'IF x.|\nENDIF \u00a7.',
       'IF a.\n  IF b.|\n  x = 1.\nENDIF.',
       'METHOD m.\n  IF a.|\n  x = 1.\nENDMETHOD.\nENDIF.',
       'IF a.\n  WHILE b.|\nENDIF.\nENDWHILE.',
       'IF x|',
+      // The period belongs to the literal, even if a later line completes the header.
+      "IF value = 'a.'|",
+      "IF value = 'a.'|\nAND ready = 1.",
       'IF x.| y = 1.',
       '|IF x.',
       'IF |x.|',
@@ -1238,9 +1641,22 @@ describe('codemirror-lang-abap', () => {
       'TRY.\n  CATCH cx_a.|\n  CATCH cx_b.\nENDTRY.',
       'TRY.\n  x = 1.\n  CATCH cx_a.|',
       'CASE a.\n  WHEN 1.|',
+      // The closer is missing behind the last branch or section: here it would cut that off.
+      'IF a.|\n  x = 1.\nELSE.\n  x = 2.',
+      'IF a.|\nELSEIF b.\n  x = 2.',
+      'METHOD m.\n  TRY.|\n    CATCH cx.\nENDMETHOD.',
+      'CASE a.|\n  WHEN 1.\n    x = 1.\n  * old\n',
+      'CLASS c DEFINITION.|\n  PUBLIC SECTION.\n    METHODS m.',
     ];
     for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
-    assert.equal(press('Enter', 'IF x.|', { closeBlocks: false }), null);
+    const disabled = stateOf('IF x.', { closeBlocks: false });
+    assert.equal(
+      disabled
+        .facet(keymap)
+        .flat()
+        .some((binding) => binding.key === 'Enter'),
+      false,
+    );
   });
 
   it('adds no closer while the closer may lie past what the editor has parsed', (t) => {
@@ -1258,13 +1674,13 @@ describe('codemirror-lang-abap', () => {
       .facet(keymap)
       .flat()
       .find((b) => b.key === 'Enter');
-    // Exhaust CLOSE_PARSE_BUDGET on the first step so ensureSyntaxTree cannot reach the end.
+    // Exhaust COMMAND_PARSE_BUDGET on the first step so ensureSyntaxTree cannot reach the end.
     let now = 0;
     t.mock.method(Date, 'now', () => (now += 100));
     const handled = enter?.run?.(view as unknown as EditorView);
     t.mock.restoreAll();
     assert.equal(handled, false);
-    assert.equal(view.state.doc.toString().includes('ENDIF.'), false);
+    assert.equal(view.state.doc.toString(), doc);
   });
 
   it('toggles `*` comments in column 1 as ADT does', () => {
@@ -1289,11 +1705,13 @@ describe('codemirror-lang-abap', () => {
       '    WRITE endtry.',
       '    PERFORM catch.',
       '    ls-endtry = 1.',
-      '  ENDTRY.',
+      '  CATCH',
+      '    cx.',
+      '  CLEANUP.',
+      'ENDTRY',
     ].join('\n');
-    const state = stateOf(doc);
-    const indents = [2, 3, 4, 5].map((n) => getIndentation(state, state.doc.line(n).from));
-    assert.deepEqual(indents, [4, 4, 4, 0]);
+    assert.equal(reindent(doc), doc);
+    assert.equal(reindent('TRY.\n  x = 1.\n  ENDTRY .'), 'TRY.\n    x = 1.\nENDTRY .');
   });
 
   it('writes keywords in the case typed, or in the configured case', () => {
@@ -1376,6 +1794,11 @@ describe('codemirror-lang-abap', () => {
     for (const word of COMMON_STATEMENTS) assert.ok(offered.has(word), word);
   });
 
+  it('keeps FORMAT in the body of an event, unlike FORM', () => {
+    const doc = 'START-OF-SELECTION.\n  FORMAT RESET.\nFORM f.\nENDFORM.';
+    assert.equal(reindent(doc), doc);
+  });
+
   it('dedents top-level blocks and dynpro or GET events after an EventBlock', () => {
     const cases = [
       'PROCESS BEFORE OUTPUT.',
@@ -1419,4 +1842,238 @@ describe('codemirror-lang-abap', () => {
     assert.equal(entry.abapLanguage, abapLanguage);
     assert.equal(entry.abap().language, abapLanguage);
   });
+});
+
+it('indents a nested opener beyond the initial parse on Enter', (t) => {
+  t.mock.method(Date, 'now', () => 0);
+  const doc = `${'WRITE x.\n'.repeat(400)}IF outer.\n  IF inner.`;
+  const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: abap() });
+  assert.ok(syntaxTree(state).length < doc.length);
+  const edit = runKey(state, 'Enter');
+  assert.equal(edit?.state.sliceDoc(doc.length), '\n    \n  ENDIF.');
+});
+
+it('shows indentation services the new line as Enter leaves it', () => {
+  const lines: [number | null, string][] = [];
+  const service = indentService.of((cx, pos) => {
+    lines.push([cx.simulatedBreak, cx.textAfterPos(pos)]);
+    return 3;
+  });
+  const state = parsed('IF a.  ', [service, abap()]).update({ selection: { anchor: 5 } }).state;
+  assert.equal(runKey(state, 'Enter')?.newDoc.toString(), 'IF a.\n   \nENDIF.');
+  assert.deepEqual(lines, [[5, '']]);
+});
+
+it('waits for no parse on Enter where no block can open', (t) => {
+  // A clock that stands still lets every parse that starts end.
+  t.mock.method(Date, 'now', () => 0);
+  const rest = 'WRITE x.\n'.repeat(5_000);
+  assert.ok(parsesOnEnter(`IF a.|\n${rest}`));
+  for (const line of ['WRITE a.|', 'IF a.| b', 'IF a|', 'CASE a.\n  WHEN 1.|'])
+    assert.ok(!parsesOnEnter(`${line}\n${rest}`), line);
+  // Without a period before the cursor, not even the text up to it.
+  assert.ok(!parsesOnEnter(`${rest}IF a|`));
+});
+
+it('adds a closer when only the parse up to the cursor runs out of time', (t) => {
+  const doc = `${'WRITE x.\n'.repeat(400)}IF a.`;
+  const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: abap() });
+  assert.ok(syntaxTree(state).length < doc.length);
+  // The clock passes the first time limit at once, then stands still.
+  let looks = 0;
+  t.mock.method(Date, 'now', () => (looks++ === 0 ? 0 : 1000));
+  assert.equal(runKey(state, 'Enter')?.state.sliceDoc(doc.length), '\n  \nENDIF.');
+});
+
+it('indents a macro SELECT with a comment and recognizes report events', () => {
+  for (const [header, body] of [
+    ['AT SELECTION-SCREEN.', '    WRITE 1.'],
+    ['AT LAST.', '    WRITE 1.\n  ENDAT.'],
+    ['SELECT SINGLE id " a comment.\n  FROM t INTO result.', '  WRITE result.'],
+    ['SELECT * FROM mara INTO wa. " loop', '    WRITE wa.\n  ENDSELECT.'],
+  ] as const) {
+    const doc = `DEFINE m.\n  ${header}\n${body}\nEND-OF-DEFINITION.`;
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});
+
+it('keeps multiline SELECT loops inside their enclosing macro block', () => {
+  const doc = [
+    'DEFINE m.',
+    '  IF a = 1.',
+    '    SELECT * FROM a',
+    '    INTO b.',
+    '      WRITE 1.',
+    '    ENDSELECT.',
+    '    WRITE 2.',
+    '  ENDIF.',
+    'END-OF-DEFINITION.',
+  ].join('\n');
+  assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+});
+
+it('does not open a macro control break for assignments or a completed AT block', () => {
+  for (const line of ['at = 2.', 'AT LAST. WRITE 1. ENDAT.']) {
+    const doc = `DEFINE m.\n  ${line}\n  WRITE 2.\nEND-OF-DEFINITION.`;
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});
+
+it('indents macro statements by complete headers and matching closers', () => {
+  for (const body of [
+    ['  if = 2.', '  WRITE 2.'],
+    ['  IF &1 = 1. WRITE &1. ENDIF.', '  WRITE 2.'],
+    ['  WRITE 1. IF &1 = 1.', '    WRITE 2.', '  ENDIF.'],
+    ['  IF &1 = 1. IF &2 = 2.', '    WRITE 2.', '  ENDIF. ENDIF.', '  WRITE 3.'],
+    // The blocks these belong to are open where the macro is used.
+    ['  ELSE.', '  WRITE 1.', '  ENDIF.', '  ENDLOOP.', '  WRITE 2.'],
+    // A parameter in place of a name.
+    ['  CLASS &1 DEFINITION.', '    PUBLIC SECTION.', '      METHODS &2.', '  ENDCLASS.'],
+  ]) {
+    const doc = ['DEFINE m.', ...body, 'END-OF-DEFINITION.'].join('\n');
+    assert.equal(reindent(doc.replaceAll(/^ +/gmu, '')), doc);
+  }
+});
+
+it('indents each macro of a document by its own body, with the indentation unit in use', () => {
+  const doc = [
+    'METHOD m.',
+    '\tDEFINE a.',
+    '\t\tIF &1 = 1.',
+    '\t\t\tx = f(',
+    '\t\t\t\ty = 1',
+    '\t\t\t).',
+    '\t\tENDIF.',
+    '\tEND-OF-DEFINITION.',
+    '\tDEFINE b.',
+    '\t\tx = 1.',
+    '\t\ty = 2.',
+    '\t\tz = 3.',
+    '\tEND-OF-DEFINITION.',
+    'ENDMETHOD.',
+  ].join('\n');
+  const tabs = [abap(), indentUnit.of('\t'), EditorState.tabSize.of(8)];
+  const state = parsed(doc.replaceAll(/^\t+/gmu, ''), tabs);
+  const changes = indentRange(state, 0, state.doc.length);
+  assert.equal(
+    state.update({ changes }).state.doc.toString(),
+    doc.replace('\t\t\t\ty = 1\n\t\t\t)', '\t\t\ty = 1\n\t\t\t)'),
+  );
+});
+
+it('indents a macro however long its body takes to parse', (t) => {
+  const state = stateOf('DEFINE m.\nIF &1 = 1.\nx = 1.\nENDIF.\nEND-OF-DEFINITION.');
+  // The first parse of a new state stops once 20 ms have passed.
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 1000));
+  const changes = indentRange(state, 0, state.doc.length);
+  assert.equal(
+    state.update({ changes }).state.doc.toString(),
+    'DEFINE m.\n  IF &1 = 1.\n    x = 1.\n  ENDIF.\nEND-OF-DEFINITION.',
+  );
+});
+
+it('opens new lines in a macro as in other code', () => {
+  const cases: [string, number][] = [
+    ['DEFINE m.|', 2],
+    ['DEFINE m.\n|', 2],
+    ['DEFINE m.\n  &1 = 2|\nEND-OF-DEFINITION.', 4],
+    ['DEFINE m.\n  x = f( a = &1|\nEND-OF-DEFINITION.', 9],
+    // What follows the cursor moves to the new line.
+    ['x = 1.\n  DEFINE m.\n    CALL FUNCTION f\n      EXPORTING| a = 1.\n  END-OF-DEFINITION.', 8],
+    ['DEFINE m.\n  IF a = 1. |ENDIF.\nEND-OF-DEFINITION.', 2],
+    ['DEFINE m.\n  x = f(|).\nEND-OF-DEFINITION.', 2],
+    // What shares the line of DEFINE keeps its column.
+    ['DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 17],
+    ['METHOD m.\n\tx = 1. DEFINE m. x = f( a,|\nb ).\nEND-OF-DEFINITION.', 28],
+  ];
+  for (const [doc, expected] of cases) assert.equal(enterIndent(doc), expected, doc);
+});
+
+it('opens a line of its own between brackets in a macro', () => {
+  const doc = 'DEFINE m.\n  x = f(|).\nEND-OF-DEFINITION.';
+  const cursor = { anchor: doc.indexOf('|') };
+  const { state } = stateOf(doc.replace('|', '')).update({ selection: cursor });
+  const edits: Transaction[] = [];
+  insertNewlineAndIndent({ state, dispatch: (tr) => edits.push(tr) });
+  assert.equal(edits[0]?.newDoc.toString(), 'DEFINE m.\n  x = f(\n    \n  ).\nEND-OF-DEFINITION.');
+});
+
+it('comments a shared cursor line once and ignores whitespace-only lines', () => {
+  const doc = 'WRITE x.\n   \nWRITE y.';
+  const state = parsed(doc, [abap(), EditorState.allowMultipleSelections.of(true)]).update({
+    selection: EditorSelection.create([
+      EditorSelection.cursor(1),
+      EditorSelection.range(4, doc.length),
+    ]),
+  }).state;
+  assert.equal(state.selection.ranges.length, 2);
+  assert.equal(runKey(state, 'Mod-/')?.newDoc.toString(), '*WRITE x.\n   \n*WRITE y.');
+});
+
+it('reports only committed edits when toggling across a SQL closer', (t) => {
+  // The second press reads the text without the comments, for at most 50 ms.
+  t.mock.method(Date, 'now', () => 0);
+  const doc = 'EXEC SQL.\nSELECT 1 FROM t\nENDEXEC.';
+  const edits: string[] = [];
+  const observer = EditorState.transactionFilter.of((tr) => {
+    if (tr.docChanged) edits.push(tr.newDoc.toString());
+    return tr;
+  });
+  const state = parsed(doc, [abap(), observer]).update({
+    selection: EditorSelection.single(doc.indexOf('SELECT'), doc.length),
+  }).state;
+  const comment = runKey(state, 'Mod-/');
+  assert.ok(comment);
+  assert.equal(comment.annotation(Transaction.userEvent), 'input.comment');
+  const uncomment = runKey(comment.state, 'Mod-/');
+  assert.equal(uncomment?.annotation(Transaction.userEvent), 'delete.uncomment');
+  assert.deepEqual(edits, ['EXEC SQL.\n-- SELECT 1 FROM t\n*ENDEXEC.', doc]);
+});
+
+describe('comments when a parse runs out of time', () => {
+  it('stay as they are while the language of a line is unknown', (t) => {
+    const lines = 'WRITE x.\n'.repeat(400);
+    for (const selected of ['" note\nWRITE y.', 'WRITE y.\n* note', '" note\n" more']) {
+      const state = EditorState.create({ doc: lines + selected, extensions: abap() });
+      assert.ok(syntaxTree(state).length < state.doc.length);
+      assert.deepEqual(commentUnparsed(t, state, selected), { handled: true, text: [] }, selected);
+    }
+  });
+
+  it('stay in an embedded block, whose closer needs the document parsed without its star', (t) => {
+    const state = stateOf('EXEC SQL.\nSELECT 1 FROM t\n*ENDEXEC.');
+    assert.deepEqual(commentUnparsed(t, state, '*ENDEXEC.'), { handled: true, text: [] });
+  });
+
+  it('go from ABAP lines, which need no second parse', (t) => {
+    const state = stateOf('*IF a.\n*ENDIF.');
+    assert.deepEqual(commentUnparsed(t, state, '*IF'), { handled: true, text: ['IF a.\nENDIF.'] });
+  });
+});
+
+it('suppresses explicit completion only inside the inline name', () => {
+  const doc = 'DATA(amount) = 1.';
+  const state = stateOf(doc);
+  const open = doc.indexOf('(');
+  const close = doc.indexOf(')');
+  for (const pos of [open + 1, open + 3, close]) assert.ok(completeAt(state, pos, true) === null);
+  for (const pos of [open, close + 1])
+    assert.ok(completeAt(state, pos, true)?.options.some((o) => o.label === 'WRITE'));
+});
+
+it('replaces only the typed component', () => {
+  const doc = 'DATA: BEGIN OF row, amount TYPE i, END OF row.\nWRITE row-amo';
+  const result = complete(doc, true);
+  assert.ok(result && result.options.some((o) => o.label === 'amount'));
+  assert.equal(result.from, doc.indexOf('row-') + 4);
+});
+
+it('keeps keywords in static methods', () => {
+  const method = complete(
+    'CLASS lcl DEFINITION. PUBLIC SECTION. CLASS-METHODS run. ENDCLASS. CLASS lcl IMPLEMENTATION. METHOD run. WRITE ',
+    true,
+  );
+  assert.ok(method && method.options.some((o) => o.label === 'WRITE'));
+  assert.ok(!method.options.some((o) => ['ME', 'SUPER'].includes(o.label.toUpperCase())));
 });

@@ -81,7 +81,7 @@ action adabas adjust_numbers allow_precision_loss allowed amdp applicationuser a
 associations balance behavior breakup bulk cds cds_client check_before_save child clients cross
 cycles db2 db6 ddl deterministic discarding entities entity error failed finalize following full
 graph grouping hierarchy incremental indicator indicators intersect leaves link locale_sap lock
-locks many mapped matched measures mssqlnt multiple nodetype nulls one operations oracle orphans
+locks many mapped matched measures merge mssqlnt multiple nodetype nulls one operations oracle orphans
 over parent parents partition pcre period pfcg_mapping preceding privileged projection redirected
 reported response responses root row save schema session sets shortdump siblings spantree start
 subtotal sybase total trace-entry unbounded uuid verbatim find replace sum length upper lower match
@@ -95,20 +95,21 @@ validation precheck numbering substring sign
  */
 export const CONTEXT_KEYWORDS = words(`
 augmenting auto bitfield bool break cache changes cid clone constant containing cycle declare
-depth did expose fill flag force forwarding informix merge objmgr orphan
+depth did expose fill flag force forwarding informix objmgr orphan
 product queueonly relating required retain scalar simulation val workspace
 `);
 
-/** Lower-case built-in types that are never names in practice, frozen. */
+/**
+ * Lower-case built-in types, frozen: types only after TYPE / TABLE OF / REF TO, after AS in an ABAP
+ * SQL function, right after a constructor operator (`CONV string( ... )`) or directly before a
+ * literal, otherwise names.
+ */
 export const TYPES = words(`
 string xstring decfloat decfloat16 decfloat34 int8 utclong abap_bool any clike csequence numeric
 simple xsequence
 `);
 
-/**
- * Lower-case single-letter and dictionary types, frozen: types only after TYPE / LIKE / AS /
- * TABLE OF / REF TO or right after a constructor operator (`CONV i( ... )`), otherwise names.
- */
+/** Lower-case single-letter and dictionary types, frozen: types where those of `TYPES` are. */
 export const TYPE_POSITION_TYPES = words(`
 b c d f i n p s t x accp char clnt cuky curr datn dats d16d d16n d16r d34d d34n d34r dec df16_dec
 df16_raw df16_scl df34_dec df34_raw df34_scl fltp geom_ewkb int1 int2 int4 lang lchr lraw numc prec

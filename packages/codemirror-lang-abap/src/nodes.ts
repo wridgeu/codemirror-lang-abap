@@ -1,17 +1,22 @@
 // The categories of lezer-abap's syntax nodes the editor features read, by node name, defined
-// once: scope.ts, resolve.ts and pretty.ts read the tree through them, and a test checks each
-// name against the parser's node types, so a renamed node fails there and not silently here.
+// once. A test checks each name against the parser's node types, so a renamed node fails there and
+// not silently here.
+import type { LRLanguage } from '@codemirror/language';
 import type { LRParser } from '@lezer/lr';
 
 /**
- * Keyword nodes: plain and operator keywords, event, section and declaration keywords, and the
- * block keywords, which are named after their word (IF, ENDIF, END_OF_DEFINITION).
+ * Keyword nodes: plain and operator keywords, event, section and declaration keywords
+ * (`EventKeyword`), and the block keywords, which are named after their word (IF, ENDIF,
+ * END_OF_DEFINITION): no other name ends in a capital letter.
  */
-export const KEYWORD =
-  /^(?:Keyword|OperatorWord|EventKeyword|SectionKeyword|DeclarationKeyword|[A-Z][A-Z_]*)$/u;
+export const KEYWORD = /(?:Keyword|OperatorWord|[A-Z])$/u;
 
-/** Nodes that hold a declared name (`PARAMETERS p(10)` reads `p` as a TypeName). */
-export const NAMES = new Set(['Identifier', 'TypeName', 'FieldSymbol']);
+/** Nodes that hold a declared name. */
+export const NAMES = new Set(['Identifier', 'FieldSymbol']);
+
+/** Whether `node` is a top-level statement container (`Statement` or `BlockHeader`). */
+export const isStatementNode = (node: { name: string }): boolean =>
+  node.name === 'Statement' || node.name === 'BlockHeader';
 
 /** Selectors. */
 export const SELECTORS = new Set([
@@ -26,11 +31,15 @@ export const SELECTORS = new Set([
  * The tokens of a chain of names and selectors: `lo->ms-c1`, `lcl=>ty`, `me->mv`, `lr->*-comp`,
  * `@ls-comp` in ABAP SQL.
  */
-export const CHAIN = new Set([...NAMES, 'Self', 'HostVariable', ...SELECTORS]);
+export const CHAIN = new Set([...NAMES, 'TypeName', 'Self', 'HostVariable', ...SELECTORS]);
 
-/** Tokens that name what a document declares, where it is declared or used: `@lv` in ABAP SQL too. */
+/**
+ * Tokens that can name what a document declares, where it is declared or used: `@lv` in ABAP SQL
+ * too, and a type of the document that is called like a built-in one.
+ */
 export const NAME_TOKENS = new Set([
   'Identifier',
+  'TypeName',
   'VariableDefinition',
   'FieldSymbol',
   'HostVariable',
@@ -67,4 +76,26 @@ function FastCopy(this: object, source: object): void {
 /** Returns a fast-mode copy of a configured LRParser. */
 export function fastCopyParser(parser: LRParser): LRParser {
   return Reflect.construct(FastCopy, [parser], parser.constructor);
+}
+
+/** Replaces `language.parser` in place with a fast-mode copy and returns `language`. */
+export function withFastParser(language: LRLanguage): LRLanguage {
+  (language as { parser: LRParser }).parser = fastCopyParser(language.parser);
+  return language;
+}
+
+/** Last span starting at or before pos, or undefined if empty. Each sorted list includes the scope start. */
+export function spanAt<T extends { from: number }>(
+  branches: readonly T[],
+  pos: number,
+): T | undefined {
+  if (!branches.length) return undefined;
+  let lo = 0;
+  let hi = branches.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (branches[mid]!.from <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return branches[lo];
 }

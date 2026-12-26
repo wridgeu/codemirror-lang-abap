@@ -119,11 +119,12 @@ async function check(m: Modules, parent: HTMLElement): Promise<void> {
   const described = await m.description.abapDescription.load();
   assert.equal(described.language.name, 'abap');
   const doc = 'EXEC SQL.\n  SELECT name FROM users\nENDEXEC.';
-  const sqlState = m.state.EditorState.create({
+  const initial = m.state.EditorState.create({
     doc,
     extensions: m.abapSql.abapWithSql(m.sql.sql()),
   });
-  m.language.ensureSyntaxTree(sqlState, doc.length, 5000);
+  assert.ok(m.language.ensureSyntaxTree(initial, doc.length, 5000));
+  const sqlState = initial.update({}).state;
   // SQL's comment tokens inside EXEC SQL: the SQL language is mounted there.
   const tokens = sqlState.languageDataAt<{ line?: string }>('commentTokens', doc.indexOf('name'));
   assert.ok(

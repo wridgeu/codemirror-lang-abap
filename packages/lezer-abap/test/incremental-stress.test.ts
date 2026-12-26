@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { type Input, TreeFragment, type Tree } from '@lezer/common';
+import { TreeFragment, type Tree } from '@lezer/common';
 
 import { parser } from '../src/index.ts';
-import { shape } from './shape.ts';
+import { type Edit, edited, lineInput, shape } from './shape.ts';
 
 // Chained random edits on documents where line-start CASE / WHEN / ELSE depend on text far before
-// them (an SQL statement, an open CASE expression) and where edits break block structure, so
-// error recovery runs. Each incremental reparse must equal a fresh parse.
+// them (an SQL statement, an open CASE expression) and where edits break the block structure. Each
+// incremental reparse must equal a fresh parse.
 
 const method = (i: number) => `  METHOD m${i}.
     " note. with 'quote
@@ -49,6 +49,8 @@ const DOCS = [
   `CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS m.\nENDCLASS.\nCLASS c IMPLEMENTATION.\n${Array.from({ length: 15 }, (_, i) => branches(i)).join('')}ENDCLASS.\n${'FORM f.\n  DO.\n    IF x = 1.\n    ENDIF.\n  ENDDO.\nENDFORM.\n'.repeat(8)}`,
   // Dynpro flow logic, where MODULE calls a module.
   `PROCESS BEFORE OUTPUT.\n  MODULE status.\n${'  LOOP AT itab.\n    MODULE y.\n  ENDLOOP.\n  CHAIN.\n    FIELD a MODULE b ON CHAIN-REQUEST.\n  ENDCHAIN.\n'.repeat(20)}PROCESS AFTER INPUT.\n  MODULE user_command.\n`,
+  // Statements read as one run of tokens: in a structure, a macro body and native SQL.
+  `DATA BEGIN OF s.\n${'  DATA data TYPE type.\n  DATA type TYPE value.\n'.repeat(15)}DATA END OF s.\nDEFINE m.\n${'  data type type i.\n  sort &1 by name type.\n'.repeat(15)}END-OF-DEFINITION.\nEXEC SQL.\n${'  open c for select a, name from t where type = 1.\n'.repeat(15)}ENDEXEC.\n`,
 ];
 const INSERTS = [
   '.',
@@ -82,6 +84,12 @@ const INSERTS = [
   '\nCATCH ',
   '\nFORM f.\n',
   '\nPROCESS AFTER INPUT.\n',
+  '\nLOOP AT t INTO s.\n',
+  '\nENDLOOP.\n',
+  '\nIF a.\n',
+  '\nDEFINE m.\n',
+  '\nEXEC SQL.\n',
+  '\n|{ a }| ',
 ];
 // Deleted whole: periods, quotes, template bars, comment lines, SQL and CASE words, line breaks.
 const TARGETS = [
@@ -103,12 +111,6 @@ const TARGETS = [
   /\n/gu,
 ];
 
-interface Edit {
-  from: number;
-  to: number;
-  insert: string;
-}
-
 /** A random edit of `doc`: an insert over up to 7 characters, or a deleted target after a point. */
 function randomEdit(doc: string, random: (n: number) => number): Edit {
   const from = random(doc.length);
@@ -124,20 +126,19 @@ function randomEdit(doc: string, random: (n: number) => number): Edit {
   return match ? { from: match.index, to: match.index + match[0].length, insert: '' } : edit;
 }
 
-/** Reads `text` a line at a time, as CodeMirror's document input does. */
-function lineInput(text: string): Input {
-  return {
-    length: text.length,
-    lineChunks: true,
-    chunk(from) {
-      const end = text.indexOf('\n', from);
-      return end < 0 ? text.slice(from) : text.slice(from, end + 1);
-    },
-    read: (from, to) => text.slice(from, to),
-  };
+/** One to three random edits of `doc` made at once, as with several cursors, in order and apart. */
+function randomEdits(doc: string, random: (n: number) => number): Edit[] {
+  const edits: Edit[] = [];
+  let start = 0;
+  for (let count = 1 + random(3); count > 0 && start < doc.length; count--) {
+    const { from, to, insert } = randomEdit(doc.slice(start), random);
+    edits.push({ from: start + from, to: start + to, insert });
+    start += to + 1;
+  }
+  return edits;
 }
 
-/** The number of edits in `steps` chained edits of `doc` whose incremental reparse differs. */
+/** The number of steps in `steps` chained changes of `doc` whose incremental reparse differs. */
 function mismatches(p: typeof parser, doc: string, seed: number, steps: number) {
   let state = seed >>> 0;
   const random = (n: number) => {
@@ -148,12 +149,11 @@ function mismatches(p: typeof parser, doc: string, seed: number, steps: number) 
   let tree: Tree = p.parse(text);
   let bad = 0;
   for (let k = 0; k < steps; k++) {
-    const { from, to, insert } = randomEdit(text, random);
-    text = text.slice(0, from) + insert + text.slice(to);
-    const change = { fromA: from, toA: to, fromB: from, toB: from + insert.length };
+    const next = edited(text, randomEdits(text, random));
+    text = next.text;
     tree = p.parse(
       lineInput(text),
-      TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]),
+      TreeFragment.applyChanges(TreeFragment.addTree(tree), next.changes),
     );
     const fresh = p.parse(text);
     // Go on from the incremental tree, whose reused nodes the next edit's fragments hold.
@@ -186,16 +186,9 @@ for (const [buffer, p] of [
 
 /** Asserts that `edit` of `doc` reparses incrementally as a fresh parse does. */
 function assertEditMatches(p: typeof parser, doc: string, edit: Edit) {
-  const tree = p.parse(doc);
-  const next = doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to);
-  const change = {
-    fromA: edit.from,
-    toA: edit.to,
-    fromB: edit.from,
-    toB: edit.from + edit.insert.length,
-  };
-  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(tree), [change]);
-  assert.equal(shape(p.parse(next, fragments)), shape(p.parse(next)));
+  const { text, changes } = edited(doc, [edit]);
+  const fragments = TreeFragment.applyChanges(TreeFragment.addTree(p.parse(doc)), changes);
+  assert.equal(shape(p.parse(text, fragments)), shape(p.parse(text)));
 }
 
 it('reparses edits at reuse boundaries as fresh parses do', () => {
@@ -254,8 +247,7 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
   const header = `TYPES: BEGIN OF s,\n${'  a TYPE i,\n'.repeat(300)}.\n" ${'c'.repeat(40)}\nCLASS zcl_a_rather_long_class_name DEFINITION.\nENDCLASS.\n`;
   const t = header.indexOf('DEFINITION') + 6;
   assertEditMatches(small, header, { from: t, to: t + 1, insert: '' });
-  // An unclosed bracket typed before statements: their periods are errors inside it, and a node
-  // reused before one ends where recovery reads the period otherwise.
+  // An unclosed bracket typed before statements: the period of its own statement ends it.
   const open = `METHOD m.\n  x = 1.\n  DATA a TYPE string.\n  DATA b TYPE string.\n  y = 'abc'.\nENDMETHOD.\n`;
   const typed = open.indexOf('x = 1');
   assertEditMatches(TINY, open, {
@@ -263,9 +255,7 @@ it('reparses edits at reuse boundaries as fresh parses do', () => {
     to: typed,
     insert: 'f( g(\n',
   });
-  // An unclosed `[` typed before periods (a fuzz find, and what is left of it minimized): error
-  // recovery read the periods one way with a statement reused behind them, another way without.
-  // A period now ends the bracket, and no recovery runs.
+  // An unclosed `[` typed before periods (a fuzz find, and what is left of it minimized).
   const found =
     'ENDEXEC.\n  S a,\n  CASE WHEN b = 1 THEN 2\n  ELSE 3 END AS c FROM t INTO TABLE @r.\n  !nals-comp = lo->m( )->n( zcl=>c ).O 3 TIMES. TYPES: BEGIN OF ty,\ty = COND #(\n  \n* star commentENDDO.AT NEW f(F ty.\t';
   assertEditMatches(TINY, found, { from: 28, to: 30, insert: 'M-[' });
@@ -298,5 +288,13 @@ it('parses blocks nested beyond the parse stack, also incrementally, into trees 
   const ifs = `${'IF a = 1.\n'.repeat(5000)}  x = 1.\n${'ENDIF.\n'.repeat(5000)}`;
   for (const at of [ifs.indexOf('\n', 15_000), ifs.indexOf('ENDIF', 60_000)]) {
     assertEditMatches(parser, ifs, { from: at, to: at + 1, insert: '' });
+  }
+});
+
+it('ends outer brackets consistently when an inner closer is deleted', () => {
+  for (const expression of ['|{ foo( a ) }|', 'fn( a[ 1 ] )', '|{ a[ 1 ] }| + |{ b }|']) {
+    const doc = `METHOD m.\n${'WRITE x.\n'.repeat(10)}x = ${expression}.\ny = 1.\nENDMETHOD.`;
+    const from = doc.indexOf(expression.includes('[') ? ']' : ')');
+    assertEditMatches(TINY, doc, { from, to: from + 1, insert: '' });
   }
 });

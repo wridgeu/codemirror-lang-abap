@@ -1,18 +1,20 @@
 // Derives from abaplint's statement matchers (@abaplint/core, a dev dependency only) where a block
 // word (METHOD, FUNCTION, IF, ...) goes on a statement instead of starting one, and checks that
 // the tokenizer's TAKEN_AFTER / TAKEN_BEFORE know each place: otherwise a block word first on a
-// line after a line without its period ends that statement (implicit-period recovery). Places in
-// brackets and string templates are left out (no statement ends inside them), and CASE / WHEN /
-// ELSE in SQL statements, which inSqlCase reads.
+// line after a line without its period ends that statement (implicit-period recovery). CASE / WHEN /
+// ELSE in SQL statements are left out, which inExpression reads. Those in brackets and string
+// templates (IN_BRACKETS) are checked by themselves.
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 
-import { SQL_STATEMENTS } from '../packages/lezer-abap/src/statement.ts';
 import {
+  ADDITIONS,
+  IN_BRACKETS,
   TAKEN_AFTER,
   TAKEN_BEFORE,
-  endsStatementBefore,
-} from '../packages/lezer-abap/src/tokens.ts';
+} from '../packages/lezer-abap/src/blocks.ts';
+import { BLOCK, findEntry } from '../packages/lezer-abap/src/entries.ts';
+import { SQL_STATEMENTS } from '../packages/lezer-abap/src/statement.ts';
 import { type Place as WordPlace, START, wordPlaces } from './abaplint-grammar.ts';
 
 // Places no word before or after tells, by statement and block word, with the words before it
@@ -28,17 +30,27 @@ interface Place extends WordPlace {
   statement: string;
 }
 
-/** The block words of every abaplint statement outside brackets, templates and SQL CASE. */
-function blockPlaces(): Place[] {
-  return wordPlaces({ brackets: false, operands: false }).flatMap(({ name, first, places }) => {
+/** Whether a line that starts with `word` ends an unfinished statement before it. */
+function endsBefore({ word, after }: WordPlace) {
+  const entry = findEntry(word);
+  // BEGIN OF and END OF stand inside a statement.
+  if (entry?.kind !== BLOCK || entry.cond === 'of' || ADDITIONS.has(entry.cond)) return false;
+  // PUBLIC, PROTECTED and PRIVATE only before SECTION: not in `CREATE⏎ PUBLIC.`
+  return entry.cond !== 'section' || after.includes('section');
+}
+
+/** The block words of every abaplint statement, in `brackets` too or outside them, without SQL CASE. */
+function blockPlaces(brackets: boolean): Place[] {
+  // Walking into the operands in brackets too takes 14 s, for the same words.
+  return wordPlaces({ brackets, operands: brackets }).flatMap(({ name, first, places }) => {
     const sql = first.some((w) => SQL_STATEMENTS.has(w));
     return places
-      .filter(({ word }) => endsStatementBefore(word) && !(sql && SQL_CASE.has(word)))
+      .filter((place) => endsBefore(place) && !(sql && SQL_CASE.has(place.word)))
       .map((place) => Object.assign(place, { statement: name }));
   });
 }
 
-// CASE / WHEN / ELSE in an SQL statement: inSqlCase's.
+// CASE / WHEN / ELSE in an SQL statement: inExpression's.
 const SQL_CASE = new Set(['case', 'when', 'else']);
 
 /**
@@ -51,7 +63,7 @@ function untold({ word, before, after }: Place) {
   return before.filter((w) => w !== START && !TAKEN_AFTER.get(word)?.has(w));
 }
 
-const places = blockPlaces();
+const places = blockPlaces(false);
 const gapOf = (place: Place) => KNOWN_GAPS.get(`${place.statement} ${place.word}`);
 
 it('keeps every block word that goes on an abaplint statement in it', () => {
@@ -66,6 +78,15 @@ it('keeps every block word that goes on an abaplint statement in it', () => {
     .filter(Boolean)
     .toSorted();
   assert.deepEqual(missing, [], 'add the word before or after it to TAKEN_AFTER / TAKEN_BEFORE');
+});
+
+it('keeps the block words that abaplint has in brackets in their expression', () => {
+  const outside = new Set(places.map((p) => `${p.statement} ${p.word}`));
+  const inside = blockPlaces(true)
+    .filter((p) => !outside.has(`${p.statement} ${p.word}`))
+    // The format option of a template: `|{ a⏎ CASE = UPPER }|`, a plain word before `=`.
+    .filter((p) => p.after.some((w) => w !== '='));
+  assert.deepEqual(new Set(inside.map((p) => p.word)), IN_BRACKETS);
 });
 
 it('keeps the known gaps to places abaplint still has', () => {

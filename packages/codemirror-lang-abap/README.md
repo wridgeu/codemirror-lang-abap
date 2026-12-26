@@ -88,8 +88,8 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `schema`      | —        | Static ABAP Dictionary metadata (`AbapSchema`: `tables` and `types`) for completion.                 |
 
 Pass `schema` to complete external DDIC tables, fields (`FROM`/`JOIN`, `TYPE table-`, `table~` /
-`alias~`, typed variables, single-table `SELECT` clauses) and data elements. Document-declared
-structures and types win over schema entries:
+`alias~`, typed variables, `TABLES` work areas, single-table `SELECT` clauses) and data elements.
+Document-declared structures and types win over schema entries:
 
 ```js
 import { abap } from 'codemirror-lang-abap';
@@ -123,10 +123,10 @@ To complete members the document does not declare (a backend's classes, the dict
 source that reads the selector chain before the cursor with `abapCompletionPath`, as
 `completionPath` of `@codemirror/lang-javascript` does. For `lo_obj->attr-co` it gives
 `{ path: ['lo_obj', '->', 'attr', '-'], name: 'co' }`: names and the selectors after them, then
-the name typed so far. A call is its name with `( )`, without its arguments, and a constructor
-keeps its operator: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )', '->']`, `NEW lcl(
-)->` gives `['NEW lcl( )', '->']`, and a table expression keeps `[ ]`: `tab[ 1 ]-` gives
-`['tab[ ]', '-']`. A plain name has an empty path; an empty table body (`tab[]-`) gives null.
+the name typed so far. A call is its name with `( )`, without its arguments, and a constructor is
+one name with its operator and type: `lcl=>create( iv = 1 )->` gives `['lcl', '=>', 'create( )',
+'->']`, `NEW lcl( )->` gives `['NEW lcl( )', '->']`. A table expression keeps `[ ]`: `tab[ 1 ]-`
+gives `['tab[ ]', '-']`. A plain name has an empty path; an empty table body (`tab[]-`) gives null.
 
 ```js
 import { abap, abapCompletionPath, abapLanguage } from 'codemirror-lang-abap';
@@ -416,24 +416,29 @@ const extensions = [abap(), abapHover()];
   last statement.
 - Indentation in the SAP pretty printer layout (TRY bodies two levels in, CATCH and CLEANUP one),
   with open brackets aligned. A line after a branch (WHEN, ELSE, CATCH), class section or report event stays in
-  its body.
+  its body. Lines of native SQL (EXEC SQL, AMDP methods) stay where they are, as their blanks may be part
+  of a literal. With `abapWithSql`, the SQL language lays out the lines within a statement.
 - Continuation lines as the pretty printer lays them out: reindenting keeps a continuation line's
   offset to its statement's first line and moves it with that line. A new continuation line goes
   under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
-  RAISING and the other parameter keywords, and otherwise under the line above it.
+  RAISING and the other parameter keywords, and otherwise under the last line of code above it.
 - Macro bodies (DEFINE) indented one level, with IF, LOOP, CASE, TRY and the other control blocks
-  nested by the first word of each line.
-- Reindentation while you type a closing, branch, section or event keyword alone on its line
-  (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
+  nested by their parsed headers and closers, including multiline and single-line blocks.
+- Reindentation while you type a line, up to its period, that starts with a closing, branch,
+  section or event keyword or one that opens a procedure, class or macro (ENDIF, END OF, ELSE,
+  PUBLIC SECTION, START-OF-SELECTION, METHOD), or with `)` / `]`.
 - Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
   the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
-  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed and no stray
-  closer of its kind follows; otherwise Enter works as usual. Turn it off with
-  `abap({ closeBlocks: false })`.
+  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed, no stray
+  closer of its kind follows and no branch of it (`ELSE`), behind which the closer belongs;
+  otherwise Enter works as usual. Turn it off with `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
-- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
-  again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
-  `toggleComment`, as `"` is the line comment token.
+- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, or `-- ` where
+  it is SQL in EXEC SQL or an AMDP method, taken away again when every line has its comment. A `*`
+  that starts a line of SQL is code (`* 2 AS total`) and stays. With a line of the block's opening
+  statement selected, the lines below it get a `*` too: no SQL block is left then. Lines that are all
+  `"` comments are uncommented by CodeMirror's `toggleComment`, as `"` is the line comment token.
+  If parsing times out, nothing changes, as ABAP and SQL cannot be told apart yet.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
@@ -451,15 +456,15 @@ Completion offers:
   fields in typing order; a name that repeats (the class name of a definition and implementation)
   is typed once;
 - names the document declares, typed by their declaration: classes and interfaces, methods
-  (`METHODS`, `CLASS-METHODS`), forms, function modules and modules (`function`), `TYPES` (`type`),
-  `CONSTANTS` (`constant`), and as variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`,
-  `DATA(name)`), parameters (event handlers' too), select-options, ranges, field symbols, events,
-  aliases, enumerations (`BEGIN OF ENUM`: its values as constants) and macros (`DEFINE`, as
-  `function`). Offered are the global ones and those of the enclosing method, form, function
-  module or module. In a method, also its parameters (from the METHODS declaration) and the
-  members of its class and of the superclasses the document defines that it sees. Attributes,
-  parameters and types of a class stay in its definition and methods; its method names are
-  global. A nearer name hides a farther one of the same name in any case;
+  (`METHODS`, `CLASS-METHODS`), events, forms, function modules, modules and macros (`function`),
+  `TYPES` and enumerations (`type`), `CONSTANTS` and the values of enumerations (`constant`), and as
+  variables data (`DATA`, `DATA x(10)`, `DATA: BEGIN OF s`, `DATA(name)`), parameters (event
+  handlers' too), select-options, ranges and field symbols; aliases as what they stand for. Offered
+  are the global ones and those of the enclosing method, form, function module or module. In a
+  method, also its parameters (from the METHODS declaration) and the members of its class and of the
+  superclasses the document defines that it sees. Attributes, parameters and types of a class stay in
+  its definition and methods; its method names are global. A nearer name hides a farther one of the
+  same name in any case;
 - after `me->`, `super->`, `lcl=>`, `lif~` or `ref->` (`ref` declared `TYPE REF TO lcl`,
   `NEW lcl( )`, `CAST lcl( )` or from a method's RETURNING parameter, `DATA(ref) = lcl=>create(
   )`), and after a call (`lcl=>create( )->`, `lo->get( )-`, `NEW lcl( )->`): the members of a
@@ -486,8 +491,8 @@ and pragmas, or while the name of an inline declaration is typed (`DATA(na`).
   check.
 - `abapLanguage.parser` is a pre-configured copy that V8 keeps in fast mode. Calling
   `.configure()` on it works but returns a slower copy.
-- Structure component completion caps expansion at 4,096 distinct labels and 24 nested type/include
-  levels to keep completion responsive on pathological definitions.
+- Looking up a name gives up after 200 declarations nested in each other or 4,000 in all, to stay
+  responsive on definitions that include each other over and over.
 
 ## Development
 
