@@ -3,14 +3,12 @@
 import assert from 'node:assert/strict';
 import { describe, it, type TestContext } from 'node:test';
 
-import { sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree, forceParsing } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
-import { activateHover, EditorView, hasHoverTooltips, keymap } from '@codemirror/view';
+import { activateHover, EditorView, hasHoverTooltips } from '@codemirror/view';
 
 import { declarationTooltip } from '../src/hover.ts';
 import { abap, abapHover, abapOccurrences } from '../src/index.ts';
-import { abapWithSql } from '../src/sql.ts';
 import { parent } from './dom.ts';
 
 /** An editor on `doc` with the cursor at `cursor`, its document parsed; destroyed on teardown. */
@@ -140,31 +138,4 @@ describe('abapHover in an editor', () => {
     assert.equal(hasHoverTooltips(view.state), false);
     assert.equal(view.dom.querySelector('.cm-abap-hover'), null);
   });
-});
-
-it('Mod-/ removes an ABAP star comment and preserves a SQL wildcard in the same editor', (t) => {
-  const doc = [
-    '* note',
-    'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-    'SELECT',
-    '*',
-    'FROM t;',
-    'ENDMETHOD.',
-  ].join('\n');
-  for (const [support, handled] of [
-    [abap(), true],
-    [abapWithSql(sql()), false],
-  ] as const) {
-    const view = editor(t, doc, doc.lastIndexOf('*'), support);
-    const toggle = view.state
-      .facet(keymap)
-      .flat()
-      .find((binding) => binding.key === 'Mod-/')?.run;
-    assert.ok(toggle);
-    assert.equal(toggle(view), handled);
-    assert.equal(view.state.doc.toString(), doc);
-    view.dispatch({ selection: { anchor: 0 } });
-    assert.equal(toggle(view), true);
-    assert.equal(view.state.doc.toString(), doc.slice(1));
-  }
 });

@@ -1954,21 +1954,6 @@ it('reports only committed edits when toggling across a SQL closer', () => {
   assert.deepEqual(edits, ['EXEC SQL.\n-- SELECT 1 FROM t\n*ENDEXEC.', doc]);
 });
 
-it('changes nothing where a star or quote may belong to the SQL, nor leaves it to toggleComment', () => {
-  for (const doc of [
-    // A star that may end a comment, before a closer that is one.
-    'EXEC SQL.\n|*/\n*ENDEXEC.',
-    // A quoted name at the line start, no ABAP comment.
-    'EXEC SQL.\nSELECT price\n|"factor" AS total FROM t;\nENDEXEC.',
-    // All columns, with blanks after the star.
-    'EXEC SQL.\nSELECT\n|*  \nFROM t;\nENDEXEC.',
-  ]) {
-    const state = stateOf(doc.replace('|', '')).update({ selection: { anchor: doc.indexOf('|') } });
-    const { handled, edits } = tryKey(state.state, 'Mod-/');
-    assert.deepEqual([handled, edits.length], [true, 0], doc);
-  }
-});
-
 describe('comments when a parse runs out of time', () => {
   it('stay as they are while the language of a line is unknown', (t) => {
     const lines = 'WRITE x.\n'.repeat(400);

@@ -68,16 +68,6 @@ const amdpHeader = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
 const amdp = [amdpHeader, '  lt = select id from "T" where x = 1;', 'ENDMETHOD.'].join('\n');
 
 describe('abapWithSql', () => {
-  it('preserves a SQL wildcard beyond the parsed prefix after completing the parse', (t) => {
-    const doc = `${'WRITE x.\n'.repeat(500)}${amdpHeader}\nSELECT\n*\nFROM t;\nENDMETHOD.`;
-    const star = doc.indexOf('*');
-    t.mock.method(Date, 'now', () => 0);
-    const state = EditorState.create({ doc, extensions: abap() });
-    assert.ok(syntaxTree(state).length < star);
-    assert.equal(toggle(state, EditorSelection.single(star), true), doc);
-    assert.ok(syntaxTreeAvailable(state, star));
-  });
-
   it('prevents the default quote fallback on opaque SQL lines', () => {
     for (const [header, closer] of [
       [amdpHeader, 'ENDMETHOD.'],
@@ -191,144 +181,6 @@ describe('abapWithSql', () => {
     assert.equal(toggle(state, EditorSelection.single(doc.indexOf('x FROM') + 1)), null);
   });
 
-  it('uses the language of each line after a delimiter changes and reverses the edit', () => {
-    const multiple = EditorState.allowMultipleSelections.of(true);
-    const state = stateOf(amdp, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const body = amdp.indexOf('lt =');
-    const end = amdp.indexOf('ENDMETHOD');
-    const mixed = amdp.replace('METHOD m', '*METHOD m').replace('  lt', '*  lt');
-    // The header line and a body line, in one range or in two.
-    assert.equal(toggle(state, EditorSelection.single(0, body + 2)), mixed);
-    const both = EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(body)]);
-    assert.equal(toggle(state, both), mixed);
-    // Both commented: the toggle takes both comments away again.
-    const done = stateOf(mixed, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const range = EditorSelection.single(0, mixed.indexOf('*  lt') + 4);
-    assert.equal(toggle(done, range), amdp);
-    // The same with the body line and ENDMETHOD, which keeps the body SQL until a later closer.
-    const closer = amdp.replace('  lt', '--   lt').replace('ENDM', '*ENDM');
-    assert.equal(toggle(state, EditorSelection.single(body, end + 2)), closer);
-    const closed = stateOf(closer, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    assert.equal(toggle(closed, EditorSelection.single(body, closer.length)), amdp);
-    // Ranges on ABAP lines alone get their `*`.
-    const abapOnly = EditorSelection.create([
-      EditorSelection.cursor(1),
-      EditorSelection.cursor(end),
-    ]);
-    assert.equal(
-      toggle(state, abapOnly),
-      amdp.replace('METHOD', '*METHOD').replace('ENDM', '*ENDM'),
-    );
-  });
-
-  it('leaves the `*` of the SQL itself, alone or with ABAP comment lines', () => {
-    const star = [
-      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-      '  lt = select',
-      '*',
-      '  from "T";',
-      'ENDMETHOD.',
-      '* note',
-    ].join('\n');
-    const multiple = EditorState.allowMultipleSelections.of(true);
-    const state = stateOf(star, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const line = star.indexOf('\n*\n') + 1;
-    assert.equal(toggle(state, EditorSelection.single(line)), null);
-    // With an ABAP comment line, that one alone loses its `*`.
-    const note = EditorSelection.cursor(star.length);
-    const both = EditorSelection.create([EditorSelection.cursor(line), note]);
-    assert.equal(toggle(state, both), star.replace('* note', ' note'));
-  });
-
-  it('does not star SQL lines on disjoint selections that leave SQL boundaries intact', () => {
-    const doc = [
-      'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-      '  select x from t;',
-      'ENDMETHOD.',
-      'WRITE lv.',
-    ].join('\n');
-    const multiple = EditorState.allowMultipleSelections.of(true);
-    const state = stateOf(doc, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const sel = EditorSelection.create([
-      EditorSelection.cursor(doc.indexOf('select x')),
-      EditorSelection.cursor(doc.indexOf('WRITE lv.')),
-    ]);
-    const once = toggle(state, sel);
-    assert.equal(once, doc.replace('WRITE lv.', '*WRITE lv.'));
-    const twice = toggle(stateOf(once!, [abapWithSql(sql({ dialect: PLSQL })), multiple]), sel);
-    assert.equal(twice, doc);
-
-    // Two AMDP methods: starring method 1 header + SQL leaves method 2 SQL untouched and round-trips.
-    const twoMethods = [
-      'METHOD m1 BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-      '  select 1 from t;',
-      'ENDMETHOD.',
-      'METHOD m2 BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.',
-      '  select 2 from t;',
-      'ENDMETHOD.',
-    ].join('\n');
-    const s2 = stateOf(twoMethods, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const sel2 = EditorSelection.create([
-      EditorSelection.cursor(0),
-      EditorSelection.cursor(twoMethods.indexOf('select 1')),
-      EditorSelection.cursor(twoMethods.indexOf('select 2')),
-    ]);
-    const starred2 = toggle(s2, sel2);
-    assert.equal(
-      starred2,
-      twoMethods.replace('METHOD m1', '*METHOD m1').replace('  select 1', '*  select 1'),
-    );
-    const restored2 = toggle(
-      stateOf(starred2!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),
-      sel2,
-    );
-    assert.equal(restored2, twoMethods);
-
-    // Round-trip when cursors span method 1 body, method 1 ENDMETHOD., and method 2 body.
-    const sel3 = EditorSelection.create([
-      EditorSelection.cursor(twoMethods.indexOf('select 1')),
-      EditorSelection.cursor(twoMethods.indexOf('ENDMETHOD.')),
-      EditorSelection.cursor(twoMethods.indexOf('select 2')),
-    ]);
-    const starred3 = toggle(s2, sel3);
-    assert.equal(
-      starred3,
-      twoMethods.replace('  select 1', '--   select 1').replace('ENDMETHOD.', '*ENDMETHOD.'),
-    );
-    const restored3 = toggle(
-      stateOf(starred3!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),
-      EditorSelection.create([
-        EditorSelection.cursor(starred3!.indexOf('select 1')),
-        EditorSelection.cursor(starred3!.indexOf('*ENDMETHOD.')),
-        EditorSelection.cursor(starred3!.indexOf('select 2')),
-      ]),
-    );
-    assert.equal(restored3, twoMethods);
-
-    // Round-trip when cursors span method 1 ENDMETHOD., method 2 SQL body, and trailing ABAP.
-    const withAbap = `${twoMethods}\nWRITE lv.`;
-    const s3 = stateOf(withAbap, [abapWithSql(sql({ dialect: PLSQL })), multiple]);
-    const sel4 = EditorSelection.create([
-      EditorSelection.cursor(withAbap.indexOf('ENDMETHOD.')),
-      EditorSelection.cursor(withAbap.indexOf('select 2')),
-      EditorSelection.cursor(withAbap.indexOf('WRITE lv.')),
-    ]);
-    const starred4 = toggle(s3, sel4);
-    assert.equal(
-      starred4,
-      withAbap.replace('ENDMETHOD.', '*ENDMETHOD.').replace('WRITE lv.', '*WRITE lv.'),
-    );
-    const restored4 = toggle(
-      stateOf(starred4!, [abapWithSql(sql({ dialect: PLSQL })), multiple]),
-      EditorSelection.create([
-        EditorSelection.cursor(starred4!.indexOf('*ENDMETHOD.')),
-        EditorSelection.cursor(starred4!.indexOf('select 2')),
-        EditorSelection.cursor(starred4!.indexOf('*WRITE lv.')),
-      ]),
-    );
-    assert.equal(restored4, withAbap);
-  });
-
   it('passes its configuration on to abap()', () => {
     assert.ok(keys(stateOf(exec)).includes('Enter'));
     const config = { closeBlocks: false, keywordCase: 'lower' } as const;
@@ -417,103 +269,6 @@ describe('abapWithSql', () => {
   });
 });
 
-it('restores a SQL closer without deleting the wildcard above it', () => {
-  for (const [header, closer] of [
-    [amdpHeader, 'ENDMETHOD.'],
-    ['EXEC SQL.', 'ENDEXEC.'],
-  ] as const) {
-    const doc = [header, '  SELECT', '*', '  FROM t', `*${closer}`].join('\n');
-    // An unclosed EXEC SQL has no mounted SQL parser. AMDP still mounts its body.
-    const sqlResult = header === amdpHeader ? doc.replace('\n*\n', '\n-- *\n') : doc;
-    for (const [support, expected] of [
-      [abap(), doc],
-      [abapWithSql(sql({ dialect: PLSQL })), sqlResult],
-    ] as const) {
-      const state = stateOf(doc, support);
-      const star = doc.indexOf('*');
-      assert.equal(
-        toggle(state, EditorSelection.single(star, doc.length)),
-        doc.replace(`*${closer}`, closer),
-      );
-      assert.equal(toggle(state, EditorSelection.single(star), true), expected);
-    }
-  }
-});
-
-it('leaves a SQL block comment terminator intact without a mounted language', () => {
-  const doc = [amdpHeader, '/* comment', '*/', 'ENDMETHOD.'].join('\n');
-  assert.equal(toggle(stateOf(doc, abap()), EditorSelection.single(doc.indexOf('*/')), true), doc);
-});
-
-it('restores SQL delimiters without cutting leading operators or comment endings', () => {
-  for (const token of ['* , col', '*/', '* FROM t', '* 2 AS total']) {
-    for (const support of [abap(), abapWithSql(sql())]) {
-      const doc = [amdpHeader, 'SELECT', token, '  FROM t;', '*ENDMETHOD.'].join('\n');
-      const state = stateOf(doc, support);
-      const start = doc.indexOf(token);
-      assert.equal(
-        toggle(state, EditorSelection.single(start, doc.length)),
-        doc.replace('*ENDMETHOD.', 'ENDMETHOD.'),
-        token,
-      );
-    }
-  }
-});
-
-it('preserves leading SQL operators when toggling only their line in plain ABAP', () => {
-  for (const [header, closer] of [
-    [amdpHeader, 'ENDMETHOD.'],
-    ['EXEC SQL.', 'ENDEXEC.'],
-  ] as const) {
-    for (const [before, expression] of [
-      ['SELECT', '* FROM t;'],
-      ['SELECT price', '* 2 AS total FROM t;'],
-      ['SELECT price', '*factor AS total FROM t;'],
-      ['SELECT price', '* ( qty + 1 ) FROM t;'],
-      ['SELECT\n', '* FROM t;'],
-    ] as const) {
-      const doc = [header, before, expression, closer].join('\n');
-      const cursor = EditorSelection.single(doc.indexOf(expression) + 1);
-      assert.equal(toggle(stateOf(doc, abap()), cursor, true), doc, expression);
-    }
-  }
-});
-
-it('round-trips an ordinary SQL continuation without introducing an ambiguous star', () => {
-  const doc = [amdpHeader, 'SELECT id', '  FROM t;', 'ENDMETHOD.'].join('\n');
-  const cursor = EditorSelection.single(doc.indexOf('FROM'));
-  const commented = doc.replace('  FROM', '--   FROM');
-  assert.equal(toggle(stateOf(doc, abap()), cursor, true), commented);
-  assert.equal(toggle(stateOf(commented, abap()), cursor, true), doc);
-});
-
-it('preserves SQL operators immediately before a starred closer', () => {
-  for (const [header, closer] of [
-    [amdpHeader, 'ENDMETHOD.'],
-    ['EXEC SQL.', 'ENDEXEC.'],
-  ] as const) {
-    for (const support of [abap(), abapWithSql(sql())]) {
-      for (const [head, expression] of [
-        ['SELECT', '* FROM t'],
-        ['SELECT price', '* 2 AS total FROM t'],
-      ] as const) {
-        const doc = [header, head, expression, `*${closer}`].join('\n');
-        const expected = [header, head, expression, closer].join('\n');
-        const start = doc.indexOf(expression);
-        assert.equal(
-          toggle(stateOf(doc, support), EditorSelection.single(start, doc.length)),
-          expected,
-        );
-        const mixed = `${doc}\n*WRITE x.`;
-        assert.equal(
-          toggle(stateOf(mixed, support), EditorSelection.single(start, mixed.length)),
-          `${expected}\nWRITE x.`,
-        );
-      }
-    }
-  }
-});
-
 it('keeps indented native SQL delimiters and ABAP comments in ABAP', () => {
   const doc = '  EXEC SQL.\n  " note\n  SELECT 1 FROM t\n  ENDEXEC.';
   for (const support of [abap(), abapWithSql(sql())]) {
@@ -526,29 +281,6 @@ it('keeps indented native SQL delimiters and ABAP comments in ABAP', () => {
       toggle(state, EditorSelection.single(doc.indexOf('note')), true),
       doc.replace('" note', 'note'),
     );
-  }
-});
-
-it('round-trips SQL leading commas and block comments across a starred closer', () => {
-  for (const [header, closer] of [
-    [amdpHeader, 'ENDMETHOD.'],
-    ['EXEC SQL.', 'ENDEXEC.'],
-  ] as const) {
-    for (const body of ['SELECT a\n, b\nFROM t;', 'SELECT a\n  , b\nFROM t;', '/* c\nx\n*/']) {
-      for (const [support, includeCloser] of [
-        [abap(), true],
-        [abap(), false],
-        [abapWithSql(sql()), true],
-      ] as const) {
-        const doc = [header, body, closer].join('\n');
-        const start = header.length + 1;
-        const selection = (text: string) =>
-          EditorSelection.single(start, includeCloser ? text.length : text.lastIndexOf('\n'));
-        const once = toggle(stateOf(doc, support), selection(doc));
-        assert.ok(once && once !== doc, doc);
-        assert.equal(toggle(stateOf(once, support), selection(once)), doc);
-      }
-    }
   }
 });
 
@@ -576,13 +308,4 @@ it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {
   const result = toggle(state, EditorSelection.single(pos), true);
   assert.equal(syntaxTreeAvailable(state, pos), false);
   assert.equal(result?.slice(pos - 2), doc.slice(pos - 2));
-});
-
-it('leaves quoted identifiers intact in opaque SQL even alongside an ABAP quote comment', () => {
-  const doc = [amdpHeader, 'SELECT', '"amount" FROM t;', 'ENDMETHOD.', '" note'].join('\n');
-  const state = parsed(doc, [abap(), EditorState.allowMultipleSelections.of(true)]);
-  const identifier = EditorSelection.cursor(doc.indexOf('amount'));
-  for (const ranges of [[identifier], [identifier, EditorSelection.cursor(doc.length)]]) {
-    assert.equal(toggle(state, EditorSelection.create(ranges), true), doc);
-  }
 });

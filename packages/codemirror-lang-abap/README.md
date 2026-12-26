@@ -431,14 +431,12 @@ const extensions = [abap(), abapHover()];
   closer of its kind follows and no branch of it (`ELSE`), behind which the closer belongs;
   otherwise Enter works as usual. Turn it off with `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
-- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
-  again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
-  `toggleComment`, as `"` is the line comment token. Selecting a line of an SQL block's opening
-  statement comments the selected body as ABAP too. With the opener active, body lines use SQL
-  comments (`-- ` in plain ABAP mode) even when the selection includes the closer. A selection of
-  ambiguous leading SQL stars is left alone in plain mode to preserve wildcards and operators.
-  If parsing times out, the command leaves the selection unchanged until it can distinguish
-  ABAP from SQL.
+- Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, or `-- ` where
+  it is SQL in EXEC SQL or an AMDP method, taken away again when every line has its comment. A `*`
+  that starts a line of SQL is code (`* 2 AS total`) and stays. With a line of the block's opening
+  statement selected, the lines below it get a `*` too: no SQL block is left then. Lines that are all
+  `"` comments are uncommented by CodeMirror's `toggleComment`, as `"` is the line comment token.
+  If parsing times out, nothing changes, as ABAP and SQL cannot be told apart yet.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
