@@ -1064,11 +1064,14 @@ endclass "
 EXEC SQL.
   SELECT 1 FROM endexec
 ENDEXEC " done "ok"
+EXEC SQL.
+  SELECT 1 FROM t
+ENDEXEC "done
 x = 1.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ENDCLASS),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,Statement(Identifier,Operator,Number,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ENDCLASS),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,Number,Keyword,Identifier,ENDEXEC),LineComment,Statement(Identifier,Operator,Number,"."))
 
 # An empty SQLScript body
 
@@ -1163,11 +1166,13 @@ GET spfli LATE.
   x = 1.
 GET spfli FIELDS a.
   x = 1.
+GET spfli ##NEEDED.
+  x = 1.
 GET spfli foo bar.
 
 ==>
 
-Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Identifier,Identifier,".")))
+Program(EventBlock(BlockHeader(EventKeyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,".")),EventBlock(BlockHeader(EventKeyword,Identifier,Pragma,"."),Statement(Identifier,Operator,Number,"."),Statement(Keyword,Identifier,Identifier,Identifier,".")))
 
 # GET with a node named like a keyword
 

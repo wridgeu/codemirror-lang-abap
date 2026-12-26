@@ -76,13 +76,19 @@ export function commentAt(input: Chars, offset: number) {
   return c === DQUOTE || (c === STAR && isLineBreak(input.peek(offset - 1)));
 }
 
-/** Offset of the next character after spaces and comments, from `offset`. */
+/** Offset after the comment or pragma at `offset`, or `offset` without one. */
+export function noteEnd(input: Chars, offset: number) {
+  if (commentAt(input, offset)) return lineEnd(input, offset);
+  return input.peek(offset) === HASH ? pragmaEnd(input, offset) : offset;
+}
+
+/** Offset of the next character after spaces, comments and pragmas, from `offset`. */
 export function skipBlank(input: Chars, offset: number) {
   let i = offset;
   for (;;) {
-    if (isSpace(input.peek(i))) i++;
-    else if (commentAt(input, i)) i = lineEnd(input, i);
-    else return i;
+    const end = isSpace(input.peek(i)) ? i + 1 : noteEnd(input, i);
+    if (end === i) return i;
+    i = end;
   }
 }
 
@@ -99,6 +105,10 @@ export function lineText(input: Chars, offset: number) {
   }
   return text;
 }
+
+/** Whether nothing but blanks, pragmas and a comment follows on the line from `offset`. */
+export const endsLine = (input: Chars, offset: number) =>
+  skipBlank(input, offset) >= offset + lineText(input, offset).length;
 
 /** Whether the length of an operand stands at `offset`: `data(72)`. */
 export const lengthAt = (input: InputStream, offset: number): boolean =>

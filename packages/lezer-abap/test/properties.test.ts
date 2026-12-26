@@ -115,17 +115,18 @@ function piecesOf(text: string) {
   return cuts.slice(1).map((to, i) => text.slice(cuts[i], to));
 }
 
-/** The nodes of `text` without its comments. */
+/** The nodes of `text` without its comments and pragmas. */
 const nodesOf = (text: string) =>
-  String(parser.parse(text)).replaceAll(/LineComment,|,LineComment/gu, '');
+  String(parser.parse(text)).replaceAll(/(?:LineComment|Pragma),|,(?:LineComment|Pragma)/gu, '');
 
-it('reads the words around a comment of any length as those around a line break', () => {
+it('reads the words around a pragma or a comment of any length as those around a line break', () => {
   const comment = `" ${'c'.repeat(300)} = 1\n`;
   for (const { name, text } of treeFiles.flatMap(({ tests }) => tests)) {
     // In the SQLScript of METHOD ... BY DATABASE `"` starts a quoted name.
     if (/database/iu.test(text)) continue;
     const pieces = piecesOf(text);
-    assert.equal(nodesOf(pieces.join(comment)), nodesOf(pieces.join('\n')), name);
+    for (const between of [comment, '##NEEDED\n'])
+      assert.equal(nodesOf(pieces.join(between)), nodesOf(pieces.join('\n')), name);
   }
 });
 

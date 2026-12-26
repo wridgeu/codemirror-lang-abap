@@ -3,8 +3,8 @@ import type { InputStream, Stack } from '@lezer/lr';
 import {
   PERIOD,
   atLineStart,
+  endsLine,
   endsOperand,
-  lineText,
   nameEnd,
   nextWord,
   skipBlank,
@@ -172,7 +172,7 @@ const standsAlone = ({ word, term }: Entry) =>
  * in a list (`EXCEPTIONS⏎ error⏎ loop⏎ OTHERS.`), not the start of a block.
  */
 const aloneOnLine = (input: InputStream, { entry, end }: Word) =>
-  opensBlock(entry.term) && /^\s*(?:"|$)/u.test(lineText(input, end));
+  opensBlock(entry.term) && endsLine(input, end);
 
 // Block words inside an expression: CASE in ABAP SQL, WHEN / ELSE there, in COND and in SWITCH,
 // and the WHILE of FOR, all in the brackets of a constructor operator.

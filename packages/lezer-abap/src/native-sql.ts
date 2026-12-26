@@ -13,13 +13,13 @@ import {
   TILDE,
   atLineStart,
   commentAt,
+  endsLine,
   isSpace,
   isStart,
   lineEnd,
   lineText,
   nameEnd,
   nextWord,
-  pragmaEnd,
   skipBlank,
   wordEnd,
 } from './chars.ts';
@@ -38,10 +38,7 @@ const QUOTED_NAME = /^"(?!\s)(?:[^"]|"")+"(?![\w%$!"])/u;
  * ends the line is a comment, not a column, after a word first on its line (`atStart`).
  */
 function endsStatement(input: InputStream, end: number, atStart: boolean) {
-  let i = skipBlank(input, end);
-  for (let next = pragmaEnd(input, i); next > i; next = pragmaEnd(input, i)) {
-    i = skipBlank(input, next);
-  }
+  const i = skipBlank(input, end);
   if (input.peek(i) !== PERIOD) return false;
   const text = lineText(input, i + 1);
   const column = /^[\w%$*]/u.exec(text) ?? QUOTED_NAME.exec(text);
@@ -49,15 +46,16 @@ function endsStatement(input: InputStream, end: number, atStart: boolean) {
   return atStart && column[0].startsWith('"') && text.slice(column[0].length).trim() === '';
 }
 
-/** Nothing but a comment up to the line end: a quoted name is an alias (`endexec "ID"`). */
-const LINE_END = /^\s*(?:"(?!\S)|$)/u;
+/** Whether the closing word ends its line: a quoted name behind it is an alias (`endexec "ID"`). */
+const isLast = (input: InputStream, end: number) =>
+  endsLine(input, end) && !QUOTED_NAME.test(lineText(input, end).trimStart());
 
 /**
  * Whether the closing word that ends at `end` (ENDMETHOD, ENDEXEC) ends the SQL before it: as a
  * statement, or alone on its line (`atStart`) while its period is still missing.
  */
 export const closesSql = (input: InputStream, end: number, atStart: boolean) =>
-  (atStart && LINE_END.test(lineText(input, end))) || endsStatement(input, end, atStart);
+  (atStart && isLast(input, end)) || endsStatement(input, end, atStart);
 
 /** The END keywords of the blocks around SQL. */
 const CLOSERS = new Set(['endexec', 'endmethod', 'endclass']);

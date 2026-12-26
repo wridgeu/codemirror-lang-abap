@@ -4,7 +4,6 @@ import {
   COLON,
   COMMA,
   DQUOTE,
-  HASH,
   LBRACE,
   LBRACKET,
   LPAREN,
@@ -16,12 +15,10 @@ import {
   RBRACKET,
   RPAREN,
   type Chars,
-  commentAt,
   fold,
   isQuote,
   isSpace,
-  lineEnd,
-  pragmaEnd,
+  noteEnd,
 } from './chars.ts';
 import { wordSet } from './entries.ts';
 
@@ -59,9 +56,7 @@ function literalEnd(input: Chars, offset: number) {
 /** Offset after the literal, comment or pragma at `offset` in code, or `offset` without one. */
 function textEnd(input: Chars, offset: number) {
   const c = input.peek(offset);
-  if (c === QUOTE || c === BACKQUOTE) return literalEnd(input, offset);
-  if (c === HASH) return pragmaEnd(input, offset);
-  return commentAt(input, offset) ? lineEnd(input, offset) : offset;
+  return c === QUOTE || c === BACKQUOTE ? literalEnd(input, offset) : noteEnd(input, offset);
 }
 
 /**
