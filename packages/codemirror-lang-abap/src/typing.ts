@@ -22,7 +22,7 @@ export interface Typing {
   refData?: boolean;
   /** `TYPE name`, `TYPE TABLE OF name`: a table type stands for its line. */
   type?: string | undefined;
-  /** Whether `type` is a database table of ABAP SQL, never a type of that name in the document. */
+  /** Whether `type` is of the ABAP Dictionary (`FROM t`, `TABLES t`), never one of the document. */
   externalType?: boolean;
   /**
    * `LIKE name`, `LIKE LINE OF name`, `LOOP AT name INTO DATA(x)`, `DATA(x) = name`: typed as a
@@ -62,13 +62,13 @@ const rangeOf = (value: Typing | undefined): Typing => ({
 
 /**
  * What TYPE or LIKE at `first`, the token after a declared name, says: `TYPE i`, `TYPE REF TO c`,
- * `TYPE STANDARD TABLE OF t`, `LIKE LINE OF tab`, `TYPE RANGE OF t`.
+ * `TYPE STANDARD TABLE OF t`, `LIKE LINE OF tab`, `TYPE RANGE OF t`; `STRUCTURE s` is a LIKE too.
  */
 export function typeClause(first: SyntaxNode | null, doc: Text): Typing | undefined {
   const words = new Set<string>();
   let name = first;
   for (; name?.name === 'Keyword'; name = nextOf(name)) words.add(lowerText(name, doc));
-  const like = words.has('like');
+  const like = words.has('like') || words.has('structure');
   if (!isChainOperand(name) || (!like && !words.has('type'))) return undefined;
   const target = operandText(name, doc);
   if (words.has('ref')) return { ref: target, refData: like };

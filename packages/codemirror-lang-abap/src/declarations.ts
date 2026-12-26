@@ -4,7 +4,7 @@ import type { Completion } from '@codemirror/autocomplete';
 import type { Text } from '@codemirror/state';
 import { IterMode, type SyntaxNode } from '@lezer/common';
 
-import { chainEnd, isChainOperand, operandText } from './chains.ts';
+import { chainEnd, operandText } from './chains.ts';
 import { DEFINITIONS, isStatementNode, NAMES, PROCEDURES, SELECTORS } from './nodes.ts';
 import { isWord, lowerText, nextOf, prevOf } from './siblings.ts';
 import {
@@ -438,6 +438,10 @@ export class DeclarationReader {
       case 'select-options':
       case 'ranges':
         return { typing: rangeClause(nextOf(first), this.doc) };
+      // A work area for the dictionary's table or structure of that name.
+      case 'tables':
+      case 'nodes':
+        return { typing: { type: lowerText(first, this.doc), externalType: true } };
       default:
         return { typing: typeClause(nextOf(first), this.doc) };
     }
@@ -505,12 +509,10 @@ export class DeclarationReader {
    * TYPE or STRUCTURE: the components of `t`, and `group` for all of them.
    */
   private include(how: SyntaxNode, outer: SyntaxNode): (Component | Include)[] {
-    const source = nextOf(how);
-    if (!isChainOperand(source)) return [];
-    const text = operandText(source, this.doc);
-    const include = isWord(how, 'structure', this.doc) ? { like: text } : { type: text };
-    const [group] = namesAfter(source, 'as', this.doc);
-    const [suffix] = namesAfter(source, 'suffix', this.doc);
+    const include = typeClause(how, this.doc);
+    if (!include) return [];
+    const [group] = namesAfter(how, 'as', this.doc);
+    const [suffix] = namesAfter(how, 'suffix', this.doc);
     const taken = { include, suffix: suffix ? this.text(suffix) : '' };
     return group ? [taken, this.part(group, outer, include)] : [taken];
   }

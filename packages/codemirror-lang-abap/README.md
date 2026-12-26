@@ -88,8 +88,8 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `schema`      | —        | Static ABAP Dictionary metadata (`AbapSchema`: `tables` and `types`) for completion.                 |
 
 Pass `schema` to complete external DDIC tables, fields (`FROM`/`JOIN`, `TYPE table-`, `table~` /
-`alias~`, typed variables, single-table `SELECT` clauses) and data elements. Document-declared
-structures and types win over schema entries:
+`alias~`, typed variables, `TABLES` work areas, single-table `SELECT` clauses) and data elements.
+Document-declared structures and types win over schema entries:
 
 ```js
 import { abap } from 'codemirror-lang-abap';

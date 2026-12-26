@@ -324,6 +324,20 @@ describe('abapSchemaCompletionSource', () => {
       ['x'],
     );
 
+    // Work areas for dictionary structures, whatever the document's types are called, and FORM tables.
+    for (const doc of [
+      'TYPES mara TYPE i.\nTABLES: makt, mara.\nWRITE mara-§.',
+      'NODES mara.\nWRITE mara-§.',
+      'TABLES mara.\nDATA ls LIKE mara.\nWRITE ls-§.',
+      'FORM f TABLES rows STRUCTURE mara USING p TYPE makt.\nWRITE rows-§.\nENDFORM.',
+    ]) {
+      assert.deepEqual(
+        schemaOnly(doc)?.map((o) => o.label),
+        ['MATNR', 'MTART', 'MEINS'],
+        doc,
+      );
+    }
+
     // Projection after AS alias resumes; self-join suppresses unqualified fields.
     assert.deepEqual(
       schemaOnly('SELECT FROM mara FIELDS matnr AS x, §')?.map((o) => o.label),
