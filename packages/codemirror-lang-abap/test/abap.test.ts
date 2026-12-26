@@ -132,8 +132,12 @@ function enterIndent(doc: string): number | null {
   return getIndentation(new IndentContext(state, { simulateBreak: pos }), pos);
 }
 
-/** The document after typing `text` character by character, where Enter indents each new line. */
-function typeText(text: string): string {
+/**
+ * The document after typing `text` character by character, where Enter indents each new line. The
+ * clock stands still, which gives each edit all the time it takes to parse.
+ */
+function typeText(t: TestContext, text: string): string {
+  t.mock.method(Date, 'now', () => 0);
   let state = stateOf('', { closeBlocks: false });
   state = state.update({ effects: StateEffect.appendConfig.of(indentOnInput()) }).state;
   const dispatch = (tr: Transaction) => {
@@ -437,8 +441,6 @@ describe('codemirror-lang-abap', () => {
   });
 
   it('lays code out while it is typed as the pretty printer does afterwards', (t) => {
-    // A clock that stands still gives each edit all the time it takes to parse.
-    t.mock.timers.enable({ apis: ['Date'] });
     const doc = [
       'CLASS c DEFINITION.',
       '  PUBLIC SECTION.',
@@ -514,7 +516,7 @@ describe('codemirror-lang-abap', () => {
       '  ENDDO.',
       'END-OF-DEFINITION.',
     ].join('\n');
-    assert.equal(typeText(doc.replaceAll(/^ +/gmu, '')), doc);
+    assert.equal(typeText(t, doc.replaceAll(/^ +/gmu, '')), doc);
     assert.equal(reindent(doc), doc);
   });
 
@@ -1345,7 +1347,7 @@ describe('codemirror-lang-abap', () => {
     assert.equal(enterIndent('BEGIN OF s,\n      a TYPE i,|'), 2);
   });
 
-  it('leaves the lines of native SQL where they are', () => {
+  it('leaves the lines of native SQL where they are', (t) => {
     const amdp = 'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.';
     for (const [header, closer] of [
       ['EXEC SQL.', 'ENDEXEC.'],
@@ -1357,7 +1359,7 @@ describe('codemirror-lang-abap', () => {
       // Enter starts each line one level in. Typing `ELSE ` or `)` behind more blanks keeps them.
       const typed = ['SELECT', '  CASE', '    WHEN a THEN 1', '    ELSE 2', '  )', '  END IF;'];
       assert.equal(
-        typeText(`${header}\n${typed.join('\n')}\n${closer}`),
+        typeText(t, `${header}\n${typed.join('\n')}\n${closer}`),
         `${header}\n  ${typed.join('\n  ')}\n${closer}`,
       );
     }
@@ -2009,7 +2011,9 @@ it('comments a shared cursor line once and ignores whitespace-only lines', () =>
   assert.equal(runKey(state, 'Mod-/')?.newDoc.toString(), '*WRITE x.\n   \n*WRITE y.');
 });
 
-it('reports only committed edits when toggling across a SQL closer', () => {
+it('reports only committed edits when toggling across a SQL closer', (t) => {
+  // The second press reads the text without the comments, for at most 50 ms.
+  t.mock.method(Date, 'now', () => 0);
   const doc = 'EXEC SQL.\nSELECT 1 FROM t\nENDEXEC.';
   const edits: string[] = [];
   const observer = EditorState.transactionFilter.of((tr) => {

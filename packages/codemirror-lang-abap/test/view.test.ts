@@ -62,6 +62,8 @@ describe('abapOccurrences in an editor', () => {
 
   it('marks again when the document changes', (t) => {
     const view = editor(t, doc, doc.indexOf('lv ='), extensions);
+    // An edit parses for at most 20 ms too, and the editor goes on with the rest later.
+    t.mock.method(Date, 'now', () => 0);
     const insert = '\nWRITE lv.';
     view.dispatch({ changes: { from: doc.length, insert } });
     const changed = doc + insert;

@@ -7,6 +7,7 @@ import { EditorState, type Extension, Transaction } from '@codemirror/state';
 import { abapWithSql } from 'codemirror-lang-abap/sql';
 
 import { abap, prettyPrint, type PrettyPrintOptions } from '../src/index.ts';
+import { parsed } from './parsed.ts';
 
 /** The document after running prettyPrint on `doc`. */
 function pretty(doc: string, options?: PrettyPrintOptions, extensions: Extension = abap()): string {
@@ -66,7 +67,7 @@ describe('prettyPrint', () => {
   it('keeps assignments to contextual keyword names inside their block', () => {
     for (const name of ['endif', 'else', 'endloop', 'cleanup', 'catch']) {
       const doc = ['IF a.', `  DATA ${name} TYPE i.`, `  ${name} = 1.`, 'ENDIF.'].join('\n');
-      const state = EditorState.create({ doc, extensions: abap() });
+      const state = parsed(doc);
       assert.equal(getIndentation(state, state.doc.line(3).from), 2);
       assert.equal(pretty(doc.replace(`  ${name} =`, `${name} =`)), doc);
     }
