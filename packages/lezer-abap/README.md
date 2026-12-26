@@ -177,6 +177,20 @@ The full list is in
 
 - No syntax check beyond block structure. Use a full parser such as
   [abaplint](https://abaplint.org).
+- **Missing periods:** a missing period before `SELECT`, `WITH`, `AT`, `ON`, or a plain statement
+  may read both as one statement (rather than splitting them), because ABAP statements freely span
+  lines and those words also appear mid-statement.
+- **Unclosed opaque blocks:** a `DEFINE` macro or `EXEC SQL` block without its closing keyword
+  (`END-OF-DEFINITION.` / `ENDEXEC.`) holds the rest of the text.
+- **Unreserved keywords and lexical ambiguities:** ABAP has no reserved words, and `lezer-abap`
+  classifies words without symbol tables or DDIC metadata:
+  - Rare keywords commonly used as variable names (`CONTEXT_KEYWORDS` in `src/words.ts`, e.g.
+    `SIMULATION`, `AUGMENTING`, `RELATING`) read as `Identifier` by policy.
+  - Where two readings are both valid ABAP, the common one wins: for example, `line` in `TYPE line
+    VALUE ...`, `DEFAULT` in `MAPPING a = DEFAULT b`, `NEW` in `INTO (@a, NEW @b)`, `/` in `ULINE /
+    NO-GAP`, and `table` in `INTO table.` read as keywords/syntax rather than names.
+  - A variable, component or column named `mod`, `div` or `bit-and` immediately after another name
+    (`SORT lt BY a mod`) highlights as `OperatorWord`, as `WITH KEY a = b MOD c` is valid too.
 - Node names are the public API (queries, `styleTags`, fold and indent props select by them). Until
   1.0 a minor version may rename or regroup nodes, and the changelog says so; a patch version
   never does. How a statement's tokens are classified (`Keyword` or `Identifier`) may change in any

@@ -49,6 +49,8 @@ const SCREEN_EVENT = /^(?:selection-screen|line-selection|user-command|pf\d\d?)$
 // `CLASS c DEFINITION DEFERRED`, `INTERFACE i LOAD`, `CLASS c DEFINITION LOCAL FRIENDS f`: no body.
 const DECLARATIONS = wordSet('deferred load local');
 const GET_ADDITIONS = wordSet('late fields');
+// `GET` statements that take an operand right after the keyword (`GET BADI fields.`, `GET BIT late`).
+const GET_TAKES_OPERAND = wordSet('badi bit dataset pf-status');
 
 const CONDITIONS: Readonly<Record<Cond, Condition>> = {
   of: before('of'),
@@ -71,12 +73,16 @@ const CONDITIONS: Readonly<Record<Cond, Condition>> = {
     nextWord(input, end).word === 'system-exceptions' ? terms.CATCH_SYSTEM_EXCEPTIONS : entry.term,
   // `GET node [LATE] [FIELDS ...]`; the other GET statements go on with a keyword (`GET TIME`). A
   // word on the next line is no node, but the statement below a half-typed GET (`GET⏎ EXIT.`).
+  // `LATE` and `FIELDS` appear only on GET events (unless the keyword takes an operand directly,
+  // like `GET BADI fields.`), so `GET time LATE.` is still an event.
   get(input, _stack, word) {
     const { entry, end } = word;
     const node = nextWord(input, end);
-    if (!node.word || entry.followers!.has(node.word) || aloneOnLine(input, word)) return null;
+    if (!node.word || GET_TAKES_OPERAND.has(node.word) || aloneOnLine(input, word)) return null;
     const next = nextWord(input, node.end);
-    const isEvent = next.word ? GET_ADDITIONS.has(next.word) : input.peek(next.end) === PERIOD;
+    const isEvent = next.word
+      ? GET_ADDITIONS.has(next.word)
+      : !entry.followers!.has(node.word) && input.peek(next.end) === PERIOD;
     return isEvent ? entry.term : null;
   },
   select: (input, _stack, { entry, end }) =>

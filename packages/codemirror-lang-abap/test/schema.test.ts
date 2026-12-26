@@ -565,11 +565,23 @@ describe('abapSchemaCompletionSource', () => {
       'SELECT mara~§',
       'DELETE FROM mara WHERE §.',
       'DELETE FROM mara WHERE matnr = 1 AND §.',
+      'UPDATE mara SET §',
+      'UPDATE mara SET mtart = @lv WHERE §.',
+      'UPDATE mara CLIENT SPECIFIED SET §.',
+      'SELECT matnr update §mtart FROM mara INTO TABLE lt.',
     ]) {
       assert.deepEqual(offered(source), ['MATNR', 'MTART', 'MEINS'], source);
     }
+    assert.deepEqual(offered('UPDATE mara SET mtart = 1\nSELECT § FROM makt.'), [
+      'MATNR',
+      'SPRAS',
+      'MAKTX',
+    ]);
     for (const source of [
       'DELETE FROM § WHERE matnr = 1.',
+      'UPDATE §',
+      'UPDATE § SET mtart = @lv.',
+      'UPDATE mara SET mtart = 1\nSELECT * FROM §',
       'SELECT * FROM ( § ) INTO TABLE lt.',
       'SELECT * FROM ( mara AS m INNER JOIN § ON a = b ) INTO TABLE lt.',
       'SELECT * FROM ( mara AS m INNER JOIN §',
@@ -591,7 +603,8 @@ describe('abapSchemaCompletionSource', () => {
       'SELECT * FROM mara AS § INTO TABLE lt.',
       'SELECT * FROM mara WHERE matnr LIKE § INTO TABLE lt.',
       String.raw`SELECT * FROM zview\§ INTO TABLE lt.`,
-      'UPDATE mara SET §',
+      'UPDATE mara FROM §.',
+      'UPDATE mara FROM TABLE §.',
     ]) {
       assert.equal(offered(source), undefined, source);
     }
