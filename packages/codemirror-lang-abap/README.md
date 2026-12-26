@@ -87,8 +87,8 @@ smaller setup, add `foldGutter()`, `bracketMatching()` and `autocompletion()` yo
 | `keywordCase` | `'auto'` | Case of completed keywords: as typed (`auto`), `upper` or `lower`.                                   |
 | `schema`      | —        | Static ABAP Dictionary metadata (`AbapSchema`: `tables` and `types`) for completion.                 |
 
-Pass `schema` to complete external DDIC tables, fields (`FROM`/`JOIN`, `TYPE table-`, `table~` /
-`alias~`, typed variables, `TABLES` work areas, single-table `SELECT` clauses) and data elements.
+Pass `schema` to complete external DDIC tables, fields (`FROM`/`JOIN`, `UPDATE`, `TYPE table-`, `table~` /
+`alias~`, typed variables, `TABLES` work areas, single-table `SELECT` / `UPDATE` clauses) and data elements.
 Document-declared structures and types win over schema entries:
 
 ```js
@@ -488,7 +488,11 @@ and pragmas, or while the name of an inline declaration is typed (`DATA(na`).
   types passed via `schema` / `abapSchemaCompletionSource`. Dynamic backend lookups (such as global
   classes and their members) can be added with a custom source using `abapCompletionPath`.
 - Analysis is limited to what `lezer-abap` parses: block structure and token types, no syntax
-  check.
+  check. Schema SQL completion may therefore be unavailable behind a non-SQL statement that lacks
+  its period.
+- In rare multi-cursor `Mod-/` selections where commenting a line itself starts or ends an SQL
+  block (or combines an SQL body line with an optional/comment line of its header), a second press
+  may not restore the text (use Undo to recover); no text is lost.
 - `abapLanguage.parser` is a pre-configured copy that V8 keeps in fast mode. Calling
   `.configure()` on it works but returns a slower copy.
 - Looking up a name gives up after 200 declarations nested in each other or 4,000 in all, to stay
