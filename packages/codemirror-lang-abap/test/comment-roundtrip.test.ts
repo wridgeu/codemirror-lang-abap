@@ -15,6 +15,9 @@ import { parsed } from './parsed.ts';
 const blocks = [
   ['METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.', 'ENDMETHOD.'],
   ['EXEC SQL.', 'ENDEXEC.'],
+  // A star before any line of the header takes the body out of SQL.
+  ['METHOD m\n  BY DATABASE PROCEDURE\n  FOR HDB LANGUAGE SQLSCRIPT.', 'ENDMETHOD.'],
+  ['EXEC\n  SQL.', 'ENDEXEC.'],
 ] as const;
 
 const bodies = [
@@ -58,7 +61,8 @@ function* documents() {
     for (const mounted of [false, true]) {
       const language = mounted ? abapWithSql(sql()) : abap();
       for (const body of bodies) {
-        yield parsed([header, body, closer].join('\n'), language);
+        const state = parsed([header, body, closer].join('\n'), language);
+        yield { state, headerLines: header.split('\n').length };
       }
     }
   }
@@ -66,11 +70,17 @@ function* documents() {
 
 // The fixture supplies the boundaries independently of the parser. An edit must
 // preserve the full original text and use the syntax of the destination language.
-function checkFirstEdit(before: EditorState, after: EditorState, openComment = false) {
+function checkFirstEdit(
+  before: EditorState,
+  after: EditorState,
+  headerLines: number,
+  openComment = false,
+) {
   const range = before.selection.main;
   const first = before.doc.lineAt(range.from).number;
   const last = before.doc.lineAt(range.to).number;
   assert.equal(after.doc.lines, before.doc.lines);
+  const hasHeader = first <= headerLines;
   const unchanged = before.doc.eq(after.doc);
   if (unchanged) {
     assert.ok(
@@ -86,9 +96,9 @@ function checkFirstEdit(before: EditorState, after: EditorState, openComment = f
     const actual = after.doc.line(n).text;
     if (n < first || n > last || unchanged || !original.trim()) {
       assert.equal(actual, original);
-    } else if (first !== 1 && n === before.doc.lines && openComment) {
+    } else if (!hasHeader && n === before.doc.lines && openComment) {
       assert.ok([`*${original}`, `-- ${original}`].includes(actual));
-    } else if (first === 1 || n === before.doc.lines) {
+    } else if (hasHeader || n === before.doc.lines) {
       assert.equal(actual, `*${original}`);
     } else {
       // A mounted language can insert its marker after shared indentation.
@@ -109,11 +119,11 @@ it('restores every SQL line range after two Mod-/ presses with the mapped select
   stopClock(t);
   let changed = 0,
     checked = 0;
-  for (const state of documents()) {
+  for (const { state, headerLines } of documents()) {
     for (const selection of selections(state)) {
       const initial = state.update({ selection }).state;
       const once = press(initial);
-      checkFirstEdit(initial, once);
+      checkFirstEdit(initial, once, headerLines);
       checked++;
       if (!once.doc.eq(state.doc)) changed++;
       const twice = press(once);
@@ -161,7 +171,7 @@ it('preserves generated SQL across line ranges, cursor positions and fresh parse
       const initial = state.update({ selection }).state;
       const once = press(initial);
       // Unmatched block comments can legitimately hide the closer. Still require lossless edits.
-      checkFirstEdit(initial, once, body.includes('/* note'));
+      checkFirstEdit(initial, once, header.split('\n').length, body.includes('/* note'));
       const fresh = parsed(once.doc.toString(), support).update({
         selection: once.selection,
       }).state;
@@ -170,6 +180,36 @@ it('preserves generated SQL across line ranges, cursor positions and fresh parse
     }),
     { numRuns: 2500, seed: 137 },
   );
+});
+
+it('comments a blank line of SQL as SQL, also where the closer is still missing', (t) => {
+  stopClock(t);
+  for (const [header, closer] of blocks) {
+    for (const support of [abap(), abapWithSql(sql())]) {
+      for (const after of [`\nSELECT 2;\n${closer}`, `\n${closer}`, '']) {
+        const before = `${header}\nSELECT 1;\n`;
+        const state = parsed(before + after, support).update({
+          selection: EditorSelection.single(before.length),
+        }).state;
+        const once = press(state);
+        // `" ` would open a name here, and the text up to the next quote be part of it.
+        assert.equal(once.doc.toString(), `${before}-- ${after}`);
+        assert.equal(press(once).doc.toString(), before + after);
+      }
+    }
+  }
+});
+
+it('reads a starred line below a closer without its period as ABAP', () => {
+  const doc = 'EXEC SQL.\nSELECT 1\nENDEXEC\n* note';
+  for (const support of [abap(), abapWithSql(sql())]) {
+    const state = parsed(doc, support).update({
+      selection: EditorSelection.single(doc.indexOf('SELECT'), doc.length),
+    }).state;
+    const once = press(state);
+    assert.equal(once.doc.toString(), 'EXEC SQL.\n-- SELECT 1\n*ENDEXEC\n** note');
+    assert.equal(press(once).doc.toString(), doc);
+  }
 });
 
 it('preserves multiplication of a quoted SQL identifier', () => {

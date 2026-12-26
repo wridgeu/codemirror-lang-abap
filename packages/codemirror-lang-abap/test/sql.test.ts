@@ -552,15 +552,19 @@ it('round-trips SQL leading commas and block comments across a starred closer', 
   }
 });
 
-it('leaves quote comments to the default binding on a parse timeout', (t) => {
+it('changes no line on a parse timeout whose quote may open a comment or an SQL name', (t) => {
   const prefix = 'WRITE x.\n'.repeat(2000);
   let time = 0;
   t.mock.method(Date, 'now', () => (time += 100));
-  const doc = `${prefix}" a\n" b`;
-  const state = EditorState.create({ doc, extensions: abap() });
-  const result = toggle(state, EditorSelection.single(prefix.length, doc.length), true);
-  assert.equal(syntaxTreeAvailable(state, doc.length), false);
-  assert.equal(result?.slice(prefix.length), 'a\nb');
+  for (const text of ['" a\n" b', 'EXEC SQL.\nSELECT\n  "MANDT"\nINTO :lv FROM t\nENDEXEC.']) {
+    for (const extensions of [abap(), abapWithSql(sql())]) {
+      const doc = prefix + text;
+      const state = EditorState.create({ doc, extensions });
+      const pos = doc.indexOf('"') + 3;
+      assert.equal(toggle(state, EditorSelection.single(pos), true), doc);
+      assert.equal(syntaxTreeAvailable(state, pos), false);
+    }
+  }
 });
 
 it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {

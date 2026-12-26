@@ -1,4 +1,5 @@
 import {
+  DocInput,
   ensureSyntaxTree,
   getIndentation,
   IndentContext,
@@ -15,9 +16,9 @@ import {
 import type { Command } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 
-import { closer, closerOf, openEnded } from './blocks.ts';
+import { closer, closerOf, isPart, openBlock, openEnded, sqlBody } from './blocks.ts';
 import { abapLanguage } from './language.ts';
-import { isWord } from './siblings.ts';
+import { isWord, lastCode } from './siblings.ts';
 
 /** A block's opening statement: the block, its opening keyword and its closer (END-OF-DEFINITION). */
 interface Opener {
@@ -37,6 +38,15 @@ function strayCloser(state: EditorState, { block, close }: Opener): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Whether the closer of the opener's block is missing right below the opener. With a branch or a
+ * section further down (`IF a.` and its ELSE), it is missing behind that one.
+ */
+function lacksCloser(state: EditorState, opener: Opener): boolean {
+  const { block } = opener;
+  return !closer(block) && !isPart(lastCode(block.lastChild)!.name) && !strayCloser(state, opener);
 }
 
 /** The opening statement whose period is right before `pos`, or null. */
@@ -68,7 +78,7 @@ function closeBlock(state: EditorState, tree: Tree, range: SelectionRange) {
   const pos = line.from + state.sliceDoc(line.from, range.head).trimEnd().length;
   const end = codeEndBefore(state, tree, line, pos);
   const opener = abapLanguage.isActiveAt(state, end) ? openerAt(tree, end) : null;
-  if (!opener || closer(opener.block) || strayCloser(state, opener)) {
+  if (!opener || !lacksCloser(state, opener)) {
     return null;
   }
   const close = closingLine(state, opener);
@@ -156,7 +166,9 @@ export const insertNewlineCloseBlock: Command = (view) => {
   return true;
 };
 
-/** The lines the selection covers, blank ones aside. */
+const isBlank = (line: Line) => !/\S/u.test(line.text);
+
+/** The lines the selection covers: without the blank ones, unless there are no others. */
 function selectedLines(state: EditorState): Line[] {
   const lines: Line[] = [];
   for (const range of state.selection.ranges) {
@@ -164,26 +176,51 @@ function selectedLines(state: EditorState): Line[] {
     const end = range.empty ? range.to : range.to - 1;
     for (let pos = range.from; pos <= end;) {
       const line = state.doc.lineAt(pos);
-      if (lines.at(-1)?.from !== line.from && /\S/u.test(line.text)) {
+      if (lines.at(-1)?.from !== line.from) {
         lines.push(line);
       }
       pos = line.to + 1;
     }
   }
-  return lines;
+  return lines.every(isBlank) ? lines : lines.filter((line) => !isBlank(line));
+}
+
+/**
+ * The EXEC SQL block or AMDP method around `pos`, which `node` holds: the numbers of the lines of
+ * its header, and whether `pos` is in its SQL. Null for any other place.
+ */
+function sqlBlock(state: EditorState, node: SyntaxNode, pos: number) {
+  // A blank line at the end of the text stands behind the block that it goes on.
+  let block: SyntaxNode | null = openBlock(node, pos);
+  while (block && block.name !== 'ExecSqlBlock' && block.name !== 'MethodBlock') {
+    block = block.parent;
+  }
+  const body = block && sqlBody(block, new DocInput(state.doc));
+  if (!block || !body) {
+    return null;
+  }
+  const first = state.doc.lineAt(block.from).number;
+  const last = state.doc.lineAt(body.from).number;
+  return {
+    header: Array.from({ length: last - first + 1 }, (_, i) => first + i),
+    inBody: pos >= body.from && (pos < body.to || !closer(block)),
+  };
 }
 
 function classifyLine(state: EditorState, line: Line) {
   const start = line.to - line.text.trimStart().length;
   const node = syntaxTree(state).resolve(start, 1);
-  const closing = node.name === 'ENDMETHOD' || node.name === 'ENDEXEC';
-  const mounted = !abapLanguage.isActiveAt(state, start, 1);
+  const block = sqlBlock(state, node, start);
   // EXEC SQL can contain ABAP quote comments. A column-one star, however,
   // can be an SQL operator even when the host parser calls it a LineComment.
   const quote = node.name === 'LineComment' && !isStarred(line);
-  const native = node.matchContext(['ExecSqlBlock']) && !closing && !quote;
-  const sql = mounted || node.name === 'SqlScript' || native;
-  return { line, sql, mounted, host: sqlHost(state, node), closing };
+  return {
+    line,
+    sql: block !== null && block.inBody && !quote,
+    mounted: !abapLanguage.isActiveAt(state, start, 1),
+    closing: node.name === 'ENDMETHOD' || node.name === 'ENDEXEC',
+    header: block?.header ?? [],
+  };
 }
 
 type CommentLine = ReturnType<typeof classifyLine>;
@@ -199,15 +236,10 @@ export const toggleStarComment: Command = (view) => {
   }
 
   const lines = selectedLines(state);
-  const last = lines.at(-1);
-  if (!last) {
-    return false;
-  }
-
-  const parsed = parsedState(state, last.to);
+  const parsed = parsedState(state, lines.at(-1)!.to);
   if (!parsed) {
-    // Until the language is known, neither an ABAP star nor an SQL comment is safe.
-    return !lines.every(isQuoteComment);
+    // Until the language is known, no marker is safe: `"` opens a comment in ABAP, a name in SQL.
+    return true;
   }
 
   const edit = starCommentEdit(
@@ -239,29 +271,19 @@ function isStarred(line: Line): boolean {
 
 const SQL_COMMENT = '-- ';
 
-/** Identify the block SQL may be embedded in by its opening line, stable across column-one edits. */
-function sqlHost(state: EditorState, node: SyntaxNode) {
-  for (let parent: SyntaxNode | null = node; parent; parent = parent.parent) {
-    if (parent.name === 'ExecSqlBlock' || parent.name === 'MethodBlock') {
-      return state.doc.lineAt(parent.from).number;
-    }
-  }
-  return null;
-}
-
 /**
- * Plan from the uncommented document. Starring an opener turns the selected body
+ * Plan from the uncommented document. Starring a line of the header turns the selected body
  * into ABAP. With only the closer selected it stays SQL and needs SQL comments.
  * Leave unrelated SQL blocks alone in disjoint selections.
  */
 function commentTargets(lines: CommentLine[]) {
-  const selected = new Set<number | null>(lines.map(({ line }) => line.number));
-  const closing = new Set(lines.filter((item) => item.closing).map((item) => item.host));
+  const selected = new Set(lines.map(({ line }) => line.number));
+  const closing = new Set(lines.filter((item) => item.closing).map((item) => item.header[0]));
   const targets = new Map<number, string>();
-  for (const { line, sql, host } of lines) {
-    if (!sql || selected.has(host)) {
+  for (const { line, sql, header } of lines) {
+    if (!sql || header.some((number) => selected.has(number))) {
       targets.set(line.number, '*');
-    } else if (closing.has(host)) {
+    } else if (closing.has(header[0])) {
       targets.set(line.number, SQL_COMMENT);
     }
   }
@@ -299,7 +321,7 @@ function starCommentEdit(state: EditorState, selection: CommentLine[]) {
     return selection.some((item) => item.sql && !item.mounted) ? 'preserve' : 'defer';
   }
   if (abap.length === lines.length) {
-    return togglePrefix(lines, '*');
+    return lines.every(isBlank) ? 'defer' : togglePrefix(lines, '*');
   }
 
   const add = abap.some(({ line }) => !isStarred(line));

@@ -47,9 +47,11 @@ export function openBlock(block: SyntaxNode, pos: number): SyntaxNode {
   return last && isBlock(last.type) && !closer(last) ? openBlock(last, pos) : block;
 }
 
-/** Whether a node has no closing keyword of its own: a branch, a report event or a section. */
-export const openEnded = (name: string): boolean =>
-  name.endsWith('Branch') || name === 'EventBlock' || name === 'SectionBlock';
+/** Whether a node is a part of the block around it, whose closing keyword follows: branch or section. */
+export const isPart = (name: string): boolean => name.endsWith('Branch') || name === 'SectionBlock';
+
+/** Whether a node has no closing keyword of its own: a branch, a section or a report event. */
+export const openEnded = (name: string): boolean => isPart(name) || name === 'EventBlock';
 
 /** A stretch of the document. */
 export interface Span {

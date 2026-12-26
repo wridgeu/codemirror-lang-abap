@@ -1364,9 +1364,61 @@ describe('codemirror-lang-abap', () => {
       ['SELECT * FROM t INTO @DATA(r).|', 'SELECT * FROM t INTO @DATA(r).\n  |\nENDSELECT.'],
       // A comment or pragma after the opening statement stays on its line.
       ['IF a. " check|', 'IF a. " check\n  |\nENDIF.'],
+      // The ELSE and the event below are of other blocks.
+      ['IF a.|\nIF b.\nELSE.\nENDIF.', 'IF a.\n  |\nENDIF.\nIF b.\nELSE.\nENDIF.'],
+      [
+        'ENHANCEMENT 1 e.|\nINITIALIZATION.\n  x = 1.',
+        'ENHANCEMENT 1 e.\n  |\nENDENHANCEMENT.\nINITIALIZATION.\n  x = 1.',
+      ],
       ['LOOP AT t INTO x. ##NEEDED "c|', 'LOOP AT t INTO x. ##NEEDED "c\n  |\nENDLOOP.'],
     ];
     for (const [doc, expected] of cases) assert.equal(press('Enter', doc), expected, doc);
+  });
+
+  it('adds the closer of every kind of block, unless it is there and only lacks its period', () => {
+    const openers: Record<string, string[]> = {
+      ENDCLASS: ['CLASS c DEFINITION.', 'CLASS c IMPLEMENTATION.'],
+      ENDINTERFACE: ['INTERFACE i.'],
+      ENDMETHOD: ['METHOD m.', 'METHOD m BY DATABASE PROCEDURE.'],
+      ENDFORM: ['FORM f.'],
+      ENDFUNCTION: ['FUNCTION f.'],
+      ENDMODULE: ['MODULE m INPUT.'],
+      ENDIF: ['IF a = 1.'],
+      ENDCASE: ['CASE a.'],
+      ENDLOOP: ['LOOP AT lt INTO ls.'],
+      ENDAT: ['LOOP AT lt INTO ls. AT NEW a.'],
+      ENDDO: ['DO.'],
+      ENDWHILE: ['WHILE a = 1.'],
+      ENDTRY: ['TRY.'],
+      ENDSELECT: ['SELECT * FROM t INTO ls.'],
+      ENDWITH: ['WITH +a AS ( SELECT * FROM t ) SELECT * FROM +a INTO @DATA(ls).'],
+      ENDCATCH: ['CATCH SYSTEM-EXCEPTIONS a = 1.'],
+      ENDPROVIDE: ['PROVIDE a FROM lt BETWEEN b AND c.'],
+      ENDON: ['ON CHANGE OF a.'],
+      ENDCHAIN: ['CHAIN.'],
+      'END-TEST-SEAM': ['TEST-SEAM s.'],
+      'END-TEST-INJECTION': ['TEST-INJECTION s.'],
+      ENDENHANCEMENT: ['ENHANCEMENT 1 e.'],
+      'END-ENHANCEMENT-SECTION': ['ENHANCEMENT-SECTION s SPOTS e.'],
+      'END-OF-DEFINITION': ['DEFINE m.'],
+      ENDEXEC: ['EXEC SQL.'],
+    };
+    // Each closing word of the grammar, but for the END of END OF.
+    const closers = parser.nodeSet.types
+      .map(({ name }) => name)
+      .filter((name) => /^END./u.test(name));
+    assert.deepEqual(
+      Object.keys(openers).toSorted(),
+      closers.map((name) => name.replaceAll('_', '-')).toSorted(),
+    );
+    for (const [close, headers] of Object.entries(openers)) {
+      for (const header of headers) {
+        assert.ok(press('Enter', `${header}|`)?.endsWith(`\n${close}.`), header);
+        for (const rest of ['', '\n', ' " c', '\nx = 1.']) {
+          assert.equal(press('Enter', `${header}|\n${close}${rest}`), null, header + rest);
+        }
+      }
+    }
   });
 
   it('breaks lines with the configured line separator when Enter adds a closer', () => {
@@ -1424,6 +1476,12 @@ describe('codemirror-lang-abap', () => {
       'TRY.\n  CATCH cx_a.|\n  CATCH cx_b.\nENDTRY.',
       'TRY.\n  x = 1.\n  CATCH cx_a.|',
       'CASE a.\n  WHEN 1.|',
+      // The closer is missing behind the last branch or section: here it would cut that off.
+      'IF a.|\n  x = 1.\nELSE.\n  x = 2.',
+      'IF a.|\nELSEIF b.\n  x = 2.',
+      'METHOD m.\n  TRY.|\n    CATCH cx.\nENDMETHOD.',
+      'CASE a.|\n  WHEN 1.\n    x = 1.\n  * old\n',
+      'CLASS c DEFINITION.|\n  PUBLIC SECTION.\n    METHODS m.',
     ];
     for (const doc of docs) assert.equal(press('Enter', doc), null, doc);
     const disabled = stateOf('IF x.', { closeBlocks: false });
@@ -1822,16 +1880,12 @@ it('changes nothing where a star or quote may belong to the SQL, nor leaves it t
 });
 
 describe('comments when a parse runs out of time', () => {
-  it('stay as they are while the language of a line is unknown, but `"` ones toggle by default', (t) => {
+  it('stay as they are while the language of a line is unknown', (t) => {
     const lines = 'WRITE x.\n'.repeat(400);
-    for (const [selected, handled] of [
-      ['" note\nWRITE y.', true],
-      ['WRITE y.\n* note', true],
-      ['" note\n" more', false],
-    ] as const) {
+    for (const selected of ['" note\nWRITE y.', 'WRITE y.\n* note', '" note\n" more']) {
       const state = EditorState.create({ doc: lines + selected, extensions: abap() });
       assert.ok(syntaxTree(state).length < state.doc.length);
-      assert.deepEqual(commentUnparsed(t, state, selected), { handled, text: [] }, selected);
+      assert.deepEqual(commentUnparsed(t, state, selected), { handled: true, text: [] }, selected);
     }
   });
 

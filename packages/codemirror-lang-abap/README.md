@@ -427,18 +427,18 @@ const extensions = [abap(), abapHover()];
   (ENDIF, ELSE, WHEN, PUBLIC SECTION, START-OF-SELECTION), or `)` / `]`.
 - Closing statements on Enter: Enter at the end of `IF x.` (or `LOOP`, `METHOD`, `CLASS`, `TRY` and
   the other blocks) opens an indented line and adds `ENDIF.` below it, at the opener's indentation
-  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed and no stray
-  closer of its kind follows; otherwise Enter works as usual. Turn it off with
-  `abap({ closeBlocks: false })`.
+  and in its case (`if x.` gets `endif.`). Only when the parse shows the block unclosed, no stray
+  closer of its kind follows and no branch of it (`ELSE`), behind which the closer belongs;
+  otherwise Enter works as usual. Turn it off with `abap({ closeBlocks: false })`.
 - Keyword-pair matching for `bracketMatching()`: IF/ENDIF, METHOD/ENDMETHOD and the other blocks.
 - Comment toggling (Mod-/) as ADT's Ctrl+7: a `*` in column 1 of each selected line, taken away
   again when every line has one. Lines that are all `"` comments are uncommented by CodeMirror's
-  `toggleComment`, as `"` is the line comment token. Selecting an SQL block opener comments
-  the selected body as ABAP too. With the opener active, body lines use SQL comments
-  (`-- ` in plain ABAP mode) even when the selection includes the closer. A selection of
+  `toggleComment`, as `"` is the line comment token. Selecting a line of an SQL block's opening
+  statement comments the selected body as ABAP too. With the opener active, body lines use SQL
+  comments (`-- ` in plain ABAP mode) even when the selection includes the closer. A selection of
   ambiguous leading SQL stars is left alone in plain mode to preserve wildcards and operators.
   If parsing times out, the command leaves the selection unchanged until it can distinguish
-  ABAP from SQL. Quote-only comments still use the default binding.
+  ABAP from SQL.
 - Auto-closed `(`, `[`, `{`, `'`, backquote and `|`.
 - `/`, `%` and `$` as word characters, so `/scwm/cl_x` and `%key` are one word.
 
