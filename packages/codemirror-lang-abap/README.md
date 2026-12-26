@@ -417,7 +417,7 @@ const extensions = [abap(), abapHover()];
 - Indentation in the SAP pretty printer layout (TRY bodies two levels in, CATCH and CLEANUP one),
   with open brackets aligned. A line after a branch (WHEN, ELSE, CATCH), class section or report event stays in
   its body. Lines of native SQL (EXEC SQL, AMDP methods) stay where they are, as their blanks may be part
-  of a literal.
+  of a literal. With `abapWithSql`, the SQL language lays out the lines within a statement.
 - Continuation lines as the pretty printer lays them out: reindenting keeps a continuation line's
   offset to its statement's first line and moves it with that line. A new continuation line goes
   under the first item after a chain colon (`DATA: a TYPE i,`), one level deeper below IMPORTING,
