@@ -764,13 +764,14 @@ get = spfli.
 
 Program(LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Number,"."),Statement(Identifier,Operator,Number,"."),ENDLOOP,"."),TryBlock(BlockHeader(TRY,"."),Statement(Identifier,Operator,Number,"."),ENDTRY,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,Identifier,"."),ENDMETHOD,"."),Statement(Identifier,Operator,Identifier,"."))
 
-# AMDP SQLScript ignores ENDMETHOD inside multiline comments
+# AMDP SQLScript ignores ENDMETHOD behind other text of a comment
 
 METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
-/*
-  ENDMETHOD.
+/* ENDMETHOD.
+ * ENDMETHOD.
 */
-  x = 2;
+* ENDMETHOD.
+  x = 2; -- ENDMETHOD.
 ENDMETHOD.
 
 ==>
@@ -817,8 +818,7 @@ Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),SqlComment,Keyword,Identifier
 # Native SQL first-line block comment, header comment, and quoted column
 
 EXEC SQL. " header
-  /*
-  ENDEXEC.
+  /* ENDEXEC.
   */
   -- ENDEXEC.
   SELECT endexec."ID" FROM tab endexec
@@ -831,8 +831,8 @@ Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),LineComment,SqlComment,SqlCom
 # Native SQL quoted column before block comment and comment before ENDEXEC trailing quote
 
 EXEC SQL.
-  SELECT endexec."ID" FROM tab endexec /*
-  ENDEXEC.
+  SELECT endexec."ID" FROM tab endexec /* the
+  text ENDEXEC.
   */
   /* note */ ENDEXEC." done "ok"
 WRITE x.
@@ -983,10 +983,10 @@ Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,LineComment,Keyword,Identifier,"."
 CLASS c IMPLEMENTATION.
   METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.
     a = 'x
-    ENDMETHOD.
+    METHOD y.
     y';
     b = "x
-    ENDMETHOD.
+    METHOD y.
     y";
   ENDMETHOD.
 ENDCLASS.
@@ -1000,7 +1000,7 @@ Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHe
 CLASS c IMPLEMENTATION.
   METHOD m BY DATABASE PROCEDURE.
     a = 'it''s
-    ENDMETHOD.';
+    METHOD y.';
   ENDMETHOD.
 ENDCLASS.
 
@@ -1012,9 +1012,10 @@ Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHe
 
 CLASS c IMPLEMENTATION.
   METHOD m BY DATABASE PROCEDURE.
-    a = 1; /* x
-    ENDMETHOD.
+    a = 1; /* the
+    method above.
     */ -- it's
+    method b, c
   ENDMETHOD.
 ENDCLASS.
 

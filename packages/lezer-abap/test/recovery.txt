@@ -801,15 +801,56 @@ EXEC SQL.
 
 Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,String,⚠))
 
-# Native SQL comment without its end
+# Native SQL text and comments without their end before ENDEXEC
 
 EXEC SQL.
   SELECT /* a
 ENDEXEC.
+EXEC SQL.
+  SELECT 'it''s
+
+  endexec
+x = 'a'.
 
 ==>
 
-Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,SqlComment,⚠))
+Program(ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,SqlComment,ENDEXEC,"."),ExecSqlBlock(BlockHeader(EXEC,Keyword,"."),Keyword,String,ENDEXEC),Statement(Identifier,Operator,String,"."))
+
+# SQLScript text and comments without their end before ENDMETHOD
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 'x
+  ENDMETHOD.
+  METHOD m BY DATABASE PROCEDURE.
+    " don't
+  ENDMETHOD.
+  METHOD m BY DATABASE PROCEDURE.
+    a = 1; /* x
+  ENDMETHOD
+  METHOD m BY DATABASE PROCEDURE.
+    a = "x"".
+ENDCLASS.
+x = 'a'. " "b" */
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript,ENDMETHOD),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),ENDCLASS,"."),Statement(Identifier,Operator,String,"."),LineComment)
+
+# SQLScript without ENDMETHOD behind an ABAP comment
+
+CLASS c IMPLEMENTATION.
+  METHOD m BY DATABASE PROCEDURE.
+* don't
+    a = 2 * 3;
+  METHOD n.
+    x = 'a'.
+  ENDMETHOD.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,Keyword,Keyword,Keyword,"."),SqlScript),MethodBlock(BlockHeader(METHOD,Identifier,"."),Statement(Identifier,Operator,String,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # SQLScript without ENDMETHOD before a class definition
 

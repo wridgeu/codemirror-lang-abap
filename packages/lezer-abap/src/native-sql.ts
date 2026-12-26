@@ -12,6 +12,7 @@ import {
   STAR,
   TILDE,
   atLineStart,
+  commentAt,
   isSpace,
   isStart,
   lineEnd,
@@ -27,40 +28,6 @@ import * as terms from './parser.terms.ts';
 
 // SQL that is no ABAP: the SQLScript body of an AMDP method, one opaque token, and the comments,
 // strings and quoted names of EXEC SQL blocks.
-
-/** The offset after the SQL comment at `i` (`--` to the line end, or `/* ... *\/`), or `i`. */
-function commentEnd(input: InputStream, i: number) {
-  const c = input.peek(i);
-  const next = input.peek(i + 1);
-  if (c === MINUS && next === MINUS) return lineEnd(input, i);
-  if (c !== SLASH || next !== STAR) return i;
-  for (let end = i + 2; ; end++) {
-    if (input.peek(end) === -1) return end;
-    if (input.peek(end) === STAR && input.peek(end + 1) === SLASH) return end + 2;
-  }
-}
-
-/**
- * The offset after the `'` string or `"` name at `i`: it may span lines, and a doubled quote is
- * part of it.
- */
-function quotedEnd(input: InputStream, i: number) {
-  const quote = input.peek(i);
-  let end = i + 1;
-  for (let c = input.peek(end); c !== -1; c = input.peek(++end)) {
-    if (c !== quote) continue;
-    if (input.peek(end + 1) !== quote) return end + 1;
-    end++;
-  }
-  return end;
-}
-
-/** The offset after the comment, the quoted text or else the character at `i`. */
-function stepEnd(input: InputStream, i: number) {
-  const c = input.peek(i);
-  if (c === QUOTE || c === DQUOTE) return quotedEnd(input, i);
-  return Math.max(commentEnd(input, i), i + 1);
-}
 
 /** A quoted name (`"ID"`, `"Order ID"`), not an ABAP comment (`" done`, `"done "ok"`). */
 const QUOTED_NAME = /^"(?!\s)(?:[^"]|"")+"(?![\w%$!"])/u;
@@ -91,6 +58,60 @@ const LINE_END = /^\s*(?:"(?!\S)|$)/u;
  */
 export const closesSql = (input: InputStream, end: number, atStart: boolean) =>
   (atStart && LINE_END.test(lineText(input, end))) || endsStatement(input, end, atStart);
+
+/** The END keywords of the blocks around SQL. */
+const CLOSERS = new Set(['endexec', 'endmethod', 'endclass']);
+
+/**
+ * Whether quoted text or a comment ends at `i` even if it is not closed: at the end of the input, or
+ * of the line above an END keyword (`ENDMETHOD.`). A quote stands there before its partner is typed,
+ * and would take the methods below.
+ */
+function cutsText(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (c !== NEWLINE) return c === -1;
+  const start = i + 1 + lineText(input, i + 1).search(/\S|$/u);
+  if (!isStart(input.peek(start))) return false;
+  const { word, end } = nextWord(input, start);
+  return CLOSERS.has(word) && closesSql(input, end, true);
+}
+
+/** The offset after the SQL comment at `i` (`--` to the line end, or `/* ... *\/`), or `i`. */
+function commentEnd(input: InputStream, i: number) {
+  const c = input.peek(i);
+  const next = input.peek(i + 1);
+  if (c === MINUS && next === MINUS) return lineEnd(input, i);
+  if (c !== SLASH || next !== STAR) return i;
+  let end = i + 2;
+  for (; !cutsText(input, end); end++) {
+    if (input.peek(end) === STAR && input.peek(end + 1) === SLASH) return end + 2;
+  }
+  return end;
+}
+
+/**
+ * The offset after the `'` string or `"` name at `i`: it may span lines, and a doubled quote is
+ * part of it.
+ */
+function quotedEnd(input: InputStream, i: number) {
+  const quote = input.peek(i);
+  let end = i + 1;
+  for (; !cutsText(input, end); end++) {
+    if (input.peek(end) !== quote) continue;
+    if (input.peek(end + 1) !== quote) return end + 1;
+    end++;
+  }
+  return end;
+}
+
+/** The offset after the comment, the quoted text or else the character at `i` in SQLScript. */
+function stepEnd(input: InputStream, i: number) {
+  const c = input.peek(i);
+  if (c === QUOTE || c === DQUOTE) return quotedEnd(input, i);
+  // As in ABAP, `*` in column 1 starts a comment.
+  if (commentAt(input, i)) return lineEnd(input, i);
+  return Math.max(commentEnd(input, i), i + 1);
+}
 
 /** The offset after the method name (`meth` or `intf~meth`) that follows METHOD at `end`. */
 function methodNameEnd(input: InputStream, end: number) {
@@ -129,7 +150,7 @@ function endsSqlScript(input: InputStream, i: number) {
 
 /**
  * The length of the SQLScript body at the input position: up to the line that ends it
- * (endsSqlScript) outside SQLScript comments and quotes, or to the end of the input.
+ * (endsSqlScript), in comments and quoted text only one of an END keyword, or to the end of the input.
  */
 function sqlScriptLength(input: InputStream) {
   // The offset of the line while only blanks were read in it, then null.
