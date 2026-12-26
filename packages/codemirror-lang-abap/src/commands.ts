@@ -292,10 +292,7 @@ function commentTargets(lines: CommentLine[]) {
 
 /** Only an ABAP line in the restored tree may lose a star. Never infer this from SQL text. */
 function restoredTargets(state: EditorState, lines: CommentLine[]) {
-  // Never simulate deleting a bare SQL wildcard: the empty line loses its token.
-  const starred = lines.filter(
-    ({ line, sql }) => isStarred(line) && (!sql || line.text.trimEnd() !== '*'),
-  );
+  const starred = lines.filter(({ line }) => isStarred(line));
   const changes = starred.map(({ line: { from } }) => ({ from, to: from + 1 }));
   const transaction = state.update({ changes, filter: false });
   const through = transaction.changes.mapPos(lines.at(-1)!.line.to);
