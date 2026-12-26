@@ -391,7 +391,7 @@ const BLOCKS: readonly (readonly [opener: number, node: number, ...words: number
 ];
 const NODES: ReadonlySet<number> = new Set(BLOCKS.map(([, node]) => node));
 
-// A bit for each word (31 of them, as many as a number has room for), and those of each opener.
+// A bit for each word, at most 32 (the tests count them), and those of each opener.
 const BIT_OF: ReadonlyMap<number, number> = new Map(
   [...new Set(BLOCKS.flatMap(([, , ...words]) => words))].map((word, i) => [word, 1 << i]),
 );

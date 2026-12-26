@@ -9,6 +9,7 @@ import {
   type Context,
   MAX_BLOCK_DEPTH,
   blockContext,
+  goesOnBlock,
   opensBlock,
 } from '../src/context.ts';
 import { parser } from '../src/index.ts';
@@ -120,6 +121,12 @@ it('tells apart the blocks a statement reads by', () => {
   const [a, b] = ['IF a.', 'TRY.'];
   assert.equal(inside(loop, a, b, 'DO.'), inside(b, a, loop, 'DO.'));
   assert.notEqual(inside(select, loop, 'DO.'), inside(loop, select, 'DO.'));
+});
+
+it('has a bit for each word that goes on a block', () => {
+  const words = Object.values(terms).filter((term) => goesOnBlock(term));
+  // MODULE, which goesOnBlock leaves out, has one too. A 33rd word would share that of the first.
+  assert.ok(words.length > 20 && words.length + 1 <= 32, `${words.length} words and MODULE`);
 });
 
 it('has one hash for each opener, depth, innermost loop and set of blocks around', () => {
