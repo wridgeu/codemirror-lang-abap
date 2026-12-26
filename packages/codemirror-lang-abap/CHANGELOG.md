@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.2.0](https://github.com/wridgeu/codemirror-lang-abap/compare/codemirror-lang-abap-v0.1.1...codemirror-lang-abap-v0.2.0) (2026-12-26)
+
+
+### Features
+
+* **codemirror-lang-abap:** complete tables and columns in UPDATE statements ([72ddb27](https://github.com/wridgeu/codemirror-lang-abap/commit/72ddb27ac77ea931fae92fad1b2e4fad96440b7f))
+* **codemirror-lang-abap:** offer the fields of TABLES work areas ([4888d7d](https://github.com/wridgeu/codemirror-lang-abap/commit/4888d7d226bea9b1290f5180622101226d02d35f))
+* support UPDATE schema completion, GET time LATE and document limits ([4974888](https://github.com/wridgeu/codemirror-lang-abap/commit/4974888b69ea0d2201dccbf028175b47b51f72b8))
+
+
+### Bug Fixes
+
+* **codemirror-lang-abap:** comment each line in its language and undo exactly that ([68b8b3f](https://github.com/wridgeu/codemirror-lang-abap/commit/68b8b3fae2545fb7b0d41262c2653e861e013d30))
+* **codemirror-lang-abap:** find the line of a LOOP in its GROUP BY and the helpers of REDUCE ([2869b70](https://github.com/wridgeu/codemirror-lang-abap/commit/2869b70c51e83d3531aee3a8c0b2c7a54c4594af))
+* **codemirror-lang-abap:** fix SQL/schema, outline, AMDP overlay and lint ([e04ede8](https://github.com/wridgeu/codemirror-lang-abap/commit/e04ede808a6b33dfa8e64d32ba34904acb4e894e))
+* **codemirror-lang-abap:** keep SQL intact in Mod-/ and blocks with an ELSE in Enter ([2e17e71](https://github.com/wridgeu/codemirror-lang-abap/commit/2e17e715e9b1d8988379f707a3ad33f3c0b9d8f4))
+* **codemirror-lang-abap:** lay out the statements in a structure on their own ([d0ece18](https://github.com/wridgeu/codemirror-lang-abap/commit/d0ece1846b2940041e2872b6d54381c203943f49))
+* **codemirror-lang-abap:** leave the lines of native SQL where they are ([74cf58d](https://github.com/wridgeu/codemirror-lang-abap/commit/74cf58d72ead48a7ab489858fa62006f17f60fc7))
+* **codemirror-lang-abap:** look names up in statements that break off without an exception ([e9923bb](https://github.com/wridgeu/codemirror-lang-abap/commit/e9923bb0ed860f1fb9baed1149b15d080b607dd0))
+* **codemirror-lang-abap:** look what a call names up before its parameters only ([88e55b8](https://github.com/wridgeu/codemirror-lang-abap/commit/88e55b86c4bdc72c89d081e024cb57dce4b6b009))
+* **codemirror-lang-abap:** look what follows TYPE up as a type unless it is data ([7a641ee](https://github.com/wridgeu/codemirror-lang-abap/commit/7a641ee78b67cc8164caebaca3e9f9d3b7227eb3))
+* **codemirror-lang-abap:** move END OF and closing brackets into place while typing ([f75e342](https://github.com/wridgeu/codemirror-lang-abap/commit/f75e342d0848c7398d58db8b172f2a4bd3c59aa7))
+* **codemirror-lang-abap:** offer no names of a block right behind its END ([2847ad6](https://github.com/wridgeu/codemirror-lang-abap/commit/2847ad6bf764dff345314db48b4b59ca81646b55))
+* **codemirror-lang-abap:** offer types only where ABAP takes them, also behind lif~ ([b842a65](https://github.com/wridgeu/codemirror-lang-abap/commit/b842a654bd692f3de7169657667b20955fc9aa3f))
+* **codemirror-lang-abap:** reindent METHOD, CLASS and GET as they are typed ([e149690](https://github.com/wridgeu/codemirror-lang-abap/commit/e149690d95868c3d346456fb7554c835d362808b))
+* comment embedded SQL as SQL where the editor has not parsed that far ([91f43ce](https://github.com/wridgeu/codemirror-lang-abap/commit/91f43ce4499831d706593969e65d12a40a080bdf))
+* distinguish SQL table targets from clauses and strengthen mutation coverage ([6fbb259](https://github.com/wridgeu/codemirror-lang-abap/commit/6fbb259f783765412afdd1a5f9042164aec75399))
+* end blocks without their END keyword by rules, not by error recovery ([08f928f](https://github.com/wridgeu/codemirror-lang-abap/commit/08f928fbe66c709244afeeb60d3717170eebaebd))
+* guard SQL comment fallback and recover methods after incomplete enhancements ([3159636](https://github.com/wridgeu/codemirror-lang-abap/commit/3159636aa901c1133783e45ea2c6a15432d5e2b9))
+* harden ABAP parsing, SQL resolution and editor commands ([14690ac](https://github.com/wridgeu/codemirror-lang-abap/commit/14690ac396e96e428ae1d3e7d1987e1a3d19bca0))
+* harden ABAP parsing, SQL resolution and editor commands ([6cb4e48](https://github.com/wridgeu/codemirror-lang-abap/commit/6cb4e489306aadeeb032eb054352cb9e92f1a3b1))
+* indent the body of a macro like the same code outside of it ([8599e62](https://github.com/wridgeu/codemirror-lang-abap/commit/8599e62b5fe1a711dab3d744ac0f91df69f9c5f4))
+* **lezer-abap:** check random abaplint sentences and fix the keywords they show ([822c825](https://github.com/wridgeu/codemirror-lang-abap/commit/822c8252d92c13b32e816b6a0bab8a76f7cad59c))
+* **lezer-abap:** end SQL at its closing line whatever quote or comment is open ([1c920ac](https://github.com/wridgeu/codemirror-lang-abap/commit/1c920acfe473bc362a759f9adb4337f876741f38))
+* **lezer-abap:** read built-in type words as names where no type stands ([97241d8](https://github.com/wridgeu/codemirror-lang-abap/commit/97241d8a02d05425da8a73ef4d205bf55e5e1848))
+* line a closer up with its block while a block in it is unclosed ([c118a9c](https://github.com/wridgeu/codemirror-lang-abap/commit/c118a9c676475e7fe1c2f4b8f77356d63a2b019d))
+* plan reversible SQL comments and derive macro indentation from syntax ([bfe6155](https://github.com/wridgeu/codemirror-lang-abap/commit/bfe6155044bed7247d56bd006808526291ccb18e))
+* preserve chained query prefixes and defer ambiguous comment edits ([6ef0409](https://github.com/wridgeu/codemirror-lang-abap/commit/6ef040969fd0a936c140d6121c1eb5defd18e1d9))
+* preserve leading SQL operators on single-line comment toggles ([7486e05](https://github.com/wridgeu/codemirror-lang-abap/commit/7486e058e66099919335d2a597ef47a97cbc167c))
+* preserve SQL continuations and isolate query clauses across set operators ([05ee664](https://github.com/wridgeu/codemirror-lang-abap/commit/05ee664fcacb17e5c8e861b95a47235c10f74afe))
+* preserve SQL operators and distinguish ABAP calls, comparisons and procedure boundaries ([26b5b9f](https://github.com/wridgeu/codemirror-lang-abap/commit/26b5b9fda7ad986680195de6cedb41ec3f093926))
+* read each ABAP SQL statement once to tell its names apart ([0c32daf](https://github.com/wridgeu/codemirror-lang-abap/commit/0c32daf32822d72a04fd2c958ad90761771c5ff7))
+* read each declaration once and look names up by one set of rules ([f53e751](https://github.com/wridgeu/codemirror-lang-abap/commit/f53e751a22d639029fe629e32b2663d4df9a0413))
+* read more clauses of ABAP SQL and simplify schema completion ([fed7ce4](https://github.com/wridgeu/codemirror-lang-abap/commit/fed7ce4a4a65be7acebe32899fc03e9c5a88529d))
+* resolve names in one pass without caches that cut lookups short ([64f5729](https://github.com/wridgeu/codemirror-lang-abap/commit/64f57299d49195f5fd34d7db70e90483ec2429c9))
+* round-trip SQL comments and indent multiline macro queries ([29969fb](https://github.com/wridgeu/codemirror-lang-abap/commit/29969fb6baf79ead24abf419f5d6aa872fd8bac3))
+* separate editor edits from dispatch and preserve SQL context across selections ([ec50fe9](https://github.com/wridgeu/codemirror-lang-abap/commit/ec50fe951228a9ba3a0542d592662f3063279217))
+* stop offering columns after a finished condition of ABAP SQL ([11bc539](https://github.com/wridgeu/codemirror-lang-abap/commit/11bc53904a2cd1552a14e65fcb7cbf30d7ec6d40))
+* tell in one place where native SQL stands ([b2ceb4f](https://github.com/wridgeu/codemirror-lang-abap/commit/b2ceb4f0bf527c5d756b4e1597a6a305788931b3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * lezer-abap bumped from ^0.1.1 to ^0.2.0
+
 ## [0.1.1](https://github.com/wridgeu/codemirror-lang-abap/compare/codemirror-lang-abap-v0.1.0...codemirror-lang-abap-v0.1.1) (2026-12-17)
 
 

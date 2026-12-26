@@ -1,6 +1,6 @@
 {
   "name": "codemirror-lang-abap",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "ABAP language support for the CodeMirror 6 code editor: highlighting, folding, indentation and completion",
   "keywords": [
     "abap",
@@ -69,7 +69,7 @@
   "dependencies": {
     "@lezer/common": "^1.2.0",
     "@lezer/lr": "^1.4.0",
-    "lezer-abap": "^0.1.1"
+    "lezer-abap": "^0.2.0"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
