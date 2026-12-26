@@ -1220,6 +1220,8 @@ describe('codemirror-lang-abap', () => {
     assert.equal(reindent(doc), doc);
     const state = stateOf('IF a = 1.\n  x = 1\n  \nENDIF.');
     assert.equal(getIndentation(state, state.doc.line(3).from), 4);
+    // There is none before the first one.
+    for (const text of ['', '\nx = 1.']) assert.equal(getIndentation(stateOf(text), 0), 0);
   });
 
   it('indents a new continuation line in the pretty printer layout', () => {

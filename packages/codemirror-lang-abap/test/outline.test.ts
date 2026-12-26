@@ -142,13 +142,16 @@ const manyForms = (i: number) =>
 
 it('outlines a large document from what a short parse gives, then all of it', (t) => {
   const text = Array.from({ length: 40_000 }, (_, i) => manyForms(i)).join('');
-  // A clock that ticks 0.01 ms each time the parse reads it: the parse within the outline's budget
-  // then takes as many steps on any machine and reaches the same, small part of the document.
-  let now = 0;
-  t.mock.method(Date, 'now', () => (now += 0.01));
+  // A clock that ticks 0.01 ms each time the parse reads it: a parse within the outline's budget then
+  // takes as many steps on any machine, however busy. No t.mock, which records every call.
+  const { now } = Date;
+  t.after(() => {
+    Date.now = now;
+  });
+  let time = 0;
+  Date.now = () => (time += 0.01);
   const state = EditorState.create({ doc: text, extensions: abap() });
   const first = abapOutline(state);
-  t.mock.restoreAll();
   assert.ok(first.length > 0 && first.length < 40_000, `${first.length} entries`);
   let outline = first;
   for (let i = 0; i < 1000 && outline.length < 40_000; i++) outline = abapOutline(state);

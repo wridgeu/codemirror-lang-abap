@@ -199,7 +199,7 @@ describe('names called like a built-in type or a keyword', () => {
       'DATA a TYPE STANDARD TABLE OF ‹s›.',
       'b = CONV ‹s›( a ).',
     );
-    linked('TYPES «method» TYPE string.', 'DATA method TYPE ‹method›.');
+    linked('TYPES «event» TYPE string.', 'DATA event TYPE ‹event›.');
     linked('TYPES: BEGIN OF s, «a» TYPE i, END OF s.', 'x = VALUE s( ‹a› = 1 ).');
   });
 

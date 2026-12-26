@@ -81,12 +81,8 @@ function withMarks(state: EditorState, node: SyntaxNode): string {
   return text + state.sliceDoc(end);
 }
 
-/**
- * Checks that the marked names of the document `lines`, and no others, refer to the same thing:
- * `«x»` marks its declaration, `‹x›` the other places that name it. Each has to find all of them.
- */
-export function linked(...lines: string[]): void {
-  const marked = lines.join('\n');
+/** Checks the marks of one document, see linked. */
+function checkMarks(marked: string): void {
   const parts = marked.split(/[«»‹›]/u);
   const state = parsed(parts.join(''));
   let pos = 0;
@@ -99,4 +95,17 @@ export function linked(...lines: string[]): void {
     pos += part.length;
   }
   assert.ok(parts.length > 1, 'a marked name');
+}
+
+/**
+ * Checks that the marked names of the document `lines`, and no others, refer to the same thing:
+ * `«x»` marks its declaration, `‹x›` the other places that name it. Each has to find all of them,
+ * also with a comment between any two tokens.
+ */
+export function linked(...lines: string[]): void {
+  const marked = lines.join('\n');
+  checkMarks(marked);
+  // A blank in a literal, a template or native SQL stands between no two tokens.
+  if (!/['`|"*]|exec sql|database/iu.test(marked))
+    checkMarks(marked.replaceAll(/ +(?=\S)/gu, ' "c\n'));
 }

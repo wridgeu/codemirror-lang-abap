@@ -5,7 +5,8 @@ import { TreeFragment } from '@lezer/common';
 import * as fc from 'fast-check';
 
 import { parser } from '../src/index.ts';
-import { abapSource, editOf } from './arbitraries.ts';
+import * as words from '../src/words.ts';
+import { abapSource, editOf, PIECES } from './arbitraries.ts';
 import { shape } from './shape.ts';
 import { treeFiles } from './tree-tests.ts';
 
@@ -34,17 +35,21 @@ it('parses any input into a tree that covers it exactly', () => {
   );
 });
 
+/**
+ * Checks that no error node stands before the end of the text. Lezer's error recovery may drop
+ * words, or end blocks that go on, so that later code reads otherwise: every token has to fit
+ * where it stands.
+ */
+const checkFits = (src: string) =>
+  parser.parse(src).iterate({
+    enter: ({ type, from }) => assert.ok(!type.isError || from === src.length, src),
+  });
+
 it('leaves no error node before the end of the text', () => {
-  // Lezer's error recovery may drop words, or end blocks that go on, so that later code reads
-  // otherwise: every token fits where it stands.
-  fc.assert(
-    fc.property(anyText, (src) => {
-      parser.parse(src).iterate({
-        enter: ({ type, from }) => assert.ok(!type.isError || from === src.length),
-      });
-    }),
-    { numRuns: 500 },
-  );
+  // All of the shortest texts, so that finding a fault in one does not depend on luck.
+  for (const word of Object.values(words).flat()) checkFits(word);
+  for (const first of PIECES) for (const second of PIECES) checkFits(`${first} ${second}`);
+  fc.assert(fc.property(anyText, checkFits), { numRuns: 500 });
 });
 
 it('skips each character that starts no token', () => {

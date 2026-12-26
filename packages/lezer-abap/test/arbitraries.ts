@@ -1,9 +1,11 @@
 // fast-check generators for ABAP-like source, shared by both packages' property tests.
 import * as fc from 'fast-check';
 
-// Statement and token fragments that stress block detection, look-ahead and recovery: openers
-// without closers, closers without openers, half-typed statements, unclosed literals and brackets.
-const PIECES = [
+/**
+ * Statement and token fragments that stress block detection, look-ahead and recovery: openers
+ * without closers, closers without openers, half-typed statements, unclosed literals and brackets.
+ */
+export const PIECES = [
   'IF a = 1.',
   'ELSEIF b = 2.',
   'ELSE.',

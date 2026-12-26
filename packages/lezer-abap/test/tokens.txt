@@ -1701,6 +1701,14 @@ SELECT a FROM t WHERE b = @lv(3) AND c = @value(3) INTO TABLE @lt.
 
 Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),OperatorWord,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostVariable,"."))
 
+# A host name before a bracket that opens no declaration
+
+SELECT SINGLE a FROM t WHERE b = @get( 1 ) INTO @dat( c ).
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,HostVariable,ParenGroup("(",Identifier,")"),"."))
+
 # A type directly before its period and the next statement
 
 DATA a TYPE type.DATA b TYPE i.
