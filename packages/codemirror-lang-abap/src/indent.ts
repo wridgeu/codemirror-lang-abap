@@ -1,10 +1,12 @@
 // Indentation as the SAP pretty printer lays code out: one rule per node type, for the line that
 // starts in a node of that type.
 import { delimitedIndent, indentService, type TreeIndentContext } from '@codemirror/language';
+import type { EditorState } from '@codemirror/state';
 import type { NodeType, SyntaxNode } from '@lezer/common';
 import { EVENTS } from 'lezer-abap/words';
 
 import { CLOSERS, isBlock, openBlock } from './blocks.ts';
+import { kept } from './kept.ts';
 import { isStatementNode } from './nodes.ts';
 import { lastCode, nextOf } from './siblings.ts';
 
@@ -62,15 +64,26 @@ function indentIn(cx: TreeIndentContext, block: SyntaxNode, first: SyntaxNode | 
 }
 
 /**
+ * The innermost structure in `node`, a statement or a structure, that lacks its END OF, or null: a
+ * structure with one is not the last part, as the OF stands behind it.
+ */
+function openStructure(node: SyntaxNode): SyntaxNode | null {
+  const last = lastCode(node.lastChild);
+  return last?.name === 'StructBlock' ? (openStructure(last) ?? last) : null;
+}
+
+/**
  * Indentation of a blank line or a comment, which goes on with the block still open before it. A
- * blank line continues a statement that lacks its period.
+ * blank line continues a statement that lacks its period, or the structure it leaves open.
  */
 function openLineIndent(cx: TreeIndentContext): number {
   const block = openBlock(cx.node, cx.pos);
   const last = lastCode(block.childBefore(cx.pos));
-  const continues =
-    last?.name === 'Statement' && last.lastChild?.name !== '.' && !/\S/u.test(cx.textAfter);
-  return continues ? continuationIndent(cx, last!) : indentIn(cx, block, null);
+  if (last?.name !== 'Statement' || last.lastChild?.name === '.' || /\S/u.test(cx.textAfter)) {
+    return indentIn(cx, block, null);
+  }
+  const struct = openStructure(last);
+  return struct ? structIndent(cx, struct) : continuationIndent(cx, last);
 }
 
 /** Indentation of a line between the statements of a block. */
@@ -91,24 +104,6 @@ const parameterKeyword =
 // A blank line or a comment does not tell where the code goes on: a star comment is in column 1.
 const noCode = /^(?:\*|\s*(?:"|$))/u;
 
-/**
- * Indentation of a new continuation line: after the first line, the first item after a chain
- * colon (`DATA: a TYPE i,`) or one level in; after a later line, that line's indentation, one
- * level deeper below a parameter keyword (IMPORTING, RAISING, ...).
- */
-function continuationIndent(cx: TreeIndentContext, statement = cx.node): number {
-  let previous = cx.lineAt(cx.pos - 1);
-  while (noCode.test(previous.text)) {
-    previous = cx.lineAt(previous.from - 1);
-  }
-  if (previous.from > statement.from) {
-    return cx.lineIndent(previous.from) + (parameterKeyword.test(previous.text) ? cx.unit : 0);
-  }
-  const colon = statement.getChild(':');
-  const item = colon && nextOf(colon);
-  return item && item.from < cx.pos ? cx.column(item.from) : cx.baseIndentFor(statement) + cx.unit;
-}
-
 /** The statement or block header that `node` is, or is in. */
 function statementOf(node: SyntaxNode): SyntaxNode {
   while (!isStatementNode(node) && node.parent) {
@@ -117,23 +112,77 @@ function statementOf(node: SyntaxNode): SyntaxNode {
   return node;
 }
 
-/** Whether the line starts a part of its own in a structure: `TYPES BEGIN OF s.` | `TYPES a ...`. */
-function afterPeriod(cx: TreeIndentContext): boolean {
-  return lastCode(cx.node.childBefore(cx.pos))?.name === '.';
+/**
+ * The first token of each statement in `statement`, the last one first: `TYPES BEGIN OF s.` ...
+ * `TYPES END OF s.` is one statement to the parser, but each period in it ends one.
+ */
+function readFirstTokens(statement: SyntaxNode): SyntaxNode[] {
+  const tokens = [statement.firstChild!];
+  statement.cursor().iterate((ref) => {
+    const next = ref.name === '.' && nextOf(ref.node);
+    if (next) {
+      tokens.unshift(next);
+    }
+  });
+  return tokens;
+}
+
+// By the start of the statement: reindenting asks for each line of a statement in the same state.
+const firstTokens = new WeakMap<EditorState, Map<number, SyntaxNode[]>>();
+
+/** The first token of the statement that goes on at the line, in `node`. */
+function firstToken({ state, pos }: TreeIndentContext, node: SyntaxNode): SyntaxNode {
+  const statement = statementOf(node);
+  const tokens = kept(
+    kept(firstTokens, state, () => new Map<number, SyntaxNode[]>()),
+    statement.from,
+    () => readFirstTokens(statement),
+  );
+  return tokens.find(({ from }) => from < pos)!;
 }
 
 /**
- * `BEGIN OF` structures: components one level in from BEGIN, END OF under BEGIN. With periods in
- * between (`TYPES BEGIN OF s.` ... `TYPES END OF s.` is one statement to the parser) each part
- * starts where the first one does, but an INCLUDE TYPE is a component.
+ * Indentation of a new continuation line: after the first line, the first item after a chain
+ * colon (`DATA: a TYPE i,`) or one level in; after a later line, that line's indentation, one
+ * level deeper below a parameter keyword (IMPORTING, RAISING, ...).
  */
-function structIndent(cx: TreeIndentContext): number {
-  if (afterPeriod(cx) && !/^\s*include\s/iu.test(cx.textAfter)) {
-    return cx.lineIndent(statementOf(cx.node).from);
+function continuationIndent(cx: TreeIndentContext, node = cx.node): number {
+  let previous = cx.lineAt(cx.pos - 1);
+  while (noCode.test(previous.text)) {
+    previous = cx.lineAt(previous.from - 1);
+  }
+  const first = firstToken(cx, node);
+  if (previous.from > first.from) {
+    return cx.lineIndent(previous.from) + (parameterKeyword.test(previous.text) ? cx.unit : 0);
+  }
+  let colon: SyntaxNode | null = first;
+  while (colon && colon.name !== ':') {
+    colon = nextOf(colon);
+  }
+  const item = colon && nextOf(colon);
+  return item && item.from < cx.pos ? cx.column(item.from) : cx.baseIndentFor(first) + cx.unit;
+}
+
+/** Whether the line starts a statement in the structure: `TYPES BEGIN OF s.` | `TYPES a ...`. */
+const afterPeriod = (cx: TreeIndentContext, struct = cx.node): boolean =>
+  lastCode(struct.childBefore(cx.pos))?.name === '.';
+
+/**
+ * `BEGIN OF` structures: components one level in from BEGIN, END OF under BEGIN. With periods in
+ * between each statement starts where the first one does, but an INCLUDE TYPE is a component.
+ */
+function structIndent(cx: TreeIndentContext, struct = cx.node): number {
+  const startsStatement = afterPeriod(cx, struct);
+  if (startsStatement && !/^\s*include\s/iu.test(cx.textAfter)) {
+    return cx.lineIndent(statementOf(struct).from);
   }
   const start = codeStart(cx);
-  const first = start === null ? null : cx.node.childAfter(start);
-  return cx.column(cx.node.from) + (first && CLOSERS.has(first.name) ? 0 : cx.unit);
+  const child = start === null ? null : struct.childAfter(start);
+  if (child && CLOSERS.has(child.name)) {
+    return cx.column(struct.from);
+  }
+  const isComponent = startsStatement || firstToken(cx, struct).from <= struct.from;
+  return isComponent ? cx.column(struct.from) + cx.unit : continuationIndent(cx, struct);
 }
 
 /** Columns of the blanks before the first character of a line's text. */
@@ -155,7 +204,7 @@ const keepingOffset =
     if (isNew || afterPeriod(cx)) {
       return rule(cx);
     }
-    const { from } = statementOf(cx.node);
+    const { from } = firstToken(cx, cx.node);
     const offset = leading(cx, cx.textAfter) - leading(cx, cx.lineAt(from).text);
     return offset < 0 ? rule(cx) : cx.lineIndent(from) + offset;
   };

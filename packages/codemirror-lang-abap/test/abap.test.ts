@@ -1249,10 +1249,14 @@ describe('codemirror-lang-abap', () => {
       'a = b * c.',
     ];
     for (const doc of docs) assert.equal(reindent(doc), doc);
-    // A continuation line moves with its statement's first line.
+    // A continuation line moves with its statement's first line, also in a structure with periods.
     assert.equal(
       reindent('METHOD m.\nMETHODS run\n  IMPORTING\n    iv TYPE i.\nENDMETHOD.'),
       'METHOD m.\n  METHODS run\n    IMPORTING\n      iv TYPE i.\nENDMETHOD.',
+    );
+    assert.equal(
+      reindent('TYPES BEGIN OF ty.\n  TYPES: a TYPE i,\n         b TYPE i.\nTYPES END OF ty.'),
+      'TYPES BEGIN OF ty.\nTYPES: a TYPE i,\n       b TYPE i.\nTYPES END OF ty.',
     );
   });
 
@@ -1317,6 +1321,30 @@ describe('codemirror-lang-abap', () => {
     }
   });
 
+  it('goes on with a statement in a structure as with one outside', () => {
+    const start = 'FORM f.\n  DATA: BEGIN OF s.\n          INCLUDE TYPE t.\n';
+    const end = '\n  DATA: END OF s.';
+    const cases: [string, number][] = [
+      ['DATA: a TYPE i,|', 8],
+      ['DATA: a TYPE i,\n        b TYPE i,|', 8],
+      ['DATA a|', 4],
+      ['DATA a TYPE i.|', 2],
+      ['DATA: BEGIN OF u,|\n        END OF u.', 10],
+      ['DATA: BEGIN OF u,\n          b TYPE i,\n        END OF u,|', 8],
+    ];
+    for (const [line, expected] of cases) {
+      // The structure may lack its END OF while it is typed.
+      for (const rest of [end, ''])
+        assert.equal(enterIndent(`${start}  ${line}${rest}\nENDFORM.`), expected, line + rest);
+    }
+    assert.equal(enterIndent(`${start}  DATA: END OF s,|\nENDFORM.`), 8);
+    assert.equal(enterIndent('FORM f.\n  DATA: BEGIN OF s,|\nENDFORM.'), 10);
+    assert.equal(enterIndent('FORM f.\n  DATA BEGIN OF s.|\nENDFORM.'), 2);
+    // Its END OF ends the structure before the comma, and its DATA may be missing too.
+    assert.equal(enterIndent('DATA: BEGIN OF s,\n        a TYPE i,\n      END OF s|'), 6);
+    assert.equal(enterIndent('BEGIN OF s,\n      a TYPE i,|'), 2);
+  });
+
   it('goes on with an unfinished statement on a blank line only', () => {
     const doc = 'IF a = 1.\n  x = 1\nENDIF.';
     assert.equal(reindent(doc), doc);
@@ -1377,14 +1405,19 @@ describe('codemirror-lang-abap', () => {
     assert.equal(enterIndent('DEFINE m.\n  IF &1 = 1. ENDIF.|\nEND-OF-DEFINITION.'), 2);
   });
 
-  it('reindents a long macro body in time comparable to a method body', () => {
-    // Relative to the same lines in a METHOD, so slow machines pass too: counting each line's
-    // depth from the body's start measured about 100x for 4000 lines, a kept count about 2x.
+  it('reindents a long macro body or statement in time comparable to a method body', () => {
+    // Relative to the same lines in a METHOD, so slow machines pass too: reading the macro or the
+    // statement again for each line measured about 60x to 100x for 4000 lines, once about 2x.
     const body = 'IF &1 = 1.\nx = 1.\ny = 2.\nENDIF.\n'.repeat(1000);
     const method = `METHOD m.\n${body}ENDMETHOD.`;
     const baseline = Math.max(reindentTime(method), 5);
-    const ratio = reindentTime(`DEFINE m.\n${body}END-OF-DEFINITION.`) / baseline;
-    assert.ok(ratio < 20, `${ratio.toFixed(0)}x`);
+    for (const doc of [
+      `DEFINE m.\n${body}END-OF-DEFINITION.`,
+      `DATA: ${'a TYPE i,\n'.repeat(4000)}b TYPE i.`,
+    ]) {
+      const ratio = reindentTime(doc) / baseline;
+      assert.ok(ratio < 20, `${ratio.toFixed(0)}x for ${doc.slice(0, 8)}`);
+    }
   });
 
   it('leaves read-only documents unchanged on Enter, comment toggling and formatting', () => {
