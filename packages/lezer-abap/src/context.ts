@@ -289,14 +289,13 @@ const endsOperand = (context: Context, word: string) =>
   (SQL_OPERANDS.has(word) && SQL_STATEMENTS.has(context.first)) ||
   WITHOUT_NAMES.get(word)?.has(context.keyword?.word ?? '');
 
-// Keywords that start a statement, each with the only other one that has it: `INTERFACES i ALL METHODS
-// FINAL`, `CLASS c DEFINITION FOR EVENTS OF e`. scripts/check-sentences.test.ts tells if one is wrong.
-const STARTERS: ReadonlyMap<string, string> = new Map([
-  ['methods', 'interfaces'],
-  ['class-methods', ''],
-  ['events', 'class'],
-  ['class-events', ''],
-]);
+// Keywords that start a statement: behind an operand they go on no other one, except SELECT in
+// `WITH +a AS ( ... ) SELECT` and in dynpro flow logic (`FIELD f SELECT * FROM t`).
+// scripts/check-sentences.test.ts tells if one does.
+const STARTERS = wordSet(
+  'types constants statics class-data methods class-methods events class-events select',
+);
+const BEFORE_SELECT = wordSet('with field');
 
 /**
  * The keyword the statement starts with if the keyword `word` goes on it. Where a period is missing it
@@ -304,9 +303,8 @@ const STARTERS: ReadonlyMap<string, string> = new Map([
  * before `word` if that follows an operand and only its own statement has the two (`WRITE a⏎ READ TABLE
  * lt`).
  */
-export function firstBefore({ first, keyword, before }: Context, word: string) {
-  const other = STARTERS.get(word);
-  if (other !== undefined && first !== other) return word;
+export function firstBefore({ first, last, keyword, before }: Context, word: string) {
+  if (last === 'operand' && STARTERS.has(word) && !BEFORE_SELECT.has(first)) return word;
   const statements = before?.last === 'operand' ? keyword?.followers?.get(word) : null;
   const isAnother = statements?.includes(keyword!.word) && !statements.includes(first);
   return isAnother ? keyword!.word : first;
@@ -328,8 +326,10 @@ function afterToken(
   input: InputStream,
   end: number,
 ): Context {
-  const { chain, group } = context;
-  if (role === 'colon') return startOfItem(context, chain ?? context);
+  const { chain, group, first } = context;
+  // A further colon is like a blank: `DATA: a :TYPE i`. But where another statement has started, a
+  // period is missing before that, and the colon chains it: `DATA: a TYPE i⏎ METHODS: m, n`.
+  if (role === 'colon') return chain?.first === first ? context : startOfItem(context, context);
   // Not a comma in brackets that the item opened: `WRITE: f( a, b ), c`.
   if (role === 'comma' && chain && chain.group === group) return startOfItem(context, chain);
   const keyword = role === 'keyword' ? keywordHere(input) : null;

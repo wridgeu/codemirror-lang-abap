@@ -426,6 +426,7 @@ PROCESS BEFORE OUTPUT.
 PROCESS AFTER INPUT.
   CHAIN.
     FIELD a MODULE check ON CHAIN-REQUEST.
+    FIELD a SELECT * FROM t WHERE b = a INTO c WHENEVER NOT FOUND SEND ERRORMESSAGE 1.
     MODULE x.
   ENDCHAIN.
   LOOP AT itab.
@@ -435,7 +436,7 @@ PROCESS AFTER INPUT.
 
 ==>
 
-Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
+Program(EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,".")),EventBlock(BlockHeader(EventKeyword,Keyword,Keyword,"."),ChainBlock(BlockHeader(CHAIN,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Operator,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Identifier,Keyword,OperatorWord,Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Identifier,"."),ENDCHAIN,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,"."),Statement(Keyword,Identifier,"."),ENDLOOP,"."),Statement(Keyword,Identifier,".")))
 
 # PROCESS as a name
 

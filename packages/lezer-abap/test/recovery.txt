@@ -795,6 +795,35 @@ ENDINTERFACE.
 
 Program(InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDINTERFACE,"."))
 
+# Statements below one without its period have their own keywords
+
+INTERFACES i
+TYPES a TYPE c LENGTH 1.
+INTERFACES i
+CONSTANTS a TYPE c LENGTH 1 VALUE 'X'.
+INTERFACES i
+CLASS-DATA a TYPE c LENGTH 1 VALUE 'X'.
+INTERFACES i
+METHODS a IMPORTING VALUE(b) TYPE c RAISING d.
+ASSERT a = 1
+STATICS a TYPE c LENGTH 1 VALUE 'X'.
+DATA a TYPE lcl
+SELECT a FROM t WHERE b = c INTO TABLE lt ORDER BY a.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Number,Keyword,String,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,TypeName,Keyword,Number,Keyword,String,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,Keyword,Identifier,"."),Statement(Keyword,Identifier,Operator,Number,Keyword,Identifier,Keyword,TypeName,Keyword,Number,Keyword,String,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# A chained statement below one without its period
+
+DATA: a TYPE i,
+  b TYPE i
+METHODS: m IMPORTING VALUE(a) TYPE i, n IMPORTING VALUE(a) TYPE i.
+
+==>
+
+Program(Statement(Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,Keyword,":",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,",",Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."))
+
 # Statements below KEY and FIELDS without names
 
 TYPES a TYPE TABLE OF i WITH EMPTY KEY
