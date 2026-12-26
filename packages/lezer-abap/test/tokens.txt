@@ -1737,6 +1737,17 @@ SELECT a FROM t WHERE b = @data(12) INTO TABLE @DATA(d).
 
 Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
 
+# METHODS and EVENTS inside of a statement
+
+CLASS c DEFINITION FOR EVENTS OF e.
+  PUBLIC SECTION.
+    INTERFACES i ALL METHODS ABSTRACT.
+ENDCLASS.
+
+==>
+
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,"."),SectionBlock(BlockHeader(SectionKeyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,".")),ENDCLASS,"."))
+
 # Operands side by side called like comparison operators
 
 PERFORM f USING ls lt CHANGING m z.

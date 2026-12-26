@@ -106,9 +106,8 @@ const LIST_HEADS = wordSet(
 export const afterKeyword = ({ keyword }: Pick<Context, 'keyword'>, words: ReadonlySet<string>) =>
   keyword !== null && words.has(keyword.word);
 
-// Before a head without names (`WITH EMPTY KEY`, `ORDER BY PRIMARY KEY`, `TRANSPORTING NO FIELDS`) or
-// with one (`USING KEY k INDEX i`, `PROVIDED BY a PACKAGE SIZE n`).
-const WITHOUT_LIST = wordSet('empty default primary no all using provided');
+// Before a head with one name: `USING KEY k INDEX i`, `PROVIDED BY a PACKAGE SIZE n`.
+const BEFORE_ONE_NAME = wordSet('using provided');
 // Statements where a head has one name: `DESCRIBE FIELD a TYPE t COMPONENTS n LENGTH l`, `SHIFT a BY n
 // LEFT`, `MODIFY ENTITIES ... RELATING TO a BY b CREATE`.
 const ONE_NAME_IN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
@@ -120,7 +119,7 @@ const ONE_NAME_IN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 const headsList = (context: Context, { word }: Entry) =>
   LIST_HEADS.has(word) &&
   context.last !== 'bracket' &&
-  !afterKeyword(context, WITHOUT_LIST) &&
+  !afterKeyword(context, BEFORE_ONE_NAME) &&
   !ONE_NAME_IN.get(word)?.has(context.first);
 
 /**
@@ -278,13 +277,36 @@ const CLOSE_OF: ReadonlyMap<Role, number> = new Map([
 
 // Keywords that end an operand in ABAP SQL: `CASE a WHEN 1 THEN NULL END EQ 2`.
 const SQL_OPERANDS = wordSet('end null');
+// KEY and FIELDS head a list of names, but not behind these words: `WITH EMPTY KEY`, `ORDER BY PRIMARY
+// KEY`, `TRANSPORTING NO FIELDS`. No name follows then, as behind an operand.
+const WITHOUT_NAMES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['key', wordSet('empty default primary')],
+  ['fields', wordSet('no all')],
+]);
+
+/** Whether what follows the keyword `word` after `context` stands as behind an operand. */
+const endsOperand = (context: Context, word: string) =>
+  (SQL_OPERANDS.has(word) && SQL_STATEMENTS.has(context.first)) ||
+  WITHOUT_NAMES.get(word)?.has(context.keyword?.word ?? '');
+
+// Keywords that start a statement, each with the only other one that has it: `INTERFACES i ALL METHODS
+// FINAL`, `CLASS c DEFINITION FOR EVENTS OF e`. scripts/check-sentences.test.ts tells if one is wrong.
+const STARTERS: ReadonlyMap<string, string> = new Map([
+  ['methods', 'interfaces'],
+  ['class-methods', ''],
+  ['events', 'class'],
+  ['class-events', ''],
+]);
 
 /**
- * The keyword the statement starts with if the keyword `word` goes on it: the one before `word` if
- * that follows an operand and only its own statement has the two, so a period is missing (`WRITE
- * a⏎ READ TABLE lt`).
+ * The keyword the statement starts with if the keyword `word` goes on it. Where a period is missing it
+ * is another than before: `word` if it starts a statement (`DATA a TYPE i⏎ METHODS m`), or the one
+ * before `word` if that follows an operand and only its own statement has the two (`WRITE a⏎ READ TABLE
+ * lt`).
  */
 export function firstBefore({ first, keyword, before }: Context, word: string) {
+  const other = STARTERS.get(word);
+  if (other !== undefined && first !== other) return word;
   const statements = before?.last === 'operand' ? keyword?.followers?.get(word) : null;
   const isAnother = statements?.includes(keyword!.word) && !statements.includes(first);
   return isAnother ? keyword!.word : first;
@@ -311,7 +333,7 @@ function afterToken(
   // Not a comma in brackets that the item opened: `WRITE: f( a, b ), c`.
   if (role === 'comma' && chain && chain.group === group) return startOfItem(context, chain);
   const keyword = role === 'keyword' ? keywordHere(input) : null;
-  const isOperand = afterKeyword({ keyword }, SQL_OPERANDS) && SQL_STATEMENTS.has(context.first);
+  const isOperand = keyword && endsOperand(context, keyword.word);
   const next = isOperand
     ? after(context, 'operand')
     : after(context, lastOf(context, role, input, end), keyword);

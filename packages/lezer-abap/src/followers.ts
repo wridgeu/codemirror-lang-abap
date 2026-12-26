@@ -209,7 +209,7 @@ field @modify format @modify,read value
 field-groups
 field-symbols
 fields case distinct. of @read assigning binary casting. comparing index into reference transporting
-  @loop,read from where @loop group step to @delete,loop,read using @modify,read with
+  @loop,read from @loop group step to where @delete,loop,read using @modify,read with
 filter
 filter-table
 filters
@@ -286,8 +286,8 @@ inverted-date
 job
 join @with exact hierarchy inner. left many. one. right to
 key appending connection generate initial into load multiple of options privileged read-only. rows
-  value with without @class-data,data,types boxed. @select bypassing @create decimals length @with
-  except intersect union @delete not @delete,select,with offset up @insert,modify,with rows.
+  value with without @class-data,data,types boxed. @create decimals length @with except intersect
+  union @delete not @delete,with offset up @insert,modify,with rows.
 kind
 language @method graph. sql. sqlscript.
 last appending connection into options privileged rows @with except intersect union @delete,with

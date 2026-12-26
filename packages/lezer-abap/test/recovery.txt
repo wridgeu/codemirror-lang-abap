@@ -778,6 +778,40 @@ CREATE OBJECT lo EXPORTING a = b.
 
 Program(Statement(Identifier,Operator,Identifier,Keyword,Keyword,String,Keyword,Identifier,Operator,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,InterfaceSelector,Identifier,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Identifier,"."))
 
+# Methods and events below a statement without its period declare parameters
+
+INTERFACE i.
+  DATA a TYPE i
+  METHODS m RETURNING VALUE(a) TYPE i.
+  DATA a TYPE i
+  CLASS-METHODS m RETURNING VALUE(a) TYPE i.
+  DATA a TYPE i
+  EVENTS e EXPORTING VALUE(a) TYPE i.
+  DATA a TYPE i
+  CLASS-EVENTS e EXPORTING VALUE(a) TYPE i.
+ENDINTERFACE.
+
+==>
+
+Program(InterfaceBlock(BlockHeader(INTERFACE,Identifier,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Identifier,Keyword,Keyword,ParenGroup("(",Identifier,")"),Keyword,TypeName,"."),ENDINTERFACE,"."))
+
+# Statements below KEY and FIELDS without names
+
+TYPES a TYPE TABLE OF i WITH EMPTY KEY
+TYPES b TYPE i.
+DATA a TYPE SORTED TABLE OF i WITH UNIQUE DEFAULT KEY
+DATA b TYPE i.
+SELECT * FROM t INTO TABLE lt ORDER BY PRIMARY KEY
+SORT lt BY a.
+READ TABLE lt INDEX 1 TRANSPORTING NO FIELDS
+ASSERT a IS INITIAL.
+DELETE ADJACENT DUPLICATES FROM lt COMPARING ALL FIELDS
+SORT lt BY a.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,TypeName,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,TypeName,"."),Statement(Keyword,Operator,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,Keyword,Keyword,Identifier,OperatorWord,Keyword,"."),Statement(Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Identifier,"."))
+
 # Static selector without its name
 
 x = lcl=>.

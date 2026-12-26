@@ -76,14 +76,11 @@ function followersIn(statements: ReturnType<typeof wordPlaces>) {
 function keywordFollowers(): Map<string, Map<string, string>> {
   const statements = wordPlaces({ brackets: true, operands: true });
   const followers = followersIn(statements);
-  // abaplint omits these additions after ORDER BY PRIMARY KEY in a standalone SELECT.
-  addFollowers(followers, 'key', ['up', 'offset', 'bypassing'], ['select']);
   // abaplint has no common table expressions there: OPEN CURSOR c FOR WITH +cte AS ( ... ) SELECT.
   addFollowers(followers, 'for', ['with'], ['open']);
   // Nor the cardinality in WITH +cte AS ( ... ) WITH ASSOCIATIONS ( JOIN TO ONE t AS _b ON ... ).
   addFollowers(followers, 'join', ['to'], ['with']);
-  // Nor in READ TABLE a WHERE (`TRANSPORTING NO FIELDS WHERE a = 1`) and `COMPARING ALL FIELDS`.
-  addFollowers(followers, 'fields', ['where'], ['read']);
+  // Nor READ TABLE lt COMPARING ALL FIELDS.
   addFollowers(followers, 'comparing', ['all'], ['read']);
   const beforeName = statements
     .flatMap(({ places }) => places)
