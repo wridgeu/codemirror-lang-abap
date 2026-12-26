@@ -304,7 +304,11 @@ function component(structure: Typed | undefined, name: string): Found | undefine
   for (const part of parts) {
     if ('include' in part || part.label.toLowerCase() !== name) continue;
     // Those of a range table are declared nowhere.
-    return { typing: part.typing, site, at: part.at && at! + part.at };
+    return {
+      typing: part.typing,
+      site,
+      at: at !== undefined && part.at !== undefined ? at + part.at : undefined,
+    };
   }
   for (const part of parts) {
     if (!('include' in part) || !name.endsWith(part.suffix.toLowerCase())) continue;
@@ -484,6 +488,7 @@ function visible(
   if (visibility === 'public' || owner === info) return true;
   if (!owner) return false;
   if (visibility === 'protected' && lineage(place, owner.key).includes(info)) return true;
+  if (!info.friends.length) return false;
   // A friend is a class, or an interface that friends implement.
   const kin = new Set([...ancestry(place, owner.key), ...interfacesOf(place, owner.key, true)]);
   return info.friends.some((name) => kin.has(name));

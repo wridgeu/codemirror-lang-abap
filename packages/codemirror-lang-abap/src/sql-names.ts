@@ -84,6 +84,9 @@ const CLAUSES = new Map<string, SqlName>([
 ]);
 // Pairs in which such a word starts no clause.
 const NO_CLAUSE = new Set(['insert into', 'corresponding fields', 'for update', 'set structure']);
+// Words that start a JOIN clause after a table source.
+const JOIN_STARTS = new Set(['inner', 'left', 'right', 'cross', 'outer', 'join']);
+
 // Words between JOIN and the table: `WITH ASSOCIATIONS ( JOIN TO ONE tab AS _b ON ... )`.
 const CARDINALITY = new Set(['to', 'one', 'many']);
 // What the one name after these words is, whatever it is spelled like: an alias, a pattern.
@@ -155,12 +158,18 @@ const isDynamic = (group: SyntaxNode): boolean =>
 
 /** Whether one of `tokens`, or one inside them, marks a name of the program with `@`. */
 function escapes(tokens: readonly SyntaxNode[], doc: Text): boolean {
-  let found = false;
-  for (const token of tokens)
+  for (const token of tokens) {
+    let found = false;
     token.cursor().iterate(({ from }) => {
-      found ||= doc.sliceString(from, from + 1) === '@';
+      if (doc.sliceString(from, from + 1) === '@') {
+        found = true;
+        return false;
+      }
+      return true;
     });
-  return found;
+    if (found) return true;
+  }
+  return false;
 }
 
 /** The sources a name in `query` can refer to, those of the innermost query first. */
@@ -217,8 +226,8 @@ class SqlReader {
   read(): void {
     for (let i = 0; i < this.runs.length; i++) {
       if (this.isNamed(i)) this.nameAfter(i++);
-      else if (this.names === 'table' && !CARDINALITY.has(this.word(i))) this.source(i);
       else if (this.startsClause(i)) this.clause(i);
+      else if (this.names === 'table' && !CARDINALITY.has(this.word(i))) this.source(i);
       else this.operand(i);
     }
   }
@@ -255,8 +264,25 @@ class SqlReader {
     if (name) this.mark(name.at(-1)!.to);
   }
 
-  private startsClause(i: number): boolean {
+  /** The clause keyword at `i`, also where an incomplete FROM/JOIN left it tokenized as a name. */
+  private clauseWord(i: number): string {
     const word = this.word(i);
+    if (this.names !== 'table' || this.runs[i]?.length !== 1) return word;
+    const first = this.runs[i]![0];
+    if (!word && this.statement.doc.sliceString(first.from - 1, first.from) === '!') return '';
+    // A real table named like a clause (`FROM fields INTO ...`, `FROM connection INNER JOIN ...`)
+    // is followed by a clause/join keyword, `AS`, or end of statement, not by a clause body.
+    const next = this.runs[i + 1];
+    const nextText = this.text(i + 1);
+    if (!next || nextText === 'as' || CLAUSES.has(this.word(i + 1)) || JOIN_STARTS.has(nextText))
+      return '';
+    const text = word || this.text(i);
+    if ((text === 'group' || text === 'order') && nextText !== 'by') return '';
+    return text;
+  }
+
+  private startsClause(i: number): boolean {
+    const word = this.clauseWord(i);
     return (
       CLAUSES.has(word) &&
       !NO_CLAUSE.has(`${this.word(i - 1)} ${word}`) &&
@@ -265,7 +291,7 @@ class SqlReader {
   }
 
   private clause(i: number): void {
-    const word = this.word(i);
+    const word = this.clauseWord(i);
     // The clause word after DELETE is FROM.
     if (word === 'select' || this.word(i - 1) === 'delete')
       this.query = { sources: [], outer: this.outer, all: false };
@@ -359,11 +385,13 @@ export function sqlPlaces(statement: SyntaxNode, doc: Text): SqlPlace[] {
   if (!KEYWORD.test(verb.name) || !STATEMENTS.has(lowerText(verb, doc))) return places;
   const names = lowerText(verb, doc) === 'open' ? 'abap' : 'other';
   const chain = unchained(statement);
-  const escaped = chain.some(({ tokens }) => escapes(tokens, doc));
+  const branchEscaped = chain.map(({ tokens }) => escapes(tokens, doc));
+  const escaped = branchEscaped.some(Boolean);
   // shortcut: reads the text before a colon again for each statement of the chain, which takes 0.3 s
   // for 10,000 statements after 50 columns: read it once if programs have such chains.
-  for (const { from, tokens } of chain) {
-    const reader = new SqlReader({ doc, escaped: escapes(tokens, doc), from, places }, tokens, {
+  for (let i = 0; i < chain.length; i++) {
+    const { from, tokens } = chain[i]!;
+    const reader = new SqlReader({ doc, escaped: branchEscaped[i]!, from, places }, tokens, {
       names,
       query: undefined,
     });

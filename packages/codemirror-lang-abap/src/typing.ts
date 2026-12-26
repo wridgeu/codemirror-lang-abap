@@ -66,7 +66,8 @@ const rangeOf = (value: Typing | undefined): Typing => ({
  */
 export function typeClause(first: SyntaxNode | null, doc: Text): Typing | undefined {
   const words = new Set<string>();
-  let name = first;
+  // Classic length in parentheses (`DATA ls(10) TYPE ty`) precedes TYPE/LIKE.
+  let name = first?.name === 'ParenGroup' ? nextOf(first) : first;
   for (; name?.name === 'Keyword'; name = nextOf(name)) words.add(lowerText(name, doc));
   const like = words.has('like') || words.has('structure');
   if (!isChainOperand(name) || (!like && !words.has('type'))) return undefined;
@@ -104,16 +105,22 @@ export function operandTyping(first: SyntaxNode | null, doc: Text): Typing | und
   const like = soleOperand(first, doc);
   if (like !== undefined) return { like };
   const type = isWord(first, 'ref', doc) ? nextOf(first!) : null;
-  const group = type && nextOf(type);
+  if (!type || lowerText(type, doc) !== '#') return undefined;
+  const group = nextOf(type);
   if (group?.name !== 'ParenGroup' || isContinued(group)) return undefined;
-  return { ref: soleOperand(nextOf(group.firstChild!), doc), refData: true };
+  const ref = soleOperand(nextOf(group.firstChild!), doc);
+  return ref === undefined ? undefined : { ref, refData: true };
 }
 
 /**
  * `LOOP AT tab INTO DATA(x)`, `READ TABLE tab ... ASSIGNING FIELD-SYMBOL(<x>)`: a line of `tab`;
- * `REFERENCE INTO DATA(x)` a reference to one.
+ * `REFERENCE INTO DATA(x)` a reference to one. `GROUP BY ... INTO DATA(grp)` binds the group key,
+ * not a line of `tab`.
  */
-function tableLine(first: SyntaxNode, declaration: SyntaxNode, doc: Text): Typing {
+function tableLine(first: SyntaxNode, declaration: SyntaxNode, doc: Text): Typing | undefined {
+  for (let node = nextOf(first); node && node.from < declaration.from; node = nextOf(node)) {
+    if (isWord(node, 'group', doc)) return undefined;
+  }
   // Stops at the declaration at the latest: `LOOP AT INTO DATA(x)`.
   let table = nextOf(first)!;
   while (table.name === 'Keyword') table = nextOf(table)!;

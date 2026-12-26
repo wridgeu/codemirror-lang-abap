@@ -182,7 +182,8 @@ export class LintClient {
       this.#unserved.add(slot);
       caller.reject(new Error(`the abaplint worker gave no answer in ${ms} ms`));
     };
-    return setTimeout(expire, Math.min(ms, MAX_DELAY));
+    const delay = Number.isFinite(ms) ? Math.max(0, Math.min(ms, MAX_DELAY)) : MAX_DELAY;
+    return setTimeout(expire, delay);
   }
 
   /** Starts the handshake: on the first check, so a client that never checks never posts. */
@@ -194,6 +195,9 @@ export class LintClient {
       this.#endpoint.addEventListener('error', this.#onError);
       this.#endpoint.start?.();
     } catch (error) {
+      this.#endpoint.removeEventListener('message', this.#onMessage);
+      this.#endpoint.removeEventListener('messageerror', this.#onMessageError);
+      this.#endpoint.removeEventListener('error', this.#onError);
       this.#fail(error);
       return;
     }
@@ -229,6 +233,7 @@ export class LintClient {
     }
     this.#session = session;
     this.#state = 'ready';
+    this.#notifyUnserved();
     this.#pump();
   }
 
@@ -237,6 +242,7 @@ export class LintClient {
     const pending = this.#out?.pending;
     this.#out = undefined;
     if (pending) this.#deliver(pending, result);
+    this.#notifyUnserved();
     this.#pump();
   }
 
@@ -249,16 +255,22 @@ export class LintClient {
       settle(pending, (caller) => caller.reject(result));
     } else {
       this.#known.set(slot, { document, issues: result });
+      if (pending.callers.size > 0) this.#unserved.delete(slot);
       settle(pending, (caller) => caller.resolve(result));
     }
   }
 
-  /** Once the worker is free: sends the next check, and tells the slots that it serves again. */
-  #pump(): void {
+  /** Tells slots that timed out earlier that the worker has answered again. */
+  #notifyUnserved(): void {
     if (this.#state !== 'ready' || this.#out) return;
     // In jobs of their own: what a slot does then, or throws, stays out of the schedule here.
     for (const slot of this.#unserved) void Promise.resolve().then(() => slot.served());
     this.#unserved.clear();
+  }
+
+  /** Once the worker is free: sends the next check. */
+  #pump(): void {
+    if (this.#state !== 'ready' || this.#out) return;
     const [next] = this.#queue.values();
     if (!next) return;
     this.#queue.delete(next.slot);

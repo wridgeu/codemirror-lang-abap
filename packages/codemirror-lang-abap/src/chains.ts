@@ -109,7 +109,7 @@ export const operandText = (name: SyntaxNode, doc: Text): string =>
 
 const SELECTOR = /(->|=>|~|-)/u;
 // The constructor that starts a chain's text: only its operator has a space after a word.
-const CONSTRUCTOR = /\w+ .*?\( \)/u;
+const CONSTRUCTOR = /^\w+ .*?\( \)/u;
 
 /**
  * The names and selectors of a chain's text, in turn: `lo->attr` gives `lo`, `->`, `attr`. What a

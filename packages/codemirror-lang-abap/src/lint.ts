@@ -98,6 +98,7 @@ const relint = /*@__PURE__*/ StateEffect.define<null>();
 class Installed implements Slot {
   readonly #view: EditorView;
   readonly #client: LintClient;
+  #destroyed = false;
 
   constructor(view: EditorView, client: LintClient) {
     this.#view = view;
@@ -122,11 +123,12 @@ class Installed implements Slot {
 
   /** Lints again: the editor gets the late answer, kept by the client, or sends its check anew. */
   served(): void {
-    this.#view.dispatch({ effects: relint.of(null) });
+    if (!this.#destroyed) this.#view.dispatch({ effects: relint.of(null) });
   }
 
   /** The extension left the editor, or the editor is destroyed: its checks resolve empty now. */
   destroy(): void {
+    this.#destroyed = true;
     this.#client.cancel(this);
   }
 }

@@ -292,7 +292,7 @@ describe('serveAbapLinter', () => {
     assert.equal((answers[0] as { type?: string })?.type, 'abap-lint:ready');
   });
 
-  it('parses a configuration once for the checks that carry it in a row', async (t) => {
+  it('caches recent configurations across alternating checks', async (t) => {
     const channel = new MessageChannel();
     t.after(() => channel.port1.close());
     let configCalls = 0;
@@ -303,7 +303,7 @@ describe('serveAbapLinter', () => {
       channel.port2.postMessage({ type: 'abap-lint:check', client: 'c', id, ...document });
     }
     await until(() => answers.length === 5);
-    assert.equal(configCalls, 3);
+    assert.equal(configCalls, 2);
   });
 
   it('calls itself something else each time it starts serving', async (t) => {

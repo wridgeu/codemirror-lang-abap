@@ -1,9 +1,9 @@
-import { ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
+import { DocInput, ensureSyntaxTree, indentRange, syntaxTree } from '@codemirror/language';
 import type { ChangeSpec, EditorState, StateCommand } from '@codemirror/state';
 import { IterMode, type SyntaxNodeRef } from '@lezer/common';
 
 import { type Span, sqlBody } from './blocks.ts';
-import { KEYWORD } from './nodes.ts';
+import { KEYWORD, spanAt } from './nodes.ts';
 
 /** Options of prettyPrint. */
 export interface PrettyPrintOptions {
@@ -15,17 +15,16 @@ export interface PrettyPrintOptions {
 type InSql = (pos: number) => boolean;
 
 function nativeSql(state: EditorState): InSql {
-  const { doc } = state;
-  const source = {
-    length: doc.length,
-    read: (from: number, to: number) => doc.sliceString(from, to),
-  };
+  const source = new DocInput(state.doc);
   const bodies: Span[] = [];
   walk(state, (node) => {
     const body = sqlBody(node, source);
     if (body) bodies.push(body);
   });
-  return (pos) => bodies.some(({ from, to }) => from <= pos && pos < to);
+  return (pos) => {
+    const body = spanAt(bodies, pos);
+    return body !== undefined && body.from <= pos && pos < body.to;
+  };
 }
 
 /** Calls `enter` for the nodes of the ABAP tree, also where abapWithSql mounts SQL trees. */

@@ -29,15 +29,22 @@ export function serveAbapLinter(
   endpoint: AbapLintEndpoint = globalThis as unknown as AbapLintEndpoint,
 ): () => void {
   const readyMessage = ready(String(Math.random()));
-  // The configuration parsed last: it takes about as long as the check of a short document.
-  let last: { json: string; config: unknown } | undefined;
+  // Recent parsed configurations: parsing takes about as long as checking a short document.
+  const configs = new Map<string, unknown>();
+  const MAX_CONFIGS = 16;
   const parse = (json: string): unknown => {
-    if (last?.json !== json) last = { json, config: configOf(abaplint, json) };
-    return last.config;
+    if (configs.has(json)) return configs.get(json);
+    const config = configOf(abaplint, json);
+    if (configs.size >= MAX_CONFIGS) configs.delete(configs.keys().next().value!);
+    configs.set(json, config);
+    return config;
   };
   const onMessage = (event: object): void => {
     const data = dataOf(event);
-    if (data === HELLO) endpoint.postMessage(readyMessage);
+    if (data === HELLO) {
+      endpoint.postMessage(readyMessage);
+      return;
+    }
     const received = readCheck(data);
     if (received?.ok) {
       const { check } = received;

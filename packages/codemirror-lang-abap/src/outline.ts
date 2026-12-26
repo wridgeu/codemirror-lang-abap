@@ -68,12 +68,15 @@ function declarationEnd(node: SyntaxNode): number {
 function declaredMethods(state: EditorState, statement: SyntaxNode): AbapOutlineEntry[] {
   const keyword = statement.firstChild!;
   if (!DECLARES_METHODS.has(lowerText(keyword, state.doc))) return [];
+  const chained = nextOf(keyword)?.name === ':';
   const out: AbapOutlineEntry[] = [];
   for (let prev = keyword, node = nextOf(keyword); node; prev = node, node = nextOf(node)) {
-    const heads = prev === keyword || prev.name === ':' || prev.name === ',';
+    const heads = chained ? prev.name === ':' || prev.name === ',' : prev === keyword;
     if (!heads || !NAMES.has(node.name)) continue;
     const name = state.doc.sliceString(node.from, chainEnd(node).to);
-    out.push({ kind: 'method', name, from: node.from, to: declarationEnd(node), children: [] });
+    const to = chained ? declarationEnd(node) : statement.to;
+    out.push({ kind: 'method', name, from: node.from, to, children: [] });
+    if (!chained) break;
   }
   return out;
 }

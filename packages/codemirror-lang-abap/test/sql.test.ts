@@ -314,3 +314,14 @@ it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {
   assert.equal(syntaxTreeAvailable(state, pos), false);
   assert.equal(result?.slice(pos - 2), doc.slice(pos - 2));
 });
+
+it('excludes ABAP quote comment lines from mounted AMDP SQL overlays', () => {
+  const doc = `${amdpHeader}\n  " ABAP comment\n  et_out = SELECT matnr FROM mara;\nENDMETHOD.`;
+  const state = EditorState.create({ doc, extensions: abapWithSql(sql()) });
+  const selectPos = doc.indexOf('SELECT');
+  assert.equal(syntaxTree(state).resolveInner(selectPos, 1).name, 'Keyword');
+
+  const blockDoc = `${amdpHeader}\n  /* abc\n  " comment */\n  et_out = SELECT matnr FROM mara;\nENDMETHOD.`;
+  const blockState = EditorState.create({ doc: blockDoc, extensions: abapWithSql(sql()) });
+  assert.equal(syntaxTree(blockState).resolveInner(blockDoc.indexOf('SELECT'), 1).name, 'Keyword');
+});

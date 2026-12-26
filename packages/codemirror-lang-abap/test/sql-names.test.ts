@@ -509,4 +509,9 @@ describe('the sources of a query', () => {
       'makt: makt',
     ]);
   });
+
+  it('do not swallow a following clause keyword after an incomplete FROM or JOIN', () => {
+    assert.deepEqual(sources('SELECT * FROM  WHERE matnr = §.'), []);
+    assert.deepEqual(sources('SELECT * FROM mara INNER JOIN  ON m~matnr = §.'), ['mara: mara']);
+  });
 });

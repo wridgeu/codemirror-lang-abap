@@ -254,7 +254,7 @@ export interface AbapCompletionPath {
 export function abapCompletionPath(context: CompletionContext): AbapCompletionPath | null {
   const match = pathBefore(context);
   if (!match) return null;
-  if (SELECTOR_END.test(context.state.sliceDoc(match.from - 1, match.from))) {
+  if (match.from > 0 && SELECTOR_END.test(context.state.sliceDoc(match.from - 1, match.from))) {
     const head = callChainBefore(context, match.from);
     return head === null ? null : splitPath(head + match.text);
   }
@@ -274,8 +274,9 @@ const WHOLE_PATH = new RegExp(`^${PATH.source}$`, PATH.flags);
 function pathBefore(context: CompletionContext): { from: number; text: string } | null {
   // PATH always matches, at least an empty name.
   const match = context.matchBefore(PATH)!;
-  const longer = context.state.sliceDoc(match.from - 1, context.pos);
-  return match.from > 0 && WHOLE_PATH.test(longer) ? null : match;
+  return match.from > 0 && WHOLE_PATH.test(context.state.sliceDoc(match.from - 1, context.pos))
+    ? null
+    : match;
 }
 
 const isChainGroup = (group: SyntaxNode | null): group is SyntaxNode =>

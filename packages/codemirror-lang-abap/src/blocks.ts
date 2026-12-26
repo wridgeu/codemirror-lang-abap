@@ -67,7 +67,7 @@ export type Source = Pick<Input, 'length' | 'read'>;
  * `node` is not the first one of its parent.
  */
 export function lineStart(node: SyntaxNode, source: Source): number {
-  const before = node.prevSibling!.to;
+  const before = node.prevSibling?.to ?? 0;
   return before + source.read(before, node.from).lastIndexOf('\n') + 1;
 }
 

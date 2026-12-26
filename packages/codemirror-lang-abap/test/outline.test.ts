@@ -244,3 +244,17 @@ it('names an event as its header does, and a block without a name yet as nothing
     ['lif'],
   ]);
 });
+
+it('does not treat chained parameter lists inside a single METHODS declaration as methods', () => {
+  const source =
+    'CLASS c DEFINITION.\n  PUBLIC SECTION.\n    METHODS m1\n      IMPORTING:\n        iv_a TYPE i,\n        iv_b TYPE string.\nENDCLASS.';
+  const methods = abapOutline(parsed(source))[0]?.children;
+  assert.deepEqual(
+    methods?.map((entry) => entry.name),
+    ['m1'],
+  );
+  assert.equal(
+    source.slice(methods?.[0]?.from, methods?.[0]?.to),
+    'm1\n      IMPORTING:\n        iv_a TYPE i,\n        iv_b TYPE string.',
+  );
+});

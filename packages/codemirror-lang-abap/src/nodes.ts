@@ -1,6 +1,7 @@
 // The categories of lezer-abap's syntax nodes the editor features read, by node name, defined
 // once. A test checks each name against the parser's node types, so a renamed node fails there and
 // not silently here.
+import type { LRLanguage } from '@codemirror/language';
 import type { LRParser } from '@lezer/lr';
 
 /**
@@ -77,8 +78,18 @@ export function fastCopyParser(parser: LRParser): LRParser {
   return Reflect.construct(FastCopy, [parser], parser.constructor);
 }
 
-/** Last span starting at or before pos. Each sorted list includes the scope start. */
-export function spanAt<T extends { from: number }>(branches: readonly T[], pos: number): T {
+/** Replaces `language.parser` in place with a fast-mode copy and returns `language`. */
+export function withFastParser(language: LRLanguage): LRLanguage {
+  (language as { parser: LRParser }).parser = fastCopyParser(language.parser);
+  return language;
+}
+
+/** Last span starting at or before pos, or undefined if empty. Each sorted list includes the scope start. */
+export function spanAt<T extends { from: number }>(
+  branches: readonly T[],
+  pos: number,
+): T | undefined {
+  if (!branches.length) return undefined;
   let lo = 0;
   let hi = branches.length - 1;
   while (lo < hi) {
@@ -86,5 +97,5 @@ export function spanAt<T extends { from: number }>(branches: readonly T[], pos: 
     if (branches[mid]!.from <= pos) lo = mid;
     else hi = mid - 1;
   }
-  return branches[lo]!;
+  return branches[lo];
 }

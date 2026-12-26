@@ -189,6 +189,18 @@ describe('parameters', () => {
     linked(...inMethod('METHODS run EXPORTING VALUE(«foo») TYPE i.', code));
     linked(...inMethod('METHODS run CHANGING REFERENCE(«foo») TYPE i.', code));
     assert.ok(options(inMethod('METHODS: run, foo.', '§').join('\n'))?.includes('foo:method'));
+    // Chained parameter lists inside a single METHODS declaration do not declare extra methods.
+    const chainedParams = inMethod(
+      'METHODS run IMPORTING: iv_a TYPE i, iv_b TYPE string.',
+      'me->§',
+    );
+    assert.deepEqual(labels(chainedParams.join('\n')), ['run']);
+    const insideChained = options(
+      inMethod('METHODS run IMPORTING: iv_a TYPE i, iv_b TYPE string.', '§').join('\n'),
+    );
+    assert.ok(insideChained?.includes('iv_a:variable') && insideChained.includes('iv_b:variable'));
+    // A second colon after TYPE does not start a new variable declaration.
+    assert.equal(options('DATA: a TYPE :ty, b TYPE i.\n§')?.includes('ty:variable'), false);
   });
 
   it('of an event handler are those it lists, with no type', () => {
@@ -220,6 +232,7 @@ describe('parameters', () => {
     ['USING VALUE(a) TYPE i b LIKE c', ['a', 'b']],
     ['TABLES a STRUCTURE s b USING c', ['a', 'b', 'c']],
     ['USING a TYPE STANDARD TABLE b', ['a', 'b']],
+    ['USING a TYPE STANDARD TABLE OF t WITH DEFAULT KEY b', ['a', 'b']],
     ['USING a TYPE lcl=>ty b', ['a', 'b']],
     ['USING a TYPE SORTED TABLE OF t WITH UNIQUE KEY k l CHANGING b', ['a', 'b']],
     ['USING a RAISING zcx b', ['a']],

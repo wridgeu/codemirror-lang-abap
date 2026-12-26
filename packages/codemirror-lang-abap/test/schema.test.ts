@@ -1400,3 +1400,29 @@ it('does not offer Open SQL schema names in an opaque native SQL body', () => {
   assert.equal(schemaOnly('EXEC SQL.\nSELECT matnr FROM ma§\nENDEXEC.'), null);
   assert.equal(schemaOnly('EXEC SQL.\nSELECT x FROM t WHERE matnr LIKE §\nENDEXEC.'), null);
 });
+
+it('does not offer SQL columns after ~ outside SQL, and resolves length-prefixed DATA declarations', () => {
+  assert.equal(schemaOnly('DATA x TYPE i.\nmara~§'), null);
+  assert.deepEqual(
+    schemaOnly('DATA ls(100) TYPE mara.\nls-§')?.map((o) => o.label),
+    ['MATNR', 'MTART', 'MEINS'],
+  );
+  for (const name of ['fields', 'where', 'values', 'set', 'connection']) {
+    const schema = { tables: { [name.toUpperCase()]: ['SOME_COL'], MARA: ['MATNR'] } };
+    assert.deepEqual(
+      schemaOnly(`SELECT * FROM ${name} INTO TABLE @DATA(lt).\nlt[ 1 ]-§`, schema)?.map(
+        (o) => o.label,
+      ),
+      ['SOME_COL'],
+      name,
+    );
+    assert.deepEqual(
+      schemaOnly(
+        `SELECT ${name}~s§ FROM ${name} INNER JOIN mara ON ${name}~a = mara~matnr INTO TABLE @DATA(lt).`,
+        schema,
+      )?.map((o) => o.label),
+      ['SOME_COL'],
+      `${name} INNER JOIN`,
+    );
+  }
+});

@@ -321,7 +321,7 @@ function commentEdit(state: EditorState, lines: CommentLine[]) {
  * `*` may be a commented ENDMETHOD.
  */
 const isForNextBinding = (lines: CommentLine[]) =>
-  lines.every((item) => item.mounted && commentOn(item) !== STAR) ||
+  lines.every((item) => item.mounted && (!item.block || commentOn(item) !== STAR)) ||
   lines.every(({ quote }) => quote) ||
   lines.every(({ line, block }) => !block?.inBody && isBlank(line));
 

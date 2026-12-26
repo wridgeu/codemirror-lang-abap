@@ -121,6 +121,15 @@ describe('the type of an inline declaration', () => {
     linked('LOOP AT INTO DATA(«foo»).', '  WRITE ‹foo›.', 'ENDLOOP.');
     linked('READ TABLE INTO DATA(«foo»).', 'WRITE ‹foo›.');
   });
+
+  it('is not the table row for LOOP AT ... GROUP BY ... INTO DATA(grp)', () => {
+    assert.equal(
+      labels(
+        'TYPES: BEGIN OF ty, a TYPE i, END OF ty.\nDATA lt TYPE TABLE OF ty.\nLOOP AT lt INTO DATA(ls) GROUP BY ls-a INTO DATA(grp).\n  grp-§\nENDLOOP.',
+      ),
+      null,
+    );
+  });
 });
 
 describe('the row a SELECT gives an inline declaration', () => {

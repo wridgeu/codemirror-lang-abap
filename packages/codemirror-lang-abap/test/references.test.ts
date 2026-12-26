@@ -50,8 +50,9 @@ describe('names before = in a call', () => {
   for (const comparison of comparisons)
     it(`are variables outside calls: ${comparison}`, () => linked('DATA «x» TYPE i.', comparison));
 
-  it('are alike where the document does not declare them, apart from a variable of the name', () => {
-    linked('lo->m( ‹p› = 1 ).', 'CALL METHOD lo->n EXPORTING ‹p› = 2.', 'WRITE p.');
+  it('are alike for the same unresolved call target, apart from other calls and variables', () => {
+    linked('lo->m( ‹p› = 1 ).', 'CALL METHOD lo->m EXPORTING ‹p› = 2.', 'WRITE p.');
+    linked('lo->m( ‹p› = 1 ).', 'CALL METHOD lo->n EXPORTING p = 2.', 'WRITE p.');
     linked('lo->m( p = 1 ).', 'WRITE ‹p›.', 'CLEAR ‹p›.');
   });
 

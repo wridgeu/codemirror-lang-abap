@@ -13,30 +13,46 @@ import { nameAt, occurrences } from './references.ts';
 
 const mark = Decoration.mark({ class: 'cm-abap-occurrence' });
 
+interface Marks {
+  decorations: DecorationSet;
+  active: { from: number; to: number } | null;
+}
+
 /**
  * Marks of the occurrences of the name at the cursor, if nothing is selected, in what the editor
  * shows: a name used across a large document costs only its visible part.
  */
-function occurrenceMarks({ state, visibleRanges }: EditorView): DecorationSet {
+function occurrenceMarks({ state, visibleRanges }: EditorView): Marks {
   const { main } = state.selection;
   const name = main.empty ? nameAt(state, main.head) : null;
-  if (!name) return Decoration.none;
+  if (!name) return { decorations: Decoration.none, active: null };
   const found = occurrences(state, name, visibleRanges);
-  return Decoration.set(found.map((node) => mark.range(nameFrom(node, state.doc), node.to)));
+  return {
+    decorations: Decoration.set(
+      found.map((node) => mark.range(nameFrom(node, state.doc), node.to)),
+    ),
+    active: { from: name.from, to: name.to },
+  };
 }
 
 const plugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    #active: { from: number; to: number } | null;
 
     constructor(view: EditorView) {
-      this.decorations = occurrenceMarks(view);
+      ({ decorations: this.decorations, active: this.#active } = occurrenceMarks(view));
     }
 
     update({ view, state, startState, selectionSet, viewportChanged }: ViewUpdate) {
       // An edit gives a new tree, and so does the parser as it gets on with a long document.
       const reparsed = syntaxTree(state) !== syntaxTree(startState);
-      if (selectionSet || viewportChanged || reparsed) this.decorations = occurrenceMarks(view);
+      if (!selectionSet && !viewportChanged && !reparsed) return;
+      if (!viewportChanged && !reparsed && this.#active) {
+        const { main } = state.selection;
+        if (main.empty && main.head >= this.#active.from && main.head <= this.#active.to) return;
+      }
+      ({ decorations: this.decorations, active: this.#active } = occurrenceMarks(view));
     }
   },
   { decorations: (v) => v.decorations },

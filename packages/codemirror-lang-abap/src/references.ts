@@ -74,6 +74,14 @@ function isName(tree: Tree, node: SyntaxNode, doc: Text): boolean {
  */
 type Identity = number | string;
 
+/** Identity of an undeclared call argument, scoped to its call target so unrelated calls stay apart. */
+function unresolvedArgument(place: Place, { callee, operator, path }: Argument): string {
+  const prefix = callee.slice(0, -1);
+  const receiver = prefix.length ? resolve(resolvePath(place, prefix, 'data')) : undefined;
+  const owner = receiver?.typing.ref ?? receiver?.at ?? prefix.join('');
+  return `(${operator}:${owner}:${callee.at(-1)}:${path.join('')}`;
+}
+
 /** What the name `node` stands for: the start of its declaration (its own, on a declaration). */
 function identityOf(tree: Tree, node: SyntaxNode, doc: Text): Identity {
   // `END OF s` / `END OF ENUM s` names the structure or enum it closes.
@@ -81,7 +89,7 @@ function identityOf(tree: Tree, node: SyntaxNode, doc: Text): Identity {
   if (declares(tree, name, doc)) return name.from;
   const place = placeAt(tree, name.to, doc);
   const call = callOf(name, doc);
-  if (call) return argument(place, call)?.at ?? '(';
+  if (call) return argument(place, call)?.at ?? unresolvedArgument(place, call);
   const { chain, after, kind } = referenceAt(name, doc);
   const found = resolvePath(place, after ? [...chain, after] : chain, kind);
   if (found?.at !== undefined) return found.at;
@@ -196,7 +204,7 @@ const wordsOf = (statement: SyntaxNode, doc: Text): string => {
  * b.` those of `CALL METHOD b`.
  */
 const statementTokens = (node: SyntaxNode): SyntaxNode[] =>
-  spanAt(unchained(node.parent!), node.from).tokens;
+  spanAt(unchained(node.parent!), node.from)!.tokens;
 
 /**
  * The call a statement makes whose formal parameters (`node` one) stand outside parentheses:
@@ -221,7 +229,8 @@ function argument(place: Place, { callee, operator, path }: Argument): Found | u
   const component = COMPONENT_OPERATORS.has(operator)
     ? resolvePath(place, [...callee, '-', ...path], 'type')
     : undefined;
-  return component ?? parameterIn(place, calledMethod(place, callee, operator), path.join());
+  const param = path.length === 1 ? path[0]! : '';
+  return component ?? parameterIn(place, calledMethod(place, callee, operator), param);
 }
 
 /**
@@ -233,8 +242,9 @@ function calledMethod(place: Place, callee: string[], operator: string): MethodA
     const path = [...callee.slice(0, -1), `${callee.at(-1)}${CALL}`];
     return resolvePath(place, path, 'data')?.method;
   }
-  const ref =
-    operator === 'new' ? callee.join() : resolve(resolvePath(place, callee, 'data'))?.typing.ref;
+  let ref: string | undefined;
+  if (operator === 'new') ref = callee.length === 1 ? callee[0] : '';
+  else ref = resolve(resolvePath(place, callee, 'data'))?.typing.ref;
   return methodIn(place, ref, 'constructor');
 }
 
@@ -439,8 +449,15 @@ export function occurrences(
       // The ABAP tree, also where abapWithSql mounts SQL trees.
       mode: IterMode.IgnoreMounts,
       enter: (ref) => {
-        // A name both ranges touch belongs to the first.
-        if (NAME_TOKENS.has(ref.name) && ref.from >= from && isTarget(ref.node))
+        // A name both ranges touch belongs to the first. Length check avoids materializing nodes.
+        const len = ref.to - ref.from;
+        if (
+          NAME_TOKENS.has(ref.name) &&
+          ref.from >= from &&
+          len >= key.length &&
+          len <= key.length + 2 &&
+          isTarget(ref.node)
+        )
           found.push(ref.node);
       },
     });

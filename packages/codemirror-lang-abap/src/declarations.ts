@@ -198,36 +198,45 @@ interface Item {
   keyword: string;
   /** The item's first node: a name, or all of BEGIN OF ... END. */
   first: SyntaxNode;
+  /** Whether a colon right after the keyword chained items with `,`. */
+  chained: boolean;
 }
 
-const isSeparator = (node: SyntaxNode): boolean => node.name === ',' || node.name === '.';
+const isSeparator = (node: SyntaxNode, chained = true): boolean =>
+  node.name === '.' || (chained && node.name === ',');
 
 /**
  * The items among `node` and the nodes after it, in a statement of `keyword`: at its start, after
- * its `:` and each `,`, and of each further statement a structure holds (`DATA BEGIN OF s. DATA a
- * TYPE i. DATA END OF s.`).
+ * a colon right behind the keyword (`DATA: a, b.`) and each `,` of that chain, and of each further
+ * statement a structure holds (`DATA BEGIN OF s. DATA a TYPE i. DATA END OF s.`).
  */
 function itemsFrom(node: SyntaxNode | null, keyword: string, doc: Text): Item[] {
   const items: Item[] = [];
   let expected: 'keyword' | 'item' | undefined = 'item';
+  let chained = node?.parent?.name === 'StructBlock';
   for (; node; node = nextOf(node)) {
-    if (node.name === '.') expected = 'keyword';
-    else if (node.name === ',' || node.name === ':') expected = 'item';
-    else if (expected === 'keyword') {
+    if (node.name === '.') {
+      expected = 'keyword';
+      chained = false;
+    } else if (node.name === ':') {
+      if (expected === 'item') chained = true;
+    } else if (node.name === ',') {
+      if (chained) expected = 'item';
+    } else if (expected === 'keyword') {
       keyword = lowerText(node, doc);
       expected = 'item';
     } else if (expected === 'item') {
-      items.push({ keyword, first: node });
+      items.push({ keyword, first: node, chained });
       expected = undefined;
     }
   }
   return items;
 }
 
-/** Where the item that starts at `first` ends: at its `,` or `.`. */
-function itemEnd(first: SyntaxNode): number {
+/** Where the item that starts at `first` ends: at its `,` (when chained) or `.`. */
+function itemEnd(first: SyntaxNode, chained = true): number {
   let end: SyntaxNode | null = first;
-  while (end && !isSeparator(end)) end = nextOf(end);
+  while (end && !isSeparator(end, chained)) end = nextOf(end);
   return end ? end.from : first.parent!.to;
 }
 
@@ -387,7 +396,12 @@ export class DeclarationReader {
    * before it: not the form's name, a type or its part, or a component of a table key.
    */
   private expectsParameter(prev: SyntaxNode, keyword: SyntaxNode): boolean {
-    if (prev === keyword) return BEFORE_PARAMETER.has(lowerText(prev, this.doc));
+    if (prev === keyword) {
+      const word = lowerText(prev, this.doc);
+      return (
+        BEFORE_PARAMETER.has(word) || (word === 'key' && isWord(prevOf(prev), 'default', this.doc))
+      );
+    }
     return !SELECTORS.has(prev.name) && !isWord(keyword, 'key', this.doc);
   }
 
@@ -404,7 +418,8 @@ export class DeclarationReader {
     if (!NAMES.has(first.name) || nextOf(first)?.name === 'InterfaceSelector') return;
     if (keyword === 'interfaces') this.interface(first);
     else if (keyword === 'class' || keyword === 'interface') this.announced(first, keyword);
-    else if (DECLARING.has(keyword)) this.add(first, keyword, itemEnd(first), this.details(item));
+    else if (DECLARING.has(keyword))
+      this.add(first, keyword, itemEnd(first, item.chained), this.details(item));
   }
 
   /** Records an interface that INTERFACES lists, which only definitions have. */
@@ -423,13 +438,17 @@ export class DeclarationReader {
   }
 
   /** What the item that declares the name `first` says of it. */
-  private details({ keyword, first }: Item): Pick<Member, 'typing' | 'alias' | 'parameters'> {
+  private details({
+    keyword,
+    first,
+    chained,
+  }: Item): Pick<Member, 'typing' | 'alias' | 'parameters'> {
     switch (keyword) {
       case 'methods':
       case 'class-methods':
       case 'events':
       case 'class-events':
-        return { parameters: this.signature(first) };
+        return { parameters: this.signature(first, chained) };
       case 'aliases': {
         const [target] = namesAfter(first, 'for', this.doc);
         const alias = target && operandText(target, this.doc);
@@ -448,13 +467,13 @@ export class DeclarationReader {
   }
 
   /** The parameters after a method's or event's name: `IMPORTING p TYPE i RETURNING VALUE(r) TYPE t`. */
-  private signature(name: SyntaxNode): Parameters {
+  private signature(name: SyntaxNode, chained: boolean): Parameters {
     const parameters: Parameters = { names: new Map() };
     // An event handler's have no types: `FOR EVENT e OF c IMPORTING p sender`.
     for (const parameter of namesAfter(name, 'importing', this.doc))
       declare(parameters.names, this.parameter(parameter));
     let isReturning = false;
-    for (let node = nextOf(name); node && !isSeparator(node); node = nextOf(node)) {
+    for (let node = nextOf(name); node && !isSeparator(node, chained); node = nextOf(node)) {
       isReturning ||= isWord(node, 'returning', this.doc);
       const parameter = parameterAt(node, this.doc);
       if (!parameter) continue;

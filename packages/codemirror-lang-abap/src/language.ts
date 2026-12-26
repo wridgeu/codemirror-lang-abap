@@ -11,13 +11,12 @@ import {
 } from '@codemirror/language';
 import { EditorState, Text } from '@codemirror/state';
 import { NodeProp, type NodeType, type SyntaxNode } from '@lezer/common';
-import type { LRParser } from '@lezer/lr';
 import { parser } from 'lezer-abap';
 
 import { closer, CLOSERS, openEnded } from './blocks.ts';
 import { indentFor, reindentOnInput, textStart } from './indent.ts';
 import { kept } from './kept.ts';
-import { fastCopyParser } from './nodes.ts';
+import { withFastParser } from './nodes.ts';
 
 // The opening keyword sits in the block's BlockHeader while the closer is the header's sibling, and
 // bracket matching scans siblings: the header carries the pairing and hands over its keyword.
@@ -59,8 +58,8 @@ function foldFor(type: NodeType): Fold | undefined {
   if (openEnded(type.name)) {
     return foldOpen;
   }
-  // A multi-line `VALUE #( ... )` or argument list folds inside its brackets.
-  if (type.name === 'ParenGroup') {
+  // A multi-line `VALUE #( ... )`, argument list or table expression folds inside its brackets.
+  if (type.name === 'ParenGroup' || type.name === 'BracketGroup') {
     return foldGroup;
   }
   return type.name.endsWith('Block') ? foldBlock : undefined;
@@ -128,7 +127,8 @@ const language = LRLanguage.define({
       indentNodeProp.add((type) => (type.name === 'DefineBlock' ? macroIndent : indentFor(type))),
       // Branch and event headers have no closer of their own: no handle, so no mismatch mark.
       bracketMatchingHandle.add({
-        BlockHeader: (node) => (node.parent && closer(node.parent) ? node.firstChild : null),
+        BlockHeader: (node) =>
+          node.parent && !openEnded(node.parent.name) ? node.firstChild : null,
       }),
       NodeProp.closedBy.add(closedBy),
       NodeProp.openedBy.add(openedBy),
@@ -143,11 +143,8 @@ const language = LRLanguage.define({
     indentOnInput: reindentOnInput,
   },
 });
-// `parser` is read-only in the types; the copy is the same parser, so it is replaced in place.
-(language as { parser: LRParser }).parser = fastCopyParser(language.parser);
-
 /**
  * The ABAP CodeMirror `LRLanguage` (syntax tree, highlighting, folding, indentation, and
  * keyword-pair matching). Pass `abap()` to an editor for full language support including completion.
  */
-export const abapLanguage: LRLanguage = language;
+export const abapLanguage: LRLanguage = withFastParser(language);

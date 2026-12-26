@@ -142,8 +142,8 @@ function columnsOf(
   { place, sql }: Spot,
   name: string,
 ): readonly Completion[] | undefined {
-  if (sql && !takesColumn(sql)) return undefined;
-  const sources = visibleSources(sql?.query);
+  if (!sql || !takesColumn(sql)) return undefined;
+  const sources = visibleSources(sql.query);
   const source = sources.find((one) => one.name === name);
   if (source) return tables.get(source.table!);
   // It may be a source without a name (`(lv_tab)`, `@itab`), or an interface of the document.
