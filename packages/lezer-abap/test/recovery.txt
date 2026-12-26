@@ -1108,10 +1108,12 @@ x = f( a
 DATA: type TYPE i, name TYPE string, BEGIN OF s, id TYPE i, END OF s.
 lo->m( EXPORTING a = b
 RAISE EXCEPTION TYPE cx.
+READ TABLE lt WITH KEY a = f(
+MESSAGE 'b' TYPE 'S'.
 
 ==>
 
-Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,MissingClose),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Keyword,Identifier,MissingClose),"."))
+Program(Statement(Identifier,Operator,Identifier,ParenGroup("(",Identifier,Keyword,":",Identifier,Keyword,TypeName,",",Identifier,Keyword,TypeName,",",StructBlock(BEGIN,Keyword,Identifier,",",Identifier,Keyword,TypeName,",",END),Keyword,Identifier,MissingClose),"."),Statement(Identifier,InstanceSelector,Identifier,ParenGroup("(",Keyword,Identifier,Operator,Identifier,Keyword,Keyword,Keyword,Identifier,MissingClose),"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Operator,Identifier,ParenGroup("(",Keyword,String,Keyword,String,MissingClose),"."))
 
 # ENDEXEC at the end of the text without its period
 
