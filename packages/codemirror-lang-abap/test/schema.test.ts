@@ -103,6 +103,28 @@ describe('abapSchemaCompletionSource', () => {
     ]);
   });
 
+  it('completes types after TYPE where it takes one, not where it takes data', () => {
+    const types = ['MARA', 'MAKT', 'MATNR', 'WERKS_D'];
+    for (const source of [
+      'CREATE DATA ref TYPE §',
+      'ASSIGN a TO <f> CASTING TYPE §',
+      'CASE TYPE OF ref.\n  WHEN TYPE §',
+    ]) {
+      assert.deepEqual(offered(source), types, source);
+    }
+    for (const source of [
+      'MESSAGE a TYPE §',
+      'MESSAGE ID a TYPE mara-§',
+      "MESSAGE a TYPE 'S' DISPLAY LIKE §",
+      'RAISE EXCEPTION NEW lcx( MESSAGE ID a TYPE §',
+      'DESCRIBE FIELD a TYPE §',
+      'CASE TYPE OF §',
+      'CREATE DATA ref TYPE HANDLE §',
+    ]) {
+      assert.equal(offered(source), undefined, source);
+    }
+  });
+
   it('waits for a letter or a selector unless asked explicitly', () => {
     assert.equal(offered('SELECT * FROM §.', false), undefined);
     assert.deepEqual(offered('SELECT * FROM m§.', false), ['MARA', 'MAKT']);

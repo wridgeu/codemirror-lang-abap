@@ -64,7 +64,7 @@ interface Link {
   selector: string | undefined;
   name: string;
   after: string | undefined;
-  /** See staticsOnly. */
+  /** See reaching. */
   statics: boolean;
 }
 
@@ -334,9 +334,12 @@ function step(viewer: Place, left: Found | undefined, link: Link, kind: Kind): F
   return name === '*' ? target : component(resolve(target), name);
 }
 
-/** Whether the selector at `i` of a path reaches only static members: `=>`, also in `lcl=>lif~`. */
-const staticsOnly = (path: readonly string[], i: number): boolean =>
-  path[path[i] === '~' ? i - 2 : i] === '=>';
+/**
+ * The selector that reaches the member behind the one at `i` of a path: that one, in `lcl=>lif~` the
+ * `=>`, which reaches only static members, and none in `lif~`.
+ */
+const reaching = (path: readonly string[], i: number): string | undefined =>
+  path[path[i] === '~' ? i - 2 : i];
 
 /**
  * What a chain of one or more names and the selectors between them gives at the place, as partsOf
@@ -351,7 +354,7 @@ export function resolvePath(place: Place, path: readonly string[], kind: Kind): 
         selector: path[i],
         name: path[i + 1]!,
         after: path[i + 2],
-        statics: staticsOnly(path, i),
+        statics: reaching(path, i) === '=>',
       };
       found = step(place, found, link, kind);
     }
@@ -509,28 +512,33 @@ export const declaredMembers = (place: Place, info: ClassInfo): Member[] =>
   [...classScope(place, info).members.values()].map((member) => unaliased(place, member));
 
 /**
- * Whether a member can follow a selector: none reaches an event (RAISE EVENT and SET HANDLER name
- * it alone), and only a static one a type or, after `=>`, any other member.
+ * Whether a member can be reached by `selector` (see reaching): an event only by none (`RAISE EVENT
+ * lif~ev`), a type not by `->`.
  */
-const selectable = ({ option, isStatic }: Member, statics: boolean): boolean =>
-  option.type !== 'event' && (statics ? isStatic : option.type !== 'type');
+function selectable({ option: { type }, isStatic }: Member, selector: string | undefined): boolean {
+  if (type === 'event') return selector === undefined;
+  return type === 'type' ? selector !== '->' : isStatic || selector !== '=>';
+}
 
 const prefixed = (option: Completion, prefix: string): Completion => ({
   ...option,
   label: prefix + option.label,
 });
 
-/** The members of a class or interface the place sees and those it inherits; interfaces' as `zif~name`. */
-function classMembers(place: Place, { key }: ClassInfo, statics: boolean): Completion[] {
+/**
+ * The members of a class or interface the place sees after `path`, those it inherits and, unless the
+ * path ends in an interface's name (`lif~`), those of its interfaces as `zif~name`.
+ */
+function classMembers(place: Place, { key }: ClassInfo, path: readonly string[]): Completion[] {
+  const selector = reaching(path, path.length - 1);
   const offered = (info: ClassInfo, prefix = '') =>
     declaredMembers(place, info)
-      .filter((member) => selectable(member, statics) && visible(place, info, member))
+      .filter((member) => selectable(member, selector) && visible(place, info, member))
       .map(({ option }) => prefixed(option, prefix));
+  const own = lineage(place, key).flatMap((info) => offered(info));
+  if (path.at(-1) === '~') return own;
   const interfaces = interfacesOf(place, key).flatMap((name) => lineage(place, name));
-  return [
-    ...lineage(place, key).flatMap((info) => offered(info)),
-    ...interfaces.flatMap((info) => offered(info, `${info.label}~`)),
-  ];
+  return [...own, ...interfaces.flatMap((info) => offered(info, `${info.label}~`))];
 }
 
 /** Leaves out options named like an earlier one, in any case. */
@@ -551,8 +559,7 @@ export function membersAfter(place: Place, path: readonly string[]): Completion[
   const parts = path.map((part) => part.toLowerCase());
   const left = beforeSelector(place, parts, 'data');
   const info = left && classOf(left);
-  if (info && parts.at(-1) !== '-')
-    return distinct(classMembers(place, info, staticsOnly(parts, parts.length - 1)));
+  if (info && parts.at(-1) !== '-') return distinct(classMembers(place, info, parts));
   if (!left?.typing.components) return null;
   return distinct(componentLabels(left).map((label) => ({ label, type: 'property' })));
 }

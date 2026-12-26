@@ -62,6 +62,7 @@ function addPart(scope: Scope, part: Scope, start: number): void {
       declare(scope.declared[namespace], {
         ...declaration,
         at: start + declaration.at,
+        from: start + declaration.from,
         definition: definition && { ...definition, from: start + definition.from },
       });
     }

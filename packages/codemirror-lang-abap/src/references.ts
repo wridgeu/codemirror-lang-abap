@@ -387,19 +387,23 @@ function callsMethod(node: SyntaxNode, doc: Text): boolean {
   return statementTokens(node)[2]?.from === chainStart(node).from;
 }
 
-/**
- * Whether the keywords that end at `last` ask for a type: `TYPE`, `TYPE STANDARD TABLE OF`. Not
- * `TYPE HANDLE`, `CASE TYPE OF` and the TYPE of a message, field, file or program, which ask for
- * data.
- */
+/** Whether the keywords that end at `last` ask for a type: `TYPE`, `TYPE STANDARD TABLE OF`. */
 function followsType(last: SyntaxNode, doc: Text): boolean {
   let word: SyntaxNode | null = last;
   while (word?.name === 'Keyword' && !isWord(word, 'type', doc)) word = prevOf(word);
-  if (!isWord(word, 'type', doc) || isWord(last, 'handle', doc)) return false;
-  const before = prevOf(word!);
+  // `CREATE DATA a TYPE HANDLE b` has data there.
+  return isWord(word, 'type', doc) && !isWord(last, 'handle', doc) && takesType(word!, doc);
+}
+
+/**
+ * Whether the TYPE `word` takes a type, not data as in `CASE TYPE OF` or behind a message, field,
+ * file or program.
+ */
+export function takesType(word: SyntaxNode, doc: Text): boolean {
+  const before = prevOf(word);
   if (before && BEFORE_TYPE.has(lowerText(before, doc))) return true;
   // In the parentheses of a constructor its MESSAGE comes first: `THROW c( MESSAGE ID a TYPE b )`.
-  const first = word!.parent!.firstChild!;
+  const first = word.parent!.firstChild!;
   return !KIND_STATEMENTS.has(lowerText(first.name === '(' ? nextOf(first)! : first, doc));
 }
 

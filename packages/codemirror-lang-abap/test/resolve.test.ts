@@ -1330,6 +1330,34 @@ describe('interfaces in a protected or private section', () => {
     assert.deepEqual(labels(put(composed, 'lo->§')), ['lif_b~go', 'lif_a~run']);
     assert.equal(declared(put(composed, 'lo->lif_a~run§( ).')), '2: run.');
   });
+
+  it('are offered as far as what stands before the interface reaches them', () => {
+    const lif = [
+      'INTERFACE lif_a.',
+      '  TYPES ty TYPE i.',
+      '  EVENTS changed.',
+      '  DATA attr TYPE i.',
+      '  CONSTANTS max TYPE i VALUE 9.',
+      'ENDINTERFACE.',
+      'INTERFACE lif.',
+      '  INTERFACES lif_a.',
+      '  TYPES ty TYPE i.',
+      '  EVENTS changed.',
+      '  DATA attr TYPE i.',
+      '  CONSTANTS max TYPE i VALUE 9.',
+      'ENDINTERFACE.',
+    ].join('\n');
+    const offered = (code: string) =>
+      options(`${lif}\n${inMethod('INTERFACES lif.', `${code}§`).join('\n')}`);
+    // The interface's name alone, as in the class that implements it; `lif~lif_a~ty` names nothing.
+    const all = ['ty:type', 'changed:event', 'attr:property', 'max:constant'];
+    for (const code of ['DATA x TYPE lif~', 'RAISE EVENT lif~', 'x = lif~'])
+      assert.deepEqual(offered(code), all, code);
+    assert.deepEqual(offered('x = me->lif~'), ['attr:property', 'max:constant']);
+    assert.deepEqual(offered('DATA x TYPE lcl=>lif~'), ['ty:type', 'max:constant']);
+    const statics = ['ty:type', 'max:constant', 'lif_a~ty:type', 'lif_a~max:constant'];
+    assert.deepEqual(offered('DATA x TYPE lif=>'), statics);
+  });
 });
 
 describe('aliases', () => {
@@ -3334,6 +3362,17 @@ describe('an interface a class may implement', () => {
 });
 
 describe('what a block declares', () => {
+  it('has positions from the start of the document for the code outside it', () => {
+    const doc = 'WRITE 1.\nDATA: a TYPE i, b TYPE i.\nCLASS lcl DEFINITION.\nENDCLASS.';
+    const state = parsed(doc);
+    const { data, class: classes } = placeAt(syntaxTree(state), doc.length, state.doc).global
+      .declared;
+    const b = data.get('b')!;
+    assert.deepEqual([b.at, b.from], [doc.indexOf('b TYPE'), doc.indexOf('.\nCLASS')]);
+    const lcl = classes.get('lcl')!;
+    assert.deepEqual([lcl.at, lcl.definition!.from], [doc.indexOf('lcl'), doc.indexOf('CLASS')]);
+  });
+
   it('is not read again after an edit in another', () => {
     // Enough blocks for the parser to keep the trees of those after the edit.
     const forms = Array.from({ length: 40 }, (_, i) => `FORM f${i}.\n  DATA x.\nENDFORM.\n`);

@@ -10,9 +10,10 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 
 import { chainStart, partsOf } from './chains.ts';
 import { abapCompletionPath, isNoCompletion } from './complete.ts';
+import { takesType } from './references.ts';
 import { distinct, hasVisibleName, membersAfter, terminalTypeName } from './resolve.ts';
 import { type Place, placeAt } from './scope.ts';
-import { lowerText, meaningful, prevOf } from './siblings.ts';
+import { isWord, lowerText, meaningful, prevOf } from './siblings.ts';
 import { type SqlPlace, sqlPlaceAt, visibleSources } from './sql-names.ts';
 
 /**
@@ -111,13 +112,11 @@ const TYPE_MODIFIERS = new Set(
 
 /** What a name after `node` is in a declaration: a type after TYPE, data after LIKE. */
 function declaredAfter(node: SyntaxNode | null, doc: Text): 'type' | 'data' | undefined {
-  for (let word = node; word?.name === 'Keyword'; word = prevOf(word)) {
-    const text = lowerText(word, doc);
-    if (text === 'type') return 'type';
-    if (text === 'like') return 'data';
-    if (!TYPE_MODIFIERS.has(text)) return undefined;
-  }
-  return undefined;
+  let word = node;
+  while (word?.name === 'Keyword' && TYPE_MODIFIERS.has(lowerText(word, doc))) word = prevOf(word);
+  if (isWord(word, 'type', doc)) return takesType(word!, doc) ? 'type' : undefined;
+  // `MESSAGE a TYPE b DISPLAY LIKE c` declares nothing.
+  return isWord(word, 'like', doc) && !isWord(prevOf(word!), 'display', doc) ? 'data' : undefined;
 }
 
 /** What a name alone can be: a table or a column of the only source in ABAP SQL, else a type. */

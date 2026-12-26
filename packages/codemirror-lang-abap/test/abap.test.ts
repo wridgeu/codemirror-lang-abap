@@ -255,10 +255,11 @@ describe('codemirror-lang-abap', () => {
       'INTERFACE lif. INTERFACES lif. METHODS a. ENDINTERFACE.',
       'INTERFACE lif1. INTERFACES lif2. METHODS b. ENDINTERFACE.',
       'INTERFACE lif2. INTERFACES lif1. METHODS c. ENDINTERFACE.',
+      'DATA: lo TYPE REF TO lif, lo1 TYPE REF TO lif1.',
       '',
     ].join('\n');
-    assert.deepEqual(labelsAt(`${doc}lif~`), new Set(['a']));
-    assert.deepEqual(labelsAt(`${doc}lif1~`), new Set(['b', 'lif2~c']));
+    assert.deepEqual(labelsAt(`${doc}lo->`), new Set(['a']));
+    assert.deepEqual(labelsAt(`${doc}lo1->`), new Set(['b', 'lif2~c']));
   });
 
   it('reads declarations past comments and pragmas between their tokens', () => {
