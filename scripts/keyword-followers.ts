@@ -82,6 +82,9 @@ function keywordFollowers(): Map<string, Map<string, string>> {
   addFollowers(followers, 'for', ['with'], ['open']);
   // Nor the cardinality in WITH +cte AS ( ... ) WITH ASSOCIATIONS ( JOIN TO ONE t AS _b ON ... ).
   addFollowers(followers, 'join', ['to'], ['with']);
+  // Nor in READ TABLE a WHERE (`TRANSPORTING NO FIELDS WHERE a = 1`) and `COMPARING ALL FIELDS`.
+  addFollowers(followers, 'fields', ['where'], ['read']);
+  addFollowers(followers, 'comparing', ['all'], ['read']);
   const beforeName = statements
     .flatMap(({ places }) => places)
     .filter(({ word, after }) => after.includes(NAME) && readsAsKeyword(word));

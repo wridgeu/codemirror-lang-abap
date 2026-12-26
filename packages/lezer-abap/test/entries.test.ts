@@ -33,8 +33,8 @@ it('reads a name that has the hash of a keyword as a name', () => {
     loop_c9_x4ys: 'loop',
   })) {
     assert.equal(hashOf(name), hashOf(keyword), `${name} and ${keyword}`);
-    assert.equal(lastWord(`PERFORM f USING a ${name}.`), 'Identifier', name);
-    assert.notEqual(lastWord(`PERFORM f USING a ${keyword}.`), 'Identifier', keyword);
+    assert.equal(lastWord(`CHECK a ${name}.`), 'Identifier', name);
+    assert.notEqual(lastWord(`CHECK a ${keyword}.`), 'Identifier', keyword);
   }
   // GET with a node, not with a keyword, is an event.
   assert.equal(parser.parse('GET f1.\nx = 1.').topNode.firstChild!.name, 'EventBlock');

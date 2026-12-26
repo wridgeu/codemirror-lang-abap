@@ -181,10 +181,13 @@ it('agrees with abaplint on SELECT loops for all columns, sources, targets and c
     'GROUP BY a HAVING MAX( b ) > 1',
     'HAVING MAX( a ) > 1',
     'ORDER BY package size',
+    'ORDER BY a package size DESCENDING',
+    'GROUP BY a package size b',
   ];
   for (const columns of [
     '*',
     'package size',
+    'a package size b',
     'COUNT( * )',
     'DISTINCT MAX( a )',
     'CAST( SUM( a ) AS INT4 )',

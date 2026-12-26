@@ -1461,10 +1461,12 @@ READ TABLE lt TRANSPORTING NO FIELDS INDEX 1.
 READ TABLE lt TRANSPORTING ALL FIELDS INDEX 1 INTO ls.
 READ TABLE lt INTO ls TRANSPORTING id name.
 READ TABLE lt INTO ls COMPARING id name TRANSPORTING type value.
+READ TABLE lt INTO ls INDEX 1 COMPARING ALL FIELDS.
+READ TABLE lt TRANSPORTING NO FIELDS WHERE id = 1.
 
 ==>
 
-Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."))
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Number,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Number,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Operator,Number,"."))
 
 # Additions behind the value of a declaration
 
@@ -1734,3 +1736,45 @@ SELECT a FROM t WHERE b = @data(12) INTO TABLE @DATA(d).
 ==>
 
 Program(Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Operator,HostVariable,ParenGroup("(",Number,")"),Keyword,Keyword,HostExpression(HostMarker,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")")),"."))
+
+# Operands side by side called like comparison operators
+
+PERFORM f USING ls lt CHANGING m z.
+x = CORRESPONDING #( BASE ( ls ) lt ).
+CONCATENATE a lt ls INTO DATA(b) IN BYTE MODE.
+SORT lt BY x y z.
+WRITE 10 o.
+MESSAGE e507(0m) INTO z.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Keyword,Identifier,Identifier,"."),Statement(Identifier,Operator,Keyword,Operator,ParenGroup("(",Keyword,ParenGroup("(",Identifier,")"),Identifier,")"),"."),Statement(Keyword,Identifier,Identifier,Identifier,Keyword,InlineDeclaration(DeclarationKeyword,"(",VariableDefinition,")"),Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Number,Identifier,"."),Statement(Keyword,Identifier,ParenGroup("(",Number,Identifier,")"),Keyword,Identifier,"."))
+
+# Comparison operators without a condition word before them
+
+SUBMIT r WITH a EQ b WITH c CP d.
+my_macro a EQ b.
+SELECT a FROM t WHERE CASE b WHEN 1 THEN c ELSE d END EQ e INTO TABLE @lt.
+DEFINE m.
+  IF &1 EQ &2 AND lv_&1 NE &2-x.
+  x = &1 MOD 2.
+END-OF-DEFINITION.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Identifier,OperatorWord,Identifier,Keyword,Identifier,OperatorWord,Identifier,"."),Statement(Identifier,Identifier,OperatorWord,Identifier,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Identifier,Keyword,Identifier,Keyword,OperatorWord,Identifier,Keyword,Keyword,HostVariable,"."),DefineBlock(BlockHeader(DEFINE,Identifier,"."),Keyword,MacroParameter,OperatorWord,MacroParameter,OperatorWord,Identifier,MacroParameter,OperatorWord,MacroParameter,StructureSelector,Identifier,".",Identifier,Operator,MacroParameter,OperatorWord,Number,".",END_OF_DEFINITION,"."))
+
+# Keywords behind a list of names, and behind one name where no list stands
+
+DATA lt TYPE SORTED TABLE OF ty WITH NON-UNIQUE KEY left value right VALUE IS INITIAL.
+SELECT a FROM t ORDER BY a OFFSET 5 INTO TABLE @lt.
+READ TABLE lt INTO ls TRANSPORTING a INDEX i.
+DESCRIBE FIELD a TYPE ty COMPONENTS n LENGTH l IN BYTE MODE.
+SHIFT a BY n LEFT.
+DELETE lt USING KEY k INDEX i.
+x = lt[ KEY k INDEX i ].
+SELECT SINGLE a, \_b[ (*) LEFT OUTER ]-c AS d FROM t INTO @ls.
+
+==>
+
+Program(Statement(Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Identifier,Identifier,Identifier,Keyword,OperatorWord,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Number,Keyword,Keyword,HostVariable,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Keyword,"."),Statement(Keyword,Identifier,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,"."),Statement(Identifier,Operator,Identifier,BracketGroup("[",Keyword,Identifier,Keyword,Identifier,"]"),"."),Statement(Keyword,Keyword,Identifier,",",AssociationSelector,Identifier,BracketGroup("[",ParenGroup("(",Operator,")"),Keyword,Keyword,"]"),StructureSelector,Identifier,Keyword,Identifier,Keyword,Identifier,Keyword,HostVariable,"."))

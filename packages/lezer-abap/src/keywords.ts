@@ -22,7 +22,8 @@ type object data name version id file language package modifier time action valu
 number kind key keys count component user text test task state source sort position method class
 form function date timestamp timezone code index line column order length offset program read
 save create get run handle mode size title level message node parent child root result failed
-reported mapped entities entity sign option low high field ref common unit
+reported mapped entities entity sign option low high field ref common unit left right start stop
+decimals append character
 `
   .trim()
   .split(/\s+/u);

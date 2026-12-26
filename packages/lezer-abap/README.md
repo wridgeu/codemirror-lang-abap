@@ -83,9 +83,10 @@ The root is `Program`.
   offset: `text+2(3)`; `a + 1` is a plus), `InstanceSelector` (`->`), `StaticSelector` (`=>`),
   `InterfaceSelector` (`~`), `Dereference` (`->*`), `AssociationSelector` (`\` in CDS paths:
   `zi_a\_b`, `BY \_child`).
-- Words: `Keyword`, `OperatorWord` (`EQ`, `LT`, ... after an operand; `AND`, `OR`, `NOT`, `IS`,
-  `BETWEEN`, `EQUIV`, and `IN` comparing with a range table), `TypeName` (built-in types; one-letter and DDIC types, and the generic
-  `data` and `object`, only in type position), `BuiltinFunction` (only before `(`),
+- Words: `Keyword`, `OperatorWord` (`MOD`, `DIV`, ... after an operand; `EQ`, `LT`, ..., and `IN`
+  with a range table, after an operand in a condition; `AND`, `OR`, `NOT`, `IS`, `BETWEEN`,
+  `EQUIV`), `TypeName` (built-in types; one-letter and DDIC types, and the generic `data` and
+  `object`, only in type position), `BuiltinFunction` (only before `(`),
   `BuiltinConstant` (`abap_true`), `Self` (`me`, `super`), `SystemVariable` (`sy`), `Identifier`.
   Block keywords are nodes named after the word (`IF`, `ENDIF`, `END_OF_DEFINITION`).
 - A word is an `Identifier`, never a keyword, after a selector or `!`, before `=` (but `OTHERS = 2`

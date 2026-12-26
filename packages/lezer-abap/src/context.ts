@@ -92,26 +92,46 @@ export interface Context {
   first: string;
   /** The context before the colon of a chained statement (`CALL: METHOD a, METHOD b`), or null. */
   chain: Context | null;
-  /** The keyword a list of names goes on after (`SORT lt BY path name`), or null: see LIST_HEADS. */
-  names: Entry | null;
+  /** Whether it is in a list of names (`SORT lt BY path name`), behind its head or a name: LIST_HEADS. */
+  names: boolean;
 }
 
 // Keywords that head a list of names without commas: `SORT lt BY path name`, `WITH KEY type id`,
 // `SELECT id object FROM`.
-const LIST_HEADS = wordSet('by key components comparing fields select single distinct');
+const LIST_HEADS = wordSet(
+  'by key components comparing fields transporting select single distinct',
+);
 
 /** Whether the last token is one of the keywords `words`. */
 export const afterKeyword = ({ keyword }: Pick<Context, 'keyword'>, words: ReadonlySet<string>) =>
   keyword !== null && words.has(keyword.word);
 
-// Before a head without names: `WITH EMPTY KEY`, `ORDER BY PRIMARY KEY`, `TRANSPORTING NO FIELDS`.
-const WITHOUT_NAMES = wordSet('empty default primary no all');
+// Before a head without names (`WITH EMPTY KEY`, `ORDER BY PRIMARY KEY`, `TRANSPORTING NO FIELDS`) or
+// with one (`USING KEY k INDEX i`, `PROVIDED BY a PACKAGE SIZE n`).
+const WITHOUT_LIST = wordSet('empty default primary no all using provided');
+// Statements where a head has one name: `DESCRIBE FIELD a TYPE t COMPONENTS n LENGTH l`, `SHIFT a BY n
+// LEFT`, `MODIFY ENTITIES ... RELATING TO a BY b CREATE`.
+const ONE_NAME_IN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['components', wordSet('describe')],
+  ['by', wordSet('shift modify')],
+]);
 
-/** The keyword whose list of names goes on after a token, `keyword` if it is one: up to the next. */
-function namesAfter(context: Context, keyword: Entry | null) {
-  if (!keyword) return context.names;
-  const isHead = LIST_HEADS.has(keyword.word) && !afterKeyword(context, WITHOUT_NAMES);
-  return isHead ? keyword : null;
+/** Whether the keyword `word` after `context` heads a list of names, not in `lt[ KEY k INDEX i ]`. */
+const headsList = (context: Context, { word }: Entry) =>
+  LIST_HEADS.has(word) &&
+  context.last !== 'bracket' &&
+  !afterKeyword(context, WITHOUT_LIST) &&
+  !ONE_NAME_IN.get(word)?.has(context.first);
+
+/**
+ * Whether a list of names goes on after a token that is `last`, the keyword `keyword` if it is one: it
+ * ends at the next keyword. In brackets it goes on right behind its head (`FIELDS ( a b )`), not in
+ * one of its names (`SELECT a, \_b[ (*) LEFT OUTER ]-c`).
+ */
+function namesAfter(context: Context, last: Last, keyword: Entry | null) {
+  if (keyword) return headsList(context, keyword);
+  const opens = last === 'paren' || last === 'bracket';
+  return context.names && (!opens || context.keyword !== null);
 }
 
 /** The context at the start of a statement in `block`, in a structure if `structures` are open. */
@@ -125,7 +145,7 @@ const startIn = (block: Block, structures = 0): Context => ({
   group: null,
   first: '',
   chain: null,
-  names: null,
+  names: false,
 });
 
 const IN_EXPRESSION: ReadonlySet<Last> = new Set(['operand', 'operator', 'type', 'other']);
@@ -146,7 +166,7 @@ function after(context: Context, last: Last, keyword: Entry | null = null): Cont
     group,
     first,
     chain,
-    names: namesAfter(context, keyword),
+    names: namesAfter(context, last, keyword),
   };
 }
 
@@ -200,6 +220,7 @@ const TERMS_OF_ROLE: readonly (readonly [Role | undefined, readonly number[]])[]
       terms.VariableDefinition,
       terms.HostVariable,
       terms.FieldSymbol,
+      terms.MacroParameter,
       terms.Number,
       terms.String,
       terms.SqlString,
@@ -217,7 +238,6 @@ const TERMS_OF_ROLE: readonly (readonly [Role | undefined, readonly number[]])[]
       terms.InterfaceSelector,
       terms.AssociationSelector,
       terms.HostMarker,
-      terms.MacroParameter,
     ],
   ],
   ['operator', [terms.OperatorWord]],

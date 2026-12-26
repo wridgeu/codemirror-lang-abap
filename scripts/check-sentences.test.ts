@@ -54,6 +54,10 @@ const KNOWN_GAPS: readonly RegExp[] = [
   /^Source: = default$/u,
   // `WRITE / NO-GAP`, `ULINE / NO-GAP`: in real code an operand follows the slash.
   /^(?:Write|Uline): \/ \S+$/u,
+  // `ORDER BY a OFFSET b`: ABAP takes a number or `@b` there, so OFFSET is one more column.
+  /^(?:DeleteDatabase|With(?:Loop)?): \S+ offset$/u,
+  // `WITH KEY a LENGTH b DECIMALS c`: abaplint takes both behind any type.
+  /^CreateData: \S+ (?:length|decimals)$/u,
   // `MODIFY LINE ... LINE FORMAT COLOR = c`.
   /^ModifyLine: \S+ (?:color|hotspot|input|intensified|inverse)$/u,
 ];

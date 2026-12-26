@@ -15,7 +15,7 @@ import {
   pragmaEnd,
 } from '../src/chars.ts';
 import { parser } from '../src/index.ts';
-import { readsAsKeyword } from '../src/keywords.ts';
+import { NAME_KEYWORDS, readsAsKeyword } from '../src/keywords.ts';
 import { isSelectLoop, isWithLoop, statementOutline } from '../src/statement.ts';
 
 /** `text` as the input at its start. */
@@ -50,6 +50,9 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'package size weight FROM t INTO TABLE rows.',
         '* FROM t GROUP BY package size INTO TABLE rows.',
         '* FROM t INTO TABLE rows ORDER BY package size.',
+        '* FROM t INTO TABLE rows ORDER BY a package size DESCENDING.',
+        'a package size b FROM t INTO TABLE rows GROUP BY a package size b.',
+        'a FROM t GROUP BY a package size HAVING a > 1 ORDER BY a INTO TABLE rows.',
         // The number or the columns are not typed yet.
         '* FROM t INTO TABLE rows PACKAGE SIZE.',
         'INTO TABLE rows FROM t.',
@@ -66,6 +69,9 @@ it('distinguishes grouped and set queries from single aggregate rows', () => {
         'a FROM tab PACKAGE SIZE 10 INTO TABLE rows.',
         'a INTO TABLE rows PACKAGE SIZE 10 FROM tab.',
         'a FROM tab PACKAGE SIZE 10 WHERE a = 1 APPENDING TABLE rows.',
+        'a FROM tab PACKAGE SIZE 10 INTO TABLE rows ORDER BY a.',
+        'a FROM tab ORDER BY a package size INTO TABLE rows PACKAGE SIZE 10.',
+        'a FROM tab GROUP BY a ORDER BY a APPENDING TABLE rows PACKAGE SIZE 10.',
         'id FROM t INTO table.',
         'id FROM t INTO CORRESPONDING FIELDS OF table.',
         'id FROM t INTO CORRESPONDING FIELDS OF wa.',
@@ -472,6 +478,37 @@ it('keeps additions distinct from contextual names in lists', () => {
     for (const marked of examples) {
       const tree = parser.parse(marked.replace('§', ''));
       assert.equal(tree.resolve(marked.indexOf('§'), 1).name, role, marked);
+    }
+  }
+});
+
+it('reads every keyword that real code uses as a name as one in a list of names', () => {
+  // Lists that a type or an index can follow: between two names the word goes on the statement.
+  const goesOn: Record<string, RegExp> = {
+    type: / KEY /u,
+    index: / (?:COMPARING|TRANSPORTING) /u,
+  };
+  for (const [start, end] of [
+    ['SORT lt BY ', '.'],
+    ['SELECT ', ' FROM t INTO TABLE lt.'],
+    ['SELECT a FROM t INTO TABLE lt GROUP BY ', ' ORDER BY a.'],
+    ['DATA lt TYPE SORTED TABLE OF ty WITH UNIQUE KEY ', '.'],
+    ['DATA lt TYPE TABLE OF ty WITH NON-UNIQUE SORTED KEY k COMPONENTS ', ' READ-ONLY.'],
+    ['DELETE ADJACENT DUPLICATES FROM lt COMPARING ', '.'],
+    ['MODIFY lt FROM ls TRANSPORTING ', ' WHERE a = 1.'],
+    ['ASSERT ID g FIELDS ', ' CONDITION a = 1.'],
+  ] as const) {
+    for (const word of NAME_KEYWORDS) {
+      const around = [
+        ['', ' b'],
+        ['a ', ''],
+      ];
+      if (!goesOn[word]?.test(start)) around.push(['a ', ' b']);
+      for (const [before, after] of around) {
+        const list = `${start}${before}`;
+        const source = `${list}${word}${after}${end}`;
+        assert.equal(parser.parse(source).resolve(list.length, 1).name, 'Identifier', source);
+      }
     }
   }
 });

@@ -15,12 +15,14 @@
  * what follows them.
  */
 export const KEYWORD_FOLLOWERS = `
-+ @export,import,open code @class,modify create @interfaces data @convert date @modify entities
-  mapped @get,modify,read,set entity @commit,get,modify,read,set failed reported
-  @authority-check,call,get,modify,read,set field @class-methods,methods,print-control function
-  @authority-check,call,delete,export,generate,import,scan,selection-screen,syntax-check id
++ @export,import,open code @class,modify create @interfaces data @convert date
+  @assign,class-data,constant,constants,create,data,describe,form,parameter,parameters,static,statics,types,write
+  decimals @modify entities mapped @get,modify,read,set entity @commit,get,modify,read,set failed
+  reported @authority-check,call,get,modify,read,set field @class-methods,methods,print-control
+  function @authority-check,call,delete,export,generate,import,scan,selection-screen,syntax-check id
   @delete,describe,insert,modify,read,scroll,write index @describe kind @delete,insert,read,submit
-  language
+  language @delete,merge,move,open,scroll,select,shift,update,with left right @move,scroll,shift
+  left. right.
   @class-data,communication,constant,constants,create,data,describe,find,form,get,parameter,parameters,read,replace,static,statics,transfer,types
   length @describe,generate,get,modify,print-control,read,scan,scroll,set,syntax-check line
   @call,create,generate,open,raise,receive,scan,syntax-check message @call,commit,infotypes mode
@@ -34,11 +36,11 @@ export const KEYWORD_FOLLOWERS = `
   type @write unit @submit user
   @class-data,class-events,class-methods,constant,constants,data,events,field-symbols,get,methods,parameter,parameters,static,statics,types
   value @insert version
-(+ index message number type @delete,insert,merge,modify,open,select,update,with child order root.
-  @insert,modify,with offset @insert,modify package
-( message order source
-[ index key
-. class create data field form function get message method position program read sort
+(+ index message number type @delete,insert,merge,modify,open,select,update,with child left. order
+  right. root. start @insert,modify,with offset @insert,modify package
+( message order source start
+[ index key left right
+. append class create data field form function get message method position program read sort stop
 abap-source
 action import request result
 activation
@@ -115,7 +117,7 @@ columns appending bypassing client connection fields for from group having into 
   options order package privileged reader up using where @class-data,data,types boxed. lob writer
   @open with
 comment
-comparing @delete all @read transporting
+comparing @delete,read all @read transporting
 component
 components index @delete not
 compute @compute exact
@@ -207,7 +209,7 @@ field @modify format @modify,read value
 field-groups
 field-symbols
 fields case distinct. of @read assigning binary casting. comparing index into reference transporting
-  @loop,read from @loop group step to where @delete,loop,read using @modify,read with
+  @loop,read from where @loop group step to @delete,loop,read using @modify,read with
 filter
 filter-table
 filters

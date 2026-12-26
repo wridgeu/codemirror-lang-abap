@@ -21,6 +21,7 @@ import {
   TILDE,
   isSpace,
   isStart,
+  isWord,
   lengthAt,
   nameStartsAt,
   namespaceLength,
@@ -161,33 +162,51 @@ function contextFreeTerm(input: InputStream, context: Context, word: Word) {
   return KIND_TERMS.get(entry.kind) ?? null;
 }
 
+// Words a condition starts after: `IF a IN r`, `WHERE a NOT IN @r`, `AND b IN r`; also the results of a
+// CASE in ABAP SQL, which it can go on after: `ELSE b END EQ c`.
+const CONDITION_WORDS = wordSet(`
+  if elseif while check assert condition where and or equiv not until having on when then else
+`);
+
+/**
+ * Whether an operand after `context` can be compared: after a condition word, the WITH of SUBMIT or no
+ * keyword at all, as in brackets and in the call of a macro. Elsewhere operands stand side by side:
+ * `PERFORM f USING ls lt`, `SORT lt BY x y z`.
+ */
+function comparesAfter({ last, keyword, before, first }: Context) {
+  if (keyword) {
+    return CONDITION_WORDS.has(keyword.word) || (keyword.word === 'with' && first === 'submit');
+  }
+  // Not a declared variable: `INTO DATA(a) IN BYTE MODE`.
+  if (last === 'declaration') return false;
+  // Not the first argument of a constructor operator: `FILTER ty( lt IN rt WHERE a = b )`.
+  return last !== 'paren' || before!.last !== 'type';
+}
+
+// Operator words that calculate; the others compare.
+const CALCULATIONS = wordSet('div mod bit-and bit-or bit-xor');
+
 /**
  * EQ, LT, MOD, ...: operators after an operand, as the last token says (`IF dref->* CS x`, `IF
  * value CS x` when names.ts made `value` a name), names otherwise, also of parameters (`IMPORTING a
  * TYPE i m TYPE i`); BIT-NOT before one.
  */
 function operatorWordTerm(input: InputStream, context: Context, word: Word) {
-  if (isAssigned(input, word.end) || isDeclared(input, context, word)) return terms.Identifier;
-  const operator = word.entry.kind === PREFIX_OPERATOR || context.last === 'operand';
-  return operator ? terms.OperatorWord : terms.Identifier;
+  const { entry, end } = word;
+  if (isAssigned(input, end) || isDeclared(input, context, word)) return terms.Identifier;
+  if (entry.kind === PREFIX_OPERATOR) return terms.OperatorWord;
+  const isOperator =
+    context.last === 'operand' &&
+    (CALCULATIONS.has(entry.word) || comparesAfter(context.expression!));
+  return isOperator ? terms.OperatorWord : terms.Identifier;
 }
-
-// Words a condition starts after: `IF a IN r`, `WHERE a NOT IN @r`, `AND b IN r`.
-const CONDITION_WORDS = wordSet(
-  'if elseif while check assert condition where and or equiv not until having on when',
-);
 
 /**
- * Whether IN compares an operand with a range table, like EQ: after NOT (`a NOT IN r`) or after an
- * operand right after a condition word or `(`. Elsewhere it is a keyword: `FOR x IN itab`, `FIND x
- * IN text`, `IN BYTE MODE`.
+ * Whether IN compares an operand with a range table, like EQ: `a IN r`, `a NOT IN r`. Elsewhere it is
+ * a keyword: `FOR x IN itab`, `FIND x IN text`, `IN BYTE MODE`.
  */
-function comparisonIn({ last, keyword, expression }: Context) {
-  if (last !== 'operand') return keyword?.word === 'not';
-  // Not the first argument of a constructor operator: `FILTER ty( lt IN rt WHERE a = b )`.
-  if (expression!.last === 'paren') return expression!.before!.last !== 'type';
-  return afterKeyword(expression!, CONDITION_WORDS);
-}
+const comparisonIn = ({ last, keyword, expression }: Context) =>
+  last === 'operand' ? comparesAfter(expression!) : keyword?.word === 'not';
 
 // Logical operators and comparison words, highlighted like EQ / LT: `a = 1 AND b IS INITIAL`.
 const LOGICAL_OPERATORS = wordSet('and or not equiv is between');
@@ -243,11 +262,12 @@ function wordTerm(input: InputStream, stack: Stack, word: Word) {
 
 /**
  * Whether the word at the input position can only be a name, whatever it spells: an escaped
- * `!name` or a component after a selector (`lo->data`, `zif~final`).
+ * `!name`, a component after a selector (`lo->data`, `zif~final`) or the rest of a name.
  */
 function nameOnly(input: InputStream) {
   const c = input.peek(-1);
-  if (c === BANG || c === TILDE || c === BACKSLASH) return true;
+  // `MESSAGE e507(0m)`: a name can start with digits there.
+  if (c === BANG || c === TILDE || c === BACKSLASH || isWord(c)) return true;
   if (c === PLUS || c === MINUS) return operandEndsAt(input, -2);
   return c === GT && (input.peek(-2) === MINUS || input.peek(-2) === EQUALS);
 }

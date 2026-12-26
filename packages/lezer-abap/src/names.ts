@@ -308,17 +308,28 @@ function nameBefore(input: InputStream, context: Context, word: Word, i: number)
   return (entry.name || !entry.followers) && isBinaryOperator(input, next);
 }
 
+// What must follow the keywords that also name things to go on a statement behind a list of names:
+// `WITH KEY a VALUE IS INITIAL`, `GROUP BY a ORDER BY b`, `ORDER BY a OFFSET 5`, `TRANSPORTING a INDEX
+// i`. Any other one is one more name there. scripts/check-sentences.test.ts tells if one is missing.
+const AFTER_LIST: ReadonlyMap<string, (input: InputStream, end: number) => boolean> = new Map([
+  ['type', (input, end) => declaresType(input, 'type', end)],
+  ['value', wordFollows('is')],
+  ['order', wordFollows('by')],
+  ['offset', (input, end) => !nameStartsAt(input, skipBlank(input, end))],
+  ['index', (input, end) => operandStartsAt(input, skipBlank(input, end))],
+]);
+
 /**
  * Whether the keyword is one more name of a list: `SORT lt BY path name`, `SELECT id object FROM`,
- * `WITH KEY type name`. Behind the list's head it is one if it also names things in real code, and
- * behind a name if no such statement has the keyword there, or TYPE without a type.
+ * `WITH KEY type name`. It is one if it also names things in real code, unless it goes on the
+ * statement (AFTER_LIST) and such a statement has it behind an operand.
  */
 function inNameList(input: InputStream, context: Context, word: Word) {
   const { entry, end } = word;
   const before = entryBefore(context);
   if (!context.names || !entry.name || !before || startsOperand(input, word)) return false;
   if (context.keyword || !follows(context, before, written(input, word))) return true;
-  return entry.word === 'type' && !declaresType(input, entry.word, end);
+  return !AFTER_LIST.get(entry.word)?.(input, end);
 }
 
 const CASE_RESULTS = new Set(['then', 'else']);

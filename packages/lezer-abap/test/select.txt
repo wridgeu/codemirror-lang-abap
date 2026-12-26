@@ -705,6 +705,16 @@ SELECT * INTO TABLE lt FROM t.
 
 Program(SelectBlock(BlockHeader(SELECT,Operator,Keyword,Keyword,Identifier,Keyword,Keyword,Number,Keyword,Identifier,"."),ENDSELECT,"."),Statement(Keyword,Operator,Keyword,Keyword,Identifier,Keyword,Identifier,"."))
 
+# Columns named like the start of a clause in lists without commas
+
+SELECT a package size FROM t INTO TABLE lt ORDER BY a package size DESCENDING.
+SELECT order offset FROM t INTO TABLE lt GROUP BY offset order ORDER BY order offset b.
+DELETE FROM t WHERE a = 1 ORDER BY a OFFSET 5.
+
+==>
+
+Program(Statement(Keyword,Identifier,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Identifier,Keyword,"."),Statement(Keyword,Identifier,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Keyword,Identifier,Identifier,Keyword,Keyword,Identifier,Identifier,Identifier,"."),Statement(Keyword,Keyword,Identifier,Keyword,Identifier,Operator,Number,Keyword,Keyword,Identifier,Keyword,Number,"."))
+
 # The END of a CASE in ABAP SQL behind NULL
 
 SELECT a FROM t WHERE CASE a WHEN 1 THEN 2 ELSE NULL END = 2 INTO TABLE @lt.

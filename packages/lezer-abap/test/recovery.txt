@@ -619,7 +619,7 @@ ENDCLASS.
 
 ==>
 
-Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,OperatorWord,"."),Statement(Identifier,Operator,Number,"."))),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
+Program(ClassBlock(BlockHeader(CLASS,Identifier,Keyword,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),EnhancementBlock(BlockHeader(ENHANCEMENT,Number,Identifier,"."),Statement(Identifier,Operator,Number,"."))),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),MethodBlock(BlockHeader(METHOD,Identifier,"."),ENDMETHOD,"."),ENDCLASS,"."))
 
 # An unfinished enhancement in a procedure ends before the next procedure
 

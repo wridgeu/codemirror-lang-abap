@@ -224,8 +224,11 @@ const INTO_TABLE = new RegExp(
   ` appending ${TABLE}| into ${TABLE}(?!$|(?:${PHRASES}) |(?:${WORDS}) (?!$|(?:${WORDS}|${PHRASES}) ))`,
   'u',
 );
-// PACKAGE SIZE with its number, not the columns of `ORDER BY package size`.
-const PACKAGES = /(?<! by) package size (?!into |$)/u;
+// PACKAGE SIZE with its number.
+const PACKAGES = / package size (?!into |$)/u;
+// Columns after BY, which may be called so too (`ORDER BY a package size DESCENDING`), and the clauses
+// behind them up to a target, which PACKAGE SIZE can follow again.
+const BY_COLUMNS = / by (?:(?!(?:into|appending) )\S+ )*/gu;
 // `SUM( a )`, but not the window function `SUM( a ) OVER( )`.
 const SINGLE_ROW = /\(agg\) (?!(?:\(\) )?\(over\) )/u;
 const SET_OPERATION = new RegExp(
@@ -244,7 +247,9 @@ export function isSelectLoop(outline: string) {
   if (from < 0 || outline.startsWith(' single ')) return false;
   const into = outline.search(INTO_TABLE);
   // Not columns called so before both clauses: `SELECT package size FROM t INTO TABLE lt`.
-  if (into >= 0) return PACKAGES.test(outline.slice(Math.min(from, into)));
+  if (into >= 0) {
+    return PACKAGES.test(outline.slice(Math.min(from, into)).replaceAll(BY_COLUMNS, ' '));
+  }
   return outline.includes(' group by ') || SET_OPERATION.test(outline) || !SINGLE_ROW.test(outline);
 }
 
