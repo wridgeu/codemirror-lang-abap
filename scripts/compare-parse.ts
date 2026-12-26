@@ -75,7 +75,8 @@ function abaplintBlocks(path: string, source: string) {
     }
     for (const child of node.getChildren()) walk(child);
   };
-  const structure = (obj as abaplint.ABAPObject | undefined)?.getABAPFiles()[0]?.getStructure();
+  const structure =
+    obj instanceof abaplint.ABAPObject ? obj.getABAPFiles()[0]?.getStructure() : undefined;
   if (!structure) return null;
   walk(structure);
   return blocks;
