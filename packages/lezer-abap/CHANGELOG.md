@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.2.0](https://github.com/wridgeu/codemirror-lang-abap/compare/lezer-abap-v0.1.1...lezer-abap-v0.2.0) (2026-12-26)
+
+
+### Features
+
+* support UPDATE schema completion, GET time LATE and document limits ([4974888](https://github.com/wridgeu/codemirror-lang-abap/commit/4974888b69ea0d2201dccbf028175b47b51f72b8))
+
+
+### Bug Fixes
+
+* distinguish SQL table targets from clauses and strengthen mutation coverage ([6fbb259](https://github.com/wridgeu/codemirror-lang-abap/commit/6fbb259f783765412afdd1a5f9042164aec75399))
+* end blocks without their END keyword by rules, not by error recovery ([08f928f](https://github.com/wridgeu/codemirror-lang-abap/commit/08f928fbe66c709244afeeb60d3717170eebaebd))
+* guard SQL comment fallback and recover methods after incomplete enhancements ([3159636](https://github.com/wridgeu/codemirror-lang-abap/commit/3159636aa901c1133783e45ea2c6a15432d5e2b9))
+* harden ABAP parsing, SQL resolution and editor commands ([14690ac](https://github.com/wridgeu/codemirror-lang-abap/commit/14690ac396e96e428ae1d3e7d1987e1a3d19bca0))
+* harden ABAP parsing, SQL resolution and editor commands ([6cb4e48](https://github.com/wridgeu/codemirror-lang-abap/commit/6cb4e489306aadeeb032eb054352cb9e92f1a3b1))
+* **lezer-abap:** check random abaplint sentences and fix the keywords they show ([822c825](https://github.com/wridgeu/codemirror-lang-abap/commit/822c8252d92c13b32e816b6a0bab8a76f7cad59c))
+* **lezer-abap:** derive from abaplint where a keyword is used as a name ([bc52c97](https://github.com/wridgeu/codemirror-lang-abap/commit/bc52c97c98e5d69bea7b48924ec98e8e0c6464d4))
+* **lezer-abap:** end SQL at its closing line whatever quote or comment is open ([1c920ac](https://github.com/wridgeu/codemirror-lang-abap/commit/1c920acfe473bc362a759f9adb4337f876741f38))
+* **lezer-abap:** harden terminal branch masks, AMDP comments and scans ([3bff004](https://github.com/wridgeu/codemirror-lang-abap/commit/3bff00427551fd8bbe399858f81279cf73436c97))
+* **lezer-abap:** keep the blocks around a half-typed statement and read more names ([49ef9ea](https://github.com/wridgeu/codemirror-lang-abap/commit/49ef9ea2e42850ade6cc0371dae92683a7edd358))
+* **lezer-abap:** keep the keywords of a line below one without its period ([32229c3](https://github.com/wridgeu/codemirror-lang-abap/commit/32229c3713031c34b8b3e93e24bd5eecc9642344))
+* **lezer-abap:** let more statements keep their words below a missing period ([b01aada](https://github.com/wridgeu/codemirror-lang-abap/commit/b01aadab91dd3bcd6a2ef0bcb4cebd5b63586ca5))
+* **lezer-abap:** open no block for an AMDP METHOD in a class definition ([536ed30](https://github.com/wridgeu/codemirror-lang-abap/commit/536ed306db5c9614ee7427df644f52fb5b269f67))
+* **lezer-abap:** read built-in type words as names where no type stands ([97241d8](https://github.com/wridgeu/codemirror-lang-abap/commit/97241d8a02d05425da8a73ef4d205bf55e5e1848))
+* **lezer-abap:** read GET node LATE and FIELDS as report events ([de5a43c](https://github.com/wridgeu/codemirror-lang-abap/commit/de5a43cf0c2da4af8286a51bd576b91103d41514))
+* **lezer-abap:** read GET, class definitions and half-typed SQL closers as meant ([4dc14f3](https://github.com/wridgeu/codemirror-lang-abap/commit/4dc14f3da3790924feb8270cf1e175aea63218c1))
+* **lezer-abap:** read names in lists and operands side by side as names ([7f2acae](https://github.com/wridgeu/codemirror-lang-abap/commit/7f2acaeb03c0640bd27682458d27767a33c81b0a))
+* **lezer-abap:** read past a pragma as past a comment ([cb51bf5](https://github.com/wridgeu/codemirror-lang-abap/commit/cb51bf5fed41a54f89baac91aa90e06ada103668))
+* **lezer-abap:** tell the loops of hierarchies and of PACKAGE SIZE before FROM ([f0e566c](https://github.com/wridgeu/codemirror-lang-abap/commit/f0e566c7191cf069b3a17785de1b0b734c8119bf))
+* plan reversible SQL comments and derive macro indentation from syntax ([bfe6155](https://github.com/wridgeu/codemirror-lang-abap/commit/bfe6155044bed7247d56bd006808526291ccb18e))
+* preserve chained query prefixes and defer ambiguous comment edits ([6ef0409](https://github.com/wridgeu/codemirror-lang-abap/commit/6ef040969fd0a936c140d6121c1eb5defd18e1d9))
+* preserve SQL continuations and isolate query clauses across set operators ([05ee664](https://github.com/wridgeu/codemirror-lang-abap/commit/05ee664fcacb17e5c8e861b95a47235c10f74afe))
+* preserve SQL operators and distinguish ABAP calls, comparisons and procedure boundaries ([26b5b9f](https://github.com/wridgeu/codemirror-lang-abap/commit/26b5b9fda7ad986680195de6cedb41ec3f093926))
+* read ABAP words by the tokens before them, not by their text again ([5f33d0d](https://github.com/wridgeu/codemirror-lang-abap/commit/5f33d0d33bbcbb289b2f667385eead2c060b637b))
+* read ANY as the kind of a table in TYPE ANY TABLE ([9b1d198](https://github.com/wridgeu/codemirror-lang-abap/commit/9b1d198341f84d1b309d5cc937f70852b4ea866b))
+* read FROM after alias~* as a keyword ([9348869](https://github.com/wridgeu/codemirror-lang-abap/commit/9348869f75522e71ecce2cfbc42beb280624eb6f))
+* read names spelled like keywords as names in more places ([0b24c46](https://github.com/wridgeu/codemirror-lang-abap/commit/0b24c4607d512a7631164d9f2e021bc7fd84cf5f))
+* read the clause after an unfinished operand of ABAP SQL as a keyword ([bfb5cc9](https://github.com/wridgeu/codemirror-lang-abap/commit/bfb5cc91746b934ef7b93e0dc6ea99c4ccab7db2))
+
 ## [0.1.1](https://github.com/wridgeu/codemirror-lang-abap/compare/lezer-abap-v0.1.0...lezer-abap-v0.1.1) (2026-12-17)
 
 
