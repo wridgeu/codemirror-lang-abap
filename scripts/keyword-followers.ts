@@ -3,6 +3,7 @@
 // generate:followers` writes the file (write-followers.ts); check-followers.test.ts keeps it in
 // step with abaplint.
 import { NAME_KEYWORDS, readsAsKeyword } from '../packages/lezer-abap/src/keywords.ts';
+import { OPERATOR_WORDS } from '../packages/lezer-abap/src/words.ts';
 import { END, NAME, type Place, wordPlaces } from './abaplint-grammar.ts';
 
 export const FOLLOWERS_FILE = new URL('../packages/lezer-abap/src/followers.ts', import.meta.url);
@@ -35,9 +36,11 @@ function addFollowers(followers: Followers, before: string, words: string[], fir
   for (const word of words) known.set(word, new Set([...(known.get(word) ?? []), ...first]));
 }
 
-/** Whether `word` before another is an operand there: it reads as a name if it is no keyword. */
+/** Operator words such as BIT-NOT before VALUE #( ) expect an operand after them. */
 const endsOperand = (word: string) =>
-  word === NAME || CLOSER.test(word) || (PLAIN_WORD.test(word) && !readsAsKeyword(word));
+  word === NAME ||
+  CLOSER.test(word) ||
+  (PLAIN_WORD.test(word) && !readsAsKeyword(word) && !OPERATOR_WORDS.includes(word));
 
 /** The word at a place as a follower: `boxed.` too if an operand or the statement can end there. */
 const formsOf = ({ word, after }: Place) => [

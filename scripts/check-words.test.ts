@@ -40,11 +40,11 @@ Cloud
 // The words lezer-abap lists that abaplint's keywords, built-ins and types lack, kept by hand: a
 // new word abaplint does not know must be added here, and one abaplint has learned must be removed.
 const ONLY_LEZER = `
-abap_bool abbreviated adjust_numbers appendage applicationuser aspect b backup big black blue bt
+abap_bool abbreviated adjust_numbers appendage applicationuser aspect b backup black blue bt
 catch-system-exceptions cds_client check_before_save ci_ class-coding class-pool coding connect
 customer cycles decimal_shift defining disconnect divide-corresponding dynamic end-lines
 end-of-editing end-of-file expand extend finalize fkeq fkge fltp_to_dec functionality gaps gkeq gkge
-grant green head-lines implementations indicator inout interface-pool little llang locale_sap mail
+grant green head-lines implementations indicator inout interface-pool llang locale_sap mail
 major-id me minimum minor-id multiply-corresponding nb node nodetype ole orphans pattern person
 pfcg_mapping pink projection red reduced remote responsible returns rmc_communication_failure
 rmc_invalid_status rmc_system_failure role s schema start-of-editing strict summing super
@@ -118,8 +118,18 @@ it('covers every keyword, function, type and built-in name abaplint knows', () =
   assert.deepEqual(
     missing,
     [],
-    'new in abaplint: add to KEYWORDS (never a name) or CONTEXT_KEYWORDS (also a name) in words.ts',
+    'new in abaplint: add to the appropriate list in words.ts (e.g. FUNCTIONS for built-ins)',
   );
+});
+
+it('reads calls to every abaplint built-in function as BuiltinFunction', () => {
+  const prefix = 'result = ';
+  for (const name of Object.keys(abaplint.BuiltIn.methods)) {
+    const source = `${prefix}${name}( arg ).`;
+    const node = parser.parse(source).resolve(prefix.length, 1);
+    assert.equal(node.name, 'BuiltinFunction', source);
+    assert.equal(source.slice(node.from, node.to), name, source);
+  }
 });
 
 it('keeps context keywords to words abaplint has and no other list has', () => {
@@ -136,12 +146,13 @@ it('keeps the allowlists free of words our lists now cover or abaplint dropped',
 });
 
 it('knows the first word of every statement abaplint parses, for completion ranking', () => {
-  const listed = new Set(STATEMENT_FIRST_WORDS);
   const firsts = abaplint.ArtifactsABAP.getStatements().flatMap((s) => s.getMatcher().first());
-  const missing = [...new Set(firsts.map((w) => w.toUpperCase()))]
-    .filter((word) => /^[A-Z][\w-]*$/u.test(word) && !listed.has(word))
-    .toSorted();
-  assert.deepEqual(missing, [], 'new statement: add its first word to STATEMENT_FIRST_WORDS');
+  const expected = firsts.map((w) => w.toUpperCase()).filter((word) => /^[A-Z][\w-]*$/u.test(word));
+  assert.deepEqual(
+    new Set(STATEMENT_FIRST_WORDS),
+    new Set(expected),
+    'update STATEMENT_FIRST_WORDS',
+  );
 });
 
 it('knows every ABAP version abaplint parses', () => {

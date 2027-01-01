@@ -658,6 +658,7 @@ describe('codemirror-lang-abap', () => {
       'end-of-definition:keyword',
       'string:type',
       'condense:function',
+      'gamma_lower:function',
       'abap_true:constant',
     ]) {
       assert.ok(result.labels.includes(label), label);
@@ -1758,11 +1759,15 @@ describe('codemirror-lang-abap', () => {
     assert.equal(boost('x = 1.\nlo', 'loop'), 3);
     assert.equal(boost('x = 1.\nCLASS-D', 'CLASS-DATA'), 3);
     assert.equal(boost('x = 1.\nCLASS-E', 'CLASS-EVENTS'), 2);
+    assert.equal(boost('STAT', 'STATICS'), 2);
+    assert.equal(boost('STAT', 'STATIC'), undefined);
     for (const [doc, fits] of [
       ['LOOP AT lt IN', 'INTO'],
       ['LOOP AT lt ASSIGNING <fs> WH', 'WHERE'],
       ['READ TABLE lt WITH KEY id = 1 INTO ls TR', 'TRANSPORTING'],
       ['DATA lv TY', 'TYPE'],
+      ['CREATE OBJECT obj FOR TE', 'TESTING'],
+      ['MODIFY itab FROM row ASSIGNING <fs> ELSE UN', 'UNASSIGN'],
       ['DATA: a TYPE i,\n      b TY', 'TYPE'],
       ['IF a IS IN', 'INITIAL'],
       ['METHODS m IM', 'IMPORTING'],

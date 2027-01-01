@@ -118,10 +118,11 @@ quan raw rawstring sstring timn tims unit utcl varc
 
 /** Lower-case built-in functions (ABAP and ABAP SQL), frozen: functions only when `(` follows directly. */
 export const FUNCTIONS = words(`
-abs acos asin atan bit-set boolc boolx ceil char_off charlen cmax cmin concat_lines_of condense
+abs acos asin atan binomial bit-set boolc boolx ceil char_off charlen cmax cmin concat_lines_of condense
 contains contains_any_not_of contains_any_of cos cosh count count_any_not_of count_any_of dbmaxlen
-distance escape exp find find_any_not_of find_any_of find_end floor frac from_mixed insert ipow
-line_exists line_index lines log log10 match matches nmax nmin numofchar repeat replace rescale
+distance erf erf_inv erfc erfc_inv escape exp factorial find find_any_not_of find_any_of find_end
+floor frac from_mixed gamma gamma_lower insert ipow line_exists line_index lines log log10 log_gamma
+match matches nmax nmin numofchar repeat replace rescale
 reverse round segment shift_left shift_right sign sin sinh sqrt strlen substring substring_after
 substring_before substring_from substring_to tan tanh to_lower to_mixed to_upper translate trunc
 utclong_add utclong_current utclong_diff xsdbool xstrlen avg max min sum string_agg median stddev

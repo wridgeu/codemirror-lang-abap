@@ -71,6 +71,15 @@ z = sy-subrc.
 
 Program(Statement(Identifier,Operator,Number,"."),LoopBlock(BlockHeader(LOOP,Keyword,Identifier,Keyword,Identifier,"."),ENDLOOP,"."),IfBlock(BlockHeader(IF,Identifier,OperatorWord,Identifier,OperatorWord,Identifier,Operator,Identifier,"."),ENDIF,"."),Statement(Keyword,Identifier,Keyword,TypeName,Keyword,Number,"."),Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),Operator,BuiltinFunction,ParenGroup("(",BuiltinConstant,")"),"."),Statement(Identifier,Operator,Self,InstanceSelector,Identifier,"."),Statement(Identifier,Operator,SystemVariable,StructureSelector,Identifier,"."))
 
+# Built-in function names as variables and methods
+
+gamma = GAMMA( gamma ).
+x = obj->gamma( y ).
+
+==>
+
+Program(Statement(Identifier,Operator,BuiltinFunction,ParenGroup("(",Identifier,")"),"."),Statement(Identifier,Operator,Identifier,InstanceSelector,Identifier,ParenGroup("(",Identifier,")"),"."))
+
 # Comments
 
 * star comment
@@ -1402,6 +1411,15 @@ MODIFY AUGMENTING ENTITIES OF r ENTITY e CREATE FROM c.
 ==>
 
 Program(Statement(Keyword,Keyword,Keyword,Identifier,Keyword,"."),Statement(Keyword,Identifier,Keyword,Keyword,Identifier,Keyword,Identifier,Keyword,Keyword,Identifier,"."))
+
+# Byte order in legacy dataset modes
+
+OPEN DATASET d FOR INPUT IN LEGACY BINARY MODE LITTLE ENDIAN.
+OPEN DATASET d FOR OUTPUT IN LEGACY TEXT MODE BIG ENDIAN.
+
+==>
+
+Program(Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."),Statement(Keyword,Keyword,Identifier,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,Keyword,"."))
 
 # Keywords before IN that no name can follow
 
