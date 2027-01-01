@@ -316,12 +316,34 @@ it('does not inject ABAP stars into mounted SQL during a timeout', (t) => {
 });
 
 it('excludes ABAP quote comment lines from mounted AMDP SQL overlays', () => {
-  const doc = `${amdpHeader}\n  " ABAP comment\n  et_out = SELECT matnr FROM mara;\nENDMETHOD.`;
-  const state = EditorState.create({ doc, extensions: abapWithSql(sql()) });
-  const selectPos = doc.indexOf('SELECT');
-  assert.equal(syntaxTree(state).resolveInner(selectPos, 1).name, 'Keyword');
+  for (const [comment, marker] of [
+    ['  " ABAP comment', '"'],
+    ['  /* abc\n  " comment */', '--'],
+  ] as const) {
+    const doc = `${amdpHeader}\n${comment}\n  et_out = SELECT matnr FROM mara;\nENDMETHOD.`;
+    const state = stateOf(doc, abapWithSql(sql()));
+    const tokens = state.languageDataAt<{ line: string }>('commentTokens', doc.indexOf('"'), 1);
+    assert.equal(tokens[0]?.line, marker, comment);
+    assert.equal(syntaxTree(state).resolveInner(doc.indexOf('SELECT'), 1).name, 'Keyword', comment);
+  }
+});
 
-  const blockDoc = `${amdpHeader}\n  /* abc\n  " comment */\n  et_out = SELECT matnr FROM mara;\nENDMETHOD.`;
-  const blockState = EditorState.create({ doc: blockDoc, extensions: abapWithSql(sql()) });
-  assert.equal(syntaxTree(blockState).resolveInner(blockDoc.indexOf('SELECT'), 1).name, 'Keyword');
+it('resolves SQL on both sides of an AMDP comment regardless of the previous lookup', () => {
+  const doc = [amdpHeader, '  SELECT a', '  " note', '  FROM t;', 'ENDMETHOD " end', '.'].join(
+    '\n',
+  );
+  const state = stateOf(doc, abapWithSql(sql()));
+  const tree = syntaxTree(state);
+  for (const word of ['FROM', 'SELECT']) {
+    // Prime the lookup cache in the gap between the two SQL ranges.
+    const pos = doc.indexOf(word);
+    assert.equal(tree.resolveInner(doc.indexOf('note'), 1).name, 'SqlScript');
+    assert.equal(tree.resolveInner(pos, 1).name, 'Keyword', word);
+    assert.equal(tree.resolveInner(doc.indexOf('note'), -1).name, 'SqlScript');
+    assert.equal(tree.resolveInner(pos + word.length, -1).name, 'Keyword', word);
+  }
+  assert.deepEqual(words(state, amdpHeader.length, doc.indexOf('ENDMETHOD')), [
+    'SELECT:tok-keyword',
+    'FROM:tok-keyword',
+  ]);
 });

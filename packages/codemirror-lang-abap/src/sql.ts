@@ -1,5 +1,5 @@
 import { type Language, LanguageSupport } from '@codemirror/language';
-import { type Input, parseMixed, type Parser, type SyntaxNode } from '@lezer/common';
+import { type Input, parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
 
 import { lineStart, type Span, sqlBody } from './blocks.ts';
 import { abap, type AbapConfig, abapLanguage } from './index.ts';
@@ -26,6 +26,10 @@ function sqlSkipEnd(text: string, i: number): number {
   return i;
 }
 
+/** A quote followed by whitespace or the end of the line, unlike a quoted SQL name. */
+const startsComment = (text: string, i: number) =>
+  text[i] === '"' && /^(?:$|[ \t\r\n])/u.test(text[i + 1] ?? '');
+
 /** Line-start ABAP `"` comments in AMDP SQLScript, skipping SQL strings and block comments. */
 function amdpQuoteComments(text: string, offset: number): Span[] {
   const spans: Span[] = [];
@@ -41,11 +45,7 @@ function amdpQuoteComments(text: string, offset: number): Span[] {
     const ch = text[i]!;
     if (ch === '\n') {
       lineFrom = ++i;
-    } else if (
-      ch === '"' &&
-      /^[ \t]*$/u.test(text.slice(lineFrom, i)) &&
-      /^(?:$|[ \t\r\n])/u.test(text[i + 1] ?? '')
-    ) {
+    } else if (startsComment(text, i) && /^[ \t]*$/u.test(text.slice(lineFrom, i))) {
       const end = text.indexOf('\n', i);
       const to = end === -1 ? text.length : end;
       spans.push({ from: offset + lineFrom, to: offset + to });
@@ -58,22 +58,38 @@ function amdpQuoteComments(text: string, offset: number): Span[] {
 }
 
 /**
- * `body` without the ABAP comments in it: in SQL, their `"` would open a quoted name. The blanks
- * before a comment stay ABAP too: CodeMirror comments a line out in the language it starts in.
+ * Mount the SQL on SqlScript itself. After a lookup in an ABAP comment, Lezer can resume
+ * resolveInner at that token and bypass an overlay on its parent MethodBlock.
+ * The parent still owns blank lines and indentation outside the token, even in an empty method.
  */
-function withoutComments(block: SyntaxNode, body: Span, input: Input): Span[] {
+function sqlRanges(ref: SyntaxNodeRef, input: Input): Span[] {
+  const script = ref.name === 'SqlScript';
+  const body = script ? ref : sqlBody(ref, input);
+  if (!body) return [];
   const ranges: Span[] = [];
   let { from } = body;
-  if (block.name === 'ExecSqlBlock') {
-    for (const comment of block.getChildren('LineComment')) {
-      // A comment may also stand between ENDEXEC and its period.
-      ranges.push({ from, to: Math.min(lineStart(comment, input), body.to) });
-      from = comment.to;
-    }
-  } else {
+  if (script) {
     for (const comment of amdpQuoteComments(input.read(body.from, body.to), body.from)) {
       ranges.push({ from, to: comment.from });
       from = comment.to;
+    }
+  } else {
+    // A comment between ENDMETHOD or ENDEXEC and its period is outside the SQL body.
+    for (
+      let child = ref.node.firstChild!.nextSibling;
+      child && child.from < body.to;
+      child = child.nextSibling
+    ) {
+      if (child.name === 'LineComment') {
+        ranges.push({ from, to: lineStart(child, input) });
+      } else if (child.name === 'SqlScript') {
+        // Indentation before an ABAP comment belongs to ABAP for line commenting.
+        const start = input.read(child.from, Math.min(child.from + 2, child.to));
+        ranges.push({ from, to: startsComment(start, 0) ? lineStart(child, input) : child.from });
+      } else {
+        continue;
+      }
+      from = child.to;
     }
   }
   ranges.push({ from, to: body.to });
@@ -83,8 +99,7 @@ function withoutComments(block: SyntaxNode, body: Span, input: Input): Span[] {
 /** A parse wrapper that parses EXEC SQL bodies and AMDP SQLScript bodies with `sql`. */
 function sqlInside(sql: Parser) {
   return parseMixed((node, input) => {
-    const body = sqlBody(node, input);
-    const overlay = body ? withoutComments(node.node, body, input) : [];
+    const overlay = sqlRanges(node, input);
     return overlay.length ? { parser: sql, overlay } : null;
   });
 }

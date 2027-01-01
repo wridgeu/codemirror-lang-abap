@@ -293,8 +293,9 @@ const extensions = [abapWithSql(sql({ dialect: PLSQL }))]; // instead of abap()
 ```
 
 It takes a `LanguageSupport` (its extensions, such as SQL completion, are added) or a bare
-`Language`. The language it returns is a fast-mode copy of `abapLanguage` with the SQL overlay
-mounted on `ExecSqlBlock` and AMDP `MethodBlock` (`SqlScript`) nodes.
+`Language`. The language it returns is a fast-mode copy of `abapLanguage` with SQL overlays
+on `ExecSqlBlock` and `SqlScript` nodes. In AMDP methods, the enclosing `MethodBlock` also
+provides SQL support on blank lines and indentation outside the `SqlScript` token.
 
 ### Pretty printer
 

@@ -119,10 +119,8 @@ async function check(m: Modules, parent: HTMLElement): Promise<void> {
   const described = await m.description.abapDescription.load();
   assert.equal(described.language.name, 'abap');
   const doc = 'EXEC SQL.\n  SELECT name FROM users\nENDEXEC.';
-  const initial = m.state.EditorState.create({
-    doc,
-    extensions: m.abapSql.abapWithSql(m.sql.sql()),
-  });
+  const support = m.abapSql.abapWithSql(m.sql.sql());
+  const initial = m.state.EditorState.create({ doc, extensions: support });
   assert.ok(m.language.ensureSyntaxTree(initial, doc.length, 5000));
   const sqlState = initial.update({}).state;
   // SQL's comment tokens inside EXEC SQL: the SQL language is mounted there.
@@ -131,6 +129,12 @@ async function check(m: Modules, parent: HTMLElement): Promise<void> {
     tokens.some((t) => t.line === '--'),
     JSON.stringify(tokens),
   );
+  // A lookup in an ABAP comment must still let the next lookup enter the SQL overlay.
+  const amdp =
+    'METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.\n  " note\n  SELECT 1;\nENDMETHOD.';
+  const tree = support.language.parser.parse(amdp);
+  assert.equal(tree.resolveInner(amdp.indexOf('note'), 1).name, 'SqlScript');
+  assert.equal(tree.resolveInner(amdp.indexOf('SELECT'), 1).name, 'Keyword');
   await workerLint(m, parent);
 }
 
