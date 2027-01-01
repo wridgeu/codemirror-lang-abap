@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.1](https://github.com/wridgeu/codemirror-lang-abap/compare/codemirror-lang-abap-v0.2.0...codemirror-lang-abap-v0.2.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **codemirror-lang-abap:** keep AMDP SQL lookups stable after comments ([a315dfc](https://github.com/wridgeu/codemirror-lang-abap/commit/a315dfc4fef3dd4d4023d332f51cc8ea766d7c68))
+* sync ABAP highlighting and completion with abaplint 2.120.158 ([7f53b5d](https://github.com/wridgeu/codemirror-lang-abap/commit/7f53b5d550eabb804d8a8616e28f307ac3f205ac)), closes [#16](https://github.com/wridgeu/codemirror-lang-abap/issues/16)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * lezer-abap bumped from ^0.2.0 to ^0.2.1
+
 ## [0.2.0](https://github.com/wridgeu/codemirror-lang-abap/compare/codemirror-lang-abap-v0.1.1...codemirror-lang-abap-v0.2.0) (2026-12-26)
 
 

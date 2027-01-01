@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/wridgeu/codemirror-lang-abap/compare/lezer-abap-v0.2.0...lezer-abap-v0.2.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* sync ABAP highlighting and completion with abaplint 2.120.158 ([7f53b5d](https://github.com/wridgeu/codemirror-lang-abap/commit/7f53b5d550eabb804d8a8616e28f307ac3f205ac)), closes [#16](https://github.com/wridgeu/codemirror-lang-abap/issues/16)
+
 ## [0.2.0](https://github.com/wridgeu/codemirror-lang-abap/compare/lezer-abap-v0.1.1...lezer-abap-v0.2.0) (2026-12-26)
 
 
